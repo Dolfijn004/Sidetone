@@ -56,6 +56,7 @@ function profileManifest(overrides = {}) {
       recordHotkey: 'Control+Alt+R',
       recordSourceId: 'test-input',
       recordSourceLabel: 'Test microphone',
+      recordChannel: 'left',
       micPassthrough: true,
       masterVolume: 0.72,
       closeToTray: false,
@@ -75,6 +76,7 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   assert.equal(parsed.manifest.settings.masterVolume, 0.72);
   assert.equal(parsed.manifest.settings.recordSourceId, 'test-input');
   assert.equal(parsed.manifest.settings.recordSourceLabel, 'Test microphone');
+  assert.equal(parsed.manifest.settings.recordChannel, 'left');
   assert.deepEqual(parsed.manifest.collections, ['Funny']);
   const [sound] = parsed.manifest.sounds;
   assert.equal(sound.id, 'sound-1');

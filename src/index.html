@@ -31,7 +31,7 @@
       <div class="topActions">
         <button id="btnLink" class="btn" title="Download a sound from a YouTube (or other) link">⬇ Link</button>
         <button id="btnTts" class="btn" title="Type a line and send it through the soundboard">🗣️ TTS</button>
-        <button id="btnRecord" class="btn" title="Record from a microphone, cable, or system audio">● Rec</button>
+        <button id="btnRecord" class="btn" title="Record a microphone, cable, channel, or system audio">● Record</button>
         <button id="btnSelect" class="btn" title="Select several sounds for bulk actions" aria-pressed="false">☑ Select</button>
         <button id="btnAdd" class="btn primary">＋ Add sounds</button>
         <button id="btnStop" class="btn danger" title="Stop everything (Esc)">■ Stop</button>
@@ -291,6 +291,15 @@
           <button id="btnRecordRefresh" class="btn ghost small">Refresh devices</button>
         </div>
         <span id="recordSourceHint" class="hint"></span>
+      </div>
+      <div class="edRow">
+        <label for="recordChannel">Channel</label>
+        <select id="recordChannel" class="edSelect">
+          <option value="both">Both channels</option>
+          <option value="left">Left channel only</option>
+          <option value="right">Right channel only</option>
+        </select>
+        <span class="hint">Use Left or Right when one cable carries two separate feeds. Mono sources fall back to Both.</span>
       </div>
       <div class="edRow">
         <label>Global record hotkey <em>start / stop from any app</em></label>

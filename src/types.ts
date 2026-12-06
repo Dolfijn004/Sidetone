@@ -1,5 +1,6 @@
 export type SoundOutput = 'both' | 'board' | 'monitor';
 export type PlaybackMode = 'overlap' | 'restart' | 'exclusive';
+export type RecordChannel = 'both' | 'left' | 'right';
 
 export type Sound = {
   id: string;
@@ -71,6 +72,8 @@ export type Settings = {
   /** Audio input device id, or `__system` for the computer's own output. */
   recordSourceId: string;
   recordSourceLabel: string;
+  /** Which side of a stereo source to record. */
+  recordChannel: RecordChannel;
   /** Keep the app in the tray when the window is closed. */
   closeToTray: boolean;
   /** Start with Windows. Off unless the user opts in. */
@@ -228,6 +231,7 @@ export function defaultSettings(): Settings {
     recordHotkey: '',
     recordSourceId: '',
     recordSourceLabel: '',
+    recordChannel: 'both',
     closeToTray: true,
     openAtLogin: false,
   };

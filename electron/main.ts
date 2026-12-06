@@ -94,6 +94,7 @@ type Settings = {
   recordHotkey: string;
   recordSourceId: string;
   recordSourceLabel: string;
+  recordChannel: 'both' | 'left' | 'right';
   closeToTray: boolean;
   openAtLogin: boolean;
 };
@@ -162,6 +163,7 @@ function defaultSettings(): Settings {
     recordHotkey: '',
     recordSourceId: '',
     recordSourceLabel: '',
+    recordChannel: 'both',
     closeToTray: true,
     openAtLogin: false,
   };
@@ -197,6 +199,8 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
     recordHotkey: typeof value.recordHotkey === 'string' ? value.recordHotkey.trim() : '',
     recordSourceId: typeof value.recordSourceId === 'string' ? value.recordSourceId : '',
     recordSourceLabel: typeof value.recordSourceLabel === 'string' ? value.recordSourceLabel : '',
+    recordChannel:
+      value.recordChannel === 'left' || value.recordChannel === 'right' ? value.recordChannel : 'both',
     closeToTray: typeof value.closeToTray === 'boolean' ? value.closeToTray : base.closeToTray,
     openAtLogin: value.openAtLogin === true,
   };

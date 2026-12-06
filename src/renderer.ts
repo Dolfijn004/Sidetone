@@ -11,6 +11,7 @@ import type {
   PlaybackMode,
   ProfileInfo,
   ProfileRestoreResult,
+  RecordChannel,
   Settings,
   SortBy,
   Sound,
@@ -166,6 +167,7 @@ const showHotkeyClearBtn = $<HTMLButtonElement>('btnShowHotkeyClear');
 const recordPanelEl = $<HTMLElement>('recordPanel');
 const recordSourceEl = $<HTMLSelectElement>('recordSource');
 const recordSourceHintEl = $<HTMLElement>('recordSourceHint');
+const recordChannelEl = $<HTMLSelectElement>('recordChannel');
 const recordStatusEl = $<HTMLElement>('recordStatus');
 const recordHotkeyBtn = $<HTMLButtonElement>('btnRecordHotkey');
 const recordHotkeyClearBtn = $<HTMLButtonElement>('btnRecordHotkeyClear');
@@ -2306,6 +2308,7 @@ function bindEvents(): void {
     void refreshDevices().then(fillRecordSources);
   });
   recordSourceEl.addEventListener('change', rememberRecordSource);
+  recordChannelEl.addEventListener('change', rememberRecordChannel);
   recordGoBtn.addEventListener('click', () => {
     if (recording.active) stopRecording();
     else void startRecording();
@@ -2753,28 +2756,76 @@ type RecordingState = {
   active: boolean;
   starting: boolean;
   stream: MediaStream | null;
+  rawStream: MediaStream | null;
+  channelContext: AudioContext | null;
   recorder: MediaRecorder | null;
   chunks: Blob[];
   startedAt: number;
   timer: number | null;
   sourceLabel: string;
+  channelLabel: string;
 };
 
 const recording: RecordingState = {
   active: false,
   starting: false,
   stream: null,
+  rawStream: null,
+  channelContext: null,
   recorder: null,
   chunks: [],
   startedAt: 0,
   timer: null,
   sourceLabel: '',
+  channelLabel: 'Both channels',
 };
 
 function recordingSourceLabel(source: string): string {
   if (source === '__system') return 'System audio';
   const device = state.devices.find((entry) => entry.kind === 'audioinput' && entry.deviceId === source);
   return device?.label || (source ? 'Audio input' : 'System default input');
+}
+
+function recordingChannelLabel(channel: RecordChannel): string {
+  if (channel === 'left') return 'Left channel';
+  if (channel === 'right') return 'Right channel';
+  return 'Both channels';
+}
+
+function currentRecordChannel(): RecordChannel {
+  if (recordPanelEl.hidden) return state.lib.settings.recordChannel;
+  return recordChannelEl.value === 'left' || recordChannelEl.value === 'right' ? recordChannelEl.value : 'both';
+}
+
+/** Route one side of a stereo input into a separate stream for MediaRecorder. */
+async function isolateRecordingChannel(
+  raw: MediaStream,
+  channel: RecordChannel,
+): Promise<{ stream: MediaStream; context: AudioContext | null; label: string }> {
+  if (channel === 'both') return { stream: raw, context: null, label: 'Both channels' };
+  const track = raw.getAudioTracks()[0];
+  const channelCount = track?.getSettings().channelCount ?? 0;
+  if (channelCount === 1) {
+    toast('That source is mono; recording both channels instead.', true);
+    return { stream: raw, context: null, label: 'Both channels (mono source)' };
+  }
+  const context = new AudioContext();
+  try {
+    const source = context.createMediaStreamSource(raw);
+    const splitter = context.createChannelSplitter(2);
+    const destination = context.createMediaStreamDestination();
+    source.connect(splitter);
+    splitter.connect(destination, channel === 'left' ? 0 : 1);
+    await context.resume();
+    return {
+      stream: destination.stream,
+      context,
+      label: recordingChannelLabel(channel),
+    };
+  } catch (err) {
+    await context.close().catch(() => undefined);
+    throw err;
+  }
 }
 
 function fillRecordSources(): void {
@@ -2791,6 +2842,10 @@ function fillRecordSources(): void {
   options.push(['__system', 'System audio (what you hear)']);
   recordSourceEl.replaceChildren(...options.map(([value, label]) => h('option', { value, text: label })));
   recordSourceEl.value = options.some(([value]) => value === current) ? current : '';
+  recordChannelEl.value =
+    state.lib.settings.recordChannel === 'left' || state.lib.settings.recordChannel === 'right'
+      ? state.lib.settings.recordChannel
+      : 'both';
   const labelsHidden = inputs.length > 0 && inputs.every((device) => !device.label);
   recordSourceHintEl.textContent = labelsHidden
     ? 'Device names are hidden until you grant microphone access under Audio routing.'
@@ -2809,6 +2864,11 @@ function rememberRecordSource(): void {
   save();
 }
 
+function rememberRecordChannel(): void {
+  state.lib.settings.recordChannel = currentRecordChannel();
+  save();
+}
+
 function updateRecordUi(): void {
   recordHotkeyBtn.textContent = state.capturingRecord ? 'Press keys…' : state.lib.settings.recordHotkey || 'None';
   recordHotkeyBtn.classList.toggle('recording', state.capturingRecord);
@@ -2817,9 +2877,12 @@ function updateRecordUi(): void {
   recordGoBtn.classList.toggle('danger', recording.active);
   recordGoBtn.classList.toggle('primary', !recording.active);
   recordSourceEl.disabled = recording.active || recording.starting;
+  recordChannelEl.disabled = recording.active || recording.starting;
   recordHotkeyBtn.disabled = recording.active || recording.starting;
   recordHotkeyClearBtn.disabled = recording.active || recording.starting;
-  recordBarSourceEl.textContent = recording.active ? recording.sourceLabel : '';
+  recordBarSourceEl.textContent = recording.active
+    ? `${recording.sourceLabel} · ${recording.channelLabel}`
+    : '';
 }
 
 async function openRecord(): Promise<void> {
@@ -2871,6 +2934,8 @@ async function startRecording(): Promise<void> {
   updateRecordUi();
   recordStatusEl.textContent = 'Starting…';
   let stream: MediaStream | null = null;
+  let rawStream: MediaStream | null = null;
+  let channelContext: AudioContext | null = null;
   try {
     const requested = recordPanelEl.hidden ? state.lib.settings.recordSourceId : recordSourceEl.value;
     let source = requested;
@@ -2906,15 +2971,24 @@ async function startRecording(): Promise<void> {
     }
     if (!stream.getAudioTracks().length) throw new Error('That source has no audio.');
 
+    rawStream = stream;
+    const channel = currentRecordChannel();
+    const isolated = await isolateRecordingChannel(rawStream, channel);
+    stream = isolated.stream;
+    channelContext = isolated.context;
+
     const mimeType = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'].find((type) =>
       MediaRecorder.isTypeSupported(type),
     );
     const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
     recording.stream = stream;
+    recording.rawStream = rawStream;
+    recording.channelContext = channelContext;
     recording.recorder = recorder;
     recording.chunks = [];
     recording.startedAt = Date.now();
     recording.sourceLabel = recordingSourceLabel(source);
+    recording.channelLabel = isolated.label;
     recorder.addEventListener('dataavailable', (event) => {
       if (event.data.size) recording.chunks.push(event.data);
     });
@@ -2932,12 +3006,21 @@ async function startRecording(): Promise<void> {
     startRecordClock();
     updateRecordUi();
     recordStatusEl.textContent = 'Recording… press the hotkey again or Stop when done.';
-    if (!recordPanelEl.hidden) recordSourceEl.value = source;
+    if (!recordPanelEl.hidden) {
+      recordSourceEl.value = source;
+      recordChannelEl.value = channel;
+    }
     const shortcut = state.lib.settings.recordHotkey;
-    toast(`Recording from ${recording.sourceLabel}${shortcut ? ` — press ${shortcut} to finish` : ' — press Stop when done'}.`);
+    toast(
+      `Recording from ${recording.sourceLabel} (${recording.channelLabel})${shortcut ? ` — press ${shortcut} to finish` : ' — press Stop when done'}.`,
+    );
   } catch (err) {
     stream?.getTracks().forEach((track) => track.stop());
+    rawStream?.getTracks().forEach((track) => track.stop());
+    if (channelContext) void channelContext.close().catch(() => undefined);
     recording.stream = null;
+    recording.rawStream = null;
+    recording.channelContext = null;
     recording.recorder = null;
     recording.active = false;
     recording.starting = false;
@@ -2956,15 +3039,22 @@ function stopRecording(): void {
 
 function finishRecording(mimeType: string): void {
   const stream = recording.stream;
+  const rawStream = recording.rawStream;
+  const channelContext = recording.channelContext;
   const chunks = recording.chunks;
   const duration = Math.max(0.1, (Date.now() - recording.startedAt) / 1000);
   recording.active = false;
   recording.starting = false;
   recording.stream = null;
+  recording.rawStream = null;
+  recording.channelContext = null;
   recording.recorder = null;
   recording.chunks = [];
+  recording.channelLabel = 'Both channels';
   stopRecordClock();
   stream?.getTracks().forEach((track) => track.stop());
+  rawStream?.getTracks().forEach((track) => track.stop());
+  if (channelContext) void channelContext.close().catch(() => undefined);
   recordBarEl.hidden = true;
   updateRecordUi();
   void window.api.showWindow().catch(() => undefined);
