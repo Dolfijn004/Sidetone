@@ -744,15 +744,45 @@ function beginSceneRename(tab: HTMLButtonElement, name: string): void {
 }
 
 function deleteScene(name: string): void {
-  if (!window.confirm(`Delete collection “${name}”? Its sounds move to Unsorted.`)) return;
-  state.lib.scenes = state.lib.scenes.filter((scene) => scene !== name);
-  for (const sound of state.lib.sounds) if (sound.scene === name) sound.scene = '';
-  if (state.scene === name) state.scene = 'all';
-  save();
-  renderScenes();
-  renderGrid();
-  if (state.editing) renderEditor();
-  toast(`Deleted collection “${name}”`);
+  const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': `Delete collection “${name}”` });
+  const title = h('h2', { text: 'Delete collection?' });
+  const body = h('p', { text: `“${name}” will be removed. Its sounds move to Unsorted.` });
+  const actions = h('div', { class: 'confirmActions' });
+  const cancelBtn = h('button', { class: 'btn ghost', text: 'Cancel' });
+  const removeBtn = h('button', { class: 'btn danger', text: 'Delete collection' });
+  cancelBtn.addEventListener('click', () => dialog.close('cancel'));
+  removeBtn.addEventListener('click', () => dialog.close('delete'));
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close('cancel');
+  });
+  dialog.addEventListener(
+    'close',
+    () => {
+      const confirmed = dialog.returnValue === 'delete';
+      dialog.remove();
+      if (!confirmed) {
+        [...scenesEl.querySelectorAll<HTMLButtonElement>('.tab[data-scene]')]
+          .find((tab) => tab.dataset.scene === name)
+          ?.focus({ preventScroll: true });
+        return;
+      }
+      state.lib.scenes = state.lib.scenes.filter((scene) => scene !== name);
+      for (const sound of state.lib.sounds) if (sound.scene === name) sound.scene = '';
+      if (state.scene === name) state.scene = 'all';
+      save();
+      renderScenes();
+      renderGrid();
+      if (state.editing) renderEditor();
+      toast(`Deleted collection “${name}”`);
+      scenesEl.querySelector<HTMLButtonElement>('.tab[data-scene="all"]')?.focus({ preventScroll: true });
+    },
+    { once: true },
+  );
+  actions.append(cancelBtn, removeBtn);
+  dialog.append(title, body, actions);
+  document.body.append(dialog);
+  dialog.showModal();
+  cancelBtn.focus();
 }
 
 function clearSceneDropMarks(): void {
