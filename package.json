@@ -6,6 +6,7 @@
   "main": "dist/electron/main.js",
   "scripts": {
     "build": "node build.mjs",
+    "test": "npm run build && node --test tests/library-pack.test.mjs tests/profile-pack.test.mjs",
     "start": "npm run build && electron ."
   },
   "devDependencies": {

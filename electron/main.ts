@@ -14,6 +14,16 @@ import {
   type PackManifest,
   type PackSound,
 } from './library-pack.js';
+import {
+  createProfile,
+  MAX_PROFILE_BYTES,
+  parseProfile,
+  PROFILE_EXTENSION,
+  PROFILE_FORMAT,
+  PROFILE_VERSION,
+  type ProfileManifest,
+  type ProfileSound,
+} from './profile-pack.js';
 
 type Sound = {
   id: string;
@@ -1388,6 +1398,73 @@ function packSoundFrom(sound: Sound): PackSound {
   };
 }
 
+function cleanCollectionName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim().slice(0, 24) : '';
+  if (!name || /^(all|favorites)$/i.test(name)) return '';
+  return name;
+}
+
+function uniqueCollections(values: unknown[]): string[] {
+  const seen = new Set<string>();
+  const collections: string[] = [];
+  for (const value of values) {
+    const name = cleanCollectionName(value);
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    collections.push(name);
+  }
+  return collections;
+}
+
+function profileSoundFrom(sound: Sound): ProfileSound {
+  return {
+    ...packSoundFrom(sound),
+    id: sound.id,
+    hotkey: sound.hotkey,
+    order: sound.order,
+    plays: sound.plays,
+  };
+}
+
+type ProfileBundle = { manifest: ProfileManifest; audio: Map<string, Buffer>; missing: number };
+
+async function bundleCurrentProfile(): Promise<ProfileBundle> {
+  const audio = new Map<string, Buffer>();
+  const sounds: ProfileSound[] = [];
+  let missing = 0;
+  for (const sound of library.sounds) {
+    if (!sound.file) {
+      missing += 1;
+      continue;
+    }
+    const name = path.basename(sound.file);
+    try {
+      audio.set(name, await fsp.readFile(path.join(soundsDir(), name)));
+    } catch {
+      missing += 1;
+      continue;
+    }
+    sounds.push(profileSoundFrom(sound));
+  }
+  return {
+    manifest: {
+      format: PROFILE_FORMAT,
+      version: PROFILE_VERSION,
+      app: 'Soundboard',
+      exportedAt: new Date().toISOString(),
+      settings: library.settings as unknown as Record<string, unknown>,
+      collections: [...library.scenes],
+      sounds,
+    },
+    audio,
+    missing,
+  };
+}
+
+function backupStamp(): string {
+  return new Date().toISOString().replace(/[:.]/g, '-');
+}
+
 async function deleteSoundsById(ids: string[]): Promise<DeleteOutcome> {
   const wanted = new Set(ids);
   const removed = library.sounds.filter((sound) => wanted.has(sound.id));
@@ -1625,15 +1702,31 @@ function registerIpc(): void {
     if (!stat || stat.size > MAX_PACK_BYTES) throw new Error('That library pack could not be read.');
     const { manifest, audio } = parsePack(await fsp.readFile(filePath));
 
+    const mode = value.target?.mode === 'keep' || value.target?.mode === 'collection' ? value.target.mode : 'main';
     let collection = '';
-    if (value.target?.mode === 'collection') {
-      const requested = typeof value.target.collection === 'string' ? value.target.collection.trim().slice(0, 24) : '';
+    if (mode === 'collection') {
+      const requested = typeof value.target?.collection === 'string' ? value.target.collection.trim().slice(0, 24) : '';
       if (!requested) throw new Error('Type a collection name for the imported sounds.');
-      if (requested.toLowerCase() === 'all' || requested.toLowerCase() === 'favorites') {
-        throw new Error('That collection name is reserved.');
-      }
+      if (!cleanCollectionName(requested)) throw new Error('That collection name is reserved.');
       collection = requested;
     }
+
+    // Collection names are matched without regard to case, so importing "Funny"
+    // into a library that already has "funny" merges the two instead of making
+    // two tabs that look identical.
+    const sceneAliases = new Map(library.scenes.map((scene) => [scene.toLowerCase(), scene]));
+    const newScenes: string[] = [];
+    const ensureScene = (raw: unknown): string => {
+      const name = cleanCollectionName(raw);
+      if (!name) return '';
+      const key = name.toLowerCase();
+      const existing = sceneAliases.get(key);
+      if (existing !== undefined) return existing;
+      sceneAliases.set(key, name);
+      newScenes.push(name);
+      return name;
+    };
+    const targetScene = mode === 'collection' ? ensureScene(collection) : '';
 
     let order = library.sounds.reduce((max, sound) => Math.max(max, sound.order ?? 0), -1) + 1;
     const created: Sound[] = [];
@@ -1644,6 +1737,7 @@ function registerIpc(): void {
         skipped += 1;
         continue;
       }
+      const scene = mode === 'keep' ? ensureScene(entry.collection) : targetScene;
       const stored = await storeBuffer(entry.file, data);
       if (!stored.sound) {
         skipped += 1;
@@ -1656,7 +1750,7 @@ function registerIpc(): void {
         emoji: entry.emoji,
         color: entry.color,
         volume: entry.volume,
-        scene: collection,
+        scene,
         hotkey: '',
         trimStart: entry.trimStart,
         trimEnd: entry.trimEnd,
@@ -1679,13 +1773,191 @@ function registerIpc(): void {
     }
 
     const collections: string[] = [];
-    if (created.length && collection && !library.scenes.includes(collection)) {
-      library.scenes.push(collection);
-      collections.push(collection);
+    if (created.length && mode === 'keep') {
+      // A complete pack also carries collections that happen to be empty. Keep
+      // that structure, but only when the import actually added something.
+      for (const name of manifest.collections) ensureScene(name);
+    }
+    if (created.length) {
+      for (const name of newScenes) {
+        if (library.scenes.some((scene) => scene.toLowerCase() === name.toLowerCase())) continue;
+        library.scenes.push(name);
+        collections.push(name);
+      }
     }
     if (created.length) await persist(false);
-    log(`[pack] imported ${created.length} sounds into ${collection || 'the main list'} (${skipped} skipped)`);
+    const destination = mode === 'keep' ? 'their pack collections' : collection || 'the main list';
+    log(`[pack] imported ${created.length} sounds into ${destination} (${skipped} skipped, ${collections.length} new collections)`);
     return { created, skipped, collections };
+  });
+
+  ipcMain.handle('profile:export', async () => {
+    if (!win) return null;
+    const stamp = new Date().toISOString().slice(0, 10);
+    const picked = await dialog.showSaveDialog(win, {
+      title: 'Back up soundboard profile',
+      defaultPath: path.join(app.getPath('documents'), `Soundboard profile ${stamp}.${PROFILE_EXTENSION}`),
+      filters: [{ name: 'Soundboard profile', extensions: [PROFILE_EXTENSION] }],
+    });
+    if (picked.canceled || !picked.filePath) return null;
+    const filePath = new RegExp(`\\.${PROFILE_EXTENSION}$`, 'i').test(picked.filePath)
+      ? picked.filePath
+      : `${picked.filePath}.${PROFILE_EXTENSION}`;
+
+    const bundle = await bundleCurrentProfile();
+    await fsp.writeFile(filePath, createProfile(bundle.manifest, bundle.audio));
+    log(
+      `[profile] backed up ${bundle.manifest.sounds.length} sounds and all settings (${bundle.missing} files missing) to ${filePath}`,
+    );
+    return { path: filePath, count: bundle.manifest.sounds.length, missing: bundle.missing };
+  });
+
+  ipcMain.handle('profile:inspect', async () => {
+    if (!win) return null;
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Restore a soundboard profile',
+      filters: [{ name: 'Soundboard profile', extensions: [PROFILE_EXTENSION] }],
+      properties: ['openFile'],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    const filePath = picked.filePaths[0];
+    const stat = await fsp.stat(filePath).catch(() => null);
+    if (!stat || stat.size > MAX_PROFILE_BYTES) throw new Error('That profile could not be read.');
+    const parsed = parseProfile(await fsp.readFile(filePath));
+    const settings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
+    return {
+      path: filePath,
+      name: path.basename(filePath),
+      exportedAt: parsed.manifest.exportedAt,
+      bytes: stat.size,
+      soundCount: parsed.manifest.sounds.length,
+      audioCount: parsed.audio.size,
+      favoriteCount: parsed.manifest.sounds.filter((sound) => sound.favorite).length,
+      hotkeyCount: parsed.manifest.sounds.filter((sound) => sound.hotkey).length,
+      collections: parsed.manifest.collections,
+      missingAudio: parsed.missingAudio,
+      hotkeyConflicts: parsed.hotkeyConflicts,
+      settings,
+      currentSounds: library.sounds.length,
+      currentCollections: library.scenes.length,
+    };
+  });
+
+  ipcMain.handle('profile:restore', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { path?: unknown };
+    const filePath = typeof value.path === 'string' ? value.path : '';
+    if (!filePath) throw new Error('Choose a profile to restore.');
+    const stat = await fsp.stat(filePath).catch(() => null);
+    if (!stat || stat.size > MAX_PROFILE_BYTES) throw new Error('That profile could not be read.');
+    const parsed = parseProfile(await fsp.readFile(filePath));
+    const previous = library;
+    const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
+    const settings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
+    const sceneNames = uniqueCollections([
+      ...parsed.manifest.collections,
+      ...parsed.manifest.sounds.map((sound) => sound.collection),
+    ]);
+    const sceneMap = new Map(sceneNames.map((scene) => [scene.toLowerCase(), scene]));
+
+    const backupDir = path.join(app.getPath('userData'), 'backups', `restore-${backupStamp()}`);
+    try {
+      await fsp.mkdir(backupDir, { recursive: true });
+      await fsp.writeFile(path.join(backupDir, 'library.json'), JSON.stringify(previous, null, 2), 'utf8');
+    } catch (err) {
+      throw new Error(`Could not save a safety backup before restoring: ${(err as Error).message}`);
+    }
+
+    const sounds: Sound[] = [];
+    const stagedFiles: string[] = [];
+    let skipped = 0;
+    let hotkeysCleared = 0;
+    const usedHotkeys = new Set(
+      [settings.panicHotkey, settings.showHotkey]
+        .map((hotkey) => hotkey.trim().toLowerCase())
+        .filter(Boolean),
+    );
+    try {
+      for (const entry of parsed.manifest.sounds) {
+        const data = parsed.audio.get(entry.file);
+        if (!data) {
+          skipped += 1;
+          continue;
+        }
+        const stored = await storeBuffer(entry.file, data, true);
+        if (!stored.sound) {
+          skipped += 1;
+          continue;
+        }
+        stagedFiles.push(stored.sound.file);
+        let hotkey = entry.hotkey.trim();
+        const hotkeyKey = hotkey.toLowerCase();
+        if (hotkeyKey && usedHotkeys.has(hotkeyKey)) {
+          hotkey = '';
+          hotkeysCleared += 1;
+        } else if (hotkeyKey) {
+          usedHotkeys.add(hotkeyKey);
+        }
+        const scene = sceneMap.get(entry.collection.toLowerCase()) ?? '';
+        sounds.push(
+          normalizeSound({
+            ...entry,
+            id: entry.id,
+            file: stored.sound.file,
+            scene,
+            hotkey,
+            order: entry.order,
+            plays: entry.plays,
+          }),
+        );
+      }
+
+      library = {
+        version: 1,
+        sounds,
+        scenes: sceneNames,
+        settings,
+      };
+      await persist(true);
+    } catch (err) {
+      library = previous;
+      for (const file of stagedFiles) {
+        soundHashes.delete(file);
+        await fsp.rm(path.join(soundsDir(), path.basename(file)), { force: true }).catch(() => undefined);
+      }
+      throw err;
+    }
+
+    applyLoginItem();
+    updateTrayMenu();
+
+    // Files from the replaced library would otherwise be picked up again by the
+    // startup folder scan. Put them with the safety copy instead of deleting them.
+    const newFiles = new Set(library.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
+    let movedOld = 0;
+    for (const name of previousFiles) {
+      if (!name || newFiles.has(name)) continue;
+      try {
+        await fsp.mkdir(path.join(backupDir, 'sounds'), { recursive: true });
+        await fsp.rename(path.join(soundsDir(), name), path.join(backupDir, 'sounds', name));
+        soundHashes.delete(name);
+        movedOld += 1;
+      } catch (err) {
+        log(`[profile] could not move old sound ${name} into the backup: ${(err as Error).message}`);
+      }
+    }
+
+    log(
+      `[profile] restored ${library.sounds.length} sounds, ${library.scenes.length} collections and all settings from ${filePath} (${skipped} skipped, ${hotkeysCleared} hotkeys cleared, ${movedOld} old files backed up)`,
+    );
+    return {
+      library,
+      hotkeyFailures: lastHotkeyFailures,
+      restored: library.sounds.length,
+      skipped,
+      collections: library.scenes.length,
+      hotkeysCleared,
+      backupPath: backupDir,
+    };
   });
 
   ipcMain.handle('sounds:import', async () => {

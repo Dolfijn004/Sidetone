@@ -31,6 +31,9 @@ const api = {
   inspectLibraryPack: () => ipcRenderer.invoke('library:inspectPack'),
   importLibraryPack: (filePath: string, target: unknown) =>
     ipcRenderer.invoke('library:importPack', { path: filePath, target }),
+  exportProfile: () => ipcRenderer.invoke('profile:export'),
+  inspectProfile: () => ipcRenderer.invoke('profile:inspect'),
+  restoreProfile: (filePath: string) => ipcRenderer.invoke('profile:restore', { path: filePath }),
   onSettingsChanged: (cb: (settings: unknown) => void) => {
     ipcRenderer.on('settings:changed', (_event, settings: unknown) => cb(settings));
   },

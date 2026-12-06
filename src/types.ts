@@ -86,12 +86,48 @@ export type LibraryPackInfo = {
   bytes: number;
 };
 
-/** Where imported sounds land: the main list or one collection. */
-export type LibraryImportTarget = { mode: 'main' } | { mode: 'collection'; collection: string };
+/**
+ * Where imported sounds land: keep each sound's own collection from the pack,
+ * put everything in the main list, or put everything in one collection.
+ */
+export type LibraryImportTarget =
+  | { mode: 'keep' }
+  | { mode: 'main' }
+  | { mode: 'collection'; collection: string };
 
 export type LibraryImportResult = { created: Sound[]; skipped: number; collections: string[] };
 
 export type LibraryExportResult = { path: string; count: number; missing: number };
+
+export type ProfileExportResult = LibraryExportResult;
+
+/** The private preview shown before a full profile restore. */
+export type ProfileInfo = {
+  path: string;
+  name: string;
+  exportedAt: string;
+  bytes: number;
+  soundCount: number;
+  audioCount: number;
+  favoriteCount: number;
+  hotkeyCount: number;
+  collections: string[];
+  missingAudio: string[];
+  hotkeyConflicts: string[];
+  settings: Settings;
+  currentSounds: number;
+  currentCollections: number;
+};
+
+export type ProfileRestoreResult = {
+  library: Library;
+  hotkeyFailures: string[];
+  restored: number;
+  skipped: number;
+  collections: number;
+  hotkeysCleared: number;
+  backupPath: string;
+};
 
 export type DeleteResult = { hotkeyFailures: string[]; token: string | null; count: number };
 
@@ -188,6 +224,9 @@ export interface Api {
   exportLibrary(ids?: string[]): Promise<LibraryExportResult | null>;
   inspectLibraryPack(): Promise<LibraryPackInfo | null>;
   importLibraryPack(path: string, target: LibraryImportTarget): Promise<LibraryImportResult>;
+  exportProfile(): Promise<ProfileExportResult | null>;
+  inspectProfile(): Promise<ProfileInfo | null>;
+  restoreProfile(path: string): Promise<ProfileRestoreResult>;
   onSettingsChanged(cb: (settings: Settings) => void): void;
   onLinkStatus(cb: (message: string) => void): void;
   onTrigger(cb: (id: string) => void): void;

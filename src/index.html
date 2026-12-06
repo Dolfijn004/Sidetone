@@ -111,7 +111,12 @@
           <button id="btnFolder" class="btn ghost small">📂 Open sounds folder</button>
           <button id="btnExport" class="btn ghost small" title="Save every sound and collection as one shareable file">📦 Export library</button>
           <button id="btnImport" class="btn ghost small" title="Add sounds from someone else's library file">⬇️ Import library</button>
-          <span class="hint">Export packs your sounds and collections into one .sbpack file you can share. Import adds its sounds without touching your own settings.</span>
+          <span class="hint">A shared .sbpack contains sounds and collections only. It never imports settings or hotkeys.</span>
+        </div>
+        <div class="routingFoot profileFoot">
+          <button id="btnProfileBackup" class="btn ghost small" title="Back up sounds, settings, hotkeys, collections and favorites into one private file">🗄 Back up profile</button>
+          <button id="btnProfileRestore" class="btn ghost small" title="Restore a full profile from a backup file">♻️ Restore profile</button>
+          <span class="hint">A .sbprofile is your whole setup. Keep it private; restoring it replaces this computer's library and settings.</span>
         </div>
         <div id="deviceWarning" class="warn" hidden></div>
       </div>
@@ -120,12 +125,7 @@
     <nav id="scenes" class="scenes"></nav>
     <main id="grid" class="grid"></main>
 
-    <div id="empty" class="empty" hidden>
-      <div class="emptyIcon">🎵</div>
-      <h2>No sounds yet</h2>
-      <p>Drag audio files anywhere in this window, or press <b>Add sounds</b>.</p>
-      <p class="tiny">.mp3 .wav .ogg .opus .flac .m4a .aac .webm</p>
-    </div>
+    <div id="empty" class="empty" hidden></div>
 
     <footer id="statusbar">
       <span id="statusText" aria-live="polite"></span>
@@ -224,16 +224,39 @@
       </div>
       <div id="packSummary" class="linkPreview" role="status" aria-live="polite"></div>
       <div class="edRow">
-        <label for="packTarget">Add sounds to</label>
+        <label for="packMode">Import as</label>
+        <select id="packMode" class="edSelect">
+          <option value="keep">Keep the pack's collections</option>
+          <option value="single">Put everything in one place</option>
+        </select>
+        <span class="hint">Keeping collections creates any missing tabs and merges names that already exist. Favorites come along; settings and hotkeys stay yours.</span>
+      </div>
+      <div id="packTargetRow" class="edRow" hidden>
+        <label for="packTarget">Put sounds in</label>
         <select id="packTarget" class="edSelect"></select>
         <input id="packNewCollection" class="edInput" placeholder="New collection name" maxlength="24" hidden />
-        <span class="hint">Pick the main list to leave the sounds unsorted, or a collection to group them under its own tab.</span>
+        <span class="hint">Choose the main list to leave everything unsorted, or one collection for the whole pack.</span>
       </div>
       <div class="edActions">
         <button id="btnPackImport" class="btn primary">Import</button>
         <button id="btnPackCancel" class="btn ghost">Cancel</button>
       </div>
       <p id="packStatus" class="hint" aria-live="polite"></p>
+    </aside>
+
+    <aside id="profilePanel" class="ttsPanel" hidden>
+      <div class="edHead">
+        <span class="bigEmoji">♻️</span>
+        <h2 class="ttsTitle">Restore profile</h2>
+        <button id="btnProfileClose" class="iconBtn" title="Close">✕</button>
+      </div>
+      <div id="profileSummary" class="linkPreview" role="status" aria-live="polite"></div>
+      <div id="profileWarnings" class="profileWarnings"></div>
+      <div class="edActions">
+        <button id="btnProfileRestoreGo" class="btn primary">Replace with this profile</button>
+        <button id="btnProfileCancel" class="btn ghost">Cancel</button>
+      </div>
+      <p id="profileStatus" class="hint" aria-live="polite"></p>
     </aside>
 
     <div id="selectionBar" class="selectionBar" hidden>

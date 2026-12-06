@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+
+const require = createRequire(import.meta.url);
+const {
+  createProfile,
+  PROFILE_FORMAT,
+  PROFILE_VERSION,
+  parseProfile,
+} = require('../dist/electron/profile-pack.js');
+const { createPack, PACK_FORMAT, PACK_VERSION } = require('../dist/electron/library-pack.js');
+
+function profileSound(overrides = {}) {
+  return {
+    id: 'sound-1',
+    file: 'airhorn.wav',
+    name: 'Airhorn',
+    emoji: '📣',
+    color: '#7c5cff',
+    volume: 0.8,
+    collection: 'Funny',
+    hotkey: 'Control+Alt+1',
+    trimStart: 0.1,
+    trimEnd: 0.9,
+    loop: true,
+    favorite: true,
+    createdAt: 1700000000000,
+    order: 4,
+    duration: 2.5,
+    plays: 12,
+    speed: 1.25,
+    normalize: true,
+    fadeIn: 100,
+    fadeOut: 200,
+    lufs: -16.2,
+    peak: 0.91,
+    ...overrides,
+  };
+}
+
+function profileManifest(overrides = {}) {
+  return {
+    format: PROFILE_FORMAT,
+    version: PROFILE_VERSION,
+    app: 'Soundboard',
+    exportedAt: '2026-12-06T12:00:00.000Z',
+    settings: {
+      panicHotkey: 'Control+Alt+Escape',
+      showHotkey: 'Control+Alt+S',
+      micPassthrough: true,
+      masterVolume: 0.72,
+      closeToTray: false,
+    },
+    collections: ['Funny'],
+    sounds: [profileSound()],
+    ...overrides,
+  };
+}
+
+test('a profile round-trips settings, hotkeys, collections, favorites and sound state', () => {
+  const audio = new Map([['airhorn.wav', Buffer.from('full profile audio')]]);
+  const parsed = parseProfile(createProfile(profileManifest(), audio));
+
+  assert.equal(parsed.manifest.format, PROFILE_FORMAT);
+  assert.equal(parsed.manifest.settings.micPassthrough, true);
+  assert.equal(parsed.manifest.settings.masterVolume, 0.72);
+  assert.deepEqual(parsed.manifest.collections, ['Funny']);
+  const [sound] = parsed.manifest.sounds;
+  assert.equal(sound.id, 'sound-1');
+  assert.equal(sound.hotkey, 'Control+Alt+1');
+  assert.equal(sound.favorite, true);
+  assert.equal(sound.order, 4);
+  assert.equal(sound.plays, 12);
+  assert.equal(sound.collection, 'Funny');
+  assert.deepEqual(parsed.audio.get('airhorn.wav'), Buffer.from('full profile audio'));
+  assert.deepEqual(parsed.missingAudio, []);
+  assert.deepEqual(parsed.hotkeyConflicts, []);
+});
+
+test('profile parsing reports sounds whose audio is missing', () => {
+  const parsed = parseProfile(
+    createProfile(profileManifest({ sounds: [profileSound(), profileSound({ id: 'sound-2', file: 'missing.wav', name: 'Missing' })] }), new Map([['airhorn.wav', Buffer.from('audio')]])),
+  );
+  assert.equal(parsed.manifest.sounds.length, 2);
+  assert.deepEqual(parsed.missingAudio, ['Missing']);
+});
+
+test('profile parsing reports duplicate and global hotkey conflicts', () => {
+  const parsed = parseProfile(
+    createProfile(
+      profileManifest({
+        settings: { panicHotkey: 'Control+Alt+1', showHotkey: '' },
+        sounds: [
+          profileSound({ id: 'sound-1', name: 'First' }),
+          profileSound({ id: 'sound-2', name: 'Second' }),
+          profileSound({ id: 'sound-3', name: 'Third', hotkey: 'Control+Alt+3' }),
+        ],
+      }),
+      new Map([
+        ['airhorn.wav', Buffer.from('audio')],
+        ['sound-2.wav', Buffer.from('audio 2')],
+        ['sound-3.wav', Buffer.from('audio 3')],
+      ]),
+    ),
+  );
+
+  // First shares the panic key; Second repeats First's pad hotkey. Third is fine.
+  assert.deepEqual(parsed.hotkeyConflicts, ['First', 'Second']);
+});
+
+test('profile parsing repairs duplicate sound ids and adds referenced collections', () => {
+  const parsed = parseProfile(
+    createProfile(
+      profileManifest({
+        collections: [],
+        sounds: [
+          profileSound({ id: 'same-id', collection: 'Surprise' }),
+          profileSound({ id: 'same-id', file: 'second.wav', collection: 'Surprise' }),
+        ],
+      }),
+      new Map([
+        ['airhorn.wav', Buffer.from('audio')],
+        ['second.wav', Buffer.from('second')],
+      ]),
+    ),
+  );
+
+  assert.equal(parsed.manifest.sounds[0].id, 'same-id');
+  assert.notEqual(parsed.manifest.sounds[1].id, 'same-id');
+  assert.deepEqual(parsed.manifest.collections, ['Surprise']);
+});
+
+test('a shared .sbpack cannot be opened as a private profile', () => {
+  const pack = createPack(
+    {
+      format: PACK_FORMAT,
+      version: PACK_VERSION,
+      app: 'Soundboard',
+      exportedAt: '2026-12-06T12:00:00.000Z',
+      collections: [],
+      sounds: [],
+    },
+    new Map(),
+  );
+  assert.throws(() => parseProfile(pack), /shared \.sbpack, not a private Soundboard profile/i);
+});
+
+test('a profile from a newer app version is rejected', () => {
+  assert.throws(
+    () => parseProfile(createProfile(profileManifest({ version: PROFILE_VERSION + 1 }), new Map())),
+    /newer version/i,
+  );
+});
