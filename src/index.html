@@ -19,12 +19,18 @@
         </div>
       </div>
       <div class="searchWrap">
-        <input id="search" type="search" placeholder="Search sounds…" autocomplete="off" />
+        <input id="search" type="search" placeholder="Search name, scene or emoji…" autocomplete="off" aria-label="Search sounds" />
+        <select id="sort" class="sortSelect" aria-label="Sort sounds" title="Sort sounds">
+          <option value="default">Default order</option>
+          <option value="name">Name A–Z</option>
+          <option value="newest">Newest first</option>
+          <option value="plays">Most played</option>
+        </select>
       </div>
       <div class="topActions">
         <button id="btnLink" class="btn" title="Download a sound from a YouTube (or other) link">⬇ Link</button>
         <button id="btnTts" class="btn" title="Type a line and send it through the soundboard">🗣️ TTS</button>
-        <button id="btnSelect" class="btn" title="Select several sounds to delete">☑ Select</button>
+        <button id="btnSelect" class="btn" title="Select several sounds to delete" aria-pressed="false">☑ Select</button>
         <button id="btnAdd" class="btn primary">＋ Add sounds</button>
         <button id="btnStop" class="btn danger" title="Stop everything (Esc)">■ Stop</button>
       </div>
@@ -109,8 +115,8 @@
     </div>
 
     <footer id="statusbar">
-      <span id="statusText"></span>
-      <span id="voices"></span>
+      <span id="statusText" aria-live="polite"></span>
+      <span id="voices" aria-live="polite"></span>
     </footer>
 
     <aside id="editor" class="editor" hidden></aside>
@@ -196,7 +202,7 @@
       <button id="btnClearSelection" class="btn ghost">Cancel</button>
     </div>
 
-    <div id="toasts" class="toasts"></div>
+    <div id="toasts" class="toasts" role="status" aria-live="polite"></div>
 
     <script type="module" src="./renderer.js"></script>
   </body>

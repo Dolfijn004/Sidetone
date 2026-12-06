@@ -21,6 +21,7 @@ type Sound = {
   favorite: boolean;
   createdAt: number;
   duration: number;
+  plays: number;
   speed: number;
   normalize: boolean;
   fadeIn: number;
@@ -39,6 +40,7 @@ type Settings = {
   duckSounds: boolean;
   duckThreshold: number;
   duckAmount: number;
+  sortBy: 'default' | 'name' | 'newest' | 'plays';
   localMonitor: boolean;
   masterVolume: number;
   ttsVoice: string;
@@ -99,6 +101,7 @@ function defaultSettings(): Settings {
     duckSounds: true,
     duckThreshold: -38,
     duckAmount: 0.65,
+    sortBy: 'default',
     localMonitor: true,
     masterVolume: 1,
     ttsVoice: '',
@@ -123,6 +126,10 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
     duckSounds: typeof value.duckSounds === 'boolean' ? value.duckSounds : base.duckSounds,
     duckThreshold: Math.max(-60, Math.min(-20, num(value.duckThreshold, base.duckThreshold))),
     duckAmount: Math.max(0, Math.min(1, num(value.duckAmount, base.duckAmount))),
+    sortBy:
+      value.sortBy === 'name' || value.sortBy === 'newest' || value.sortBy === 'plays'
+        ? value.sortBy
+        : 'default',
     localMonitor: typeof value.localMonitor === 'boolean' ? value.localMonitor : base.localMonitor,
     masterVolume: Math.max(0, Math.min(1.5, num(value.masterVolume, base.masterVolume))),
     ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice : '',
@@ -147,6 +154,7 @@ function normalizeSound(raw: Partial<Sound>): Sound {
     favorite: raw.favorite === true,
     createdAt: num(raw.createdAt, Date.now()),
     duration: Math.max(0, num(raw.duration, 0)),
+    plays: Math.max(0, Math.floor(num(raw.plays, 0))),
     speed: Math.max(0.25, Math.min(4, num(raw.speed, 1))),
     normalize: raw.normalize === true,
     fadeIn: Math.max(0, Math.min(5000, num(raw.fadeIn, 0))),
@@ -364,6 +372,7 @@ function buildSound(id: string, name: string, file: string): Sound {
     favorite: false,
     createdAt: Date.now(),
     duration: 0,
+    plays: 0,
     speed: 1,
     normalize: false,
     fadeIn: 0,

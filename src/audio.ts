@@ -61,6 +61,8 @@ export class AudioEngine {
   private soundBus: GainNode | null = null;
   private micBus: GainNode | null = null;
   private previewBus: GainNode | null = null;
+  private boardLimiter: DynamicsCompressorNode | null = null;
+  private monitorLimiter: DynamicsCompressorNode | null = null;
   private analyser: AnalyserNode | null = null;
   private analyserSink: GainNode | null = null;
   private analyserData: Float32Array<ArrayBuffer> | null = null;
@@ -85,20 +87,41 @@ export class AudioEngine {
     if (!this.board) this.board = new AudioContext({ latencyHint: 'interactive' }) as DeviceContext;
     if (!this.monitor) this.monitor = new AudioContext({ latencyHint: 'interactive' }) as DeviceContext;
 
+    // A limiter after the buses protects the mix when normalized clips, per-sound
+    // volume and master volume all add up (and the mic is mixed in as well).
+    if (!this.boardLimiter) {
+      this.boardLimiter = this.makeLimiter(this.board);
+      this.boardLimiter.connect(this.board.destination);
+    }
+    if (!this.monitorLimiter) {
+      this.monitorLimiter = this.makeLimiter(this.monitor);
+      this.monitorLimiter.connect(this.monitor.destination);
+    }
+
     this.soundBus = this.board.createGain();
     this.soundBus.gain.value = settings.masterVolume;
-    this.soundBus.connect(this.board.destination);
+    this.soundBus.connect(this.boardLimiter);
 
     this.micBus = this.board.createGain();
     this.micBus.gain.value = settings.micVolume;
-    this.micBus.connect(this.board.destination);
+    this.micBus.connect(this.boardLimiter);
 
     this.previewBus = this.monitor.createGain();
     this.previewBus.gain.value = settings.masterVolume;
-    this.previewBus.connect(this.monitor.destination);
+    this.previewBus.connect(this.monitorLimiter);
 
     await this.applySinks(settings);
     await this.resume();
+  }
+
+  private makeLimiter(ctx: DeviceContext): DynamicsCompressorNode {
+    const limiter = ctx.createDynamicsCompressor();
+    limiter.threshold.value = -2;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.003;
+    limiter.release.value = 0.25;
+    return limiter;
   }
 
   get supportsSinkSelection(): boolean {
@@ -456,7 +479,7 @@ export class AudioEngine {
       this.analyserSink = this.board.createGain();
       this.analyserSink.gain.value = 0;
       this.micBus.connect(this.analyser);
-      this.analyser.connect(this.analyserSink).connect(this.board.destination);
+      this.analyser.connect(this.analyserSink).connect(this.boardLimiter ?? this.board.destination);
 
       if (this.settings?.duckSounds !== false) this.startDuckLoop();
       return true;
@@ -470,6 +493,7 @@ export class AudioEngine {
     this.stopDuckLoop();
     try {
       this.micNode?.disconnect();
+      if (this.micBus && this.analyser) this.micBus.disconnect(this.analyser);
       this.analyser?.disconnect();
       this.analyserSink?.disconnect();
     } catch {

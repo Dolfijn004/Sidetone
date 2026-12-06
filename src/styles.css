@@ -87,10 +87,15 @@ textarea {
 
 .searchWrap {
   flex: 1;
-  max-width: 460px;
+  max-width: 580px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 #search {
+  flex: 1;
+  min-width: 0;
   width: 100%;
   padding: 9px 14px;
   border-radius: 999px;
@@ -383,6 +388,60 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 12.5px;
   width: 130px;
   outline: none;
+}
+
+.sortSelect {
+  flex: 0 0 auto;
+  width: auto;
+  padding: 9px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.sceneMenu {
+  position: fixed;
+  z-index: 100;
+  min-width: 160px;
+  padding: 4px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+.sceneMenuItem {
+  display: block;
+  width: 100%;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+}
+
+.sceneMenuItem:hover,
+.sceneMenuItem:focus-visible {
+  background: rgba(124, 92, 255, 0.18);
+}
+
+.sceneMenuItem.danger {
+  color: #ff9a9a;
+}
+
+:focus-visible {
+  outline: 2px solid #a78bfa;
+  outline-offset: 2px;
+}
+
+.pad .hit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -3px;
+  border-radius: 12px;
 }
 
 /* ------------------------------------------------------------------- grid */

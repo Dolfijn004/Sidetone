@@ -13,6 +13,8 @@ export type Sound = {
   favorite: boolean;
   createdAt: number;
   duration: number;
+  /** How many times the pad was triggered. */
+  plays: number;
   /** Playback rate: 1 = normal, 0.5 = half speed (lower pitch), 2 = double speed (higher pitch). */
   speed: number;
   /** Peak-normalize the file when it plays, so quiet clips are audible and loud ones do not clip. */
@@ -22,6 +24,8 @@ export type Sound = {
   /** Fade-out length in milliseconds. */
   fadeOut: number;
 };
+
+export type SortBy = 'default' | 'name' | 'newest' | 'plays';
 
 export type Settings = {
   boardDeviceId: string;
@@ -37,6 +41,7 @@ export type Settings = {
   duckThreshold: number;
   /** How far sounds drop while talking: 0.65 = 65% quieter. */
   duckAmount: number;
+  sortBy: SortBy;
   localMonitor: boolean;
   masterVolume: number;
   ttsVoice: string;
@@ -97,6 +102,7 @@ export function defaultSettings(): Settings {
     duckSounds: true,
     duckThreshold: -38,
     duckAmount: 0.65,
+    sortBy: 'default',
     localMonitor: true,
     masterVolume: 1,
     ttsVoice: '',
