@@ -119,12 +119,21 @@ function readSound(raw: unknown, usedIds: Set<string>): ProfileSound | null {
   };
 }
 
-/** Global shortcuts always win over a pad's hotkey. Keep this list in one place. */
-export function globalHotkeyKeys(settings: {
+type GlobalHotkeySettings = {
   panicHotkey?: unknown;
   showHotkey?: unknown;
   recordHotkey?: unknown;
-}): string[] {
+};
+
+type DedupedGlobalHotkeys = {
+  panicHotkey: string;
+  showHotkey: string;
+  recordHotkey: string;
+  cleared: number;
+};
+
+/** Global shortcuts always win over a pad's hotkey. Keep this list in one place. */
+export function globalHotkeyKeys(settings: GlobalHotkeySettings): string[] {
   return [settings.panicHotkey, settings.showHotkey, settings.recordHotkey]
     .filter((value): value is string => typeof value === 'string')
     .map((value) => value.trim().toLowerCase())
@@ -132,11 +141,7 @@ export function globalHotkeyKeys(settings: {
 }
 
 /** Keep the first global shortcut and clear later duplicates in registration order. */
-export function dedupeGlobalHotkeys(settings: {
-  panicHotkey?: unknown;
-  showHotkey?: unknown;
-  recordHotkey?: unknown;
-}): { panicHotkey: string; showHotkey: string; recordHotkey: string; cleared: number } {
+export function dedupeGlobalHotkeys(settings: GlobalHotkeySettings): DedupedGlobalHotkeys {
   const seen = new Set<string>();
   let cleared = 0;
   const take = (value: unknown): string => {

@@ -43,6 +43,8 @@ export type Sound = {
 
 export type SortBy = 'default' | 'name' | 'newest' | 'plays' | 'manual';
 
+export type LinkFormat = 'mp3' | 'm4a' | 'wav';
+
 export type Settings = {
   boardDeviceId: string;
   boardDeviceLabel: string;
@@ -185,8 +187,6 @@ export type TtsRequest = {
   engine: 'sapi' | 'winrt';
   rate: number;
 };
-
-export type LinkFormat = 'mp3' | 'm4a' | 'wav';
 
 export type RecordingSaveRequest = {
   name: string;

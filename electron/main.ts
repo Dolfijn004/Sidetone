@@ -7,7 +7,6 @@ import {
   ipcMain,
   Menu,
   nativeImage,
-  net,
   protocol,
   session,
   shell,
@@ -1059,7 +1058,7 @@ const LINK_PROGRESS_TEMPLATE =
 const UNDO_WINDOW_MS = 30_000;
 
 let linkBusy = false;
-let linkChild: import('node:child_process').ChildProcess | null = null;
+let linkChild: ChildProcess | null = null;
 let linkCancelled = false;
 let linkWorkerPid: number | null = null;
 
@@ -1996,13 +1995,7 @@ function registerIpc(): void {
       if (!base) continue;
       const data = await fsp.readFile(path.join(target, 'sounds', base)).catch(() => undefined);
       if (data) audio.set(base, data);
-      sounds.push({
-        ...packSoundFrom(sound),
-        id: sound.id,
-        hotkey: sound.hotkey,
-        order: sound.order,
-        plays: sound.plays,
-      });
+      sounds.push(profileSoundFrom(sound));
     }
     const manifest: ProfileManifest = {
       format: PROFILE_FORMAT,
@@ -2174,7 +2167,7 @@ function registerIpc(): void {
         if (stored.sound) created.push(stored.sound);
         else if (stored.duplicate) skipped += 1;
       } catch (err) {
-        console.error(`[import] ${filePath}: ${(err as Error).message}`);
+        log(`[import] ${filePath}: ${(err as Error).message}`);
       }
     }
     library.sounds.push(...created);
@@ -2216,7 +2209,7 @@ function registerIpc(): void {
         if (stored.sound) created.push(stored.sound);
         else if (stored.duplicate) skipped += 1;
       } catch (err) {
-        console.error(`[import-buffer] ${item.name}: ${(err as Error).message}`);
+        log(`[import-buffer] ${item.name}: ${(err as Error).message}`);
       }
     }
     library.sounds.push(...created);

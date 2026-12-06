@@ -1446,12 +1446,7 @@ async function trigger(sound: Sound): Promise<void> {
 // ------------------------------------------------------------------- editor
 
 function openEditor(id: string): void {
-  closeTts();
-  closeLink();
-  closePack();
-  closeProfile();
-  closeBackup();
-  closeRecord();
+  closePanelsExcept('editor');
   state.editing = id;
   renderEditor();
 }
@@ -1460,6 +1455,19 @@ function closeEditor(): void {
   state.editing = null;
   state.capturing = null;
   renderEditor();
+}
+
+type PanelName = 'editor' | 'record' | 'tts' | 'link' | 'pack' | 'profile' | 'backup';
+
+/** Close every side panel except the one about to open. */
+function closePanelsExcept(except: PanelName): void {
+  if (except !== 'editor') closeEditor();
+  if (except !== 'record') closeRecord();
+  if (except !== 'tts') closeTts();
+  if (except !== 'link') closeLink();
+  if (except !== 'pack') closePack();
+  if (except !== 'profile') closeProfile();
+  if (except !== 'backup') closeBackup();
 }
 
 function renderEditor(): void {
@@ -2886,12 +2894,7 @@ function updateRecordUi(): void {
 }
 
 async function openRecord(): Promise<void> {
-  closeEditor();
-  closeTts();
-  closeLink();
-  closePack();
-  closeProfile();
-  closeBackup();
+  closePanelsExcept('record');
   recordPanelEl.hidden = false;
   fillRecordSources();
   updateRecordUi();
@@ -3240,12 +3243,7 @@ async function loadTtsVoices(force = false): Promise<void> {
 }
 
 function openTts(): void {
-  closeEditor();
-  closeLink();
-  closePack();
-  closeProfile();
-  closeBackup();
-  closeRecord();
+  closePanelsExcept('tts');
   ttsPanelEl.hidden = false;
   void loadTtsVoices();
   ttsTextEl.focus();
@@ -3416,12 +3414,7 @@ function renderBackupList(): void {
 }
 
 async function openBackups(): Promise<void> {
-  closeEditor();
-  closeTts();
-  closeLink();
-  closePack();
-  closeProfile();
-  closeRecord();
+  closePanelsExcept('backup');
   backupPanelEl.hidden = false;
   backupStatusEl.textContent = '';
   backupListEl.replaceChildren(h('div', { class: 'backupEmpty', text: 'Loading backups…' }));
@@ -3471,12 +3464,7 @@ function confirmBackupRestore(info: BackupInfo): void {
 function renderPackPanel(): void {
   const info = state.pack;
   if (!info) return;
-  closeTts();
-  closeLink();
-  closeProfile();
-  closeBackup();
-  closeRecord();
-  closeEditor();
+  closePanelsExcept('pack');
   packPanelEl.hidden = false;
   const exported = info.exportedAt ? new Date(info.exportedAt) : null;
   packSummaryEl.replaceChildren(
@@ -3631,12 +3619,7 @@ function addProfileWarning(message: string, danger = false): void {
 function renderProfilePanel(): void {
   const info = state.profile;
   if (!info) return;
-  closeTts();
-  closeLink();
-  closePack();
-  closeBackup();
-  closeRecord();
-  closeEditor();
+  closePanelsExcept('profile');
   profilePanelEl.hidden = false;
   profileStatusEl.textContent = '';
 
@@ -3825,12 +3808,7 @@ async function runBackupRestore(info: BackupInfo): Promise<void> {
 let linkBusy = false;
 
 function openLink(): void {
-  closeEditor();
-  closeTts();
-  closePack();
-  closeProfile();
-  closeBackup();
-  closeRecord();
+  closePanelsExcept('link');
   linkFormatEl.value = state.lib.settings.linkFormat;
   clearLinkPreview();
   linkPanelEl.hidden = false;

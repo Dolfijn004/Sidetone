@@ -6,6 +6,10 @@ type DeviceContext = AudioContext & { setSinkId?: (id: string) => Promise<void> 
 const DUCK_DEFAULT_THRESHOLD_DB = -38;
 const DUCK_DEFAULT_AMOUNT = 0.65;
 const DUCK_HYSTERESIS_DB = 6;
+const STOP_FADE_SECONDS = 0.12;
+const STOP_CLEANUP_MS = 220;
+const STOP_SILENCE = 0.0001;
+const STOP_TIME_CONSTANT = 0.02;
 
 // Decoded audio is cached for instant retriggers, but only a few minutes per output.
 // Longer files are decoded for one play and released when it ends, so a long import
@@ -276,44 +280,23 @@ export class AudioEngine {
   stop(soundId: string): void {
     const targets = [...this.voices].filter(([, voice]) => voice.soundId === soundId);
     if (!targets.length) return;
-    for (const [source, voice] of targets) {
-      try {
-        voice.gain.gain.cancelScheduledValues(voice.ctx.currentTime);
-        voice.gain.gain.setTargetAtTime(0.0001, voice.ctx.currentTime, 0.02);
-      } catch {
-        /* ignore */
-      }
-      try {
-        source.stop(voice.ctx.currentTime + 0.12);
-      } catch {
-        /* ignore */
-      }
-    }
-    window.setTimeout(() => {
-      for (const [source, voice] of targets) {
-        try {
-          source.disconnect();
-          voice.gain.disconnect();
-        } catch {
-          /* ignore */
-        }
-        this.voices.delete(source);
-      }
-      this.emitVoices();
-    }, 220);
+    this.fadeOutVoices(targets);
   }
 
   async stopAll(): Promise<void> {
-    const targets = [...this.voices];
+    this.fadeOutVoices([...this.voices]);
+  }
+
+  private fadeOutVoices(targets: [AudioBufferSourceNode, Voice][]): void {
     for (const [source, voice] of targets) {
       try {
         voice.gain.gain.cancelScheduledValues(voice.ctx.currentTime);
-        voice.gain.gain.setTargetAtTime(0.0001, voice.ctx.currentTime, 0.02);
+        voice.gain.gain.setTargetAtTime(STOP_SILENCE, voice.ctx.currentTime, STOP_TIME_CONSTANT);
       } catch {
         /* ignore */
       }
       try {
-        source.stop(voice.ctx.currentTime + 0.12);
+        source.stop(voice.ctx.currentTime + STOP_FADE_SECONDS);
       } catch {
         /* ignore */
       }
@@ -331,7 +314,7 @@ export class AudioEngine {
         this.voices.delete(source);
       }
       this.emitVoices();
-    }, 220);
+    }, STOP_CLEANUP_MS);
   }
 
   private start(

@@ -95,7 +95,12 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
 
 test('profile parsing reports sounds whose audio is missing', () => {
   const parsed = parseProfile(
-    createProfile(profileManifest({ sounds: [profileSound(), profileSound({ id: 'sound-2', file: 'missing.wav', name: 'Missing' })] }), new Map([['airhorn.wav', Buffer.from('audio')]])),
+    createProfile(
+      profileManifest({
+        sounds: [profileSound(), profileSound({ id: 'sound-2', file: 'missing.wav', name: 'Missing' })],
+      }),
+      new Map([['airhorn.wav', Buffer.from('audio')]]),
+    ),
   );
   assert.equal(parsed.manifest.sounds.length, 2);
   assert.deepEqual(parsed.missingAudio, ['Missing']);

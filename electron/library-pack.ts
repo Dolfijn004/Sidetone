@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { deflateRawSync, inflateRawSync } from 'node:zlib';
+import { inflateRawSync } from 'node:zlib';
 
 /**
  * A shared soundboard library is a plain ZIP with a `library.json` manifest and
