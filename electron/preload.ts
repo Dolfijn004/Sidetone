@@ -10,6 +10,7 @@ const api = {
   readAudio: (file: string) => ipcRenderer.invoke('sounds:read', file),
   deleteSound: (id: string) => ipcRenderer.invoke('library:deleteSound', id),
   deleteSounds: (ids: string[]) => ipcRenderer.invoke('library:deleteSounds', ids),
+  undoDelete: (token: string) => ipcRenderer.invoke('library:undoDelete', token),
   getHotkeyFailures: () => ipcRenderer.invoke('library:hotkeyFailures'),
   refreshLibrary: () => ipcRenderer.invoke('library:refresh'),
   relinkSound: (id: string) => ipcRenderer.invoke('sounds:relink', id),
@@ -18,6 +19,8 @@ const api = {
   ttsVoices: (force?: boolean) => ipcRenderer.invoke('tts:voices', force === true),
   ttsSpeak: (request: { text: string; voice: string; engine: 'sapi' | 'winrt'; rate: number }) =>
     ipcRenderer.invoke('tts:speak', request),
+  saveTts: (request: { text: string; voice: string; engine: 'sapi' | 'winrt'; rate: number }) =>
+    ipcRenderer.invoke('tts:save', request),
   openSpeechSettings: () => ipcRenderer.invoke('tts:openSettings'),
   downloadLink: (request: { url: string; format: 'mp3' | 'm4a' | 'wav' }) =>
     ipcRenderer.invoke('link:download', request),

@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, protocol, session, shell } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
@@ -20,6 +20,8 @@ type Sound = {
   loop: boolean;
   favorite: boolean;
   createdAt: number;
+  /** Position used by the manual sort mode; lower comes first. */
+  order: number;
   duration: number;
   plays: number;
   speed: number;
@@ -40,7 +42,7 @@ type Settings = {
   duckSounds: boolean;
   duckThreshold: number;
   duckAmount: number;
-  sortBy: 'default' | 'name' | 'newest' | 'plays';
+  sortBy: 'default' | 'name' | 'newest' | 'plays' | 'manual';
   linkFormat: 'mp3' | 'm4a' | 'wav';
   localMonitor: boolean;
   masterVolume: number;
@@ -129,7 +131,7 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
     duckThreshold: Math.max(-60, Math.min(-20, num(value.duckThreshold, base.duckThreshold))),
     duckAmount: Math.max(0, Math.min(1, num(value.duckAmount, base.duckAmount))),
     sortBy:
-      value.sortBy === 'name' || value.sortBy === 'newest' || value.sortBy === 'plays'
+      value.sortBy === 'name' || value.sortBy === 'newest' || value.sortBy === 'plays' || value.sortBy === 'manual'
         ? value.sortBy
         : 'default',
     linkFormat: value.linkFormat === 'm4a' || value.linkFormat === 'wav' ? value.linkFormat : 'mp3',
@@ -156,6 +158,7 @@ function normalizeSound(raw: Partial<Sound>): Sound {
     loop: raw.loop === true,
     favorite: raw.favorite === true,
     createdAt: num(raw.createdAt, Date.now()),
+    order: Math.max(0, Math.floor(num(raw.order, 0))),
     duration: Math.max(0, num(raw.duration, 0)),
     plays: Math.max(0, Math.floor(num(raw.plays, 0))),
     speed: Math.max(0.25, Math.min(4, num(raw.speed, 1))),
@@ -374,6 +377,7 @@ function buildSound(id: string, name: string, file: string): Sound {
     loop: false,
     favorite: false,
     createdAt: Date.now(),
+    order: 0,
     duration: 0,
     plays: 0,
     speed: 1,
@@ -383,16 +387,53 @@ function buildSound(id: string, name: string, file: string): Sound {
   };
 }
 
-async function storeBuffer(originalName: string, data: Buffer): Promise<Sound | null> {
+type StoreResult = { sound: Sound | null; duplicate: Sound | null };
+type DeleteOutcome = { hotkeyFailures: string[]; token: string | null; count: number };
+type PendingDelete = { token: string; items: { sound: Sound; stored: string; index: number }[]; timer: NodeJS.Timeout };
+
+const soundHashes = new Map<string, string>();
+const pendingDeletes = new Map<string, PendingDelete>();
+const trashRoot = (): string => path.join(app.getPath('userData'), 'trash');
+
+function hashBytes(data: Buffer): string {
+  return createHash('sha1').update(data).digest('hex');
+}
+
+/** SHA-1 of every stored file, computed lazily, so the same audio is never added twice. */
+async function findDuplicate(hash: string): Promise<Sound | null> {
+  for (const sound of library.sounds) {
+    if (!sound.file) continue;
+    const name = path.basename(sound.file);
+    let known = soundHashes.get(name);
+    if (!known) {
+      try {
+        known = hashBytes(await fsp.readFile(path.join(soundsDir(), name)));
+      } catch {
+        continue;
+      }
+      soundHashes.set(name, known);
+    }
+    if (known === hash) return sound;
+  }
+  return null;
+}
+
+async function storeBuffer(originalName: string, data: Buffer, allowDuplicate = false): Promise<StoreResult> {
   const ext = path.extname(originalName).toLowerCase();
-  if (!AUDIO_EXT.has(ext)) return null;
+  if (!AUDIO_EXT.has(ext)) return { sound: null, duplicate: null };
+  const hash = hashBytes(data);
+  if (!allowDuplicate) {
+    const duplicate = await findDuplicate(hash);
+    if (duplicate) return { sound: null, duplicate };
+  }
   ensureDirs();
   const id = randomUUID();
   const filename = `${slug(path.basename(originalName, ext))}-${id.slice(0, 8)}${ext}`;
   writing.add(filename);
   await fsp.writeFile(path.join(soundsDir(), filename), data);
+  soundHashes.set(filename, hash);
   setTimeout(() => writing.delete(filename), 5000);
-  return buildSound(id, prettyName(originalName), filename);
+  return { sound: buildSound(id, prettyName(originalName), filename), duplicate: null };
 }
 
 function createWindow(): void {
@@ -571,7 +612,9 @@ async function writeTtsScript(name: string, contents: string): Promise<string> {
   const dir = ttsDir();
   await fsp.mkdir(dir, { recursive: true });
   const target = path.join(dir, name);
-  await fsp.writeFile(target, contents, 'utf8');
+  // Rewriting the same script on every call made antivirus rescan a fresh .ps1 each time.
+  const existing = await fsp.readFile(target, 'utf8').catch(() => null);
+  if (existing !== contents) await fsp.writeFile(target, contents, 'utf8');
   return target;
 }
 
@@ -675,10 +718,54 @@ const YTDLP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const LINK_TIMEOUT_MS = 15 * 60 * 1000;
 let lastYtDlpCheck = 0;
 const LINK_MAX_BYTES = 60 * 1024 * 1024;
+const LINK_TOO_BIG = 'That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.';
+const LINK_PROGRESS_TEMPLATE =
+  'download:PROGRESS %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s';
+const UNDO_WINDOW_MS = 30_000;
 
 let linkBusy = false;
 let linkChild: import('node:child_process').ChildProcess | null = null;
 let linkCancelled = false;
+let linkWorkerPid: number | null = null;
+
+/**
+ * yt-dlp.exe is a PyInstaller one-file launcher: the real download runs in a child
+ * process, so killing the launcher on its own leaves the transfer running. Find the
+ * worker while the download starts, so the size cap can terminate it immediately.
+ */
+function lookupYtDlpWorker(launcherPid: number, onPid: (pid: number | null) => void): ChildProcess | null {
+  if (process.platform !== 'win32' || !launcherPid) return null;
+  const script = [
+    `$parent = ${launcherPid}`,
+    '$deadline = (Get-Date).AddSeconds(120)',
+    'while ((Get-Date) -lt $deadline) {',
+    '  $c = Get-CimInstance Win32_Process -Filter "ParentProcessId=$parent" -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq \'yt-dlp.exe\' } | Select-Object -First 1',
+    '  if ($c) { [Console]::Out.WriteLine($c.ProcessId); exit 0 }',
+    '  Start-Sleep -Milliseconds 150',
+    '}',
+  ].join('; ');
+  const helper = execFile(
+    'powershell.exe',
+    ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', script],
+    { windowsHide: true, timeout: 130000 },
+    (_error, stdout) => {
+      const pid = Number(String(stdout ?? '').trim());
+      onPid(Number.isInteger(pid) && pid > 0 ? pid : null);
+    },
+  );
+  trackChild(helper);
+  return helper;
+}
+
+function killLinkWorker(): void {
+  if (!linkWorkerPid) return;
+  try {
+    process.kill(linkWorkerPid, 'SIGKILL');
+  } catch {
+    /* already gone */
+  }
+  linkWorkerPid = null;
+}
 
 const binDir = (): string => path.join(app.getPath('userData'), 'bin');
 
@@ -826,12 +913,12 @@ async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound>
   } catch (err) {
     const message = (err as Error).message;
     if (/max-filesize|larger than .*mb/i.test(message)) {
-      throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
+      throw new Error(LINK_TOO_BIG);
     }
     if (/requested format is not available/i.test(message)) {
       const info = await inspectLink(url).catch(() => null);
       if (info && info.filesize !== null && info.filesize > LINK_MAX_BYTES) {
-        throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
+        throw new Error(LINK_TOO_BIG);
       }
     }
     if (linkCancelled || !looksFixableByUpdate(message)) throw err;
@@ -871,7 +958,7 @@ async function rejectOversizedDirectSource(url: string): Promise<void> {
     /* keep the content-type check */
   }
   if (type.startsWith('audio/') || type.startsWith('video/') || AUDIO_EXT.has(ext)) {
-    throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
+    throw new Error(LINK_TOO_BIG);
   }
 }
 
@@ -888,6 +975,8 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
       '--max-filesize',
       '60M',
       '--newline',
+      '--progress-template',
+      LINK_PROGRESS_TEMPLATE,
       '--no-warnings',
       '--windows-filenames',
       '-o',
@@ -902,9 +991,15 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
 
     notifyLink('Fetching the link…');
     linkCancelled = false;
+    linkWorkerPid = null;
     await new Promise<void>((resolve, reject) => {
       const child = trackChild(spawn(ytDlp, args, { windowsHide: true }));
       linkChild = child;
+      let lookupActive = true;
+      const workerLookup = lookupYtDlpWorker(child.pid ?? 0, (pid) => {
+        // Ignore a lookup that finishes after this download, so a reused PID is never killed later.
+        if (lookupActive) linkWorkerPid = pid;
+      });
       let error = '';
       let oversize = '';
       let settled = false;
@@ -916,20 +1011,48 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        lookupActive = false;
+        workerLookup?.kill();
+        linkWorkerPid = null;
         linkChild = null;
         action();
       };
+      let carry = '';
       const inspect = (chunk: Buffer): void => {
-        for (const line of chunk.toString().split(/\r?\n/)) {
+        const text = carry + chunk.toString();
+        const lines = text.split(/\r?\n/);
+        carry = lines.pop() ?? '';
+        for (const line of lines) {
           if (!line.trim()) continue;
           if (line.includes('ERROR:')) error = line.trim();
           if (/File is larger than max-filesize/i.test(line)) {
-            oversize = line.trim();
+            oversize = LINK_TOO_BIG;
             notifyLink('Source is larger than 60 MB.');
             continue;
           }
-          const progress = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
-          if (progress) notifyLink(`Downloading… ${progress[1]}%`);
+          const progress = line.match(/^PROGRESS\s+(\S+)\s+(\S+)\s+(\S+)/);
+          if (progress) {
+            const downloaded = Number(progress[1]);
+            const total = Number(progress[2]) || Number(progress[3]) || 0;
+            // --max-filesize cannot see a size the site hides; the byte counter can.
+            if (Number.isFinite(downloaded) && downloaded > LINK_MAX_BYTES) {
+              if (!oversize) {
+                oversize = LINK_TOO_BIG;
+                log(`[link] stopping the download at ${downloaded} bytes (over the ${LINK_MAX_BYTES} byte limit)`);
+                notifyLink('Over 60 MB — stopping the download.');
+                killLinkWorker();
+                killTree(child);
+              }
+              continue;
+            }
+            if (Number.isFinite(downloaded)) {
+              if (total > 0) notifyLink(`Downloading… ${Math.min(99, Math.floor((downloaded / total) * 100))}%`);
+              else notifyLink(`Downloading… ${(downloaded / (1024 * 1024)).toFixed(1)} MB`);
+            }
+            continue;
+          }
+          const legacy = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
+          if (legacy) notifyLink(`Downloading… ${legacy[1]}%`);
           else if (line.includes('[ExtractAudio]')) notifyLink('Converting to audio…');
         }
       };
@@ -951,10 +1074,12 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
     const stat = await fsp.stat(fullPath);
     if (stat.size > LINK_MAX_BYTES) {
       log(`[link] rejected ${fileName}: ${stat.size} bytes (over the ${LINK_MAX_BYTES} byte limit)`);
-      throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
+      throw new Error(LINK_TOO_BIG);
     }
-    const sound = await storeBuffer(fileName, await fsp.readFile(fullPath));
-    if (!sound) throw new Error('The downloaded file is not a supported audio format.');
+    const stored = await storeBuffer(fileName, await fsp.readFile(fullPath));
+    if (stored.duplicate) throw new Error(`That audio is already in the library as “${stored.duplicate.name}”.`);
+    if (!stored.sound) throw new Error('The downloaded file is not a supported audio format.');
+    const sound = stored.sound;
     library.sounds.push(sound);
     await persist(false);
     notifyLink('Added to the library.');
@@ -964,25 +1089,116 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
   }
 }
 
-async function deleteSoundsById(ids: string[]): Promise<string[]> {
+async function deleteSoundsById(ids: string[]): Promise<DeleteOutcome> {
   const wanted = new Set(ids);
   const removed = library.sounds.filter((sound) => wanted.has(sound.id));
-  if (!removed.length) return lastHotkeyFailures;
-  library.sounds = library.sounds.filter((sound) => !wanted.has(sound.id));
+  if (!removed.length) return { hotkeyFailures: lastHotkeyFailures, token: null, count: 0 };
+
+  const indexes = new Map(library.sounds.map((sound, index) => [sound.id, index] as const));
+  const token = randomUUID();
+  const dir = path.join(trashRoot(), token);
+  if (removed.some((sound) => sound.file)) await fsp.mkdir(dir, { recursive: true }).catch(() => undefined);
+
+  // The files wait in an app-side trash folder for the undo window, then move to the
+  // Windows Recycle Bin. Undo is therefore a rename, not a re-download.
+  const items: PendingDelete['items'] = [];
   for (const sound of removed) {
-    if (!sound.file) continue;
-    const full = path.join(soundsDir(), path.basename(sound.file));
+    const index = indexes.get(sound.id) ?? library.sounds.length;
+    const stored = sound.file ? path.basename(sound.file) : '';
+    if (!stored) {
+      items.push({ sound, stored: '', index });
+      continue;
+    }
     try {
-      await shell.trashItem(full);
+      await fsp.rename(path.join(soundsDir(), stored), path.join(dir, stored));
+      items.push({ sound, stored, index });
     } catch {
-      try {
-        await fsp.unlink(full);
-      } catch {
-        /* already gone */
-      }
+      // The file was already gone; the library entry can still be restored.
+      items.push({ sound, stored: '', index });
+    }
+    soundHashes.delete(stored);
+  }
+
+  library.sounds = library.sounds.filter((sound) => !wanted.has(sound.id));
+  const timer = setTimeout(() => void finalizeDelete(token), UNDO_WINDOW_MS);
+  timer.unref();
+  pendingDeletes.set(token, { token, items, timer });
+  return {
+    hotkeyFailures: await persist(removed.some((sound) => sound.hotkey)),
+    token,
+    count: removed.length,
+  };
+}
+
+async function undoDeleteById(token: string): Promise<{
+  hotkeyFailures: string[];
+  restored: { sound: Sound; index: number }[];
+}> {
+  const pending = pendingDeletes.get(token);
+  if (!pending) return { hotkeyFailures: lastHotkeyFailures, restored: [] };
+  pendingDeletes.delete(pending.token);
+  clearTimeout(pending.timer);
+  const dir = path.join(trashRoot(), pending.token);
+  const restored: { sound: Sound; index: number }[] = [];
+  for (const item of [...pending.items].sort((a, b) => a.index - b.index)) {
+    if (item.stored) {
+      await fsp.rename(path.join(dir, item.stored), path.join(soundsDir(), item.stored)).catch(() => undefined);
+    }
+    const index = Math.min(Math.max(0, item.index), library.sounds.length);
+    library.sounds.splice(index, 0, item.sound);
+    restored.push({ sound: item.sound, index });
+  }
+  await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  return {
+    hotkeyFailures: await persist(restored.some((entry) => entry.sound.hotkey)),
+    restored,
+  };
+}
+
+/** Move a pending delete to the OS Recycle Bin once the undo window has passed. */
+async function finalizeDelete(token: string): Promise<void> {
+  const pending = pendingDeletes.get(token);
+  if (!pending) return;
+  pendingDeletes.delete(token);
+  clearTimeout(pending.timer);
+  const dir = path.join(trashRoot(), token);
+  for (const item of pending.items) {
+    if (!item.stored) continue;
+    const file = path.join(dir, item.stored);
+    try {
+      await shell.trashItem(file);
+    } catch {
+      await fsp.unlink(file).catch(() => undefined);
     }
   }
-  return persist(removed.some((sound) => sound.hotkey));
+  await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+/** Leftovers from a crash or a quit during an undo window still end up in the Recycle Bin. */
+async function purgeTrash(): Promise<void> {
+  let entries: string[] = [];
+  try {
+    entries = await fsp.readdir(trashRoot());
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const dir = path.join(trashRoot(), entry);
+    let files: string[] = [];
+    try {
+      files = await fsp.readdir(dir);
+    } catch {
+      continue;
+    }
+    for (const file of files) {
+      try {
+        await shell.trashItem(path.join(dir, file));
+      } catch {
+        await fsp.unlink(path.join(dir, file)).catch(() => undefined);
+      }
+    }
+    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  }
 }
 
 function registerIpc(): void {
@@ -1032,33 +1248,36 @@ function registerIpc(): void {
     });
     if (result.canceled) return [];
     const created: Sound[] = [];
+    let skipped = 0;
     for (const filePath of result.filePaths) {
       try {
-        const data = await fsp.readFile(filePath);
-        const sound = await storeBuffer(path.basename(filePath), data);
-        if (sound) created.push(sound);
+        const stored = await storeBuffer(path.basename(filePath), await fsp.readFile(filePath));
+        if (stored.sound) created.push(stored.sound);
+        else if (stored.duplicate) skipped += 1;
       } catch (err) {
         console.error(`[import] ${filePath}: ${(err as Error).message}`);
       }
     }
     library.sounds.push(...created);
     await persist(false);
-    return created;
+    return { created, skipped };
   });
 
   ipcMain.handle('sounds:importBuffers', async (_event, items: { name: string; data: Uint8Array }[]) => {
     const created: Sound[] = [];
+    let skipped = 0;
     for (const item of items ?? []) {
       try {
-        const sound = await storeBuffer(item.name, Buffer.from(item.data));
-        if (sound) created.push(sound);
+        const stored = await storeBuffer(item.name, Buffer.from(item.data));
+        if (stored.sound) created.push(stored.sound);
+        else if (stored.duplicate) skipped += 1;
       } catch (err) {
         console.error(`[import-buffer] ${item.name}: ${(err as Error).message}`);
       }
     }
     library.sounds.push(...created);
     await persist(false);
-    return created;
+    return { created, skipped };
   });
 
   ipcMain.handle('sounds:read', async (_event, file: string) => {
@@ -1081,21 +1300,21 @@ function registerIpc(): void {
     });
     if (result.canceled || !result.filePaths.length) return null;
     const data = await fsp.readFile(result.filePaths[0]);
-    const stored = await storeBuffer(path.basename(result.filePaths[0]), data);
-    if (!stored) throw new Error('Pick a supported audio file.');
-    sound.file = stored.file;
+    const stored = await storeBuffer(path.basename(result.filePaths[0]), data, true);
+    if (!stored.sound) throw new Error('Pick a supported audio file.');
+    sound.file = stored.sound.file;
     sound.duration = 0;
     await persist(false);
     return sound;
   });
 
-  ipcMain.handle('library:deleteSound', async (_event, id: unknown) => ({
-    hotkeyFailures: await deleteSoundsById([String(id)]),
-  }));
+  ipcMain.handle('library:deleteSound', async (_event, id: unknown) => deleteSoundsById([String(id)]));
 
-  ipcMain.handle('library:deleteSounds', async (_event, ids: unknown) => ({
-    hotkeyFailures: await deleteSoundsById(Array.isArray(ids) ? ids.map((id) => String(id)) : []),
-  }));
+  ipcMain.handle('library:deleteSounds', async (_event, ids: unknown) =>
+    deleteSoundsById(Array.isArray(ids) ? ids.map((id) => String(id)) : []),
+  );
+
+  ipcMain.handle('library:undoDelete', async (_event, token: unknown) => undoDeleteById(String(token)));
 
   // Last-chance save on window close: sendSync because the renderer is unloading.
   ipcMain.on('library:flushSync', (event, payload: unknown) => {
@@ -1161,6 +1380,24 @@ function registerIpc(): void {
     return synthesizeTts(text, voice, engine, rate);
   });
 
+  // Saving a line reuses the same synthesizer and stores the WAV as a normal sound.
+  ipcMain.handle('tts:save', async (_event, request: unknown) => {
+    const value = (request ?? {}) as { text?: unknown; voice?: unknown; engine?: unknown; rate?: unknown };
+    const text = typeof value.text === 'string' ? value.text.trim().slice(0, 800) : '';
+    if (!text) throw new Error('There is no text to save.');
+    const voice = typeof value.voice === 'string' ? value.voice : '';
+    const engine = value.engine === 'winrt' ? 'winrt' : 'sapi';
+    const rate = Math.max(-10, Math.min(10, Math.round(num(value.rate, 0))));
+    const label = text.replace(/\s+/g, ' ').slice(0, 80);
+    const wav = await synthesizeTts(text, voice, engine, rate);
+    const stored = await storeBuffer(`${label}.wav`, Buffer.from(wav), true);
+    if (!stored.sound) throw new Error('Could not save that voice line as audio.');
+    stored.sound.name = label;
+    library.sounds.push(stored.sound);
+    await persist(false);
+    return stored.sound;
+  });
+
   ipcMain.handle('link:inspect', async (_event, payload: unknown) => {
     const value = (payload ?? {}) as { url?: unknown };
     const url = typeof value.url === 'string' ? value.url.trim() : '';
@@ -1194,6 +1431,7 @@ function registerIpc(): void {
   ipcMain.handle('link:cancel', () => {
     if (!linkChild) return;
     linkCancelled = true;
+    killLinkWorker();
     killTree(linkChild);
   });
 
@@ -1249,6 +1487,8 @@ if (!app.requestSingleInstanceLock()) {
     await fsp
       .rm(path.join(app.getPath('temp'), 'soundboard-link'), { recursive: true, force: true })
       .catch(() => undefined);
+    await fsp.rm(ttsDir(), { recursive: true, force: true }).catch(() => undefined);
+    await purgeTrash();
     registerIpc();
     createWindow();
     watchSoundsFolder();

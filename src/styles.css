@@ -577,6 +577,19 @@ input[type="range"]::-webkit-slider-thumb {
   color: #ffce4d;
 }
 
+/* manual ordering */
+.pad.dragging {
+  opacity: 0.4;
+}
+
+.pad.dropBefore {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.pad.dropAfter {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
 /* ------------------------------------------------------------------ empty */
 
 .empty {
@@ -855,6 +868,10 @@ input[type="color"] {
   color: #ffb0b0;
 }
 
+.linkPreviewMeta.warn {
+  color: #ffd888;
+}
+
 /* ------------------------------------------------------------------ toasts */
 
 .toasts {
@@ -870,6 +887,10 @@ input[type="color"] {
 }
 
 .toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: auto;
   background: #1c2231;
   border: 1px solid var(--line);
   border-left: 3px solid var(--accent);
@@ -883,6 +904,22 @@ input[type="color"] {
 
 .toast.bad {
   border-left-color: var(--danger);
+}
+
+.toastAction {
+  flex: 0 0 auto;
+  border: 1px solid rgba(124, 92, 255, 0.6);
+  background: rgba(124, 92, 255, 0.18);
+  color: #d9d0ff;
+  border-radius: 6px;
+  padding: 3px 10px;
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.toastAction:hover {
+  background: rgba(124, 92, 255, 0.4);
 }
 
 @keyframes toastIn {

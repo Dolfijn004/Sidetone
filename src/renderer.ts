@@ -1,6 +1,6 @@
 import { AudioEngine } from './audio.js';
 import { defaultSettings } from './types.js';
-import type { Library, LinkFormat, Settings, SortBy, Sound, TtsVoice } from './types.js';
+import type { ImportResult, Library, LinkFormat, Settings, SortBy, Sound, TtsVoice } from './types.js';
 
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
 const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower/i;
@@ -25,6 +25,7 @@ const state = {
 };
 
 const peaks = new Map<string, Float32Array>();
+let dragging: string | null = null;
 
 window.addEventListener('error', (event) => {
   console.error(`uncaught error: ${event.message}`);
@@ -105,10 +106,22 @@ const duckThresholdOut = $<HTMLOutputElement>('outDuckThreshold');
 const duckAmountOut = $<HTMLOutputElement>('outDuckAmount');
 const duckHintEl = $<HTMLElement>('duckHint');
 
-function toast(message: string, bad = false): void {
-  const node = h('div', { class: bad ? 'toast bad' : 'toast', text: message });
+function toast(message: string, bad = false, action?: { label: string; run: () => void }): void {
+  const node = h('div', { class: bad ? 'toast bad' : 'toast' }, h('span', { class: 'toastText', text: message }));
+  if (action) {
+    node.append(
+      h('button', {
+        class: 'toastAction',
+        text: action.label,
+        onclick: () => {
+          node.remove();
+          action.run();
+        },
+      }),
+    );
+  }
   toastsEl.append(node);
-  window.setTimeout(() => node.remove(), bad ? 6000 : 3200);
+  window.setTimeout(() => node.remove(), action ? 9000 : bad ? 6000 : 3200);
 }
 
 const emojiSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
@@ -413,6 +426,19 @@ async function disableMic(): Promise<void> {
 
 // ------------------------------------------------------------------- render
 
+function sortList(list: Sound[], sortBy: SortBy): Sound[] {
+  if (sortBy === 'name') {
+    list.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+  } else if (sortBy === 'newest') {
+    list.sort((a, b) => b.createdAt - a.createdAt);
+  } else if (sortBy === 'plays') {
+    list.sort((a, b) => (b.plays ?? 0) - (a.plays ?? 0) || a.name.localeCompare(b.name));
+  } else if (sortBy === 'manual') {
+    list.sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  }
+  return list;
+}
+
 function visibleSounds(): Sound[] {
   const query = state.query.trim().toLowerCase();
   const filtered = state.lib.sounds.filter((sound) => {
@@ -424,15 +450,81 @@ function visibleSounds(): Sound[] {
     }
     return true;
   });
-  const sortBy = state.lib.settings.sortBy;
-  if (sortBy === 'name') {
-    filtered.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
-  } else if (sortBy === 'newest') {
-    filtered.sort((a, b) => b.createdAt - a.createdAt);
-  } else if (sortBy === 'plays') {
-    filtered.sort((a, b) => (b.plays ?? 0) - (a.plays ?? 0) || a.name.localeCompare(b.name));
+  return sortList(filtered, state.lib.settings.sortBy);
+}
+
+function nextOrder(): number {
+  return state.lib.sounds.reduce((max, sound) => Math.max(max, sound.order ?? 0), -1) + 1;
+}
+
+/** Every sound that enters the app gets a manual-order slot at the end. */
+function adoptSound(sound: Sound): void {
+  if (state.lib.sounds.some((entry) => entry.id === sound.id)) return;
+  sound.order = nextOrder();
+  state.lib.sounds.push(sound);
+}
+
+function clearDropMarks(): void {
+  for (const node of gridEl.querySelectorAll('.pad.dropBefore, .pad.dropAfter')) {
+    node.classList.remove('dropBefore', 'dropAfter');
   }
-  return filtered;
+}
+
+function moveSound(movedId: string, targetId: string, after: boolean): void {
+  const list = state.lib.sounds;
+  const from = list.findIndex((entry) => entry.id === movedId);
+  if (from < 0 || !list.some((entry) => entry.id === targetId)) return;
+  const [moved] = list.splice(from, 1);
+  const target = list.findIndex((entry) => entry.id === targetId);
+  list.splice(target + (after ? 1 : 0), 0, moved);
+  list.forEach((entry, index) => {
+    entry.order = index;
+  });
+  save();
+  renderGrid();
+}
+
+/** Move one step in the visible list, so filters never scramble the rest. */
+function moveByOffset(id: string, delta: number): void {
+  const visible = visibleSounds();
+  const index = visible.findIndex((entry) => entry.id === id);
+  const neighbor = visible[index + delta];
+  if (!neighbor) return;
+  moveSound(id, neighbor.id, delta > 0);
+}
+
+function bindPadDrag(pad: HTMLElement, sound: Sound): void {
+  pad.addEventListener('dragstart', (event) => {
+    dragging = sound.id;
+    pad.classList.add('dragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', sound.id);
+    }
+  });
+  pad.addEventListener('dragend', () => {
+    dragging = null;
+    pad.classList.remove('dragging');
+    clearDropMarks();
+  });
+  pad.addEventListener('dragover', (event) => {
+    if (!dragging || dragging === sound.id) return;
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = pad.getBoundingClientRect();
+    const after = event.clientX > rect.left + rect.width / 2;
+    pad.classList.toggle('dropAfter', after);
+    pad.classList.toggle('dropBefore', !after);
+  });
+  pad.addEventListener('dragleave', () => pad.classList.remove('dropBefore', 'dropAfter'));
+  pad.addEventListener('drop', (event) => {
+    event.preventDefault();
+    const after = pad.classList.contains('dropAfter');
+    const moved = dragging;
+    clearDropMarks();
+    if (!moved || moved === sound.id) return;
+    moveSound(moved, sound.id, after);
+  });
 }
 
 function sceneNameTaken(name: string, except?: string): boolean {
@@ -635,12 +727,19 @@ function renderScenes(): void {
 function padFor(sound: Sound): HTMLElement {
   const selected = state.selected.has(sound.id);
   const missing = state.missing.has(sound.id);
+  const manual = state.lib.settings.sortBy === 'manual';
   const pad = h('div', {
     class: `pad${sound.favorite ? ' fav' : ''}${selected ? ' selected' : ''}${missing ? ' missing' : ''}`,
     style: `--accent:${sound.color}`,
     'data-id': sound.id,
-    title: missing ? `${sound.name} (file missing)` : sound.name,
+    draggable: manual ? 'true' : undefined,
+    title: missing
+      ? `${sound.name} (file missing)`
+      : manual
+        ? `${sound.name} — drag, or Alt+←/→ to move`
+        : sound.name,
   });
+  if (manual) bindPadDrag(pad, sound);
 
   const meta = h('span', { class: 'meta' });
   if (sound.hotkey) {
@@ -1198,10 +1297,37 @@ function deleteButton(sound: Sound): HTMLButtonElement {
   return button;
 }
 
+async function undoDelete(token: string): Promise<void> {
+  try {
+    const result = await window.api.undoDelete(token);
+    state.hotkeyFailures = result.hotkeyFailures;
+    if (!result.restored.length) {
+      toast('That delete can no longer be undone — the file is already in the Recycle Bin.', true);
+      return;
+    }
+    for (const entry of result.restored) {
+      const index = Math.min(entry.index, state.lib.sounds.length);
+      state.lib.sounds.splice(index, 0, entry.sound);
+      lastSent.sounds.set(entry.sound.id, JSON.stringify(entry.sound));
+      state.missing.delete(entry.sound.id);
+    }
+    renderAll();
+    toast(
+      result.restored.length === 1
+        ? `Restored “${result.restored[0].sound.name}”`
+        : `Restored ${result.restored.length} sounds`,
+    );
+  } catch (err) {
+    toast(`Could not undo: ${(err as Error).message}`, true);
+  }
+}
+
 async function deleteSound(sound: Sound): Promise<void> {
+  let token: string | null = null;
   try {
     const result = await window.api.deleteSound(sound.id);
     state.hotkeyFailures = result.hotkeyFailures;
+    token = result.token;
   } catch (err) {
     toast(`Could not delete "${sound.name}": ${(err as Error).message}`, true);
     return;
@@ -1213,7 +1339,11 @@ async function deleteSound(sound: Sound): Promise<void> {
   peaks.delete(sound.id);
   state.editing = null;
   renderAll();
-  toast(`Moved "${sound.name}" to the Recycle Bin`);
+  toast(
+    `Deleted “${sound.name}”`,
+    false,
+    token ? { label: 'Undo', run: () => void undoDelete(token as string) } : undefined,
+  );
 }
 
 // --------------------------------------------------------------- selection
@@ -1256,9 +1386,11 @@ async function deleteSelected(): Promise<void> {
   const ids = [...state.selected];
   const wanted = new Set(ids);
   if (!ids.length) return;
+  let token: string | null = null;
   try {
     const result = await window.api.deleteSounds(ids);
     state.hotkeyFailures = result.hotkeyFailures;
+    token = result.token;
   } catch (err) {
     toast(`Could not delete: ${(err as Error).message}`, true);
     return;
@@ -1273,7 +1405,11 @@ async function deleteSelected(): Promise<void> {
   if (state.editing && ids.includes(state.editing)) state.editing = null;
   setSelecting(false);
   renderAll();
-  toast(`Moved ${ids.length} sound${ids.length === 1 ? '' : 's'} to the Recycle Bin`);
+  toast(
+    `Deleted ${ids.length} sound${ids.length === 1 ? '' : 's'}`,
+    false,
+    token ? { label: 'Undo', run: () => void undoDelete(token as string) } : undefined,
+  );
 }
 
 // ---------------------------------------------------------------- hotkeys
@@ -1401,6 +1537,7 @@ function bindEvents(): void {
   $<HTMLButtonElement>('btnTtsClose').addEventListener('click', closeTts);
   $<HTMLButtonElement>('btnSay').addEventListener('click', () => void speak(false));
   $<HTMLButtonElement>('btnTtsLocal').addEventListener('click', () => void speak(true));
+  $<HTMLButtonElement>('btnTtsSave').addEventListener('click', () => void saveSpeak());
   ttsVoiceEl.addEventListener('change', () => {
     state.lib.settings.ttsVoice = ttsVoiceEl.value;
     save();
@@ -1528,7 +1665,15 @@ function bindEvents(): void {
   });
 
   sortSel.addEventListener('change', () => {
-    state.lib.settings.sortBy = sortSel.value as SortBy;
+    const next = sortSel.value as SortBy;
+    if (next === state.lib.settings.sortBy) return;
+    if (next === 'manual') {
+      // Start from the order the pads are in right now, so nothing jumps.
+      sortList([...state.lib.sounds], state.lib.settings.sortBy).forEach((sound, index) => {
+        sound.order = index;
+      });
+    }
+    state.lib.settings.sortBy = next;
     save();
     renderGrid();
   });
@@ -1581,6 +1726,20 @@ function bindEvents(): void {
       }
 
       if (isTyping(event.target)) return;
+
+      if (
+        state.lib.settings.sortBy === 'manual' &&
+        event.altKey &&
+        (event.key === 'ArrowLeft' || event.key === 'ArrowRight')
+      ) {
+        const pad = (document.activeElement as HTMLElement | null)?.closest('.pad') as HTMLElement | null;
+        const id = pad?.dataset.id;
+        if (id) {
+          event.preventDefault();
+          moveByOffset(id, event.key === 'ArrowLeft' ? -1 : 1);
+          return;
+        }
+      }
 
       if (event.key === 'Escape' && state.selecting) {
         event.preventDefault();
@@ -1636,18 +1795,21 @@ async function importDropped(event: DragEvent): Promise<void> {
 }
 
 async function importViaDialog(): Promise<void> {
-  const created = await window.api.importFiles();
-  await afterImport(created);
+  await afterImport(await window.api.importFiles());
 }
 
-async function afterImport(created: Sound[]): Promise<void> {
-  if (!created.length) return;
-  for (const sound of created) {
-    if (!state.lib.sounds.some((entry) => entry.id === sound.id)) state.lib.sounds.push(sound);
+async function afterImport(result: ImportResult): Promise<void> {
+  if (result.skipped) {
+    toast(
+      `${result.skipped} file${result.skipped === 1 ? ' is' : 's are'} already in the library — not added again.`,
+      true,
+    );
   }
+  if (!result.created.length) return;
+  for (const sound of result.created) adoptSound(sound);
   renderAll();
-  for (const sound of created) void fillDuration(sound);
-  toast(`Added ${created.length} sound${created.length === 1 ? '' : 's'}`);
+  for (const sound of result.created) void fillDuration(sound);
+  toast(`Added ${result.created.length} sound${result.created.length === 1 ? '' : 's'}`);
   save();
 }
 
@@ -1657,10 +1819,9 @@ async function refreshFromDisk(announce: boolean): Promise<void> {
     state.missing = new Set(result.missing);
     let added = 0;
     for (const sound of result.added) {
-      if (!state.lib.sounds.some((entry) => entry.id === sound.id)) {
-        state.lib.sounds.push(sound);
-        added += 1;
-      }
+      if (state.lib.sounds.some((entry) => entry.id === sound.id)) continue;
+      adoptSound(sound);
+      added += 1;
     }
     if (added) {
       for (const sound of result.added) void fillDuration(sound);
@@ -1774,18 +1935,13 @@ async function speak(previewOnly: boolean): Promise<void> {
   previewBtn.disabled = true;
   speakBtn.textContent = 'Generating…';
   try {
-    let voiceEngine: 'sapi' | 'winrt' = 'sapi';
-    let voiceId = '';
-    try {
-      const parsed = JSON.parse(ttsVoiceEl.value) as [unknown, unknown];
-      if (Array.isArray(parsed)) {
-        voiceEngine = parsed[0] === 'winrt' ? 'winrt' : 'sapi';
-        voiceId = String(parsed[1] ?? '');
-      }
-    } catch {
-      /* no voice selected */
-    }
-    const bytes = await window.api.ttsSpeak({ text, voice: voiceId, engine: voiceEngine, rate: Number(ttsRateEl.value) });
+    const voice = currentVoice();
+    const bytes = await window.api.ttsSpeak({
+      text,
+      voice: voice.id,
+      engine: voice.engine,
+      rate: Number(ttsRateEl.value),
+    });
     const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
     const target: 'board' | 'monitor' | 'both' = previewOnly
       ? 'monitor'
@@ -1801,6 +1957,59 @@ async function speak(previewOnly: boolean): Promise<void> {
     speakBtn.disabled = false;
     previewBtn.disabled = false;
     speakBtn.textContent = label;
+  }
+}
+
+function currentVoice(): { engine: 'sapi' | 'winrt'; id: string } {
+  try {
+    const parsed = JSON.parse(ttsVoiceEl.value) as [unknown, unknown];
+    if (Array.isArray(parsed)) {
+      return { engine: parsed[0] === 'winrt' ? 'winrt' : 'sapi', id: String(parsed[1] ?? '') };
+    }
+  } catch {
+    /* no voice selected */
+  }
+  return { engine: 'sapi', id: '' };
+}
+
+async function saveSpeak(): Promise<void> {
+  if (speaking) return;
+  const text = ttsTextEl.value.trim();
+  if (!text) {
+    toast('Type something for the voice to say.', true);
+    ttsTextEl.focus();
+    return;
+  }
+  speaking = true;
+  const speakBtn = $<HTMLButtonElement>('btnSay');
+  const previewBtn = $<HTMLButtonElement>('btnTtsLocal');
+  const saveBtn = $<HTMLButtonElement>('btnTtsSave');
+  const labels = [speakBtn.textContent ?? '', previewBtn.textContent ?? '', saveBtn.textContent ?? ''];
+  for (const button of [speakBtn, previewBtn, saveBtn]) button.disabled = true;
+  saveBtn.textContent = 'Saving…';
+  try {
+    const voice = currentVoice();
+    const sound = await window.api.saveTts({
+      text,
+      voice: voice.id,
+      engine: voice.engine,
+      rate: Number(ttsRateEl.value),
+    });
+    adoptSound(sound);
+    renderAll();
+    void fillDuration(sound);
+    save();
+    toast(`Saved “${sound.name}” to the soundboard`);
+  } catch (err) {
+    toast(`Could not save the voice line: ${cleanIpcError(err)}`, true);
+  } finally {
+    speaking = false;
+    speakBtn.disabled = false;
+    previewBtn.disabled = false;
+    saveBtn.disabled = false;
+    speakBtn.textContent = labels[0];
+    previewBtn.textContent = labels[1];
+    saveBtn.textContent = labels[2];
   }
 }
 
@@ -1857,23 +2066,28 @@ async function inspectLink(): Promise<void> {
   try {
     const info = await window.api.inspectLink({ url });
     linkPreviewTitleEl.textContent = info.title;
+    const hiddenSize = info.filesize === null;
     const parts = [
       info.uploader,
       info.live ? 'live' : info.duration ? formatClock(info.duration) : '',
       info.ext ? info.ext.toUpperCase() : '',
-      info.filesize !== null ? `~${formatBytes(info.filesize)}` : '',
+      info.filesize !== null ? `~${formatBytes(info.filesize)}` : 'size hidden',
     ].filter(Boolean);
     linkPreviewMetaEl.textContent = parts.join('  ·  ');
     const tooBig = info.filesize !== null && info.filesize > 60 * 1024 * 1024;
     if (tooBig) linkPreviewMetaEl.textContent += '  ·  larger than 60 MB';
+    else if (hiddenSize && !info.live) linkPreviewMetaEl.textContent += '  ·  stops at 60 MB';
     if (info.live) linkPreviewMetaEl.textContent += '  ·  live link';
     linkPreviewMetaEl.classList.toggle('bad', tooBig || info.live);
+    linkPreviewMetaEl.classList.toggle('warn', hiddenSize && !tooBig && !info.live);
     linkPreviewEl.hidden = false;
     linkStatusEl.textContent = tooBig
       ? 'That source is over the 60 MB import limit.'
       : info.live
         ? 'Live streams need to finish first; yt-dlp cannot import an active stream.'
-        : 'Preview loaded.';
+        : hiddenSize
+          ? 'This site hides the file size, so the download stops automatically at 60 MB.'
+          : 'Preview loaded.';
   } catch (err) {
     clearLinkPreview();
     linkStatusEl.textContent = '';
@@ -1903,7 +2117,7 @@ async function downloadLink(): Promise<void> {
   linkStatusEl.textContent = 'Starting…';
   try {
     const sound = await window.api.downloadLink({ url, format: linkFormatEl.value as LinkFormat });
-    if (!state.lib.sounds.some((entry) => entry.id === sound.id)) state.lib.sounds.push(sound);
+    adoptSound(sound);
     renderAll();
     void fillDuration(sound);
     save();
@@ -2079,7 +2293,7 @@ async function boot(): Promise<void> {
 
   window.api.onFolderImport((sound) => {
     if (state.lib.sounds.some((entry) => entry.id === sound.id)) return;
-    state.lib.sounds.push(sound);
+    adoptSound(sound);
     renderAll();
     void fillDuration(sound);
     toast(`Found new sound: ${sound.name}`);

@@ -12,6 +12,8 @@ export type Sound = {
   loop: boolean;
   favorite: boolean;
   createdAt: number;
+  /** Position used by the manual sort mode; lower comes first. */
+  order: number;
   duration: number;
   /** How many times the pad was triggered. */
   plays: number;
@@ -25,7 +27,7 @@ export type Sound = {
   fadeOut: number;
 };
 
-export type SortBy = 'default' | 'name' | 'newest' | 'plays';
+export type SortBy = 'default' | 'name' | 'newest' | 'plays' | 'manual';
 
 export type Settings = {
   boardDeviceId: string;
@@ -61,6 +63,13 @@ export type Library = {
 export type SaveResult = { hotkeyFailures: string[] };
 
 export type RefreshResult = { added: Sound[]; missing: string[] };
+
+/** Import outcome: `skipped` counts files that were already in the library. */
+export type ImportResult = { created: Sound[]; skipped: number };
+
+export type DeleteResult = { hotkeyFailures: string[]; token: string | null; count: number };
+
+export type UndoResult = { hotkeyFailures: string[]; restored: { sound: Sound; index: number }[] };
 
 /** Sent once when the window closes so the last un-debounced edit is not lost. */
 export type FlushPayload = {
@@ -128,11 +137,12 @@ export interface Api {
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;
   setScenes(scenes: string[]): Promise<SaveResult>;
-  importFiles(): Promise<Sound[]>;
-  importBuffers(items: { name: string; data: Uint8Array }[]): Promise<Sound[]>;
+  importFiles(): Promise<ImportResult>;
+  importBuffers(items: { name: string; data: Uint8Array }[]): Promise<ImportResult>;
   readAudio(file: string): Promise<Uint8Array>;
-  deleteSound(id: string): Promise<SaveResult>;
-  deleteSounds(ids: string[]): Promise<SaveResult>;
+  deleteSound(id: string): Promise<DeleteResult>;
+  deleteSounds(ids: string[]): Promise<DeleteResult>;
+  undoDelete(token: string): Promise<UndoResult>;
   getHotkeyFailures(): Promise<string[]>;
   refreshLibrary(): Promise<RefreshResult>;
   relinkSound(id: string): Promise<Sound | null>;
@@ -140,6 +150,7 @@ export interface Api {
   openSoundsFolder(): Promise<void>;
   ttsVoices(force?: boolean): Promise<TtsVoice[]>;
   ttsSpeak(request: TtsRequest): Promise<Uint8Array>;
+  saveTts(request: TtsRequest): Promise<Sound>;
   openSpeechSettings(): Promise<void>;
   downloadLink(request: LinkRequest): Promise<Sound>;
   inspectLink(request: { url: string }): Promise<LinkInfo>;

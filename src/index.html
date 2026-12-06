@@ -22,6 +22,7 @@
         <input id="search" type="search" placeholder="Search name, scene or emoji…" autocomplete="off" aria-label="Search sounds" />
         <select id="sort" class="sortSelect" aria-label="Sort sounds" title="Sort sounds">
           <option value="default">Default order</option>
+          <option value="manual">Manual order (drag to arrange)</option>
           <option value="name">Name A–Z</option>
           <option value="newest">Newest first</option>
           <option value="plays">Most played</option>
@@ -155,6 +156,7 @@
       <div class="edActions">
         <button id="btnSay" class="btn primary">▶ Speak</button>
         <button id="btnTtsLocal" class="btn ghost">Preview here</button>
+        <button id="btnTtsSave" class="btn ghost" title="Save this line as a sound in the soundboard">💾 Save</button>
       </div>
     </aside>
 
@@ -197,7 +199,8 @@
       </div>
       <p id="linkStatus" class="hint linkStatus" aria-live="polite"></p>
       <p class="hint">
-        The first MP3/WAV download fetches yt-dlp and ffmpeg once (about 105 MB) into this app's data folder, then reuses them. Files over 60 MB are rejected.
+        The first MP3/WAV download fetches yt-dlp and ffmpeg once (about 105 MB) into this app's data folder, then reuses them. A download stops
+        automatically at 60 MB, even when the site hides the file size.
       </p>
     </aside>
 
