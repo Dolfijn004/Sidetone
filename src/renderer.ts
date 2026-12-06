@@ -40,6 +40,7 @@ const state = {
 const peaks = new Map<string, Float32Array>();
 let dragging: string | null = null;
 let draggingScene: string | null = null;
+let dismissPadMenu: (() => void) | null = null;
 
 window.addEventListener('error', (event) => {
   console.error(`uncaught error: ${event.message}`);
@@ -889,6 +890,140 @@ function openSceneMenu(event: MouseEvent, name: string): void {
   }, 0);
 }
 
+function openPadMenu(x: number, y: number, sound: Sound): void {
+  dismissPadMenu?.();
+  const menu = h('div', { class: 'padMenu', role: 'menu', 'aria-label': 'Pad actions' });
+  const close = (): void => {
+    menu.remove();
+    document.removeEventListener('pointerdown', onPointerDown, true);
+    document.removeEventListener('keydown', onKeyDown, true);
+    window.removeEventListener('blur', close);
+    window.removeEventListener('resize', close);
+    window.removeEventListener('scroll', onScroll, true);
+    if (dismissPadMenu === close) dismissPadMenu = null;
+  };
+  const onPointerDown = (evt: PointerEvent): void => {
+    if (!menu.contains(evt.target as Node)) close();
+  };
+  const onKeyDown = (evt: KeyboardEvent): void => {
+    if (evt.key === 'Escape') {
+      evt.preventDefault();
+      evt.stopPropagation();
+      close();
+    }
+  };
+  const onScroll = (evt: Event): void => {
+    if (evt.target instanceof Node && menu.contains(evt.target)) return;
+    close();
+  };
+  dismissPadMenu = close;
+
+  const item = (
+    label: string,
+    onSelect?: () => void,
+    options: { danger?: boolean; checked?: boolean; radio?: boolean; disabled?: boolean } = {},
+  ): HTMLButtonElement => {
+    const button = h(
+      'button',
+      {
+        class: `padMenuItem${options.danger ? ' danger' : ''}`,
+        role: options.radio ? 'menuitemradio' : 'menuitem',
+        'aria-checked': options.radio ? String(Boolean(options.checked)) : undefined,
+        disabled: options.disabled,
+      },
+      h('span', { class: 'padMenuCheck', text: options.checked ? '✓' : '' }),
+      h('span', { class: 'padMenuLabel', text: label }),
+    );
+    if (onSelect) button.addEventListener('click', onSelect);
+    return button;
+  };
+
+  const edit = item('Edit', () => {
+    close();
+    openEditor(sound.id);
+  });
+  const favorite = item(sound.favorite ? 'Remove from favorites' : 'Add to favorites', () => {
+    close();
+    sound.favorite = !sound.favorite;
+    save();
+    renderGrid();
+    if (state.editing === sound.id) renderEditor();
+    toast(sound.favorite ? `Added “${sound.name}” to favorites` : `Removed “${sound.name}” from favorites`);
+  });
+  const remove = item(
+    'Delete',
+    () => {
+      close();
+      void deleteSound(sound);
+    },
+    { danger: true },
+  );
+
+  const group = h('div', { class: 'padMenuGroup' });
+  const addTo = h(
+    'button',
+    {
+      class: 'padMenuItem padMenuItemParent',
+      role: 'menuitem',
+      'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
+    },
+    h('span', { class: 'padMenuCheck' }),
+    h('span', { class: 'padMenuLabel', text: 'Add to collection' }),
+    h('span', { class: 'padMenuArrow', text: '›' }),
+  );
+  const submenu = h('div', { class: 'padSubmenu', role: 'menu', 'aria-label': 'Collections' });
+  const choose = (scene: string): void => {
+    close();
+    if (sound.scene === scene) return;
+    sound.scene = scene;
+    save();
+    renderGrid();
+    if (state.editing === sound.id) renderEditor();
+    toast(scene ? `Added “${sound.name}” to “${scene}”` : `Moved “${sound.name}” to Unsorted`);
+  };
+  submenu.append(item('Unsorted', () => choose(''), { checked: !sound.scene, radio: true }));
+  if (state.lib.scenes.length) {
+    submenu.append(h('div', { class: 'padMenuSep' }));
+    for (const scene of state.lib.scenes) {
+      submenu.append(item(scene, () => choose(scene), { checked: sound.scene === scene, radio: true }));
+    }
+  } else {
+    submenu.append(item('No custom collections yet', undefined, { disabled: true }));
+  }
+  addTo.addEventListener('click', () => {
+    const open = group.classList.toggle('open');
+    addTo.setAttribute('aria-expanded', String(open));
+  });
+  group.append(addTo, submenu);
+
+  menu.append(edit, group, favorite, h('div', { class: 'padMenuSep' }), remove);
+  document.body.append(menu);
+
+  const margin = 8;
+  const rect = menu.getBoundingClientRect();
+  const left = Math.max(margin, Math.min(x, window.innerWidth - rect.width - margin));
+  const top = Math.max(margin, Math.min(y, window.innerHeight - rect.height - margin));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+  const subRect = submenu.getBoundingClientRect();
+  if (left + rect.width + subRect.width + margin > window.innerWidth) submenu.classList.add('left');
+  const band = group.getBoundingClientRect();
+  const subHeight = submenu.offsetHeight;
+  if (band.top + subHeight > window.innerHeight - margin) {
+    submenu.style.top = `${Math.max(margin - band.top, window.innerHeight - margin - band.top - subHeight)}px`;
+  }
+
+  edit.focus({ preventScroll: true });
+  window.setTimeout(() => {
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('keydown', onKeyDown, true);
+  }, 0);
+  window.addEventListener('blur', close);
+  window.addEventListener('resize', close);
+  window.addEventListener('scroll', onScroll, true);
+}
+
 function renderScenes(): void {
   scenesEl.replaceChildren();
   const tabs: { key: string; label: string }[] = [
@@ -985,13 +1120,14 @@ function padFor(sound: Sound): HTMLElement {
     style: `--accent:${sound.color}`,
     'data-id': sound.id,
     draggable: manual ? 'true' : undefined,
-    title: missing
-      ? `${sound.name} (file missing)`
-      : manual
-        ? `${sound.name} — drag, or Alt+←/→ to move`
-        : sound.name,
+    title: `${sound.name}${missing ? ' (file missing)' : ''} — right-click for actions${manual ? ' · drag or Alt+←/→ to move' : ''}`,
   });
   if (manual) bindPadDrag(pad, sound);
+  pad.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    const anchor = pad.getBoundingClientRect();
+    openPadMenu(event.clientX || anchor.left + 12, event.clientY || anchor.top + 12, sound);
+  });
 
   const meta = h('span', { class: 'meta' });
   if (sound.hotkey) {
@@ -1051,28 +1187,6 @@ function padFor(sound: Sound): HTMLElement {
       onclick: (event: Event) => {
         event.stopPropagation();
         void engine.play(sound, 'monitor');
-      },
-    }),
-    h('button', {
-      class: `iconBtn favBtn`,
-      title: sound.favorite ? 'Remove from favorites' : 'Add to favorites',
-      'aria-label': sound.favorite ? 'Remove from favorites' : 'Add to favorites',
-      text: '★',
-      onclick: (event: Event) => {
-        event.stopPropagation();
-        sound.favorite = !sound.favorite;
-        save();
-        renderGrid();
-      },
-    }),
-    h('button', {
-      class: 'iconBtn',
-      title: 'Edit',
-      'aria-label': 'Edit sound',
-      text: '✎',
-      onclick: (event: Event) => {
-        event.stopPropagation();
-        openEditor(sound.id);
       },
     }),
   );

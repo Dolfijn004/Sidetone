@@ -446,6 +446,117 @@ input[type="range"]::-webkit-slider-thumb {
   color: #ff9a9a;
 }
 
+.padMenu,
+.padSubmenu {
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg-2);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
+}
+
+.padMenu {
+  position: fixed;
+  z-index: 110;
+  min-width: 210px;
+}
+
+.padMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 9px 7px 5px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: default;
+}
+
+.padMenuItem:hover,
+.padMenuItem:focus-visible {
+  outline: none;
+  background: rgba(124, 92, 255, 0.2);
+}
+
+.padMenuItem.danger {
+  color: #ff9a9a;
+}
+
+.padMenuItem[disabled] {
+  opacity: 0.5;
+}
+
+.padMenuItem[disabled]:hover {
+  background: transparent;
+}
+
+.padMenuCheck {
+  flex: 0 0 12px;
+  color: #cbbcff;
+  font-size: 11px;
+  text-align: center;
+}
+
+.padMenuLabel {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.padMenuArrow {
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1;
+}
+
+.padMenuSep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--line);
+}
+
+.padMenuGroup {
+  position: relative;
+}
+
+.padSubmenu {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  z-index: 1;
+  min-width: 190px;
+  max-height: min(320px, calc(100vh - 16px));
+  overflow-y: auto;
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateX(-3px);
+  transition: opacity 0.1s, transform 0.1s, visibility 0.1s;
+}
+
+.padSubmenu.left {
+  left: auto;
+  right: 100%;
+  transform: translateX(3px);
+}
+
+.padMenuGroup:hover > .padSubmenu,
+.padMenuGroup:focus-within > .padSubmenu,
+.padMenuGroup.open > .padSubmenu {
+  visibility: visible;
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
 .confirmDialog {
   width: min(380px, calc(100vw - 40px));
   padding: 18px;
@@ -619,10 +730,6 @@ input[type="range"]::-webkit-slider-thumb {
 .iconBtn:hover {
   background: rgba(124, 92, 255, 0.75);
   color: #fff;
-}
-
-.pad.fav .favBtn {
-  color: #ffce4d;
 }
 
 /* manual ordering */
