@@ -39,6 +39,7 @@ const state = {
 
 const peaks = new Map<string, Float32Array>();
 let dragging: string | null = null;
+let draggingScene: string | null = null;
 
 window.addEventListener('error', (event) => {
   console.error(`uncaught error: ${event.message}`);
@@ -673,28 +674,41 @@ function beginSceneRename(tab: HTMLButtonElement, name: string): void {
     title: 'Enter to rename · Esc or click away to cancel',
   });
   tab.replaceWith(input);
-  input.focus();
-  input.select();
   let finished = false;
 
-  const cancel = (): void => {
+  const focusInput = (select: boolean): void => {
+    if (finished || !input.isConnected) return;
+    input.focus({ preventScroll: true });
+    if (select) input.select();
+  };
+  const onWindowFocus = (): void => {
+    window.setTimeout(() => focusInput(false), 0);
+  };
+  const stopListening = (): void => {
+    window.removeEventListener('focus', onWindowFocus);
+  };
+
+  const cancel = (focusTab = false): void => {
     if (finished) return;
     finished = true;
-    renderScenes();
+    stopListening();
+    if (input.isConnected) input.replaceWith(tab);
+    if (focusTab && tab.isConnected) tab.focus({ preventScroll: true });
   };
   const commit = (): void => {
     if (finished) return;
-    finished = true;
     const next = input.value.trim();
     if (!next || next === name) {
-      renderScenes();
+      cancel();
       return;
     }
     if (sceneNameTaken(next, name)) {
       toast('A collection with that name already exists.', true);
-      renderScenes();
+      cancel();
       return;
     }
+    finished = true;
+    stopListening();
     state.lib.scenes = state.lib.scenes.map((scene) => (scene === name ? next : scene));
     for (const sound of state.lib.sounds) if (sound.scene === name) sound.scene = next;
     if (state.scene === name) state.scene = next;
@@ -711,10 +725,22 @@ function beginSceneRename(tab: HTMLButtonElement, name: string): void {
       commit();
     } else if (event.key === 'Escape') {
       event.preventDefault();
-      cancel();
+      cancel(true);
     }
   });
-  input.addEventListener('blur', cancel);
+
+  // The click that opens the editor can steal focus back after this handler.
+  // Focus on the next turn, and if the whole window briefly loses focus (as
+  // Windows does around some clicks), keep the editor alive and focus it when
+  // the window comes back instead of cancelling the rename.
+  window.addEventListener('focus', onWindowFocus);
+  window.setTimeout(() => focusInput(true), 0);
+  input.addEventListener('blur', () => {
+    window.setTimeout(() => {
+      if (finished || !input.isConnected) return;
+      if (document.hasFocus() && document.activeElement !== input) cancel();
+    }, 0);
+  });
 }
 
 function deleteScene(name: string): void {
@@ -727,6 +753,71 @@ function deleteScene(name: string): void {
   renderGrid();
   if (state.editing) renderEditor();
   toast(`Deleted collection “${name}”`);
+}
+
+function clearSceneDropMarks(): void {
+  for (const node of scenesEl.querySelectorAll('.tab.sceneDropBefore, .tab.sceneDropAfter')) {
+    node.classList.remove('sceneDropBefore', 'sceneDropAfter');
+  }
+}
+
+function moveScene(moved: string, target: string, after: boolean): void {
+  if (moved === target) return;
+  const from = state.lib.scenes.indexOf(moved);
+  if (from < 0 || state.lib.scenes.indexOf(target) < 0) return;
+  const next = [...state.lib.scenes];
+  next.splice(from, 1);
+  const targetIndex = next.indexOf(target);
+  next.splice(targetIndex + (after ? 1 : 0), 0, moved);
+  if (next.every((scene, index) => scene === state.lib.scenes[index])) return;
+  state.lib.scenes = next;
+  save();
+  renderScenes();
+  [...scenesEl.querySelectorAll<HTMLButtonElement>('.tab[data-scene]')]
+    .find((entry) => entry.dataset.scene === moved)
+    ?.focus({ preventScroll: true });
+}
+
+function bindSceneDrag(button: HTMLButtonElement, name: string): void {
+  button.draggable = true;
+  button.addEventListener('dragstart', (event) => {
+    draggingScene = name;
+    button.classList.add('sceneDragging');
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('text/plain', name);
+    }
+  });
+  button.addEventListener('dragend', () => {
+    draggingScene = null;
+    button.classList.remove('sceneDragging');
+    clearSceneDropMarks();
+  });
+  button.addEventListener('dragover', (event) => {
+    if (!draggingScene || draggingScene === name) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    const rect = button.getBoundingClientRect();
+    const after = event.clientX > rect.left + rect.width / 2;
+    button.classList.toggle('sceneDropAfter', after);
+    button.classList.toggle('sceneDropBefore', !after);
+  });
+  button.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget instanceof Node && button.contains(event.relatedTarget)) return;
+    button.classList.remove('sceneDropBefore', 'sceneDropAfter');
+  });
+  button.addEventListener('drop', (event) => {
+    if (!draggingScene || draggingScene === name) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = button.getBoundingClientRect();
+    const after = event.clientX > rect.left + rect.width / 2;
+    const moved = draggingScene;
+    draggingScene = null;
+    clearSceneDropMarks();
+    moveScene(moved, name, after);
+  });
 }
 
 function openSceneMenu(event: MouseEvent, name: string): void {
@@ -782,7 +873,7 @@ function renderScenes(): void {
       text: tab.label,
       'data-scene': tab.key,
       'aria-current': state.scene === tab.key ? 'page' : undefined,
-      title: fixed ? undefined : 'Double-click to rename · right-click to delete',
+      title: fixed ? undefined : 'Drag to reorder · double-click to rename · right-click to delete',
       onclick: (event: MouseEvent) => {
         if (!fixed && event.detail === 2) {
           beginSceneRename(button, tab.key);
@@ -796,6 +887,7 @@ function renderScenes(): void {
         event.preventDefault();
         openSceneMenu(event, tab.key);
       });
+      bindSceneDrag(button, tab.key);
     }
     scenesEl.append(button);
   }
@@ -808,22 +900,22 @@ function renderScenes(): void {
       title: 'Enter to add · Esc or click away to cancel',
     });
     addBtn.replaceWith(input);
-    input.focus();
     let finished = false;
-    const cancel = (): void => {
+    const cancel = (focusAdd = false): void => {
       if (finished) return;
       finished = true;
-      renderScenes();
+      if (input.isConnected) input.replaceWith(addBtn);
+      if (focusAdd && addBtn.isConnected) addBtn.focus({ preventScroll: true });
     };
     const commit = (): void => {
       if (finished) return;
-      finished = true;
       const name = input.value.trim();
       if (!name || sceneNameTaken(name)) {
         if (name) toast('A collection with that name already exists.', true);
-        renderScenes();
+        cancel();
         return;
       }
+      finished = true;
       state.lib.scenes.push(name);
       state.scene = name;
       save();
@@ -836,10 +928,20 @@ function renderScenes(): void {
         commit();
       } else if (event.key === 'Escape') {
         event.preventDefault();
-        cancel();
+        cancel(true);
       }
     });
-    input.addEventListener('blur', cancel);
+    input.addEventListener('blur', () => {
+      window.setTimeout(() => {
+        if (finished || !input.isConnected) return;
+        if (document.hasFocus() && document.activeElement !== input) cancel();
+      }, 0);
+    });
+    window.setTimeout(() => {
+      if (finished || !input.isConnected) return;
+      input.focus({ preventScroll: true });
+      input.select();
+    }, 0);
   });
   scenesEl.append(addBtn);
 }
@@ -1977,10 +2079,11 @@ function bindEvents(): void {
     event.preventDefault();
     if (!event.dataTransfer) return;
     // A pad drag only allows "move"; claiming "copy" here would cancel the drop.
-    event.dataTransfer.dropEffect = dragging ? 'move' : 'copy';
+    event.dataTransfer.dropEffect = dragging || draggingScene ? 'move' : 'copy';
   });
   window.addEventListener('drop', (event) => {
     event.preventDefault();
+    if (draggingScene) return;
     void importDropped(event);
   });
 }
