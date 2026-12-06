@@ -2,8 +2,9 @@ import type { Settings, Sound } from './types.js';
 
 type DeviceContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
 
-const DUCK_FACTOR = 0.35;
-const DUCK_THRESHOLD = 0.012;
+const DUCK_DEFAULT_THRESHOLD_DB = -38;
+const DUCK_DEFAULT_AMOUNT = 0.65;
+const DUCK_HYSTERESIS_DB = 6;
 
 // Decoded audio is cached for instant retriggers, but only a few minutes per output.
 // Longer files are decoded for one play and released when it ends, so a long import
@@ -71,6 +72,7 @@ export class AudioEngine {
   private peaks = new WeakMap<AudioBuffer, number>();
   private voices = new Map<AudioBufferSourceNode, Voice>();
   private settings: Settings | null = null;
+  private ducked = false;
 
   onVoices: ((count: number) => void) | null = null;
   onNotice: ((message: string) => void) | null = null;
@@ -153,7 +155,9 @@ export class AudioEngine {
   applyLevels(): void {
     const settings = this.settings;
     if (!settings || !this.soundBus || !this.micBus || !this.previewBus) return;
-    this.soundBus.gain.value = settings.masterVolume;
+    const amount = Math.max(0, Math.min(1, settings.duckAmount ?? DUCK_DEFAULT_AMOUNT));
+    const duckFactor = this.ducked && settings.duckSounds ? 1 - amount : 1;
+    this.soundBus.gain.value = settings.masterVolume * duckFactor;
     this.micBus.gain.value = settings.micVolume;
     this.previewBus.gain.value = settings.masterVolume;
   }
@@ -484,6 +488,7 @@ export class AudioEngine {
 
   private startDuckLoop(): void {
     if (this.duckTimer !== null) return;
+    this.ducked = false;
     this.duckTimer = window.setInterval(() => this.tickDuck(), 90);
   }
 
@@ -492,20 +497,31 @@ export class AudioEngine {
       window.clearInterval(this.duckTimer);
       this.duckTimer = null;
     }
+    this.ducked = false;
     if (this.soundBus && this.settings) this.soundBus.gain.value = this.settings.masterVolume;
   }
 
   private tickDuck(): void {
     if (!this.analyser || !this.analyserData || !this.board || !this.soundBus || !this.settings) return;
+    const settings = this.settings;
     const data = this.analyserData;
     this.analyser.getFloatTimeDomainData(data);
     let sum = 0;
     for (let i = 0; i < data.length; i += 1) sum += data[i] * data[i];
     const rms = Math.sqrt(sum / data.length);
-    const target = rms > DUCK_THRESHOLD ? this.settings.masterVolume * DUCK_FACTOR : this.settings.masterVolume;
+    const db = 20 * Math.log10(Math.max(rms, 0.0000001));
+    const threshold = Math.max(-60, Math.min(-20, settings.duckThreshold ?? DUCK_DEFAULT_THRESHOLD_DB));
+
+    // Engage just above the threshold, release only 6 dB below it, so a voice
+    // hovering around the line cannot make the music flutter.
+    if (!this.ducked && db > threshold) this.ducked = true;
+    else if (this.ducked && db < threshold - DUCK_HYSTERESIS_DB) this.ducked = false;
+
+    const amount = Math.max(0, Math.min(1, settings.duckAmount ?? DUCK_DEFAULT_AMOUNT));
+    const target = this.ducked ? settings.masterVolume * (1 - amount) : settings.masterVolume;
     const current = this.soundBus.gain.value;
-    if (Math.abs(current - target) > 0.02) {
-      this.soundBus.gain.setTargetAtTime(target, this.board.currentTime, 0.08);
+    if (Math.abs(current - target) > 0.01) {
+      this.soundBus.gain.setTargetAtTime(target, this.board.currentTime, this.ducked ? 0.05 : 0.2);
     }
   }
 }

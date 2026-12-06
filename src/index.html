@@ -60,6 +60,18 @@
           <label class="check"><input type="checkbox" id="chkDuck" /> Lower sounds while I'm talking</label>
           <label class="check"><input type="checkbox" id="chkLocal" /> Hear sounds locally as well</label>
         </div>
+        <div class="field" id="duckControls">
+          <label>Ducking <em>when you talk</em></label>
+          <div class="duckRow">
+            <label for="duckThreshold">Threshold <output id="outDuckThreshold">-38 dB</output></label>
+            <input type="range" id="duckThreshold" min="-60" max="-20" step="1" value="-38" />
+          </div>
+          <div class="duckRow">
+            <label for="duckAmount">How much quieter <output id="outDuckAmount">65%</output></label>
+            <input type="range" id="duckAmount" min="0" max="100" step="5" value="65" />
+          </div>
+          <span id="duckHint" class="hint">Enable mic passthrough above to use ducking.</span>
+        </div>
         <div class="field">
           <label>Stop everything <em>works in any app</em></label>
           <div class="row">

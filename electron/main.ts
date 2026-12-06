@@ -37,6 +37,8 @@ type Settings = {
   micPassthrough: boolean;
   micVolume: number;
   duckSounds: boolean;
+  duckThreshold: number;
+  duckAmount: number;
   localMonitor: boolean;
   masterVolume: number;
   ttsVoice: string;
@@ -95,6 +97,8 @@ function defaultSettings(): Settings {
     micPassthrough: false,
     micVolume: 1,
     duckSounds: true,
+    duckThreshold: -38,
+    duckAmount: 0.65,
     localMonitor: true,
     masterVolume: 1,
     ttsVoice: '',
@@ -117,6 +121,8 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
     micPassthrough: value.micPassthrough === true,
     micVolume: Math.max(0, Math.min(1.5, num(value.micVolume, base.micVolume))),
     duckSounds: typeof value.duckSounds === 'boolean' ? value.duckSounds : base.duckSounds,
+    duckThreshold: Math.max(-60, Math.min(-20, num(value.duckThreshold, base.duckThreshold))),
+    duckAmount: Math.max(0, Math.min(1, num(value.duckAmount, base.duckAmount))),
     localMonitor: typeof value.localMonitor === 'boolean' ? value.localMonitor : base.localMonitor,
     masterVolume: Math.max(0, Math.min(1.5, num(value.masterVolume, base.masterVolume))),
     ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice : '',

@@ -922,3 +922,28 @@ input[type="color"] {
 .missingWarn .btn {
   flex: 0 0 auto;
 }
+
+.duckRow {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.duckRow label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+  text-transform: none;
+  letter-spacing: 0;
+}
+
+.duckRow output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.check input:disabled + span {
+  opacity: 0.5;
+}

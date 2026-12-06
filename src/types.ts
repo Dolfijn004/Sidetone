@@ -33,6 +33,10 @@ export type Settings = {
   micPassthrough: boolean;
   micVolume: number;
   duckSounds: boolean;
+  /** Mic level (dBFS) that starts ducking. Release happens 6 dB below this. */
+  duckThreshold: number;
+  /** How far sounds drop while talking: 0.65 = 65% quieter. */
+  duckAmount: number;
   localMonitor: boolean;
   masterVolume: number;
   ttsVoice: string;
@@ -91,6 +95,8 @@ export function defaultSettings(): Settings {
     micPassthrough: false,
     micVolume: 1,
     duckSounds: true,
+    duckThreshold: -38,
+    duckAmount: 0.65,
     localMonitor: true,
     masterVolume: 1,
     ttsVoice: '',

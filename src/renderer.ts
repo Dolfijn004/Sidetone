@@ -94,6 +94,12 @@ const panicBtn = $<HTMLButtonElement>('btnPanic');
 const panicClearBtn = $<HTMLButtonElement>('btnPanicClear');
 const micMeterEl = $<HTMLElement>('micMeter');
 const micMeterFillEl = $<HTMLElement>('micMeterFill');
+const duckCheck = $<HTMLInputElement>('chkDuck');
+const duckThresholdEl = $<HTMLInputElement>('duckThreshold');
+const duckAmountEl = $<HTMLInputElement>('duckAmount');
+const duckThresholdOut = $<HTMLOutputElement>('outDuckThreshold');
+const duckAmountOut = $<HTMLOutputElement>('outDuckAmount');
+const duckHintEl = $<HTMLElement>('duckHint');
 
 function toast(message: string, bad = false): void {
   const node = h('div', { class: bad ? 'toast bad' : 'toast', text: message });
@@ -338,11 +344,13 @@ async function applyRouting(restartMic = false): Promise<void> {
 }
 
 async function enableMic(): Promise<void> {
+  engine.setLevels(effectiveSettings());
   const ok = await engine.startMic(effectiveSettings().micDeviceId);
   if (ok) state.lib.settings.micPassthrough = true;
   else state.lib.settings.micPassthrough = false;
   ($<HTMLInputElement>('chkPassthrough')).checked = state.lib.settings.micPassthrough;
   save();
+  refreshControls();
   updateWarning();
 }
 
@@ -350,6 +358,7 @@ async function disableMic(): Promise<void> {
   engine.stopMic();
   state.lib.settings.micPassthrough = false;
   save();
+  refreshControls();
   updateWarning();
 }
 
@@ -1178,10 +1187,24 @@ function bindEvents(): void {
     else void disableMic();
   });
 
-  const duck = $<HTMLInputElement>('chkDuck');
-  duck.addEventListener('change', () => {
-    state.lib.settings.duckSounds = duck.checked;
-    void engine.setDucking(duck.checked);
+  duckCheck.addEventListener('change', () => {
+    state.lib.settings.duckSounds = duckCheck.checked;
+    void engine.setDucking(duckCheck.checked);
+    save();
+    refreshControls();
+  });
+
+  duckThresholdEl.addEventListener('input', () => {
+    state.lib.settings.duckThreshold = Number(duckThresholdEl.value);
+    duckThresholdOut.textContent = `${duckThresholdEl.value} dB`;
+    engine.setLevels(effectiveSettings());
+    save();
+  });
+
+  duckAmountEl.addEventListener('input', () => {
+    state.lib.settings.duckAmount = Number(duckAmountEl.value) / 100;
+    duckAmountOut.textContent = `${duckAmountEl.value}%`;
+    engine.setLevels(effectiveSettings());
     save();
   });
 
@@ -1564,9 +1587,11 @@ let deviceChangeTimer: number | null = null;
 
 function handleMicLost(): void {
   if (!state.lib.settings.micPassthrough) return;
+  engine.stopMic();
   state.lib.settings.micPassthrough = false;
   $<HTMLInputElement>('chkPassthrough').checked = false;
   save();
+  refreshControls();
   updateWarning();
   toast('Microphone disconnected — passthrough is off. Pick a device and enable it again.', true);
 }
@@ -1616,6 +1641,21 @@ function refreshControls(): void {
   $<HTMLOutputElement>('outMaster').textContent = `${Math.round(settings.masterVolume * 100)}%`;
   ttsRateEl.value = String(settings.ttsRate);
   ttsRateOut.textContent = ttsRateEl.value;
+  duckCheck.checked = settings.duckSounds;
+  duckCheck.disabled = !settings.micPassthrough;
+  const duckAdjustable = settings.micPassthrough && settings.duckSounds;
+  duckThresholdEl.disabled = !duckAdjustable;
+  duckAmountEl.disabled = !duckAdjustable;
+  duckThresholdEl.value = String(Math.round(settings.duckThreshold));
+  duckThresholdOut.textContent = `${Math.round(settings.duckThreshold)} dB`;
+  const duckPercent = Math.round(settings.duckAmount * 100);
+  duckAmountEl.value = String(duckPercent);
+  duckAmountOut.textContent = `${duckPercent}%`;
+  duckHintEl.textContent = !settings.micPassthrough
+    ? 'Enable mic passthrough above to use ducking.'
+    : settings.duckSounds
+      ? 'Sounds drop when your mic passes the threshold, and return 6 dB below it.'
+      : 'Tick “Lower sounds while I’m talking” to use ducking.';
   panicBtn.textContent = state.capturingPanic ? 'Press keys…' : settings.panicHotkey || 'None';
   panicBtn.classList.toggle('recording', state.capturingPanic);
 }
