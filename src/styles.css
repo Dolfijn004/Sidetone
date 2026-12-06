@@ -613,7 +613,20 @@ input[type="range"]::-webkit-slider-thumb {
 
 /* ------------------------------------------------------------------- grid */
 
+.libraryArea {
+  grid-row: 4;
+  grid-column: 1;
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  container-type: size;
+  container-name: library;
+}
+
 .grid {
+  flex: 1;
+  min-height: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(146px, 1fr));
   gap: 10px;
@@ -780,25 +793,38 @@ input[type="range"]::-webkit-slider-thumb {
 /* ------------------------------------------------------------------ empty */
 
 .empty {
+  /* Fills the library area over the (empty) pad grid, so an open routing panel
+     pushes it down instead of being covered by it. Optional lines are dropped
+     on short rows rather than showing a scrollbar. */
   position: absolute;
-  inset: 40% 0 auto;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  padding: 8px 20px;
   text-align: center;
   color: var(--muted);
 }
 
+.empty > * {
+  max-width: 620px;
+}
+
 .empty h2 {
-  margin: 8px 0 4px;
-  font-size: 18px;
+  margin: 4px 0 2px;
+  font-size: 16px;
   color: var(--text);
 }
 
 .empty p {
-  margin: 4px 0;
-  font-size: 13px;
+  margin: 2px 0;
+  font-size: 12.5px;
 }
 
 .empty .tiny {
-  font-size: 11px;
+  font-size: 10.5px;
   opacity: 0.7;
   letter-spacing: 0.04em;
 }
@@ -808,8 +834,35 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .emptyIcon {
-  font-size: 44px;
+  font-size: 34px;
+  line-height: 1.15;
   opacity: 0.85;
+}
+
+/* Short library rows: drop the format list, then the icon, then the message,
+   so the empty state always fits instead of growing a scrollbar. */
+@container library (max-height: 122px) {
+  .empty .tiny {
+    display: none;
+  }
+}
+
+@container library (max-height: 104px) {
+  .empty .emptyIcon {
+    display: none;
+  }
+}
+
+@container library (max-height: 68px) {
+  .empty p {
+    display: none;
+  }
+}
+
+@container library (max-height: 48px) {
+  .empty {
+    padding-block: 2px;
+  }
 }
 
 .profileWarnings {
