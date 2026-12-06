@@ -1,18 +1,53 @@
 {
   "name": "soundboard",
+  "productName": "Soundboard",
   "version": "1.0.0",
   "private": true,
   "description": "Desktop soundboard with per-app audio routing, mic passthrough and global hotkeys",
+  "author": "Dolfijn",
   "main": "dist/electron/main.js",
   "scripts": {
     "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.main.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
     "test": "npm run build && node --test tests",
-    "start": "npm run build && electron ."
+    "start": "npm run build && electron .",
+    "icon": "node scripts/make-icon.mjs",
+    "dist": "npm run build && electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "com.dolfijn.soundboard",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "assets/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Soundboard-Setup-${version}.${ext}",
+      "include": "build/installer.nsh",
+      "deleteAppDataOnUninstall": false
+    }
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
     "electron": "^33.2.1",
+    "electron-builder": "^26.18.0",
     "typescript": "^5.7.2"
   }
 }

@@ -41,6 +41,21 @@ import {
   type ProfileSound,
 } from './profile-pack.js';
 
+// Keep in sync with build.appId in package.json. Windows uses it for the
+// taskbar identity, the shortcut and the "Start with Windows" registry value.
+const APP_ID = 'com.dolfijn.soundboard';
+
+// A smoke test or portable run can point the app at a throwaway data folder.
+// The startup entry is left untouched in that mode so a test can never change
+// the real "Start with Windows" setting.
+const profileOverride = process.env.SOUNDBOARD_USER_DATA?.trim();
+const isolatedProfile = Boolean(profileOverride);
+if (profileOverride) {
+  const dir = path.resolve(profileOverride);
+  fs.mkdirSync(dir, { recursive: true });
+  app.setPath('userData', dir);
+}
+
 type Sound = {
   id: string;
   name: string;
@@ -262,12 +277,15 @@ function showWindow(): void {
 
 /** Keep the OS startup entry in step with the opt-in setting. */
 function applyLoginItem(): void {
-  if (process.platform !== 'win32') return;
+  if (isolatedProfile || process.platform !== 'win32') return;
   try {
     app.setLoginItemSettings({
       openAtLogin: library.settings.openAtLogin,
       path: process.execPath,
       args: app.isPackaged ? [] : [app.getAppPath()],
+      // Pin the registry value name instead of relying on the AUMID default,
+      // so the uninstaller knows exactly which Run value to delete.
+      name: APP_ID,
     });
   } catch (err) {
     log(`[login] could not update the startup entry: ${(err as Error).message}`);
@@ -2388,6 +2406,10 @@ protocol.registerSchemesAsPrivileged([
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
   },
 ]);
+
+// Must match the installer's appId so Windows attributes the taskbar button,
+// shortcut and startup entry to the installed app.
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();

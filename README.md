@@ -1,0 +1,76 @@
+# Soundboard
+
+A Windows soundboard for playing clips into Discord, games or voice chat, with global
+hotkeys, per-sound routing and microphone passthrough.
+
+**Windows 10 or 11, 64-bit.** This is a privately shared build, not signed with a
+commercial certificate.
+
+## Install
+
+1. Run `Soundboard-Setup-1.0.0.exe`.
+2. Windows will probably show **“Windows protected your PC”**. Click **More info**, then
+   **Run anyway**. That warning appears because the installer is not code-signed; it does
+   not mean anything is wrong with it.
+3. Choose an install folder (the default is fine). No administrator rights are needed.
+4. Start **Soundboard** from the Start menu or the desktop shortcut.
+
+Some antivirus tools may also ask once because the app is unsigned. Allow it. The same SmartScreen warning appears again when you install a newer version, since every build is unsigned.
+
+## Send sounds to Discord, a game or voice chat
+
+Out of the box sounds play on your normal speakers. To send them to other people you need
+a virtual audio cable:
+
+1. Install **VB-CABLE** (free) from <https://vb-audio.com/Cable/> and reboot if it asks.
+2. Open Soundboard → **Audio routing**.
+3. Set **Soundboard output** to `CABLE Input (VB-Audio Virtual Cable)`. The **Use cable**
+   button picks it for you.
+4. Leave **Local output** on your headphones or speakers so you still hear the sounds.
+5. In Discord (or the game), set the **input / microphone device** to
+   `CABLE Output (VB-Audio Virtual Cable)`.
+
+Your normal microphone is a separate device. To talk and play sounds through the same
+cable, select your mic under **Microphone** in Soundboard and tick
+**Pass my mic through to the soundboard output**. Discord then only needs the cable as its
+input.
+
+If Discord's noise suppression (Krisp) cuts sounds off, turn it off in
+Discord → Voice & Video.
+
+## Quick start
+
+- **Add sounds** — click `＋ Add sounds`, or drag audio files onto the window. They are
+  copied into the app's own folder, so moving the originals afterwards is fine.
+- **Play** — click a pad. Right-click or use the editor for volume, hotkey, trim, loop,
+  fade and routing per sound.
+- **Hotkeys** — click a sound's hotkey field and press a combination. Hotkeys work while
+  another app is focused.
+- **Stop everything** — the `■ Stop` button, or `Esc` while the window is focused.
+- **Close to tray** — by default the window hides to the tray instead of quitting;
+  right-click the tray icon to quit.
+- **Share a pack** — `📦 Export library` writes a `.sbpack` you can send to a friend; they
+  use `⬇️ Import library`. Packs contain sounds and collections, never settings or hotkeys.
+
+## Recording
+
+`● Record` can capture your microphone, the cable, or system audio. **System audio** records
+everything the computer plays, but Windows requires one click in the record dialog before
+it starts, even when recording is started from a hotkey. Left/right channel selection
+works for stereo sources.
+
+## Your data
+
+Everything lives in `%APPDATA%\Soundboard`: `library.json` plus the `sounds` folder, and a
+backup of the library is written automatically. **Back up profile** saves sounds, settings
+and hotkeys to one `.sbprofile` file — keep that file private. Uninstalling keeps your
+library, so reinstalling later picks it up again.
+
+## If something doesn't work
+
+- **No sound in Discord** — Soundboard output must be the cable *input* and Discord's input
+  must be the cable *output*; they are different devices with similar names.
+- **A hotkey does nothing** — another app already owns that combination. Pick a different
+  one; Soundboard warns when it cannot register a hotkey.
+- **Link import fails** — the first import downloads a small YouTube downloader and needs
+  internet access; antivirus or a locked-down network can block it.
