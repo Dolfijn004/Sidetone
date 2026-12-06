@@ -109,6 +109,7 @@ const selectBtn = $<HTMLButtonElement>('btnSelect');
 const selectionBarEl = $<HTMLElement>('selectionBar');
 const selectionCountEl = $<HTMLElement>('selectionCount');
 const deleteSelectedBtn = $<HTMLButtonElement>('btnDeleteSelected');
+const exportSelectedBtn = $<HTMLButtonElement>('btnExportSelected');
 const clearSelectionBtn = $<HTMLButtonElement>('btnClearSelection');
 const panicBtn = $<HTMLButtonElement>('btnPanic');
 const panicClearBtn = $<HTMLButtonElement>('btnPanicClear');
@@ -1778,6 +1779,7 @@ function renderSelectionBar(): void {
   if (!state.selecting) return;
   selectionCountEl.textContent = `${state.selected.size} selected`;
   deleteSelectedBtn.disabled = state.selected.size === 0;
+  exportSelectedBtn.disabled = state.selected.size === 0;
 }
 
 function toggleSelected(id: string): void {
@@ -1894,6 +1896,10 @@ function bindEvents(): void {
 
   selectBtn.addEventListener('click', () => setSelecting(!state.selecting));
   clearSelectionBtn.addEventListener('click', () => setSelecting(false));
+  exportSelectedBtn.addEventListener('click', () => {
+    if (!state.selected.size) return;
+    void exportLibrary([...state.selected]);
+  });
   deleteSelectedBtn.addEventListener('click', () => {
     if (!state.selected.size) return;
     if (!bulkArmed) {
@@ -2516,16 +2522,17 @@ function renderPackPanel(): void {
   packStatusEl.textContent = '';
 }
 
-async function exportLibrary(): Promise<void> {
+async function exportLibrary(ids?: string[]): Promise<void> {
   try {
-    const result = await window.api.exportLibrary();
+    const result = await window.api.exportLibrary(ids);
     if (!result) return;
     const missing = result.missing
       ? ` · skipped ${result.missing} missing file${result.missing === 1 ? '' : 's'}`
       : '';
-    toast(`Exported ${result.count} sound${result.count === 1 ? '' : 's'}${missing}`);
+    const scope = ids ? 'selected ' : '';
+    toast(`Exported ${result.count} ${scope}sound${result.count === 1 ? '' : 's'}${missing}`);
   } catch (err) {
-    toast(`Could not export the library: ${cleanIpcError(err)}`, true);
+    toast(`Could not export ${ids ? 'the selected sounds' : 'the library'}: ${cleanIpcError(err)}`, true);
   }
 }
 

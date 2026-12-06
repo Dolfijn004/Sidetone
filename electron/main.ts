@@ -1538,12 +1538,26 @@ function registerIpc(): void {
     return { hotkeyFailures: await persist(false) };
   });
 
-  ipcMain.handle('library:export', async () => {
+  ipcMain.handle('library:export', async (_event, payload: unknown) => {
     if (!win) return null;
+    const requested = (payload as { ids?: unknown } | undefined)?.ids;
+    const selectedIds = Array.isArray(requested)
+      ? new Set(requested.filter((id): id is string => typeof id === 'string'))
+      : null;
+    if (selectedIds && !selectedIds.size) throw new Error('Select at least one sound to export.');
+    const selected = selectedIds !== null;
+    const exportSounds = selectedIds
+      ? library.sounds.filter((sound) => selectedIds.has(sound.id))
+      : library.sounds;
+    if (selected && !exportSounds.length) throw new Error('Those sounds are no longer in the library.');
+
     const stamp = new Date().toISOString().slice(0, 10);
     const picked = await dialog.showSaveDialog(win, {
-      title: 'Export soundboard library',
-      defaultPath: path.join(app.getPath('documents'), `Soundboard library ${stamp}.sbpack`),
+      title: selected ? 'Export selected sounds' : 'Export soundboard library',
+      defaultPath: path.join(
+        app.getPath('documents'),
+        selected ? `Soundboard selection ${stamp}.sbpack` : `Soundboard library ${stamp}.sbpack`,
+      ),
       filters: [{ name: 'Soundboard library', extensions: ['sbpack'] }],
     });
     if (picked.canceled || !picked.filePath) return null;
@@ -1552,7 +1566,7 @@ function registerIpc(): void {
     const audio = new Map<string, Buffer>();
     const sounds: PackSound[] = [];
     let missing = 0;
-    for (const sound of library.sounds) {
+    for (const sound of exportSounds) {
       if (!sound.file) {
         missing += 1;
         continue;
@@ -1567,16 +1581,17 @@ function registerIpc(): void {
       sounds.push(packSoundFrom(sound));
     }
 
+    const usedScenes = new Set(exportSounds.map((sound) => sound.scene).filter(Boolean));
     const manifest: PackManifest = {
       format: PACK_FORMAT,
       version: PACK_VERSION,
       app: 'Soundboard',
       exportedAt: new Date().toISOString(),
-      collections: library.scenes,
+      collections: selected ? library.scenes.filter((scene) => usedScenes.has(scene)) : library.scenes,
       sounds,
     };
     await fsp.writeFile(filePath, createPack(manifest, audio));
-    log(`[pack] exported ${sounds.length} sounds (${missing} files missing) to ${filePath}`);
+    log(`[pack] exported ${sounds.length} ${selected ? 'selected ' : ''}sounds (${missing} files missing) to ${filePath}`);
     return { path: filePath, count: sounds.length, missing };
   });
 

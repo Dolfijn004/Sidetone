@@ -27,7 +27,7 @@ const api = {
   inspectLink: (request: { url: string }) => ipcRenderer.invoke('link:inspect', request),
   cancelLink: () => ipcRenderer.invoke('link:cancel'),
   updateYtDlp: () => ipcRenderer.invoke('link:update'),
-  exportLibrary: () => ipcRenderer.invoke('library:export'),
+  exportLibrary: (ids?: string[]) => ipcRenderer.invoke('library:export', ids ? { ids } : undefined),
   inspectLibraryPack: () => ipcRenderer.invoke('library:inspectPack'),
   importLibraryPack: (filePath: string, target: unknown) =>
     ipcRenderer.invoke('library:importPack', { path: filePath, target }),

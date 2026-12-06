@@ -185,7 +185,7 @@ export interface Api {
   inspectLink(request: { url: string }): Promise<LinkInfo>;
   cancelLink(): Promise<void>;
   updateYtDlp(): Promise<string>;
-  exportLibrary(): Promise<LibraryExportResult | null>;
+  exportLibrary(ids?: string[]): Promise<LibraryExportResult | null>;
   inspectLibraryPack(): Promise<LibraryPackInfo | null>;
   importLibraryPack(path: string, target: LibraryImportTarget): Promise<LibraryImportResult>;
   onSettingsChanged(cb: (settings: Settings) => void): void;
