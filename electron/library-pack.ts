@@ -23,6 +23,8 @@ export type PackSound = {
   color: string;
   volume: number;
   output: 'both' | 'board' | 'monitor';
+  playback: 'overlap' | 'restart' | 'exclusive';
+  toggle: boolean;
   collection: string;
   trimStart: number;
   trimEnd: number;
@@ -260,6 +262,8 @@ function readManifest(raw: unknown): PackManifest {
       color: /^#[0-9a-f]{6}$/i.test(text(sound.color, '')) ? text(sound.color, '#7d5bff', 7) : '#7d5bff',
       volume: Math.max(0, Math.min(2, finite(sound.volume, 1))),
       output: sound.output === 'board' || sound.output === 'monitor' ? sound.output : 'both',
+      playback: sound.playback === 'restart' || sound.playback === 'exclusive' ? sound.playback : 'overlap',
+      toggle: sound.toggle === true,
       collection: text(sound.collection, '', 24),
       trimStart,
       trimEnd,

@@ -264,6 +264,14 @@ export class AudioEngine {
     return warmed;
   }
 
+  /** Whether a pad currently has at least one voice playing on either output. */
+  isPlaying(soundId: string): boolean {
+    for (const voice of this.voices.values()) {
+      if (voice.soundId === soundId) return true;
+    }
+    return false;
+  }
+
   /** Stop only the voices belonging to one sound (both outputs). */
   stop(soundId: string): void {
     const targets = [...this.voices].filter(([, voice]) => voice.soundId === soundId);

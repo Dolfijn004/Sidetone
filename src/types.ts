@@ -1,4 +1,5 @@
 export type SoundOutput = 'both' | 'board' | 'monitor';
+export type PlaybackMode = 'overlap' | 'restart' | 'exclusive';
 
 export type Sound = {
   id: string;
@@ -9,6 +10,10 @@ export type Sound = {
   volume: number;
   /** Where this pad plays: the virtual cable, your headphones, or both. */
   output: SoundOutput;
+  /** What happens when the pad is triggered while it is already playing. */
+  playback: PlaybackMode;
+  /** A second trigger (pad or hotkey) stops the pad instead of playing it again. */
+  toggle: boolean;
   scene: string;
   hotkey: string;
   trimStart: number;

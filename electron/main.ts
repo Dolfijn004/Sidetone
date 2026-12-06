@@ -33,6 +33,8 @@ type Sound = {
   color: string;
   volume: number;
   output: 'both' | 'board' | 'monitor';
+  playback: 'overlap' | 'restart' | 'exclusive';
+  toggle: boolean;
   scene: string;
   hotkey: string;
   trimStart: number;
@@ -183,6 +185,8 @@ function normalizeSound(raw: Partial<Sound>): Sound {
     color: typeof raw.color === 'string' && raw.color ? raw.color : PALETTE[0],
     volume: Math.max(0, Math.min(2, num(raw.volume, 1))),
     output: raw.output === 'board' || raw.output === 'monitor' ? raw.output : 'both',
+    playback: raw.playback === 'restart' || raw.playback === 'exclusive' ? raw.playback : 'overlap',
+    toggle: raw.toggle === true,
     scene: typeof raw.scene === 'string' ? raw.scene : '',
     hotkey: typeof raw.hotkey === 'string' ? raw.hotkey : '',
     trimStart: Math.max(0, Math.min(1, num(raw.trimStart, 0))),
@@ -494,6 +498,8 @@ function buildSound(id: string, name: string, file: string): Sound {
     color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
     volume: 1,
     output: 'both',
+    playback: 'overlap',
+    toggle: false,
     scene: '',
     hotkey: '',
     trimStart: 0,
@@ -1386,6 +1392,8 @@ function packSoundFrom(sound: Sound): PackSound {
     color: sound.color,
     volume: sound.volume,
     output: sound.output,
+    playback: sound.playback,
+    toggle: sound.toggle,
     collection: sound.scene,
     trimStart: sound.trimStart,
     trimEnd: sound.trimEnd,
@@ -1755,6 +1763,8 @@ function registerIpc(): void {
         color: entry.color,
         volume: entry.volume,
         output: entry.output,
+        playback: entry.playback,
+        toggle: entry.toggle,
         scene,
         hotkey: '',
         trimStart: entry.trimStart,

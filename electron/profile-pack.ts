@@ -98,6 +98,8 @@ function readSound(raw: unknown, usedIds: Set<string>): ProfileSound | null {
     color: /^#[0-9a-f]{6}$/i.test(text(sound.color, '')) ? text(sound.color, '#7c5cff', 7) : '#7c5cff',
     volume: Math.max(0, Math.min(2, finite(sound.volume, 1))),
     output: sound.output === 'board' || sound.output === 'monitor' ? sound.output : 'both',
+    playback: sound.playback === 'restart' || sound.playback === 'exclusive' ? sound.playback : 'overlap',
+    toggle: sound.toggle === true,
     collection: cleanCollection(sound.collection),
     hotkey: text(sound.hotkey, '', 100),
     trimStart,

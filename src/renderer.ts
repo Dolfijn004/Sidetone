@@ -7,6 +7,7 @@ import type {
   LibraryImportTarget,
   LibraryPackInfo,
   LinkFormat,
+  PlaybackMode,
   ProfileInfo,
   Settings,
   SortBy,
@@ -1391,6 +1392,18 @@ async function trigger(sound: Sound): Promise<void> {
   }
   const target = padOutputTarget(sound);
   const pad = gridEl.querySelector(`.pad[data-id="${sound.id}"]`);
+
+  // A toggle pad is a start/stop switch: the second press (pad or global
+  // hotkey) stops the loop instead of stacking another copy on top.
+  if (sound.toggle && engine.isPlaying(sound.id)) {
+    engine.stop(sound.id);
+    pad?.classList.add('flash');
+    window.setTimeout(() => pad?.classList.remove('flash'), 200);
+    return;
+  }
+  if (sound.playback === 'restart') engine.stop(sound.id);
+  else if (sound.playback === 'exclusive') await engine.stopAll();
+
   pad?.classList.add('loading');
   try {
     await engine.play(sound, target);
@@ -1687,6 +1700,26 @@ function renderEditor(): void {
     save();
   });
 
+  const playbackSelect = h(
+    'select',
+    { class: 'edSelect', 'aria-label': 'Behaviour when this pad is already playing' },
+    h('option', { value: 'overlap', text: 'Let both play (overlap)' }),
+    h('option', { value: 'restart', text: 'Restart this pad' }),
+    h('option', { value: 'exclusive', text: 'Stop every other sound' }),
+  ) as HTMLSelectElement;
+  playbackSelect.value = sound.playback ?? 'overlap';
+  playbackSelect.addEventListener('change', () => {
+    sound.playback = playbackSelect.value as PlaybackMode;
+    save();
+  });
+
+  const toggleInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  toggleInput.checked = sound.toggle === true;
+  toggleInput.addEventListener('change', () => {
+    sound.toggle = toggleInput.checked;
+    save();
+  });
+
   editorEl.append(
     head,
     ...(missingBanner ? [missingBanner] : []),
@@ -1732,7 +1765,14 @@ function renderEditor(): void {
       h('label', {}, h('span', { text: 'Plays to' }), h('span', { class: 'hint', text: 'per pad' })),
       outputSelect,
     ),
+    h(
+      'div',
+      { class: 'edRow' },
+      h('label', {}, h('span', { text: 'Already playing' }), h('span', { class: 'hint', text: 'when triggered again' })),
+      playbackSelect,
+    ),
     h('label', { class: 'check' }, loopInput, h('span', { text: 'Loop until stopped' })),
+    h('label', { class: 'check' }, toggleInput, h('span', { text: 'Press again to stop (pad or hotkey)' })),
     h(
       'div',
       { class: 'edActions' },

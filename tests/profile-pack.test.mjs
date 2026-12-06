@@ -20,6 +20,8 @@ function profileSound(overrides = {}) {
     color: '#7c5cff',
     volume: 0.8,
     output: 'monitor',
+    playback: 'restart',
+    toggle: true,
     collection: 'Funny',
     hotkey: 'Control+Alt+1',
     trimStart: 0.1,
@@ -71,6 +73,8 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   assert.equal(sound.id, 'sound-1');
   assert.equal(sound.hotkey, 'Control+Alt+1');
   assert.equal(sound.output, 'monitor');
+  assert.equal(sound.playback, 'restart');
+  assert.equal(sound.toggle, true);
   assert.equal(sound.favorite, true);
   assert.equal(sound.order, 4);
   assert.equal(sound.plays, 12);
