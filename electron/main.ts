@@ -826,7 +826,13 @@ async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound>
   } catch (err) {
     const message = (err as Error).message;
     if (/max-filesize|larger than .*mb/i.test(message)) {
-      throw new Error('That audio is larger than 60 MB (very long video). Use a shorter link, or trim it first.');
+      throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
+    }
+    if (/requested format is not available/i.test(message)) {
+      const info = await inspectLink(url).catch(() => null);
+      if (info && info.filesize !== null && info.filesize > LINK_MAX_BYTES) {
+        throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
+      }
     }
     if (linkCancelled || !looksFixableByUpdate(message)) throw err;
     notifyLink('The download failed — updating yt-dlp and retrying once…');
@@ -840,7 +846,37 @@ async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound>
   }
 }
 
+async function rejectOversizedDirectSource(url: string): Promise<void> {
+  let length = 0;
+  let type = '';
+  let responseUrl = url;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
+    const response = await fetch(url, { method: 'HEAD', redirect: 'follow', signal: controller.signal });
+    clearTimeout(timer);
+    if (!response.ok) return;
+    length = Number(response.headers.get('content-length') ?? 0);
+    type = (response.headers.get('content-type') ?? '').toLowerCase();
+    responseUrl = response.url || url;
+  } catch {
+    // HEAD may be unsupported; yt-dlp still enforces known format sizes.
+    return;
+  }
+  if (!Number.isFinite(length) || length <= LINK_MAX_BYTES) return;
+  let ext = '';
+  try {
+    ext = path.extname(new URL(responseUrl).pathname).toLowerCase();
+  } catch {
+    /* keep the content-type check */
+  }
+  if (type.startsWith('audio/') || type.startsWith('video/') || AUDIO_EXT.has(ext)) {
+    throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
+  }
+}
+
 async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat): Promise<Sound> {
+  await rejectOversizedDirectSource(url);
   const ffmpegDir = format === 'm4a' ? '' : path.dirname(await ensureFfmpeg());
   const workDir = path.join(app.getPath('temp'), 'soundboard-link', randomUUID());
   await fsp.mkdir(workDir, { recursive: true });
@@ -870,6 +906,7 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
       const child = trackChild(spawn(ytDlp, args, { windowsHide: true }));
       linkChild = child;
       let error = '';
+      let oversize = '';
       let settled = false;
       const timer = setTimeout(() => {
         linkCancelled = true;
@@ -886,6 +923,11 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
         for (const line of chunk.toString().split(/\r?\n/)) {
           if (!line.trim()) continue;
           if (line.includes('ERROR:')) error = line.trim();
+          if (/File is larger than max-filesize/i.test(line)) {
+            oversize = line.trim();
+            notifyLink('Source is larger than 60 MB.');
+            continue;
+          }
           const progress = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
           if (progress) notifyLink(`Downloading… ${progress[1]}%`);
           else if (line.includes('[ExtractAudio]')) notifyLink('Converting to audio…');
@@ -896,6 +938,7 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
       child.on('error', (err) => finish(() => reject(err)));
       child.on('close', (code) => {
         if (linkCancelled) finish(() => reject(new Error('Download cancelled.')));
+        else if (oversize) finish(() => reject(new Error(oversize)));
         else if (code === 0) finish(resolve);
         else finish(() => reject(new Error(error || `yt-dlp stopped with code ${code}.`)));
       });
@@ -907,7 +950,7 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
     const fullPath = path.join(workDir, fileName);
     const stat = await fsp.stat(fullPath);
     if (stat.size > LINK_MAX_BYTES) {
-      throw new Error('That audio is larger than 60 MB (very long video). Use a shorter link, or trim it first.');
+      throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
     }
     const sound = await storeBuffer(fileName, await fsp.readFile(fullPath));
     if (!sound) throw new Error('The downloaded file is not a supported audio format.');

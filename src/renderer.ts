@@ -1829,6 +1829,11 @@ function clearLinkPreview(): void {
   linkStatusEl.textContent = '';
 }
 
+function cleanIpcError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+}
+
 function formatBytes(bytes: number): string {
   if (!bytes || !Number.isFinite(bytes)) return '—';
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -1872,7 +1877,7 @@ async function inspectLink(): Promise<void> {
   } catch (err) {
     clearLinkPreview();
     linkStatusEl.textContent = '';
-    toast(`Could not read link: ${(err as Error).message}`, true);
+    toast(`Could not read link: ${cleanIpcError(err)}`, true);
   } finally {
     linkBusy = false;
     infoButton.disabled = false;
@@ -1907,7 +1912,7 @@ async function downloadLink(): Promise<void> {
     clearLinkPreview();
     closeLink();
   } catch (err) {
-    toast(`Download failed: ${(err as Error).message}`, true);
+    toast(`Download failed: ${cleanIpcError(err)}`, true);
   } finally {
     linkBusy = false;
     button.disabled = false;
