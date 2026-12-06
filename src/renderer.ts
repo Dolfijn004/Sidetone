@@ -500,15 +500,18 @@ function clearDropMarks(): void {
 }
 
 function moveSound(movedId: string, targetId: string, after: boolean): void {
-  const list = state.lib.sounds;
-  const from = list.findIndex((entry) => entry.id === movedId);
-  if (from < 0 || !list.some((entry) => entry.id === targetId)) return;
-  const [moved] = list.splice(from, 1);
-  const target = list.findIndex((entry) => entry.id === targetId);
-  list.splice(target + (after ? 1 : 0), 0, moved);
-  list.forEach((entry, index) => {
+  // Work on the manual order itself, not the array order, so a drag lands where the
+  // user sees it even when the array and the pads disagree.
+  const order = [...state.lib.sounds].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
+  const from = order.findIndex((entry) => entry.id === movedId);
+  if (from < 0 || !order.some((entry) => entry.id === targetId)) return;
+  const [moved] = order.splice(from, 1);
+  const target = order.findIndex((entry) => entry.id === targetId);
+  order.splice(target + (after ? 1 : 0), 0, moved);
+  order.forEach((entry, index) => {
     entry.order = index;
   });
+  state.lib.sounds.splice(0, state.lib.sounds.length, ...order);
   save();
   renderGrid();
 }
@@ -545,10 +548,14 @@ function bindPadDrag(pad: HTMLElement, sound: Sound): void {
     pad.classList.toggle('dropAfter', after);
     pad.classList.toggle('dropBefore', !after);
   });
-  pad.addEventListener('dragleave', () => pad.classList.remove('dropBefore', 'dropAfter'));
+  pad.addEventListener('dragleave', (event) => {
+    if (event.relatedTarget instanceof Node && pad.contains(event.relatedTarget)) return;
+    pad.classList.remove('dropBefore', 'dropAfter');
+  });
   pad.addEventListener('drop', (event) => {
     event.preventDefault();
-    const after = pad.classList.contains('dropAfter');
+    const rect = pad.getBoundingClientRect();
+    const after = event.clientX > rect.left + rect.width / 2;
     const moved = dragging;
     clearDropMarks();
     if (!moved || moved === sound.id) return;
@@ -1796,7 +1803,9 @@ function bindEvents(): void {
   // Dropping files still works everywhere; nothing is drawn over the window for it.
   window.addEventListener('dragover', (event) => {
     event.preventDefault();
-    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+    if (!event.dataTransfer) return;
+    // A pad drag only allows "move"; claiming "copy" here would cancel the drop.
+    event.dataTransfer.dropEffect = dragging ? 'move' : 'copy';
   });
   window.addEventListener('drop', (event) => {
     event.preventDefault();
