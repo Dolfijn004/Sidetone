@@ -2,6 +2,7 @@ import { AudioEngine } from './audio.js';
 import { analyzeChannels, TARGET_LUFS } from './loudness.js';
 import { defaultSettings } from './types.js';
 import type {
+  BackupInfo,
   ImportResult,
   Library,
   LibraryImportTarget,
@@ -9,6 +10,7 @@ import type {
   LinkFormat,
   PlaybackMode,
   ProfileInfo,
+  ProfileRestoreResult,
   Settings,
   SortBy,
   Sound,
@@ -35,6 +37,7 @@ const state = {
   capturingShow: false,
   pack: null as LibraryPackInfo | null,
   profile: null as ProfileInfo | null,
+  backups: [] as BackupInfo[],
   selecting: false,
   selected: new Set<string>(),
   missing: new Set<string>(),
@@ -140,6 +143,12 @@ const importBtn = $<HTMLButtonElement>('btnImport');
 const packCloseBtn = $<HTMLButtonElement>('btnPackClose');
 const packCancelBtn = $<HTMLButtonElement>('btnPackCancel');
 const packImportBtn = $<HTMLButtonElement>('btnPackImport');
+const backupPanelEl = $<HTMLElement>('backupPanel');
+const backupListEl = $<HTMLElement>('backupList');
+const backupStatusEl = $<HTMLElement>('backupStatus');
+const backupsBtn = $<HTMLButtonElement>('btnBackups');
+const backupCloseBtn = $<HTMLButtonElement>('btnBackupClose');
+const backupFolderBtn = $<HTMLButtonElement>('btnBackupFolder');
 const profilePanelEl = $<HTMLElement>('profilePanel');
 const profileSummaryEl = $<HTMLElement>('profileSummary');
 const profileWarningsEl = $<HTMLElement>('profileWarnings');
@@ -1423,6 +1432,7 @@ function openEditor(id: string): void {
   closeLink();
   closePack();
   closeProfile();
+  closeBackup();
   state.editing = id;
   renderEditor();
 }
@@ -2188,6 +2198,9 @@ function bindEvents(): void {
   importBtn.addEventListener('click', () => void inspectLibraryPack());
   profileBackupBtn.addEventListener('click', () => void exportProfile());
   profileRestoreBtn.addEventListener('click', () => void inspectProfile());
+  backupsBtn.addEventListener('click', () => void openBackups());
+  backupCloseBtn.addEventListener('click', closeBackup);
+  backupFolderBtn.addEventListener('click', () => void window.api.openBackupsFolder());
   packCloseBtn.addEventListener('click', closePack);
   packCancelBtn.addEventListener('click', closePack);
   packImportBtn.addEventListener('click', () => void runPackImport());
@@ -2475,6 +2488,7 @@ function bindEvents(): void {
         if (!linkPanelEl.hidden) closeLink();
         if (!packPanelEl.hidden) closePack();
         if (!profilePanelEl.hidden) closeProfile();
+        if (!backupPanelEl.hidden) closeBackup();
         void engine.stopAll();
         return;
       }
@@ -2638,6 +2652,7 @@ function openTts(): void {
   closeLink();
   closePack();
   closeProfile();
+  closeBackup();
   ttsPanelEl.hidden = false;
   void loadTtsVoices();
   ttsTextEl.focus();
@@ -2757,12 +2772,115 @@ function closeProfile(): void {
   profileStatusEl.textContent = '';
 }
 
+function closeBackup(): void {
+  backupPanelEl.hidden = true;
+  backupStatusEl.textContent = '';
+}
+
+function backupDate(info: BackupInfo): string {
+  const date = new Date(info.createdAt);
+  return Number.isNaN(date.getTime()) ? info.name : date.toLocaleString();
+}
+
+function renderBackupList(): void {
+  if (!state.backups.length) {
+    backupListEl.replaceChildren(
+      h('div', {
+        class: 'backupEmpty',
+        text: 'No safety copies yet. One is made automatically before each profile or backup restore.',
+      }),
+    );
+    return;
+  }
+  backupListEl.replaceChildren(
+    ...state.backups.map((info) => {
+      const missing = info.missingAudio.length
+        ? ` · ${info.missingAudio.length} missing audio file${info.missingAudio.length === 1 ? '' : 's'}`
+        : '';
+      const collections = info.collections.length
+        ? `${info.collections.length} collection${info.collections.length === 1 ? '' : 's'}`
+        : 'no collections';
+      return h(
+        'div',
+        { class: 'backupItem' },
+        h(
+          'div',
+          {},
+          h('div', { class: 'linkPreviewTitle', text: backupDate(info) }),
+          h('div', {
+            class: 'linkPreviewMeta',
+            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${missing}`,
+          }),
+        ),
+        h('button', {
+          class: 'btn small',
+          text: 'Restore',
+          onclick: () => confirmBackupRestore(info),
+        }),
+      );
+    }),
+  );
+}
+
+async function openBackups(): Promise<void> {
+  closeEditor();
+  closeTts();
+  closeLink();
+  closePack();
+  closeProfile();
+  backupPanelEl.hidden = false;
+  backupStatusEl.textContent = '';
+  backupListEl.replaceChildren(h('div', { class: 'backupEmpty', text: 'Loading backups…' }));
+  try {
+    state.backups = await window.api.listBackups();
+    renderBackupList();
+  } catch (err) {
+    backupListEl.replaceChildren(
+      h('div', { class: 'backupEmpty', text: `Could not read the backups: ${cleanIpcError(err)}` }),
+    );
+    toast(`Could not read the backups: ${cleanIpcError(err)}`, true);
+  }
+}
+
+function confirmBackupRestore(info: BackupInfo): void {
+  const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': 'Restore backup' });
+  const title = h('h2', { text: 'Restore this backup?' });
+  const body = h('p', {
+    text: `This replaces your current library, collections and settings with the copy from ${backupDate(
+      info,
+    )}. A fresh safety copy is written first.`,
+  });
+  const actions = h('div', { class: 'confirmActions' });
+  const cancel = h('button', { class: 'btn ghost', text: 'Cancel' });
+  const restore = h('button', { class: 'btn danger', text: 'Restore backup' });
+  cancel.addEventListener('click', () => dialog.close('cancel'));
+  restore.addEventListener('click', () => dialog.close('restore'));
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close('cancel');
+  });
+  dialog.addEventListener(
+    'close',
+    () => {
+      const confirmed = dialog.returnValue === 'restore';
+      dialog.remove();
+      if (confirmed) void runBackupRestore(info);
+    },
+    { once: true },
+  );
+  actions.append(cancel, restore);
+  dialog.append(title, body, actions);
+  document.body.append(dialog);
+  dialog.showModal();
+  cancel.focus();
+}
+
 function renderPackPanel(): void {
   const info = state.pack;
   if (!info) return;
   closeTts();
   closeLink();
   closeProfile();
+  closeBackup();
   closeEditor();
   packPanelEl.hidden = false;
   const exported = info.exportedAt ? new Date(info.exportedAt) : null;
@@ -2921,6 +3039,7 @@ function renderProfilePanel(): void {
   closeTts();
   closeLink();
   closePack();
+  closeBackup();
   closeEditor();
   profilePanelEl.hidden = false;
   profileStatusEl.textContent = '';
@@ -3004,6 +3123,40 @@ async function inspectProfile(): Promise<void> {
   }
 }
 
+async function applyRestoredLibrary(result: ProfileRestoreResult): Promise<void> {
+  state.lib = result.library;
+  state.missing.clear();
+  state.scene = 'all';
+  state.query = '';
+  searchInput.value = '';
+  state.editing = null;
+  state.capturing = null;
+  state.capturingPanic = false;
+  state.capturingShow = false;
+  state.hotkeyFailures = result.hotkeyFailures;
+  closeProfile();
+  closeBackup();
+  setSelecting(false);
+  markLibrarySynced();
+  libraryLoaded = true;
+  savesSuspended = false;
+  await refreshDevices();
+  refreshControls();
+  renderAll();
+
+  if (state.lib.settings.micPassthrough) {
+    const ok = await engine.startMic(effectiveSettings().micDeviceId);
+    if (!ok) {
+      state.lib.settings.micPassthrough = false;
+      refreshControls();
+      save();
+      toast('The restored settings wanted mic passthrough, but the microphone could not be opened.', true);
+    }
+  } else {
+    engine.stopMic();
+  }
+}
+
 async function runProfileRestore(): Promise<void> {
   const info = state.profile;
   if (!info || profileBusy) return;
@@ -3015,46 +3168,12 @@ async function runProfileRestore(): Promise<void> {
     savesSuspended = true;
     await engine.stopAll();
     const result = await window.api.restoreProfile(info.path);
-    try {
-      state.lib = result.library;
-      state.missing.clear();
-      state.scene = 'all';
-      state.query = '';
-      searchInput.value = '';
-      state.editing = null;
-      state.capturing = null;
-      state.capturingPanic = false;
-      state.capturingShow = false;
-      state.hotkeyFailures = result.hotkeyFailures;
-      closeProfile();
-      setSelecting(false);
-      markLibrarySynced();
-      libraryLoaded = true;
-      savesSuspended = false;
-      await refreshDevices();
-      refreshControls();
-      renderAll();
-
-      if (state.lib.settings.micPassthrough) {
-        const ok = await engine.startMic(effectiveSettings().micDeviceId);
-        if (!ok) {
-          state.lib.settings.micPassthrough = false;
-          refreshControls();
-          save();
-          toast('The profile wanted mic passthrough, but the microphone could not be opened.', true);
-        }
-      } else {
-        engine.stopMic();
-      }
-
-      const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
-      const cleared = result.hotkeysCleared
-        ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
-        : '';
-      toast(`Restored ${result.restored} sounds and all settings${skipped}${cleared}`);
-    } catch (err) {
-      toast(`The profile was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
-    }
+    await applyRestoredLibrary(result);
+    const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
+    const cleared = result.hotkeysCleared
+      ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
+      : '';
+    toast(`Restored ${result.restored} sounds and all settings${skipped}${cleared}`);
   } catch (err) {
     profileStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
     toast(`Could not restore that profile: ${cleanIpcError(err)}`, true);
@@ -3062,6 +3181,34 @@ async function runProfileRestore(): Promise<void> {
     savesSuspended = false;
     profileBusy = false;
     profileRestoreGoBtn.disabled = false;
+  }
+}
+
+async function runBackupRestore(info: BackupInfo): Promise<void> {
+  if (profileBusy) return;
+  profileBusy = true;
+  backupStatusEl.textContent = `Restoring the backup from ${backupDate(info)}…`;
+  backupListEl.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+    button.disabled = true;
+  });
+  try {
+    await settleSaves();
+    savesSuspended = true;
+    await engine.stopAll();
+    const result = await window.api.restoreBackup(info.path);
+    await applyRestoredLibrary(result);
+    const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
+    toast(`Restored the backup from ${backupDate(info)}${skipped}`);
+    closeBackup();
+  } catch (err) {
+    backupStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
+    toast(`Could not restore that backup: ${cleanIpcError(err)}`, true);
+  } finally {
+    savesSuspended = false;
+    profileBusy = false;
+    backupListEl.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      button.disabled = false;
+    });
   }
 }
 
@@ -3074,6 +3221,7 @@ function openLink(): void {
   closeTts();
   closePack();
   closeProfile();
+  closeBackup();
   linkFormatEl.value = state.lib.settings.linkFormat;
   clearLinkPreview();
   linkPanelEl.hidden = false;

@@ -116,6 +116,7 @@
         <div class="routingFoot profileFoot">
           <button id="btnProfileBackup" class="btn ghost small" title="Back up sounds, settings, hotkeys, collections and favorites into one private file">🗄 Back up profile</button>
           <button id="btnProfileRestore" class="btn ghost small" title="Restore a full profile from a backup file">♻️ Restore profile</button>
+          <button id="btnBackups" class="btn ghost small" title="Restore an automatic safety copy made before a profile restore">🕘 Backups</button>
           <span class="hint">A .sbprofile is your whole setup. Keep it private; restoring it replaces this computer's library and settings.</span>
         </div>
         <div id="deviceWarning" class="warn" hidden></div>
@@ -242,6 +243,23 @@
         <button id="btnPackCancel" class="btn ghost">Cancel</button>
       </div>
       <p id="packStatus" class="hint" aria-live="polite"></p>
+    </aside>
+
+    <aside id="backupPanel" class="ttsPanel" hidden>
+      <div class="edHead">
+        <span class="bigEmoji">🕘</span>
+        <h2 class="ttsTitle">Restore backups</h2>
+        <button id="btnBackupClose" class="iconBtn" title="Close">✕</button>
+      </div>
+      <div id="backupList" class="backupList"></div>
+      <div class="edActions">
+        <button id="btnBackupFolder" class="btn ghost">📂 Open backups folder</button>
+      </div>
+      <p id="backupStatus" class="hint" aria-live="polite"></p>
+      <p class="hint">
+        Every profile restore keeps a full copy of the library and the audio it replaces. Restoring a backup replaces the current library again, and
+        writes another safety copy first.
+      </p>
     </aside>
 
     <aside id="profilePanel" class="ttsPanel" hidden>

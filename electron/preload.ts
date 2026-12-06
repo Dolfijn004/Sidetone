@@ -34,6 +34,9 @@ const api = {
   exportProfile: () => ipcRenderer.invoke('profile:export'),
   inspectProfile: () => ipcRenderer.invoke('profile:inspect'),
   restoreProfile: (filePath: string) => ipcRenderer.invoke('profile:restore', { path: filePath }),
+  listBackups: () => ipcRenderer.invoke('backup:list'),
+  restoreBackup: (filePath: string) => ipcRenderer.invoke('backup:restore', { path: filePath }),
+  openBackupsFolder: () => ipcRenderer.invoke('backup:openFolder'),
   onSettingsChanged: (cb: (settings: unknown) => void) => {
     ipcRenderer.on('settings:changed', (_event, settings: unknown) => cb(settings));
   },

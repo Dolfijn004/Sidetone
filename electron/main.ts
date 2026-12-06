@@ -21,6 +21,7 @@ import {
   PROFILE_EXTENSION,
   PROFILE_FORMAT,
   PROFILE_VERSION,
+  type ParsedProfile,
   type ProfileManifest,
   type ProfileSound,
 } from './profile-pack.js';
@@ -524,6 +525,7 @@ type PendingDelete = { token: string; items: { sound: Sound; stored: string; ind
 const soundHashes = new Map<string, string>();
 const pendingDeletes = new Map<string, PendingDelete>();
 const trashRoot = (): string => path.join(app.getPath('userData'), 'trash');
+const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
 
 function hashBytes(data: Buffer): string {
   return createHash('sha1').update(data).digest('hex');
@@ -1858,13 +1860,128 @@ function registerIpc(): void {
     };
   });
 
-  ipcMain.handle('profile:restore', async (_event, payload: unknown) => {
-    const value = (payload ?? {}) as { path?: unknown };
-    const filePath = typeof value.path === 'string' ? value.path : '';
-    if (!filePath) throw new Error('Choose a profile to restore.');
+  async function listRestoreBackups() {
+    const root = backupsDir();
+    let entries: fs.Dirent[];
+    try {
+      entries = await fsp.readdir(root, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const backups: {
+      path: string;
+      name: string;
+      createdAt: string;
+      soundCount: number;
+      audioCount: number;
+      collections: string[];
+      bytes: number;
+      missingAudio: string[];
+    }[] = [];
+    for (const entry of entries) {
+      if (!entry.isDirectory() || !entry.name.startsWith('restore-')) continue;
+      const dir = path.join(root, entry.name);
+      let backupLibrary: Library;
+      try {
+        backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(dir, 'library.json'), 'utf8')));
+      } catch {
+        continue;
+      }
+      const audioNames = new Set<string>();
+      let bytes = 0;
+      try {
+        bytes += (await fsp.stat(path.join(dir, 'library.json'))).size;
+      } catch {
+        /* ignore */
+      }
+      try {
+        for (const file of await fsp.readdir(path.join(dir, 'sounds'), { withFileTypes: true })) {
+          if (!file.isFile() || !AUDIO_EXT.has(path.extname(file.name).toLowerCase())) continue;
+          audioNames.add(file.name);
+          try {
+            bytes += (await fsp.stat(path.join(dir, 'sounds', file.name))).size;
+          } catch {
+            /* ignore */
+          }
+        }
+      } catch {
+        /* older backups may have no sounds folder */
+      }
+      const missingAudio = backupLibrary.sounds
+        .filter((sound) => {
+          const name = path.basename(sound.file);
+          if (!name) return true;
+          return !audioNames.has(name) && !fileExists(path.join(soundsDir(), name));
+        })
+        .map((sound) => sound.name);
+      const stat = await fsp.stat(dir).catch(() => null);
+      const created = stat?.birthtime && stat.birthtime.getTime() > 0 ? stat.birthtime : stat?.mtime ?? new Date();
+      backups.push({
+        path: dir,
+        name: entry.name,
+        createdAt: created.toISOString(),
+        soundCount: backupLibrary.sounds.length,
+        audioCount: audioNames.size,
+        collections: [...backupLibrary.scenes],
+        bytes,
+        missingAudio,
+      });
+    }
+    backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return backups;
+  }
+
+  async function restoreProfileFromPath(filePath: string) {
     const stat = await fsp.stat(filePath).catch(() => null);
     if (!stat || stat.size > MAX_PROFILE_BYTES) throw new Error('That profile could not be read.');
     const parsed = parseProfile(await fsp.readFile(filePath));
+    return restoreParsedProfile(parsed, filePath);
+  }
+
+  async function restoreBackupFromDir(dir: string) {
+    const root = path.resolve(backupsDir());
+    const target = path.resolve(dir);
+    if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
+      throw new Error('That backup is outside the Soundboard backups folder.');
+    }
+    let backupLibrary: Library;
+    try {
+      backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(target, 'library.json'), 'utf8')));
+    } catch {
+      throw new Error('That backup is damaged and cannot be restored.');
+    }
+    const audio = new Map<string, Buffer>();
+    const sounds: ProfileSound[] = [];
+    for (const sound of backupLibrary.sounds) {
+      const base = path.basename(sound.file);
+      if (!base) continue;
+      const data = (await fsp.readFile(path.join(target, 'sounds', base)).catch(() => undefined)) ??
+        (await fsp.readFile(path.join(soundsDir(), base)).catch(() => undefined));
+      if (data) audio.set(base, data);
+      sounds.push({
+        ...packSoundFrom(sound),
+        id: sound.id,
+        hotkey: sound.hotkey,
+        order: sound.order,
+        plays: sound.plays,
+      });
+    }
+    const manifest: ProfileManifest = {
+      format: PROFILE_FORMAT,
+      version: PROFILE_VERSION,
+      app: 'Soundboard',
+      exportedAt: new Date().toISOString(),
+      settings: backupLibrary.settings as unknown as Record<string, unknown>,
+      collections: [...backupLibrary.scenes],
+      sounds,
+    };
+    return restoreParsedProfile(
+      { manifest, audio, missingAudio: [], hotkeyConflicts: [] },
+      `backup ${path.basename(target)}`,
+    );
+  }
+
+  async function restoreParsedProfile(parsed: ParsedProfile, source: string) {
     const previous = library;
     const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
     const settings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
@@ -1874,7 +1991,7 @@ function registerIpc(): void {
     ]);
     const sceneMap = new Map(sceneNames.map((scene) => [scene.toLowerCase(), scene]));
 
-    const backupDir = path.join(app.getPath('userData'), 'backups', `restore-${backupStamp()}`);
+    const backupDir = path.join(backupsDir(), `restore-${backupStamp()}`);
     try {
       await fsp.mkdir(backupDir, { recursive: true });
       await fsp.writeFile(path.join(backupDir, 'library.json'), JSON.stringify(previous, null, 2), 'utf8');
@@ -1962,7 +2079,7 @@ function registerIpc(): void {
     }
 
     log(
-      `[profile] restored ${library.sounds.length} sounds, ${library.scenes.length} collections and all settings from ${filePath} (${skipped} skipped, ${hotkeysCleared} hotkeys cleared, ${movedOld} old files backed up)`,
+      `[restore] restored ${library.sounds.length} sounds, ${library.scenes.length} collections and all settings from ${source} (${skipped} skipped, ${hotkeysCleared} hotkeys cleared, ${movedOld} old files backed up)`,
     );
     return {
       library,
@@ -1973,6 +2090,27 @@ function registerIpc(): void {
       hotkeysCleared,
       backupPath: backupDir,
     };
+  }
+
+  ipcMain.handle('profile:restore', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { path?: unknown };
+    const filePath = typeof value.path === 'string' ? value.path : '';
+    if (!filePath) throw new Error('Choose a profile to restore.');
+    return restoreProfileFromPath(filePath);
+  });
+
+  ipcMain.handle('backup:list', () => listRestoreBackups());
+
+  ipcMain.handle('backup:restore', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { path?: unknown };
+    const dir = typeof value.path === 'string' ? value.path : '';
+    if (!dir) throw new Error('Choose a backup to restore.');
+    return restoreBackupFromDir(dir);
+  });
+
+  ipcMain.handle('backup:openFolder', async () => {
+    await fsp.mkdir(backupsDir(), { recursive: true });
+    await shell.openPath(backupsDir());
   });
 
   ipcMain.handle('sounds:import', async () => {

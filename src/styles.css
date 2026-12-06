@@ -834,6 +834,41 @@ input[type="range"]::-webkit-slider-thumb {
   color: #ffc0c7;
 }
 
+.backupList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.backupItem {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--bg-2);
+}
+
+.backupItem > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.backupItem .btn {
+  flex: 0 0 auto;
+}
+
+.backupEmpty {
+  padding: 18px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 9px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+  text-align: center;
+}
+
 .profileWarning strong {
   color: var(--text);
 }

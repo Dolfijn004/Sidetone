@@ -138,6 +138,18 @@ export type ProfileRestoreResult = {
   backupPath: string;
 };
 
+/** One automatic safety copy written before a profile restore. */
+export type BackupInfo = {
+  path: string;
+  name: string;
+  createdAt: string;
+  soundCount: number;
+  audioCount: number;
+  collections: string[];
+  bytes: number;
+  missingAudio: string[];
+};
+
 export type DeleteResult = { hotkeyFailures: string[]; token: string | null; count: number };
 
 export type UndoResult = { hotkeyFailures: string[]; restored: { sound: Sound; index: number }[] };
@@ -236,6 +248,9 @@ export interface Api {
   exportProfile(): Promise<ProfileExportResult | null>;
   inspectProfile(): Promise<ProfileInfo | null>;
   restoreProfile(path: string): Promise<ProfileRestoreResult>;
+  listBackups(): Promise<BackupInfo[]>;
+  restoreBackup(path: string): Promise<ProfileRestoreResult>;
+  openBackupsFolder(): Promise<void>;
   onSettingsChanged(cb: (settings: Settings) => void): void;
   onLinkStatus(cb: (message: string) => void): void;
   onTrigger(cb: (id: string) => void): void;
