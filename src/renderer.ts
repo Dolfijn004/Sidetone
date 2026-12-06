@@ -1127,7 +1127,7 @@ function renderStatus(): void {
 function renderAll(): void {
   renderScenes();
   renderGrid();
-  if (state.editing) renderEditor();
+  renderEditor();
 }
 
 // ------------------------------------------------------------------ trigger
@@ -1622,7 +1622,10 @@ async function deleteSound(sound: Sound): Promise<void> {
   state.missing.delete(sound.id);
   engine.forget(sound.id);
   peaks.delete(sound.id);
-  state.editing = null;
+  if (state.editing === sound.id) {
+    state.editing = null;
+    state.capturing = null;
+  }
   renderAll();
   toast(
     `Deleted “${sound.name}”`,
@@ -1687,7 +1690,10 @@ async function deleteSelected(): Promise<void> {
     engine.forget(id);
     peaks.delete(id);
   }
-  if (state.editing && ids.includes(state.editing)) state.editing = null;
+  if (state.editing && ids.includes(state.editing)) {
+    state.editing = null;
+    state.capturing = null;
+  }
   setSelecting(false);
   renderAll();
   toast(
