@@ -50,6 +50,8 @@ export type Library = {
 
 export type SaveResult = { hotkeyFailures: string[] };
 
+export type RefreshResult = { added: Sound[]; missing: string[] };
+
 /** Sent once when the window closes so the last un-debounced edit is not lost. */
 export type FlushPayload = {
   sounds: Sound[];
@@ -108,6 +110,8 @@ export interface Api {
   deleteSound(id: string): Promise<SaveResult>;
   deleteSounds(ids: string[]): Promise<SaveResult>;
   getHotkeyFailures(): Promise<string[]>;
+  refreshLibrary(): Promise<RefreshResult>;
+  relinkSound(id: string): Promise<Sound | null>;
   flushSync(payload: FlushPayload): void;
   openSoundsFolder(): Promise<void>;
   ttsVoices(force?: boolean): Promise<TtsVoice[]>;

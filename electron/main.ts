@@ -47,6 +47,7 @@ type Settings = {
 type Library = { version: number; sounds: Sound[]; scenes: string[]; settings: Settings };
 
 const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
+const AUDIO_EXT_LIST = [...AUDIO_EXT].map((ext) => ext.slice(1));
 const PALETTE = ['#7c5cff', '#22b8cf', '#f76707', '#e64980', '#20c997', '#fab005', '#4c6ef5', '#fa5252', '#7048e8', '#15aabf'];
 const EMOJIS = ['🔊', '🎵', '😂', '💥', '🎺', '🥁', '👏', '🚨', '🐸', '🎉', '📣', '🤖'];
 
@@ -169,14 +170,25 @@ function trackChild<T extends ChildProcess>(child: T): T {
   return child;
 }
 
-function killChildren(): void {
-  for (const child of [...liveChildren]) {
+function killTree(child: ChildProcess): void {
+  const pid = child.pid;
+  if (pid && process.platform === 'win32') {
     try {
-      child.kill();
+      spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
+      return;
     } catch {
-      /* already gone */
+      /* fall through to kill() */
     }
   }
+  try {
+    child.kill();
+  } catch {
+    /* already gone */
+  }
+}
+
+function killChildren(): void {
+  for (const child of [...liveChildren]) killTree(child);
   liveChildren.clear();
 }
 
@@ -292,19 +304,27 @@ function writeLibrarySync(): void {
 }
 
 /** Pick up audio files that were dropped into the sounds folder while the app was closed. */
-async function scanSoundsFolder(): Promise<void> {
+async function scanSoundsFolder(): Promise<Sound[]> {
   ensureDirs();
   const known = new Set(library.sounds.map((sound) => sound.file));
-  let added = 0;
+  const created: Sound[] = [];
   for (const name of await fsp.readdir(soundsDir())) {
     if (!AUDIO_EXT.has(path.extname(name).toLowerCase()) || known.has(name)) continue;
-    library.sounds.push(buildSound(randomUUID(), prettyName(name), name));
-    added += 1;
+    const sound = buildSound(randomUUID(), prettyName(name), name);
+    library.sounds.push(sound);
+    created.push(sound);
   }
-  if (added) {
-    log(`[scan] picked up ${added} file${added === 1 ? '' : 's'} from the sounds folder`);
+  if (created.length) {
+    log(`[scan] picked up ${created.length} file${created.length === 1 ? '' : 's'} from the sounds folder`);
     await persist(false);
   }
+  return created;
+}
+
+function missingSoundIds(): string[] {
+  return library.sounds
+    .filter((sound) => sound.file && !fileExists(path.join(soundsDir(), path.basename(sound.file))))
+    .map((sound) => sound.id);
 }
 
 function slug(value: string): string {
@@ -625,7 +645,9 @@ const YTDLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-
 const FFMPEG_URL = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-win32-x64.gz';
 
 const YTDLP_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const YTDLP_CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const LINK_TIMEOUT_MS = 15 * 60 * 1000;
+let lastYtDlpCheck = 0;
 const LINK_MAX_BYTES = 60 * 1024 * 1024;
 
 let linkBusy = false;
@@ -648,10 +670,22 @@ function fileExists(file: string): boolean {
 }
 
 async function fetchBytes(url: string, label: string): Promise<Buffer> {
-  notifyLink(`Downloading ${label}…`);
-  const response = await fetch(url, { redirect: 'follow' });
-  if (!response.ok) throw new Error(`Could not download ${label} (HTTP ${response.status}).`);
-  return Buffer.from(await response.arrayBuffer());
+  let lastError: Error | null = null;
+  for (let attempt = 1; attempt <= 2; attempt += 1) {
+    try {
+      notifyLink(`Downloading ${label}…`);
+      const response = await fetch(url, { redirect: 'follow' });
+      if (!response.ok) throw new Error(`Could not download ${label} (HTTP ${response.status}).`);
+      return Buffer.from(await response.arrayBuffer());
+    } catch (err) {
+      lastError = err as Error;
+      if (attempt === 1) {
+        notifyLink(`${label} download failed — retrying once…`);
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+      }
+    }
+  }
+  throw lastError ?? new Error(`Could not download ${label}.`);
 }
 
 async function installYtDlp(exe: string): Promise<void> {
@@ -668,7 +702,7 @@ async function updateYtDlp(): Promise<string> {
   }
   notifyLink('Updating yt-dlp…');
   return new Promise<string>((resolve, reject) => {
-    const child = execFile(exe, ['-U'], { windowsHide: true, timeout: 120000 }, (error, stdout, stderr) => {
+    const child = execFile(exe, ['-U'], { windowsHide: true, timeout: 60000 }, (error, stdout, stderr) => {
       const text = `${stdout ?? ''}${stderr ?? ''}`.trim();
       if (error) reject(new Error(text || error.message));
       else resolve(text.split(/\r?\n/).filter(Boolean).pop() ?? 'yt-dlp is up to date.');
@@ -681,13 +715,17 @@ async function ensureYtDlp(): Promise<string> {
   const exe = path.join(binDir(), 'yt-dlp.exe');
   if (!fileExists(exe)) {
     await installYtDlp(exe);
+    lastYtDlpCheck = Date.now();
     return exe;
   }
   try {
     const stat = await fsp.stat(exe);
-    if (Date.now() - stat.mtimeMs > YTDLP_MAX_AGE_MS) {
-      notifyLink('yt-dlp is old — checking for an update…');
-      await updateYtDlp().catch(() => undefined);
+    const old = Date.now() - stat.mtimeMs > YTDLP_MAX_AGE_MS;
+    const unchecked = Date.now() - lastYtDlpCheck > YTDLP_CHECK_INTERVAL_MS;
+    if (old || unchecked) {
+      notifyLink('Checking yt-dlp for updates…');
+      await updateYtDlp().catch((err) => log(`[yt-dlp] update check failed: ${(err as Error).message}`));
+      lastYtDlpCheck = Date.now();
     }
   } catch {
     /* keep the existing binary */
@@ -705,14 +743,39 @@ async function ensureFfmpeg(): Promise<string> {
   return exe;
 }
 
+function looksFixableByUpdate(message: string): boolean {
+  return /unable to extract|extractor|http error (?:403|410|429)|sign in to confirm|nsig|player response|no video formats|requested format|javascript|challenge/i.test(
+    message,
+  );
+}
+
 async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound> {
-  const ytDlp = await ensureYtDlp();
+  const exe = await ensureYtDlp();
+  try {
+    return await downloadWithYtDlp(exe, url, format);
+  } catch (err) {
+    const message = (err as Error).message;
+    if (linkCancelled || !looksFixableByUpdate(message)) throw err;
+    notifyLink('The download failed — updating yt-dlp and retrying once…');
+    try {
+      await updateYtDlp();
+    } catch (updateErr) {
+      log(`[yt-dlp] retry update failed: ${(updateErr as Error).message}`);
+    }
+    lastYtDlpCheck = Date.now();
+    return downloadWithYtDlp(path.join(binDir(), 'yt-dlp.exe'), url, format);
+  }
+}
+
+async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat): Promise<Sound> {
   const ffmpegDir = format === 'm4a' ? '' : path.dirname(await ensureFfmpeg());
   const workDir = path.join(app.getPath('temp'), 'soundboard-link', randomUUID());
   await fsp.mkdir(workDir, { recursive: true });
   try {
     const args = [
       '--no-playlist',
+      '--playlist-items',
+      '1',
       '--newline',
       '--no-warnings',
       '--windows-filenames',
@@ -735,7 +798,7 @@ async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound>
       let settled = false;
       const timer = setTimeout(() => {
         linkCancelled = true;
-        child.kill();
+        killTree(child);
       }, LINK_TIMEOUT_MS);
       const finish = (action: () => void): void => {
         if (settled) return;
@@ -806,6 +869,10 @@ async function deleteSoundsById(ids: string[]): Promise<string[]> {
 function registerIpc(): void {
   ipcMain.handle('library:get', () => library);
   ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
+  ipcMain.handle('library:refresh', async () => {
+    const added = await scanSoundsFolder();
+    return { added, missing: missingSoundIds() };
+  });
 
   // The renderer never sends the whole library: it patches one sound, the settings or the
   // scene list at a time, so additions made here (watcher, imports, links) can never be
@@ -840,7 +907,7 @@ function registerIpc(): void {
       buttonLabel: 'Add to soundboard',
       properties: ['openFile', 'multiSelections'],
       filters: [
-        { name: 'Audio', extensions: ['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm'] },
+        { name: 'Audio', extensions: AUDIO_EXT_LIST },
         { name: 'All files', extensions: ['*'] },
       ],
     });
@@ -878,6 +945,29 @@ function registerIpc(): void {
   ipcMain.handle('sounds:read', async (_event, file: string) => {
     const safe = path.basename(String(file));
     return fsp.readFile(path.join(soundsDir(), safe));
+  });
+
+  ipcMain.handle('sounds:relink', async (_event, id: unknown) => {
+    const sound = library.sounds.find((entry) => entry.id === String(id));
+    if (!sound) throw new Error('That sound no longer exists.');
+    if (!win) return null;
+    const result = await dialog.showOpenDialog(win, {
+      title: `Locate the audio for "${sound.name}"`,
+      buttonLabel: 'Use this file',
+      properties: ['openFile'],
+      filters: [
+        { name: 'Audio', extensions: AUDIO_EXT_LIST },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled || !result.filePaths.length) return null;
+    const data = await fsp.readFile(result.filePaths[0]);
+    const stored = await storeBuffer(path.basename(result.filePaths[0]), data);
+    if (!stored) throw new Error('Pick a supported audio file.');
+    sound.file = stored.file;
+    sound.duration = 0;
+    await persist(false);
+    return sound;
   });
 
   ipcMain.handle('library:deleteSound', async (_event, id: unknown) => ({
@@ -970,7 +1060,7 @@ function registerIpc(): void {
   ipcMain.handle('link:cancel', () => {
     if (!linkChild) return;
     linkCancelled = true;
-    linkChild.kill();
+    killTree(linkChild);
   });
 
   ipcMain.handle('link:update', async () => {

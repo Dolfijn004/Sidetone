@@ -11,6 +11,8 @@ const api = {
   deleteSound: (id: string) => ipcRenderer.invoke('library:deleteSound', id),
   deleteSounds: (ids: string[]) => ipcRenderer.invoke('library:deleteSounds', ids),
   getHotkeyFailures: () => ipcRenderer.invoke('library:hotkeyFailures'),
+  refreshLibrary: () => ipcRenderer.invoke('library:refresh'),
+  relinkSound: (id: string) => ipcRenderer.invoke('sounds:relink', id),
   flushSync: (payload: unknown) => ipcRenderer.sendSync('library:flushSync', payload),
   openSoundsFolder: () => ipcRenderer.invoke('sounds:openFolder'),
   ttsVoices: (force?: boolean) => ipcRenderer.invoke('tts:voices', force === true),

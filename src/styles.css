@@ -875,3 +875,50 @@ input[type="color"] {
 .selectionBar .btn {
   padding: 6px 12px;
 }
+
+/* ----------------------------------------------------------- mic / missing */
+
+.meter {
+  height: 6px;
+  border-radius: 999px;
+  background: #0b0e14;
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.meter > div {
+  height: 100%;
+  width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #35d07f, #ffc453 72%, #ff5c72);
+  transition: width 0.05s linear;
+}
+
+.meter.off {
+  opacity: 0.35;
+}
+
+.pad.missing {
+  border-style: dashed;
+  opacity: 0.7;
+}
+
+.pad.missing .emoji {
+  filter: grayscale(1);
+  opacity: 0.6;
+}
+
+.pad.missing .name {
+  color: var(--muted);
+}
+
+.missingWarn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.missingWarn .btn {
+  flex: 0 0 auto;
+}

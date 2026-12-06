@@ -20,6 +20,7 @@ const state = {
   capturingPanic: false,
   selecting: false,
   selected: new Set<string>(),
+  missing: new Set<string>(),
   hotkeyFailures: [] as string[],
 };
 
@@ -91,6 +92,8 @@ const deleteSelectedBtn = $<HTMLButtonElement>('btnDeleteSelected');
 const clearSelectionBtn = $<HTMLButtonElement>('btnClearSelection');
 const panicBtn = $<HTMLButtonElement>('btnPanic');
 const panicClearBtn = $<HTMLButtonElement>('btnPanicClear');
+const micMeterEl = $<HTMLElement>('micMeter');
+const micMeterFillEl = $<HTMLElement>('micMeterFill');
 
 function toast(message: string, bad = false): void {
   const node = h('div', { class: bad ? 'toast bad' : 'toast', text: message });
@@ -239,6 +242,32 @@ function effectiveSettings(): Settings {
   };
 }
 
+function adoptResolvedDevices(): void {
+  const settings = state.lib.settings;
+  const effective = effectiveSettings();
+  let changed = false;
+  const adopt = (
+    idKey: 'boardDeviceId' | 'monitorDeviceId' | 'micDeviceId',
+    labelKey: 'boardDeviceLabel' | 'monitorDeviceLabel' | 'micDeviceLabel',
+  ): void => {
+    const id = effective[idKey];
+    const label = effective[labelKey];
+    if (!id) return;
+    if (settings[idKey] !== id) {
+      settings[idKey] = id;
+      changed = true;
+    }
+    if (label && settings[labelKey] !== label) {
+      settings[labelKey] = label;
+      changed = true;
+    }
+  };
+  adopt('boardDeviceId', 'boardDeviceLabel');
+  adopt('monitorDeviceId', 'monitorDeviceLabel');
+  adopt('micDeviceId', 'micDeviceLabel');
+  if (changed) save();
+}
+
 function fillSelect(select: HTMLSelectElement, kind: MediaDeviceKind, id: string, label: string): void {
   const devices = state.devices.filter((device) => device.kind === kind && device.deviceId);
   select.replaceChildren();
@@ -263,6 +292,8 @@ async function refreshDevices(): Promise<void> {
   fillSelect(boardSel, 'audiooutput', settings.boardDeviceId, settings.boardDeviceLabel);
   fillSelect(monitorSel, 'audiooutput', settings.monitorDeviceId, settings.monitorDeviceLabel);
   fillSelect(micSel, 'audioinput', settings.micDeviceId, settings.micDeviceLabel);
+  adoptResolvedDevices();
+  await engine.applySinks(effectiveSettings());
   updateRouteSummary();
   updateWarning();
 }
@@ -380,11 +411,12 @@ function renderScenes(): void {
 
 function padFor(sound: Sound): HTMLElement {
   const selected = state.selected.has(sound.id);
+  const missing = state.missing.has(sound.id);
   const pad = h('div', {
-    class: `pad${sound.favorite ? ' fav' : ''}${selected ? ' selected' : ''}`,
+    class: `pad${sound.favorite ? ' fav' : ''}${selected ? ' selected' : ''}${missing ? ' missing' : ''}`,
     style: `--accent:${sound.color}`,
     'data-id': sound.id,
-    title: sound.name,
+    title: missing ? `${sound.name} (file missing)` : sound.name,
   });
 
   const meta = h('span', { class: 'meta' });
@@ -392,7 +424,7 @@ function padFor(sound: Sound): HTMLElement {
     const failed = state.hotkeyFailures.some((entry) => entry.includes(sound.hotkey));
     meta.append(h('span', { class: failed ? 'keycap bad' : 'keycap', text: sound.hotkey }));
   }
-  meta.append(h('span', { text: formatTime(sound.duration) }));
+  meta.append(h('span', { text: missing ? 'file missing' : formatTime(sound.duration) }));
 
   const hit = h(
     'button',
@@ -401,6 +433,11 @@ function padFor(sound: Sound): HTMLElement {
       onclick: () => {
         if (state.selecting) {
           toggleSelected(sound.id);
+          return;
+        }
+        if (state.missing.has(sound.id)) {
+          toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
+          openEditor(sound.id);
           return;
         }
         void trigger(sound);
@@ -414,6 +451,15 @@ function padFor(sound: Sound): HTMLElement {
   const tools = h(
     'div',
     { class: 'padTools' },
+    h('button', {
+      class: 'iconBtn',
+      title: 'Stop this sound',
+      text: '■',
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        engine.stop(sound.id);
+      },
+    }),
     h('button', {
       class: 'iconBtn',
       title: 'Preview locally',
@@ -495,6 +541,11 @@ function renderAll(): void {
 // ------------------------------------------------------------------ trigger
 
 async function trigger(sound: Sound): Promise<void> {
+  if (state.missing.has(sound.id)) {
+    toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
+    openEditor(sound.id);
+    return;
+  }
   const target: 'both' | 'board' = state.lib.settings.localMonitor ? 'both' : 'board';
   await engine.play(sound, target);
   const pad = gridEl.querySelector(`.pad[data-id="${sound.id}"]`);
@@ -526,6 +577,20 @@ function renderEditor(): void {
   }
   editorEl.hidden = false;
   editorEl.replaceChildren();
+
+  const missing = state.missing.has(sound.id);
+  const missingBanner = missing
+    ? h(
+        'div',
+        { class: 'warn missingWarn' },
+        h('span', { text: 'The audio file for this sound is missing.' }),
+        h('button', {
+          class: 'btn ghost small',
+          text: 'Locate file…',
+          onclick: () => void relinkSound(sound),
+        }),
+      )
+    : null;
 
   const nameInput = h('input', { class: 'edName', value: sound.name, maxlength: '80', spellcheck: 'false' }) as HTMLInputElement;
   nameInput.addEventListener('input', () => {
@@ -709,6 +774,7 @@ function renderEditor(): void {
 
   editorEl.append(
     head,
+    ...(missingBanner ? [missingBanner] : []),
     canvas,
     trimLabels,
     h('div', { class: 'trimRow' }, startRange, endRange),
@@ -738,14 +804,38 @@ function renderEditor(): void {
         text: '▶ Test',
         onclick: () => void engine.play(sound, 'both'),
       }),
+      h('button', {
+        class: 'btn ghost',
+        text: '■ Stop',
+        title: 'Stop this sound',
+        onclick: () => engine.stop(sound.id),
+      }),
       deleteButton(sound),
     ),
   );
 
-  void computePeaks(sound).then(() => {
-    drawWave(canvas, sound);
-    syncTrimLabels();
-  });
+  if (!missing) {
+    void computePeaks(sound).then(() => {
+      drawWave(canvas, sound);
+      syncTrimLabels();
+    });
+  }
+}
+
+async function relinkSound(sound: Sound): Promise<void> {
+  try {
+    const updated = await window.api.relinkSound(sound.id);
+    if (!updated) return;
+    Object.assign(sound, updated);
+    state.missing.delete(sound.id);
+    engine.forget(sound.id);
+    peaks.delete(sound.id);
+    await fillDuration(sound);
+    renderAll();
+    toast(`Relinked "${sound.name}"`);
+  } catch (err) {
+    toast(`Could not relink: ${(err as Error).message}`, true);
+  }
 }
 
 async function computePeaks(sound: Sound): Promise<void> {
@@ -834,6 +924,7 @@ async function deleteSound(sound: Sound): Promise<void> {
   }
   state.lib.sounds = state.lib.sounds.filter((entry) => entry.id !== sound.id);
   lastSent.sounds.delete(sound.id);
+  state.missing.delete(sound.id);
   engine.forget(sound.id);
   peaks.delete(sound.id);
   state.editing = null;
@@ -890,6 +981,7 @@ async function deleteSelected(): Promise<void> {
   state.lib.sounds = state.lib.sounds.filter((sound) => !wanted.has(sound.id));
   for (const id of ids) {
     lastSent.sounds.delete(id);
+    state.missing.delete(id);
     engine.forget(id);
     peaks.delete(id);
   }
@@ -1119,6 +1211,12 @@ function bindEvents(): void {
 
   navigator.mediaDevices?.addEventListener('devicechange', () => void handleDeviceChange());
 
+  let focusRefreshTimer = 0;
+  window.addEventListener('focus', () => {
+    window.clearTimeout(focusRefreshTimer);
+    focusRefreshTimer = window.setTimeout(() => void refreshFromDisk(true), 500);
+  });
+
   searchInput.addEventListener('input', () => {
     state.query = searchInput.value;
     renderGrid();
@@ -1240,6 +1338,30 @@ async function afterImport(created: Sound[]): Promise<void> {
   for (const sound of created) void fillDuration(sound);
   toast(`Added ${created.length} sound${created.length === 1 ? '' : 's'}`);
   save();
+}
+
+async function refreshFromDisk(announce: boolean): Promise<void> {
+  try {
+    const result = await window.api.refreshLibrary();
+    state.missing = new Set(result.missing);
+    let added = 0;
+    for (const sound of result.added) {
+      if (!state.lib.sounds.some((entry) => entry.id === sound.id)) {
+        state.lib.sounds.push(sound);
+        added += 1;
+      }
+    }
+    if (added) {
+      for (const sound of result.added) void fillDuration(sound);
+      renderAll();
+      if (announce) toast(`Found ${added} new sound${added === 1 ? '' : 's'} in the sounds folder`);
+    } else {
+      renderGrid();
+      if (state.editing) renderEditor();
+    }
+  } catch {
+    /* the sounds folder may be temporarily unavailable */
+  }
 }
 
 async function fillDuration(sound: Sound): Promise<void> {
@@ -1454,17 +1576,31 @@ async function handleDeviceChange(): Promise<void> {
   deviceChangeTimer = window.setTimeout(() => {
     deviceChangeTimer = null;
     void (async () => {
+      const beforeMic = effectiveSettings().micDeviceId;
       await refreshDevices();
+      const afterMic = effectiveSettings().micDeviceId;
       if (state.lib.settings.micPassthrough) {
-        const ok = await engine.startMic(effectiveSettings().micDeviceId);
-        if (!ok) {
-          handleMicLost();
-          return;
+        // Only touch the mic stream when the microphone actually changed or died;
+        // an output being plugged in used to cause a pointless mic dropout.
+        if (afterMic !== beforeMic || !engine.micRunning) {
+          const ok = await engine.startMic(afterMic);
+          if (!ok) {
+            handleMicLost();
+            return;
+          }
         }
       }
       await applyRouting(false);
     })();
   }, 600);
+}
+
+function pumpMicMeter(): void {
+  const active = state.lib.settings.micPassthrough && engine.micRunning;
+  micMeterEl.classList.toggle('off', !active);
+  const level = active ? Math.min(1, Math.sqrt(engine.getMicLevel()) * 2.4) : 0;
+  micMeterFillEl.style.width = `${Math.round(level * 100)}%`;
+  window.requestAnimationFrame(pumpMicMeter);
 }
 
 function refreshControls(): void {
@@ -1500,6 +1636,7 @@ async function boot(): Promise<void> {
   }
   state.lib.settings = { ...defaultSettings(), ...state.lib.settings };
   markLibrarySynced();
+  await refreshFromDisk(false);
 
   refreshControls();
   await engine.init(effectiveSettings());
@@ -1528,6 +1665,7 @@ async function boot(): Promise<void> {
 
   renderAll();
   updateWarning();
+  window.requestAnimationFrame(pumpMicMeter);
   void backfillDurations();
 
   window.api.onTrigger((id) => {

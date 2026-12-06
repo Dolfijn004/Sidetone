@@ -11,7 +11,7 @@ const DUCK_THRESHOLD = 0.012;
 const CACHE_MAX_SECONDS = 180;
 const CACHE_MAX_SOUND_SECONDS = 45;
 
-type Voice = { gain: GainNode; ctx: DeviceContext };
+type Voice = { gain: GainNode; ctx: DeviceContext; soundId?: string };
 
 type PlayOptions = {
   volume: number;
@@ -62,6 +62,7 @@ export class AudioEngine {
   private previewBus: GainNode | null = null;
   private analyser: AnalyserNode | null = null;
   private analyserSink: GainNode | null = null;
+  private analyserData: Float32Array<ArrayBuffer> | null = null;
   private micStream: MediaStream | null = null;
   private micNode: MediaStreamAudioSourceNode | null = null;
   private duckTimer: number | null = null;
@@ -100,6 +101,19 @@ export class AudioEngine {
 
   get supportsSinkSelection(): boolean {
     return !!this.board && typeof this.board.setSinkId === 'function';
+  }
+
+  get micRunning(): boolean {
+    return !!this.micStream;
+  }
+
+  /** Current microphone RMS (0..1), for the level meter. */
+  getMicLevel(): number {
+    if (!this.analyser || !this.analyserData) return 0;
+    this.analyser.getFloatTimeDomainData(this.analyserData);
+    let sum = 0;
+    for (let i = 0; i < this.analyserData.length; i += 1) sum += this.analyserData[i] * this.analyserData[i];
+    return Math.sqrt(sum / this.analyserData.length);
   }
 
   async resume(): Promise<void> {
@@ -162,11 +176,11 @@ export class AudioEngine {
     const options = playOptions(sound);
     if (target !== 'monitor') {
       const buffer = await this.buffer(sound, 'board');
-      if (buffer && this.board && this.soundBus) this.start(this.board, this.soundBus, buffer, options);
+      if (buffer && this.board && this.soundBus) this.start(this.board, this.soundBus, buffer, options, sound.id);
     }
     if (target !== 'board') {
       const buffer = await this.buffer(sound, 'monitor');
-      if (buffer && this.monitor && this.previewBus) this.start(this.monitor, this.previewBus, buffer, options);
+      if (buffer && this.monitor && this.previewBus) this.start(this.monitor, this.previewBus, buffer, options, sound.id);
     }
   }
 
@@ -191,6 +205,37 @@ export class AudioEngine {
       }
     }
     return played;
+  }
+
+  /** Stop only the voices belonging to one sound (both outputs). */
+  stop(soundId: string): void {
+    const targets = [...this.voices].filter(([, voice]) => voice.soundId === soundId);
+    if (!targets.length) return;
+    for (const [source, voice] of targets) {
+      try {
+        voice.gain.gain.cancelScheduledValues(voice.ctx.currentTime);
+        voice.gain.gain.setTargetAtTime(0.0001, voice.ctx.currentTime, 0.02);
+      } catch {
+        /* ignore */
+      }
+      try {
+        source.stop(voice.ctx.currentTime + 0.12);
+      } catch {
+        /* ignore */
+      }
+    }
+    window.setTimeout(() => {
+      for (const [source, voice] of targets) {
+        try {
+          source.disconnect();
+          voice.gain.disconnect();
+        } catch {
+          /* ignore */
+        }
+        this.voices.delete(source);
+      }
+      this.emitVoices();
+    }, 220);
   }
 
   async stopAll(): Promise<void> {
@@ -221,7 +266,13 @@ export class AudioEngine {
     }, 220);
   }
 
-  private start(ctx: DeviceContext, bus: GainNode, buffer: AudioBuffer, options: PlayOptions): void {
+  private start(
+    ctx: DeviceContext,
+    bus: GainNode,
+    buffer: AudioBuffer,
+    options: PlayOptions,
+    soundId?: string,
+  ): void {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
 
@@ -261,7 +312,7 @@ export class AudioEngine {
       source.start(0, startAt, Math.max(0.02, endAt - startAt));
     }
 
-    this.voices.set(source, { gain, ctx });
+    this.voices.set(source, { gain, ctx, soundId });
     this.emitVoices();
 
     source.onended = () => {
@@ -397,6 +448,7 @@ export class AudioEngine {
       this.analyser = this.board.createAnalyser();
       this.analyser.fftSize = 512;
       this.analyser.smoothingTimeConstant = 0.4;
+      this.analyserData = new Float32Array(this.analyser.fftSize);
       this.analyserSink = this.board.createGain();
       this.analyserSink.gain.value = 0;
       this.micBus.connect(this.analyser);
@@ -427,6 +479,7 @@ export class AudioEngine {
     this.micStream = null;
     this.analyser = null;
     this.analyserSink = null;
+    this.analyserData = null;
   }
 
   private startDuckLoop(): void {
@@ -443,8 +496,8 @@ export class AudioEngine {
   }
 
   private tickDuck(): void {
-    if (!this.analyser || !this.board || !this.soundBus || !this.settings) return;
-    const data = new Float32Array(this.analyser.fftSize);
+    if (!this.analyser || !this.analyserData || !this.board || !this.soundBus || !this.settings) return;
+    const data = this.analyserData;
     this.analyser.getFloatTimeDomainData(data);
     let sum = 0;
     for (let i = 0; i < data.length; i += 1) sum += data[i] * data[i];
