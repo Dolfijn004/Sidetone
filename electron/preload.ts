@@ -21,6 +21,7 @@ const api = {
   openSpeechSettings: () => ipcRenderer.invoke('tts:openSettings'),
   downloadLink: (request: { url: string; format: 'mp3' | 'm4a' | 'wav' }) =>
     ipcRenderer.invoke('link:download', request),
+  inspectLink: (request: { url: string }) => ipcRenderer.invoke('link:inspect', request),
   cancelLink: () => ipcRenderer.invoke('link:cancel'),
   updateYtDlp: () => ipcRenderer.invoke('link:update'),
   onLinkStatus: (cb: (message: string) => void) => {

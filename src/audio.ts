@@ -167,7 +167,10 @@ export class AudioEngine {
       return false;
     }
     try {
-      await ctx.setSinkId(deviceId || '');
+      // "default" / "communications" are enumerateDevices pseudo-IDs, not real
+      // sink IDs. Web Audio expects an empty string for the system default.
+      const sinkId = deviceId === 'default' || deviceId === 'communications' ? '' : deviceId;
+      await ctx.setSinkId(sinkId);
       return true;
     } catch (err) {
       this.onNotice?.(`Could not switch output device: ${(err as Error).message}`);

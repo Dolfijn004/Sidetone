@@ -42,6 +42,7 @@ export type Settings = {
   /** How far sounds drop while talking: 0.65 = 65% quieter. */
   duckAmount: number;
   sortBy: SortBy;
+  linkFormat: LinkFormat;
   localMonitor: boolean;
   masterVolume: number;
   ttsVoice: string;
@@ -89,6 +90,16 @@ export type LinkFormat = 'mp3' | 'm4a' | 'wav';
 
 export type LinkRequest = { url: string; format: LinkFormat };
 
+export type LinkInfo = {
+  title: string;
+  uploader: string;
+  duration: number;
+  filesize: number | null;
+  /** Best audio extension yt-dlp would use (m4a, webm, opus, …). */
+  ext: string;
+  live: boolean;
+};
+
 export function defaultSettings(): Settings {
   return {
     boardDeviceId: '',
@@ -103,6 +114,7 @@ export function defaultSettings(): Settings {
     duckThreshold: -38,
     duckAmount: 0.65,
     sortBy: 'default',
+    linkFormat: 'mp3',
     localMonitor: true,
     masterVolume: 1,
     ttsVoice: '',
@@ -130,6 +142,7 @@ export interface Api {
   ttsSpeak(request: TtsRequest): Promise<Uint8Array>;
   openSpeechSettings(): Promise<void>;
   downloadLink(request: LinkRequest): Promise<Sound>;
+  inspectLink(request: { url: string }): Promise<LinkInfo>;
   cancelLink(): Promise<void>;
   updateYtDlp(): Promise<string>;
   onLinkStatus(cb: (message: string) => void): void;

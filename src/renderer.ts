@@ -86,6 +86,9 @@ const linkPanelEl = $<HTMLElement>('linkPanel');
 const linkUrlEl = $<HTMLInputElement>('linkUrl');
 const linkFormatEl = $<HTMLSelectElement>('linkFormat');
 const linkStatusEl = $<HTMLElement>('linkStatus');
+const linkPreviewEl = $<HTMLElement>('linkPreview');
+const linkPreviewTitleEl = $<HTMLElement>('linkPreviewTitle');
+const linkPreviewMetaEl = $<HTMLElement>('linkPreviewMeta');
 const selectBtn = $<HTMLButtonElement>('btnSelect');
 const selectionBarEl = $<HTMLElement>('selectionBar');
 const selectionCountEl = $<HTMLElement>('selectionCount');
@@ -106,6 +109,15 @@ function toast(message: string, bad = false): void {
   const node = h('div', { class: bad ? 'toast bad' : 'toast', text: message });
   toastsEl.append(node);
   window.setTimeout(() => node.remove(), bad ? 6000 : 3200);
+}
+
+const emojiSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+
+function firstGrapheme(value: string): string {
+  const trimmed = value.trim();
+  if (!trimmed) return '';
+  for (const part of emojiSegmenter.segment(trimmed)) return part.segment;
+  return '';
 }
 
 function formatClock(seconds: number): string {
@@ -250,12 +262,17 @@ function flushOnUnload(): void {
 // ------------------------------------------------------------------ devices
 
 function resolveId(kind: MediaDeviceKind, id: string, label: string): string {
+  // "default" and "communications" are enumerateDevices pseudo-IDs. Web Audio's
+  // setSinkId wants an empty string for the system default, so never persist those.
+  const normalized = id === 'default' || id === 'communications' ? '' : id;
+  if (!normalized) return '';
   const devices = state.devices.filter((device) => device.kind === kind && device.deviceId);
-  if (!devices.length) return id;
-  if (id && devices.some((device) => device.deviceId === id)) return id;
+  if (!devices.length) return normalized;
+  if (devices.some((device) => device.deviceId === normalized)) return normalized;
   if (label) {
     const byLabel = devices.find((device) => device.label === label);
-    if (byLabel) return byLabel.deviceId;
+    const byLabelId = byLabel?.deviceId;
+    if (byLabelId && byLabelId !== 'default' && byLabelId !== 'communications') return byLabelId;
   }
   return '';
 }
@@ -284,6 +301,10 @@ function adoptResolvedDevices(): void {
     idKey: 'boardDeviceId' | 'monitorDeviceId' | 'micDeviceId',
     labelKey: 'boardDeviceLabel' | 'monitorDeviceLabel' | 'micDeviceLabel',
   ): void => {
+    if (settings[idKey] === 'default' || settings[idKey] === 'communications') {
+      settings[idKey] = '';
+      changed = true;
+    }
     const id = effective[idKey];
     const label = effective[labelKey];
     if (!id) return;
@@ -1011,11 +1032,12 @@ function renderEditor(): void {
   const emojiInput = h('input', {
     class: 'edInput',
     value: sound.emoji,
-    maxlength: '2',
     'aria-label': 'Emoji',
   }) as HTMLInputElement;
   emojiInput.addEventListener('input', () => {
-    sound.emoji = emojiInput.value;
+    const next = firstGrapheme(emojiInput.value) || '🔊';
+    if (emojiInput.value !== next) emojiInput.value = next;
+    sound.emoji = next;
     save();
     renderGrid();
   });
@@ -1414,6 +1436,12 @@ function bindEvents(): void {
       void downloadLink();
     }
   });
+  linkUrlEl.addEventListener('input', clearLinkPreview);
+  linkFormatEl.addEventListener('change', () => {
+    state.lib.settings.linkFormat = linkFormatEl.value as LinkFormat;
+    save();
+  });
+  $<HTMLButtonElement>('btnLinkInfo').addEventListener('click', () => void inspectLink());
 
   boardSel.addEventListener('change', () => {
     state.lib.settings.boardDeviceId = boardSel.value;
@@ -1783,12 +1811,73 @@ let linkBusy = false;
 function openLink(): void {
   closeEditor();
   closeTts();
+  linkFormatEl.value = state.lib.settings.linkFormat;
+  clearLinkPreview();
   linkPanelEl.hidden = false;
   linkUrlEl.focus();
 }
 
 function closeLink(): void {
   linkPanelEl.hidden = true;
+}
+
+function clearLinkPreview(): void {
+  linkPreviewEl.hidden = true;
+  linkPreviewTitleEl.textContent = '';
+  linkPreviewMetaEl.textContent = '';
+  linkPreviewMetaEl.classList.remove('bad');
+  linkStatusEl.textContent = '';
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || !Number.isFinite(bytes)) return '—';
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function inspectLink(): Promise<void> {
+  if (linkBusy) return;
+  const url = linkUrlEl.value.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    toast('Paste a full http(s) link.', true);
+    linkUrlEl.focus();
+    return;
+  }
+  const infoButton = $<HTMLButtonElement>('btnLinkInfo');
+  const downloadButton = $<HTMLButtonElement>('btnLinkGo');
+  linkBusy = true;
+  infoButton.disabled = true;
+  downloadButton.disabled = true;
+  linkStatusEl.textContent = 'Reading link…';
+  try {
+    const info = await window.api.inspectLink({ url });
+    linkPreviewTitleEl.textContent = info.title;
+    const parts = [
+      info.uploader,
+      info.live ? 'live' : info.duration ? formatClock(info.duration) : '',
+      info.ext ? info.ext.toUpperCase() : '',
+      info.filesize !== null ? `~${formatBytes(info.filesize)}` : '',
+    ].filter(Boolean);
+    linkPreviewMetaEl.textContent = parts.join('  ·  ');
+    const tooBig = info.filesize !== null && info.filesize > 60 * 1024 * 1024;
+    if (tooBig) linkPreviewMetaEl.textContent += '  ·  larger than 60 MB';
+    if (info.live) linkPreviewMetaEl.textContent += '  ·  live link';
+    linkPreviewMetaEl.classList.toggle('bad', tooBig || info.live);
+    linkPreviewEl.hidden = false;
+    linkStatusEl.textContent = tooBig
+      ? 'That source is over the 60 MB import limit.'
+      : info.live
+        ? 'Live streams need to finish first; yt-dlp cannot import an active stream.'
+        : 'Preview loaded.';
+  } catch (err) {
+    clearLinkPreview();
+    linkStatusEl.textContent = '';
+    toast(`Could not read link: ${(err as Error).message}`, true);
+  } finally {
+    linkBusy = false;
+    infoButton.disabled = false;
+    downloadButton.disabled = false;
+  }
 }
 
 async function downloadLink(): Promise<void> {
@@ -1815,6 +1904,7 @@ async function downloadLink(): Promise<void> {
     save();
     toast(`Added “${sound.name}”`);
     linkUrlEl.value = '';
+    clearLinkPreview();
     closeLink();
   } catch (err) {
     toast(`Download failed: ${(err as Error).message}`, true);
@@ -1902,6 +1992,7 @@ function refreshControls(): void {
   ttsRateEl.value = String(settings.ttsRate);
   ttsRateOut.textContent = ttsRateEl.value;
   sortSel.value = settings.sortBy;
+  linkFormatEl.value = settings.linkFormat;
   duckCheck.checked = settings.duckSounds;
   duckCheck.disabled = !settings.micPassthrough;
   const duckAdjustable = settings.micPassthrough && settings.duckSounds;

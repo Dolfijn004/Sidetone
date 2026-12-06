@@ -41,6 +41,7 @@ type Settings = {
   duckThreshold: number;
   duckAmount: number;
   sortBy: 'default' | 'name' | 'newest' | 'plays';
+  linkFormat: 'mp3' | 'm4a' | 'wav';
   localMonitor: boolean;
   masterVolume: number;
   ttsVoice: string;
@@ -102,6 +103,7 @@ function defaultSettings(): Settings {
     duckThreshold: -38,
     duckAmount: 0.65,
     sortBy: 'default',
+    linkFormat: 'mp3',
     localMonitor: true,
     masterVolume: 1,
     ttsVoice: '',
@@ -130,6 +132,7 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
       value.sortBy === 'name' || value.sortBy === 'newest' || value.sortBy === 'plays'
         ? value.sortBy
         : 'default',
+    linkFormat: value.linkFormat === 'm4a' || value.linkFormat === 'wav' ? value.linkFormat : 'mp3',
     localMonitor: typeof value.localMonitor === 'boolean' ? value.localMonitor : base.localMonitor,
     masterVolume: Math.max(0, Math.min(1.5, num(value.masterVolume, base.masterVolume))),
     ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice : '',
@@ -655,6 +658,14 @@ async function synthesizeTts(
 // ------------------------------------------------------------ link importer
 
 type LinkFormat = 'mp3' | 'm4a' | 'wav';
+type LinkInfo = {
+  title: string;
+  uploader: string;
+  duration: number;
+  filesize: number | null;
+  ext: string;
+  live: boolean;
+};
 
 const YTDLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
 const FFMPEG_URL = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-win32-x64.gz';
@@ -764,12 +775,59 @@ function looksFixableByUpdate(message: string): boolean {
   );
 }
 
+async function inspectLink(url: string): Promise<LinkInfo> {
+  const exe = await ensureYtDlp();
+  notifyLink('Reading link metadata…');
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = trackChild(
+      execFile(
+        exe,
+        ['-J', '--no-playlist', '--playlist-items', '1', '--no-warnings', url],
+        { windowsHide: true, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
+        (error, output, stderr) => {
+          const text = `${output ?? ''}${stderr ?? ''}`.trim();
+          if (error) reject(new Error(text || error.message));
+          else resolve(output ?? '');
+        },
+      ),
+    );
+    linkChild = child;
+  });
+  linkChild = null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    throw new Error('yt-dlp returned unreadable metadata for that link.');
+  }
+  const root = (parsed ?? {}) as Record<string, unknown>;
+  const first = root._type === 'playlist' && Array.isArray(root.entries) ? root.entries[0] : root;
+  const info = (first ?? {}) as Record<string, unknown>;
+  const size = typeof info.filesize === 'number' ? info.filesize : info.filesize_approx;
+  return {
+    title: typeof info.title === 'string' && info.title.trim() ? info.title.trim() : 'Untitled',
+    uploader:
+      typeof info.uploader === 'string'
+        ? info.uploader
+        : typeof info.channel === 'string'
+          ? info.channel
+          : '',
+    duration: typeof info.duration === 'number' && Number.isFinite(info.duration) ? info.duration : 0,
+    filesize: typeof size === 'number' && Number.isFinite(size) ? size : null,
+    ext: typeof info.ext === 'string' ? info.ext : '',
+    live: info.is_live === true || info.live_status === 'is_live',
+  };
+}
+
 async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound> {
   const exe = await ensureYtDlp();
   try {
     return await downloadWithYtDlp(exe, url, format);
   } catch (err) {
     const message = (err as Error).message;
+    if (/max-filesize|larger than .*mb/i.test(message)) {
+      throw new Error('That audio is larger than 60 MB (very long video). Use a shorter link, or trim it first.');
+    }
     if (linkCancelled || !looksFixableByUpdate(message)) throw err;
     notifyLink('The download failed — updating yt-dlp and retrying once…');
     try {
@@ -791,6 +849,8 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
       '--no-playlist',
       '--playlist-items',
       '1',
+      '--max-filesize',
+      '60M',
       '--newline',
       '--no-warnings',
       '--windows-filenames',
@@ -1055,6 +1115,21 @@ function registerIpc(): void {
     const engine = value.engine === 'winrt' ? 'winrt' : 'sapi';
     const rate = Math.max(-10, Math.min(10, Math.round(num(value.rate, 0))));
     return synthesizeTts(text, voice, engine, rate);
+  });
+
+  ipcMain.handle('link:inspect', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { url?: unknown };
+    const url = typeof value.url === 'string' ? value.url.trim() : '';
+    if (!/^https?:\/\//i.test(url)) throw new Error('Paste a full http(s) link.');
+    if (linkBusy) throw new Error('Wait for the current link to finish.');
+    linkBusy = true;
+    linkCancelled = false;
+    try {
+      return await inspectLink(url);
+    } finally {
+      linkBusy = false;
+      linkChild = null;
+    }
   });
 
   ipcMain.handle('link:download', async (_event, payload: unknown) => {

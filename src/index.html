@@ -173,26 +173,31 @@
           spellcheck="false"
           placeholder="https://www.youtube.com/watch?v=…"
         />
-        <span class="hint">YouTube and most sites yt-dlp supports. Playlists are ignored.</span>
+        <span class="hint">YouTube and most sites yt-dlp supports. Only the first item of a playlist is imported.</span>
       </div>
       <div class="edRow">
         <label for="linkFormat">Format</label>
         <select id="linkFormat" class="edSelect">
           <option value="mp3">MP3 (converted)</option>
-          <option value="m4a">M4A (original audio, fastest)</option>
+          <option value="m4a">Best original audio (M4A when offered)</option>
           <option value="wav">WAV (uncompressed)</option>
         </select>
+      </div>
+      <div id="linkPreview" class="linkPreview" role="status" aria-live="polite" hidden>
+        <div id="linkPreviewTitle" class="linkPreviewTitle"></div>
+        <div id="linkPreviewMeta" class="linkPreviewMeta"></div>
       </div>
       <div class="edActions">
         <button id="btnLinkGo" class="btn primary">Download and add</button>
         <button id="btnLinkCancel" class="btn ghost" hidden>Cancel</button>
       </div>
       <div class="row">
+        <button id="btnLinkInfo" class="btn ghost small">Preview link</button>
         <button id="btnLinkUpdate" class="btn ghost small">Update yt-dlp</button>
       </div>
-      <p id="linkStatus" class="hint linkStatus"></p>
+      <p id="linkStatus" class="hint linkStatus" aria-live="polite"></p>
       <p class="hint">
-        The first download fetches yt-dlp and ffmpeg once (about 105 MB) into this app's data folder, then reuses them.
+        The first MP3/WAV download fetches yt-dlp and ffmpeg once (about 105 MB) into this app's data folder, then reuses them. Files over 60 MB are rejected.
       </p>
     </aside>
 
