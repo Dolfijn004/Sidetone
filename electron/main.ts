@@ -1,0 +1,1055 @@
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, protocol, session, shell } from 'electron';
+import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
+import * as path from 'node:path';
+import * as zlib from 'node:zlib';
+
+type Sound = {
+  id: string;
+  name: string;
+  file: string;
+  emoji: string;
+  color: string;
+  volume: number;
+  scene: string;
+  hotkey: string;
+  trimStart: number;
+  trimEnd: number;
+  loop: boolean;
+  favorite: boolean;
+  createdAt: number;
+  duration: number;
+  speed: number;
+  normalize: boolean;
+  fadeIn: number;
+  fadeOut: number;
+};
+
+type Settings = {
+  boardDeviceId: string;
+  boardDeviceLabel: string;
+  monitorDeviceId: string;
+  monitorDeviceLabel: string;
+  micDeviceId: string;
+  micDeviceLabel: string;
+  micPassthrough: boolean;
+  micVolume: number;
+  duckSounds: boolean;
+  localMonitor: boolean;
+  masterVolume: number;
+  ttsVoice: string;
+  ttsRate: number;
+  panicHotkey: string;
+};
+
+type Library = { version: number; sounds: Sound[]; scenes: string[]; settings: Settings };
+
+const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
+const PALETTE = ['#7c5cff', '#22b8cf', '#f76707', '#e64980', '#20c997', '#fab005', '#4c6ef5', '#fa5252', '#7048e8', '#15aabf'];
+const EMOJIS = ['🔊', '🎵', '😂', '💥', '🎺', '🥁', '👏', '🚨', '🐸', '🎉', '📣', '🤖'];
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.woff2': 'font/woff2',
+};
+
+const rendererRoot = () => path.join(app.getAppPath(), 'dist', 'renderer');
+const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
+const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
+const backupPath = () => `${libraryPath()}.bak`;
+const logPath = () => path.join(app.getPath('userData'), 'soundboard.log');
+
+function log(message: string): void {
+  console.log(message);
+  try {
+    fs.mkdirSync(path.dirname(logPath()), { recursive: true });
+    if (fs.existsSync(logPath()) && fs.statSync(logPath()).size > 2 * 1024 * 1024) {
+      fs.copyFileSync(logPath(), `${logPath()}.1`);
+      fs.writeFileSync(logPath(), '');
+    }
+    fs.appendFileSync(logPath(), `${new Date().toISOString()} ${message}\n`);
+  } catch {
+    /* logging must never break the app */
+  }
+}
+
+const num = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+function defaultSettings(): Settings {
+  return {
+    boardDeviceId: '',
+    boardDeviceLabel: '',
+    monitorDeviceId: '',
+    monitorDeviceLabel: '',
+    micDeviceId: '',
+    micDeviceLabel: '',
+    micPassthrough: false,
+    micVolume: 1,
+    duckSounds: true,
+    localMonitor: true,
+    masterVolume: 1,
+    ttsVoice: '',
+    ttsRate: 0,
+    panicHotkey: 'Control+Alt+Escape',
+  };
+}
+
+function normalizeSettings(raw: Partial<Settings>): Settings {
+  const base = defaultSettings();
+  const value = raw ?? {};
+  return {
+    ...base,
+    boardDeviceId: typeof value.boardDeviceId === 'string' ? value.boardDeviceId : '',
+    boardDeviceLabel: typeof value.boardDeviceLabel === 'string' ? value.boardDeviceLabel : '',
+    monitorDeviceId: typeof value.monitorDeviceId === 'string' ? value.monitorDeviceId : '',
+    monitorDeviceLabel: typeof value.monitorDeviceLabel === 'string' ? value.monitorDeviceLabel : '',
+    micDeviceId: typeof value.micDeviceId === 'string' ? value.micDeviceId : '',
+    micDeviceLabel: typeof value.micDeviceLabel === 'string' ? value.micDeviceLabel : '',
+    micPassthrough: value.micPassthrough === true,
+    micVolume: Math.max(0, Math.min(1.5, num(value.micVolume, base.micVolume))),
+    duckSounds: typeof value.duckSounds === 'boolean' ? value.duckSounds : base.duckSounds,
+    localMonitor: typeof value.localMonitor === 'boolean' ? value.localMonitor : base.localMonitor,
+    masterVolume: Math.max(0, Math.min(1.5, num(value.masterVolume, base.masterVolume))),
+    ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice : '',
+    ttsRate: Math.max(-10, Math.min(10, Math.round(num(value.ttsRate, 0)))),
+    panicHotkey: typeof value.panicHotkey === 'string' ? value.panicHotkey : base.panicHotkey,
+  };
+}
+
+function normalizeSound(raw: Partial<Sound>): Sound {
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : randomUUID(),
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Untitled',
+    file: typeof raw.file === 'string' ? raw.file : '',
+    emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji : '🔊',
+    color: typeof raw.color === 'string' && raw.color ? raw.color : PALETTE[0],
+    volume: Math.max(0, Math.min(2, num(raw.volume, 1))),
+    scene: typeof raw.scene === 'string' ? raw.scene : '',
+    hotkey: typeof raw.hotkey === 'string' ? raw.hotkey : '',
+    trimStart: Math.max(0, Math.min(1, num(raw.trimStart, 0))),
+    trimEnd: Math.max(0, Math.min(1, num(raw.trimEnd, 1))),
+    loop: raw.loop === true,
+    favorite: raw.favorite === true,
+    createdAt: num(raw.createdAt, Date.now()),
+    duration: Math.max(0, num(raw.duration, 0)),
+    speed: Math.max(0.25, Math.min(4, num(raw.speed, 1))),
+    normalize: raw.normalize === true,
+    fadeIn: Math.max(0, Math.min(5000, num(raw.fadeIn, 0))),
+    fadeOut: Math.max(0, Math.min(5000, num(raw.fadeOut, 0))),
+  };
+}
+
+function normalizeLibrary(raw: unknown): Library {
+  const value = (raw ?? {}) as Partial<Library>;
+  return {
+    version: 1,
+    sounds: Array.isArray(value.sounds) ? value.sounds.map((sound) => normalizeSound(sound)) : [],
+    scenes: Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [],
+    settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>),
+  };
+}
+
+let library: Library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+let win: BrowserWindow | null = null;
+const writing = new Set<string>();
+const queued = new Set<string>();
+const liveChildren = new Set<ChildProcess>();
+
+function trackChild<T extends ChildProcess>(child: T): T {
+  liveChildren.add(child);
+  child.once('close', () => liveChildren.delete(child));
+  return child;
+}
+
+function killChildren(): void {
+  for (const child of [...liveChildren]) {
+    try {
+      child.kill();
+    } catch {
+      /* already gone */
+    }
+  }
+  liveChildren.clear();
+}
+
+function ensureDirs(): void {
+  fs.mkdirSync(soundsDir(), { recursive: true });
+}
+
+function loadLibrary(): void {
+  for (const candidate of [libraryPath(), backupPath()]) {
+    try {
+      library = normalizeLibrary(JSON.parse(fs.readFileSync(candidate, 'utf8')));
+      if (candidate !== libraryPath()) log(`[library] recovered from ${path.basename(candidate)}`);
+      return;
+    } catch {
+      /* try the backup next */
+    }
+  }
+  library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+}
+
+let lastHotkeyFailures: string[] = [];
+const registeredHotkeys = new Map<string, { accel: string; target: string }>();
+
+/** Registers only shortcuts that are new or changed, so existing hotkeys never go dead. */
+function reconcileHotkeys(): string[] {
+  const desired = new Map<string, { accel: string; target: string; action: () => void; label: string }>();
+  const failures: string[] = [];
+  const want = (accel: string, target: string, action: () => void, label: string): void => {
+    const trimmed = accel.trim();
+    const key = trimmed.toLowerCase();
+    if (!key) return;
+    if (desired.has(key)) {
+      failures.push(label);
+      return;
+    }
+    desired.set(key, { accel: trimmed, target, action, label });
+  };
+
+  if (library.settings.panicHotkey) {
+    want(
+      library.settings.panicHotkey,
+      'panic',
+      () => win?.webContents.send('sound:stop'),
+      `Stop everything (${library.settings.panicHotkey})`,
+    );
+  }
+  for (const sound of library.sounds) {
+    if (!sound.hotkey) continue;
+    want(sound.hotkey, sound.id, () => win?.webContents.send('sound:trigger', sound.id), `${sound.name} (${sound.hotkey})`);
+  }
+
+  for (const [key, entry] of [...registeredHotkeys]) {
+    const next = desired.get(key);
+    if (next && next.target === entry.target && next.accel === entry.accel) continue;
+    try {
+      globalShortcut.unregister(entry.accel);
+    } catch {
+      /* ignore */
+    }
+    registeredHotkeys.delete(key);
+  }
+
+  for (const [key, entry] of desired) {
+    if (registeredHotkeys.has(key)) continue;
+    let ok = false;
+    try {
+      ok = globalShortcut.register(entry.accel, entry.action);
+    } catch {
+      ok = false;
+    }
+    if (ok) registeredHotkeys.set(key, { accel: entry.accel, target: entry.target });
+    else failures.push(entry.label);
+  }
+  return failures;
+}
+
+let writeChain: Promise<void> = Promise.resolve();
+
+/** Atomic write + rolling .bak, serialized so two saves can never interleave. */
+function persist(register = false): Promise<string[]> {
+  const task = writeChain.then(async () => {
+    ensureDirs();
+    const file = libraryPath();
+    const temp = `${file}.tmp`;
+    await fsp.writeFile(temp, JSON.stringify(library, null, 2), 'utf8');
+    try {
+      await fsp.copyFile(file, backupPath());
+    } catch {
+      /* first save: no previous file to back up */
+    }
+    await fsp.rename(temp, file);
+    if (register) lastHotkeyFailures = reconcileHotkeys();
+    return lastHotkeyFailures;
+  });
+  writeChain = task.then(
+    () => {},
+    () => {},
+  );
+  return task;
+}
+
+function writeLibrarySync(): void {
+  ensureDirs();
+  const file = libraryPath();
+  const temp = `${file}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(library, null, 2), 'utf8');
+  try {
+    fs.copyFileSync(file, backupPath());
+  } catch {
+    /* first save */
+  }
+  fs.renameSync(temp, file);
+}
+
+/** Pick up audio files that were dropped into the sounds folder while the app was closed. */
+async function scanSoundsFolder(): Promise<void> {
+  ensureDirs();
+  const known = new Set(library.sounds.map((sound) => sound.file));
+  let added = 0;
+  for (const name of await fsp.readdir(soundsDir())) {
+    if (!AUDIO_EXT.has(path.extname(name).toLowerCase()) || known.has(name)) continue;
+    library.sounds.push(buildSound(randomUUID(), prettyName(name), name));
+    added += 1;
+  }
+  if (added) {
+    log(`[scan] picked up ${added} file${added === 1 ? '' : 's'} from the sounds folder`);
+    await persist(false);
+  }
+}
+
+function slug(value: string): string {
+  return (
+    value
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'sound'
+  );
+}
+
+function prettyName(filename: string): string {
+  const base = path.basename(filename, path.extname(filename)).replace(/[_-]+/g, ' ').trim();
+  return base ? base.slice(0, 80) : 'Sound';
+}
+
+function buildSound(id: string, name: string, file: string): Sound {
+  return {
+    id,
+    name,
+    file,
+    emoji: EMOJIS[Math.floor(Math.random() * EMOJIS.length)],
+    color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
+    volume: 1,
+    scene: '',
+    hotkey: '',
+    trimStart: 0,
+    trimEnd: 1,
+    loop: false,
+    favorite: false,
+    createdAt: Date.now(),
+    duration: 0,
+    speed: 1,
+    normalize: false,
+    fadeIn: 0,
+    fadeOut: 0,
+  };
+}
+
+async function storeBuffer(originalName: string, data: Buffer): Promise<Sound | null> {
+  const ext = path.extname(originalName).toLowerCase();
+  if (!AUDIO_EXT.has(ext)) return null;
+  ensureDirs();
+  const id = randomUUID();
+  const filename = `${slug(path.basename(originalName, ext))}-${id.slice(0, 8)}${ext}`;
+  writing.add(filename);
+  await fsp.writeFile(path.join(soundsDir(), filename), data);
+  setTimeout(() => writing.delete(filename), 5000);
+  return buildSound(id, prettyName(originalName), filename);
+}
+
+function createWindow(): void {
+  win = new BrowserWindow({
+    width: 1200,
+    height: 820,
+    minWidth: 940,
+    minHeight: 620,
+    show: false,
+    backgroundColor: '#0d0f14',
+    autoHideMenuBar: true,
+    title: 'Soundboard',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  win.once('ready-to-show', () => win?.show());
+  win.on('closed', () => {
+    win = null;
+  });
+
+  win.webContents.on('did-fail-load', (_event, code, description, url) => {
+    log(`[load-failed] ${code} ${description} ${url}`);
+  });
+  let reloading = false;
+  win.webContents.on('render-process-gone', (_event, details) => {
+    log(`[renderer-gone] ${details.reason}`);
+    killChildren();
+    if (reloading || details.reason === 'clean-exit' || !win || win.isDestroyed()) return;
+    reloading = true;
+    setTimeout(() => {
+      reloading = false;
+      if (win && !win.isDestroyed()) win.reload();
+    }, 600);
+  });
+  win.webContents.on('console-message', (...args: unknown[]) => {
+    const payload = args[1] as unknown;
+    if (payload && typeof payload === 'object') {
+      const details = payload as { message?: string; level?: string };
+      log(`[renderer:${details.level ?? 'log'}] ${details.message ?? ''}`);
+      return;
+    }
+    log(`[renderer] ${String(args[2] ?? '')}`);
+  });
+
+  void win.loadURL('app://soundboard/index.html');
+}
+
+function watchSoundsFolder(): void {
+  ensureDirs();
+  const dir = soundsDir();
+  fs.watch(dir, { persistent: false }, (_event, filename) => {
+    if (!filename) return;
+    const name = String(filename);
+    const ext = path.extname(name).toLowerCase();
+    if (!AUDIO_EXT.has(ext)) return;
+    if (writing.has(name) || queued.has(name)) return;
+    if (library.sounds.some((sound) => sound.file === name)) return;
+
+    queued.add(name);
+    setTimeout(() => {
+      queued.delete(name);
+      if (!fs.existsSync(path.join(dir, name))) return;
+      if (library.sounds.some((sound) => sound.file === name)) return;
+      const sound = buildSound(randomUUID(), prettyName(name), name);
+      library.sounds.push(sound);
+      void persist(false).then(() => win?.webContents.send('sounds:watched', sound));
+      log(`[watcher] picked up ${name}`);
+    }, 500);
+  });
+}
+
+// -------------------------------------------------------------- text to speech
+
+type TtsVoice = { id: string; name: string; culture: string; gender: string; engine: 'sapi' | 'winrt' };
+
+const TTS_VOICES_PS1 = [
+  'param([string]$OutPath)',
+  "$ErrorActionPreference = 'Stop'",
+  'Add-Type -AssemblyName System.Speech',
+  '$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer',
+  '$voices = @($synth.GetInstalledVoices() | Where-Object { $_.Enabled } | ForEach-Object {',
+  '  [pscustomobject]@{ name = $_.VoiceInfo.Name; culture = $_.VoiceInfo.Culture.Name; gender = $_.VoiceInfo.Gender.ToString() }',
+  '})',
+  '$synth.Dispose()',
+  '$json = ConvertTo-Json -InputObject $voices -Compress',
+  '[IO.File]::WriteAllText($OutPath, $json, [System.Text.UTF8Encoding]::new($false))',
+].join('\n');
+
+const TTS_SPEAK_PS1 = [
+  'param([string]$RequestPath)',
+  "$ErrorActionPreference = 'Stop'",
+  '$request = Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8 | ConvertFrom-Json',
+  'Add-Type -AssemblyName System.Speech',
+  '$synth = New-Object System.Speech.Synthesis.SpeechSynthesizer',
+  '$synth.Rate = [int]$request.rate',
+  'if ($request.voice) { try { $synth.SelectVoice([string]$request.voice) } catch { } }',
+  '$synth.SetOutputToWaveFile([string]$request.out)',
+  '$synth.Speak([string]$request.text)',
+  '$synth.Dispose()',
+].join('\n');
+
+const TTS_WINRT_VOICES_PS1 = [
+  'param([string]$OutPath)',
+  "$ErrorActionPreference = 'Stop'",
+  'Add-Type -AssemblyName System.Runtime.WindowsRuntime',
+  '$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType = WindowsRuntime]',
+  '$voices = @([Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | ForEach-Object {',
+  '  [pscustomobject]@{ id = $_.Id; name = $_.DisplayName; culture = $_.Language; gender = $_.Gender.ToString() }',
+  '})',
+  '$json = ConvertTo-Json -InputObject $voices -Compress',
+  '[IO.File]::WriteAllText($OutPath, $json, [System.Text.UTF8Encoding]::new($false))',
+].join('\n');
+
+const TTS_WINRT_SPEAK_PS1 = [
+  'param([string]$RequestPath)',
+  "$ErrorActionPreference = 'Stop'",
+  '$request = Get-Content -LiteralPath $RequestPath -Raw -Encoding UTF8 | ConvertFrom-Json',
+  'Add-Type -AssemblyName System.Runtime.WindowsRuntime',
+  '$null = [Windows.Media.SpeechSynthesis.SpeechSynthesizer, Windows.Media.SpeechSynthesis, ContentType = WindowsRuntime]',
+  '$null = [Windows.Media.SpeechSynthesis.SpeechSynthesisStream, Windows.Media.SpeechSynthesis, ContentType = WindowsRuntime]',
+  '$synth = New-Object Windows.Media.SpeechSynthesis.SpeechSynthesizer',
+  'if ($request.voice) {',
+  '  $voice = [Windows.Media.SpeechSynthesis.SpeechSynthesizer]::AllVoices | Where-Object { $_.Id -eq $request.voice -or $_.DisplayName -eq $request.voice } | Select-Object -First 1',
+  '  if ($voice) { $synth.Voice = $voice }',
+  '}',
+  '$synth.Options.SpeakingRate = [double]$request.rate',
+  '$asTaskGeneric = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {',
+  "  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'",
+  '})[0]',
+  'function Await($operation, [Type]$resultType) {',
+  '  $asTask = $asTaskGeneric.MakeGenericMethod($resultType)',
+  '  $task = $asTask.Invoke($null, @($operation))',
+  '  $task.Wait(-1) | Out-Null',
+  '  $task.Result',
+  '}',
+  '$stream = Await ($synth.SynthesizeTextToStreamAsync([string]$request.text)) ([Windows.Media.SpeechSynthesis.SpeechSynthesisStream])',
+  '$input = $stream.GetInputStreamAt(0)',
+  '$netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($input)',
+  '$out = [System.IO.File]::Create([string]$request.out)',
+  '$netStream.CopyTo($out)',
+  '$out.Dispose(); $netStream.Dispose(); $stream.Dispose(); $synth.Dispose()',
+  '[System.Environment]::Exit(0)',
+].join('\n');
+
+let ttsVoiceCache: TtsVoice[] | null = null;
+
+function ttsDir(): string {
+  return path.join(app.getPath('temp'), 'soundboard-tts');
+}
+
+function runPowerShellFile(script: string, args: string[], timeout: number): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      'powershell.exe',
+      ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, ...args],
+      { windowsHide: true, timeout },
+      (error, _stdout, stderr) => {
+        if (!error) {
+          resolve();
+          return;
+        }
+        const detail = String(stderr ?? '').trim() || error.message;
+        reject(new Error(detail));
+      },
+    );
+    trackChild(child);
+  });
+}
+
+async function writeTtsScript(name: string, contents: string): Promise<string> {
+  const dir = ttsDir();
+  await fsp.mkdir(dir, { recursive: true });
+  const target = path.join(dir, name);
+  await fsp.writeFile(target, contents, 'utf8');
+  return target;
+}
+
+async function readTtsVoices(
+  scriptName: string,
+  script: string,
+  engine: 'sapi' | 'winrt',
+): Promise<TtsVoice[]> {
+  const scriptPath = await writeTtsScript(scriptName, script);
+  const outPath = path.join(ttsDir(), `${engine}-${randomUUID()}.json`);
+  try {
+    await runPowerShellFile(scriptPath, [outPath], 25000);
+    const parsed = JSON.parse(await fsp.readFile(outPath, 'utf8')) as unknown;
+    const list = Array.isArray(parsed) ? parsed : parsed ? [parsed] : [];
+    return list
+      .map((entry) => (entry ?? {}) as Record<string, unknown>)
+      .filter((entry) => typeof entry.name === 'string' && entry.name)
+      .map((entry) => ({
+        id: engine === 'sapi' ? String(entry.name) : String(entry.id ?? entry.name),
+        name: String(entry.name),
+        culture: String(entry.culture ?? ''),
+        gender: String(entry.gender ?? ''),
+        engine,
+      }));
+  } finally {
+    await fsp.unlink(outPath).catch(() => undefined);
+  }
+}
+
+async function listTtsVoices(force = false): Promise<TtsVoice[]> {
+  if (force) ttsVoiceCache = null;
+  if (ttsVoiceCache) return ttsVoiceCache;
+  if (process.platform !== 'win32') throw new Error('Text to speech uses the voices installed in Windows.');
+
+  // SAPI5 (System.Speech) sees the old desktop voices; the modern Windows speech pack voices
+  // (including the Dutch one) are only exposed through the WinRT synthesizer.
+  const [sapi, winrt] = await Promise.all([
+    readTtsVoices('voices.ps1', TTS_VOICES_PS1, 'sapi').catch(() => [] as TtsVoice[]),
+    readTtsVoices('winrt-voices.ps1', TTS_WINRT_VOICES_PS1, 'winrt').catch(() => [] as TtsVoice[]),
+  ]);
+
+  const seen = new Set(
+    winrt.map((voice) => `${voice.name.replace(/ desktop$/i, '')}|${voice.culture}`.toLowerCase()),
+  );
+  const merged: TtsVoice[] = [...winrt];
+  for (const voice of sapi) {
+    const key = `${voice.name.replace(/ desktop$/i, '')}|${voice.culture}`.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(voice);
+  }
+  merged.sort((a, b) => a.culture.localeCompare(b.culture) || a.name.localeCompare(b.name));
+  ttsVoiceCache = merged;
+  return merged;
+}
+
+async function synthesizeTts(
+  text: string,
+  voice: string,
+  engine: 'sapi' | 'winrt',
+  rate: number,
+): Promise<Uint8Array> {
+  if (process.platform !== 'win32') throw new Error('Text to speech uses the voices installed in Windows.');
+  const winrt = engine === 'winrt';
+  const script = await writeTtsScript(
+    winrt ? 'winrt-speak.ps1' : 'speak.ps1',
+    winrt ? TTS_WINRT_SPEAK_PS1 : TTS_SPEAK_PS1,
+  );
+  const id = randomUUID();
+  const requestPath = path.join(ttsDir(), `request-${id}.json`);
+  const outPath = path.join(ttsDir(), `voice-${id}.wav`);
+  const speakingRate = winrt ? Math.max(0.5, Math.min(2, 1 + rate / 10)) : rate;
+  await fsp.writeFile(requestPath, JSON.stringify({ text, voice, rate: speakingRate, out: outPath }), 'utf8');
+  try {
+    await runPowerShellFile(script, [requestPath], 60000);
+    const wav = await fsp.readFile(outPath);
+    return new Uint8Array(wav);
+  } finally {
+    await fsp.unlink(requestPath).catch(() => undefined);
+    await fsp.unlink(outPath).catch(() => undefined);
+  }
+}
+
+// ------------------------------------------------------------ link importer
+
+type LinkFormat = 'mp3' | 'm4a' | 'wav';
+
+const YTDLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
+const FFMPEG_URL = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-win32-x64.gz';
+
+const YTDLP_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+const LINK_TIMEOUT_MS = 15 * 60 * 1000;
+const LINK_MAX_BYTES = 60 * 1024 * 1024;
+
+let linkBusy = false;
+let linkChild: import('node:child_process').ChildProcess | null = null;
+let linkCancelled = false;
+
+const binDir = (): string => path.join(app.getPath('userData'), 'bin');
+
+function notifyLink(message: string): void {
+  win?.webContents.send('link:status', message);
+}
+
+function fileExists(file: string): boolean {
+  try {
+    fs.accessSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function fetchBytes(url: string, label: string): Promise<Buffer> {
+  notifyLink(`Downloading ${label}…`);
+  const response = await fetch(url, { redirect: 'follow' });
+  if (!response.ok) throw new Error(`Could not download ${label} (HTTP ${response.status}).`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+async function installYtDlp(exe: string): Promise<void> {
+  const bytes = await fetchBytes(YTDLP_URL, 'the YouTube downloader (yt-dlp)');
+  await fsp.mkdir(binDir(), { recursive: true });
+  await fsp.writeFile(exe, bytes);
+}
+
+async function updateYtDlp(): Promise<string> {
+  const exe = path.join(binDir(), 'yt-dlp.exe');
+  if (!fileExists(exe)) {
+    await installYtDlp(exe);
+    return 'Downloaded the latest yt-dlp.';
+  }
+  notifyLink('Updating yt-dlp…');
+  return new Promise<string>((resolve, reject) => {
+    const child = execFile(exe, ['-U'], { windowsHide: true, timeout: 120000 }, (error, stdout, stderr) => {
+      const text = `${stdout ?? ''}${stderr ?? ''}`.trim();
+      if (error) reject(new Error(text || error.message));
+      else resolve(text.split(/\r?\n/).filter(Boolean).pop() ?? 'yt-dlp is up to date.');
+    });
+    trackChild(child);
+  });
+}
+
+async function ensureYtDlp(): Promise<string> {
+  const exe = path.join(binDir(), 'yt-dlp.exe');
+  if (!fileExists(exe)) {
+    await installYtDlp(exe);
+    return exe;
+  }
+  try {
+    const stat = await fsp.stat(exe);
+    if (Date.now() - stat.mtimeMs > YTDLP_MAX_AGE_MS) {
+      notifyLink('yt-dlp is old — checking for an update…');
+      await updateYtDlp().catch(() => undefined);
+    }
+  } catch {
+    /* keep the existing binary */
+  }
+  return exe;
+}
+
+async function ensureFfmpeg(): Promise<string> {
+  const exe = path.join(binDir(), 'ffmpeg.exe');
+  if (fileExists(exe)) return exe;
+  const gz = await fetchBytes(FFMPEG_URL, 'the audio converter (ffmpeg)');
+  const bytes = zlib.gunzipSync(gz);
+  await fsp.mkdir(binDir(), { recursive: true });
+  await fsp.writeFile(exe, bytes);
+  return exe;
+}
+
+async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound> {
+  const ytDlp = await ensureYtDlp();
+  const ffmpegDir = format === 'm4a' ? '' : path.dirname(await ensureFfmpeg());
+  const workDir = path.join(app.getPath('temp'), 'soundboard-link', randomUUID());
+  await fsp.mkdir(workDir, { recursive: true });
+  try {
+    const args = [
+      '--no-playlist',
+      '--newline',
+      '--no-warnings',
+      '--windows-filenames',
+      '-o',
+      path.join(workDir, '%(title).90s.%(ext)s'),
+    ];
+    if (format === 'm4a') {
+      args.push('-f', 'bestaudio[ext=m4a]/bestaudio');
+    } else {
+      args.push('-x', '--audio-format', format, '--audio-quality', '0', '--ffmpeg-location', ffmpegDir);
+    }
+    args.push(url);
+
+    notifyLink('Fetching the link…');
+    linkCancelled = false;
+    await new Promise<void>((resolve, reject) => {
+      const child = trackChild(spawn(ytDlp, args, { windowsHide: true }));
+      linkChild = child;
+      let error = '';
+      let settled = false;
+      const timer = setTimeout(() => {
+        linkCancelled = true;
+        child.kill();
+      }, LINK_TIMEOUT_MS);
+      const finish = (action: () => void): void => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        linkChild = null;
+        action();
+      };
+      const inspect = (chunk: Buffer): void => {
+        for (const line of chunk.toString().split(/\r?\n/)) {
+          if (!line.trim()) continue;
+          if (line.includes('ERROR:')) error = line.trim();
+          const progress = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
+          if (progress) notifyLink(`Downloading… ${progress[1]}%`);
+          else if (line.includes('[ExtractAudio]')) notifyLink('Converting to audio…');
+        }
+      };
+      child.stdout.on('data', inspect);
+      child.stderr.on('data', inspect);
+      child.on('error', (err) => finish(() => reject(err)));
+      child.on('close', (code) => {
+        if (linkCancelled) finish(() => reject(new Error('Download cancelled.')));
+        else if (code === 0) finish(resolve);
+        else finish(() => reject(new Error(error || `yt-dlp stopped with code ${code}.`)));
+      });
+    });
+
+    const produced = (await fsp.readdir(workDir)).filter((name) => AUDIO_EXT.has(path.extname(name).toLowerCase()));
+    if (!produced.length) throw new Error('The link did not produce an audio file.');
+    const fileName = produced[0];
+    const fullPath = path.join(workDir, fileName);
+    const stat = await fsp.stat(fullPath);
+    if (stat.size > LINK_MAX_BYTES) {
+      throw new Error('That audio is larger than 60 MB (very long video). Use a shorter link, or trim it first.');
+    }
+    const sound = await storeBuffer(fileName, await fsp.readFile(fullPath));
+    if (!sound) throw new Error('The downloaded file is not a supported audio format.');
+    library.sounds.push(sound);
+    await persist(false);
+    notifyLink('Added to the library.');
+    return sound;
+  } finally {
+    await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+async function deleteSoundsById(ids: string[]): Promise<string[]> {
+  const wanted = new Set(ids);
+  const removed = library.sounds.filter((sound) => wanted.has(sound.id));
+  if (!removed.length) return lastHotkeyFailures;
+  library.sounds = library.sounds.filter((sound) => !wanted.has(sound.id));
+  for (const sound of removed) {
+    if (!sound.file) continue;
+    const full = path.join(soundsDir(), path.basename(sound.file));
+    try {
+      await shell.trashItem(full);
+    } catch {
+      try {
+        await fsp.unlink(full);
+      } catch {
+        /* already gone */
+      }
+    }
+  }
+  return persist(removed.some((sound) => sound.hotkey));
+}
+
+function registerIpc(): void {
+  ipcMain.handle('library:get', () => library);
+  ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
+
+  // The renderer never sends the whole library: it patches one sound, the settings or the
+  // scene list at a time, so additions made here (watcher, imports, links) can never be
+  // overwritten by a stale snapshot.
+  ipcMain.handle('library:patchSound', async (_event, incoming: unknown) => {
+    const sound = normalizeSound((incoming ?? {}) as Partial<Sound>);
+    const index = library.sounds.findIndex((entry) => entry.id === sound.id);
+    if (index < 0) return { hotkeyFailures: lastHotkeyFailures };
+    const previous = library.sounds[index];
+    library.sounds[index] = sound;
+    return { hotkeyFailures: await persist(previous.hotkey !== sound.hotkey) };
+  });
+
+  ipcMain.handle('library:patchSettings', async (_event, incoming: unknown) => {
+    const next = normalizeSettings((incoming ?? {}) as Partial<Settings>);
+    const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
+    library.settings = next;
+    return { hotkeyFailures: await persist(panicChanged) };
+  });
+
+  ipcMain.handle('library:setScenes', async (_event, incoming: unknown) => {
+    library.scenes = Array.isArray(incoming)
+      ? incoming.filter((scene): scene is string => typeof scene === 'string')
+      : [];
+    return { hotkeyFailures: await persist(false) };
+  });
+
+  ipcMain.handle('sounds:import', async () => {
+    if (!win) return [];
+    const result = await dialog.showOpenDialog(win, {
+      title: 'Add sounds',
+      buttonLabel: 'Add to soundboard',
+      properties: ['openFile', 'multiSelections'],
+      filters: [
+        { name: 'Audio', extensions: ['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm'] },
+        { name: 'All files', extensions: ['*'] },
+      ],
+    });
+    if (result.canceled) return [];
+    const created: Sound[] = [];
+    for (const filePath of result.filePaths) {
+      try {
+        const data = await fsp.readFile(filePath);
+        const sound = await storeBuffer(path.basename(filePath), data);
+        if (sound) created.push(sound);
+      } catch (err) {
+        console.error(`[import] ${filePath}: ${(err as Error).message}`);
+      }
+    }
+    library.sounds.push(...created);
+    await persist(false);
+    return created;
+  });
+
+  ipcMain.handle('sounds:importBuffers', async (_event, items: { name: string; data: Uint8Array }[]) => {
+    const created: Sound[] = [];
+    for (const item of items ?? []) {
+      try {
+        const sound = await storeBuffer(item.name, Buffer.from(item.data));
+        if (sound) created.push(sound);
+      } catch (err) {
+        console.error(`[import-buffer] ${item.name}: ${(err as Error).message}`);
+      }
+    }
+    library.sounds.push(...created);
+    await persist(false);
+    return created;
+  });
+
+  ipcMain.handle('sounds:read', async (_event, file: string) => {
+    const safe = path.basename(String(file));
+    return fsp.readFile(path.join(soundsDir(), safe));
+  });
+
+  ipcMain.handle('library:deleteSound', async (_event, id: unknown) => ({
+    hotkeyFailures: await deleteSoundsById([String(id)]),
+  }));
+
+  ipcMain.handle('library:deleteSounds', async (_event, ids: unknown) => ({
+    hotkeyFailures: await deleteSoundsById(Array.isArray(ids) ? ids.map((id) => String(id)) : []),
+  }));
+
+  // Last-chance save on window close: sendSync because the renderer is unloading.
+  ipcMain.on('library:flushSync', (event, payload: unknown) => {
+    try {
+      const value = (payload ?? {}) as {
+        sounds?: unknown;
+        deletedIds?: unknown;
+        settings?: unknown;
+        scenes?: unknown;
+      };
+      if (Array.isArray(value.deletedIds)) {
+        const ids = new Set(value.deletedIds.map((id) => String(id)));
+        for (const sound of library.sounds) {
+          if (!ids.has(sound.id) || !sound.file) continue;
+          try {
+            // The app is closing and sendSync cannot await the Recycle Bin API.
+            fs.unlinkSync(path.join(soundsDir(), path.basename(sound.file)));
+          } catch {
+            /* already gone */
+          }
+        }
+        library.sounds = library.sounds.filter((sound) => !ids.has(sound.id));
+      }
+      if (Array.isArray(value.sounds)) {
+        for (const raw of value.sounds) {
+          const sound = normalizeSound((raw ?? {}) as Partial<Sound>);
+          const index = library.sounds.findIndex((entry) => entry.id === sound.id);
+          if (index >= 0) library.sounds[index] = sound;
+        }
+      }
+      if (value.settings && typeof value.settings === 'object') {
+        library.settings = normalizeSettings(value.settings as Partial<Settings>);
+      }
+      if (Array.isArray(value.scenes)) {
+        library.scenes = value.scenes.filter((scene): scene is string => typeof scene === 'string');
+      }
+      writeLibrarySync();
+      event.returnValue = true;
+    } catch (err) {
+      log(`[flush] ${(err as Error).message}`);
+      event.returnValue = false;
+    }
+  });
+
+  ipcMain.handle('sounds:openFolder', async () => {
+    ensureDirs();
+    await shell.openPath(soundsDir());
+  });
+
+  ipcMain.handle('tts:voices', async (_event, force?: unknown) => listTtsVoices(force === true));
+
+  ipcMain.handle('tts:openSettings', async () => {
+    await shell.openExternal('ms-settings:regionlanguage');
+  });
+
+  ipcMain.handle('tts:speak', async (_event, request: unknown) => {
+    const value = (request ?? {}) as { text?: unknown; voice?: unknown; engine?: unknown; rate?: unknown };
+    const text = typeof value.text === 'string' ? value.text.trim().slice(0, 800) : '';
+    if (!text) throw new Error('There is no text to speak.');
+    const voice = typeof value.voice === 'string' ? value.voice : '';
+    const engine = value.engine === 'winrt' ? 'winrt' : 'sapi';
+    const rate = Math.max(-10, Math.min(10, Math.round(num(value.rate, 0))));
+    return synthesizeTts(text, voice, engine, rate);
+  });
+
+  ipcMain.handle('link:download', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { url?: unknown; format?: unknown };
+    const url = typeof value.url === 'string' ? value.url.trim() : '';
+    if (!/^https?:\/\//i.test(url)) throw new Error('Paste a full http(s) link.');
+    const format: LinkFormat = value.format === 'm4a' || value.format === 'wav' ? value.format : 'mp3';
+    if (linkBusy) throw new Error('Another link is still downloading.');
+    linkBusy = true;
+    try {
+      return await downloadFromLink(url, format);
+    } finally {
+      linkBusy = false;
+      linkChild = null;
+    }
+  });
+
+  ipcMain.handle('link:cancel', () => {
+    if (!linkChild) return;
+    linkCancelled = true;
+    linkChild.kill();
+  });
+
+  ipcMain.handle('link:update', async () => {
+    if (linkBusy) throw new Error('Wait for the current download to finish.');
+    return updateYtDlp();
+  });
+}
+
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: 'app',
+    privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
+  },
+]);
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (!win) return;
+    if (win.isMinimized()) win.restore();
+    win.focus();
+  });
+
+  app.whenReady().then(async () => {
+    protocol.handle('app', async (request) => {
+      const url = new URL(request.url);
+      const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+      const root = path.resolve(rendererRoot());
+      const target = path.resolve(path.join(root, relative));
+      if (!target.startsWith(root)) return new Response('Not found', { status: 404 });
+      try {
+        const body = await fsp.readFile(target);
+        return new Response(new Uint8Array(body), {
+          headers: { 'content-type': MIME[path.extname(target).toLowerCase()] ?? 'application/octet-stream' },
+        });
+      } catch {
+        return new Response('Not found', { status: 404 });
+      }
+    });
+
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
+      const name = String(permission);
+      callback(name === 'media' || name === 'audioCapture' || name === 'speaker-selection');
+    });
+    session.defaultSession.setPermissionCheckHandler(() => true);
+
+    ensureDirs();
+    loadLibrary();
+    lastHotkeyFailures = reconcileHotkeys();
+    await scanSoundsFolder();
+    await fsp
+      .rm(path.join(app.getPath('temp'), 'soundboard-link'), { recursive: true, force: true })
+      .catch(() => undefined);
+    registerIpc();
+    createWindow();
+    watchSoundsFolder();
+    if (lastHotkeyFailures.length) log(`[hotkeys] unavailable: ${lastHotkeyFailures.join(', ')}`);
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+  });
+
+  app.on('before-quit', () => {
+    killChildren();
+  });
+
+  app.on('will-quit', () => {
+    killChildren();
+    registeredHotkeys.clear();
+    try {
+      globalShortcut.unregisterAll();
+    } catch {
+      /* ignore */
+    }
+  });
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}

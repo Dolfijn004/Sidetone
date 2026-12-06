@@ -1,0 +1,16 @@
+{
+  "name": "soundboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Desktop soundboard with per-app audio routing, mic passthrough and global hotkeys",
+  "main": "dist/electron/main.js",
+  "scripts": {
+    "build": "node build.mjs",
+    "start": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "electron": "^33.2.1",
+    "typescript": "^5.7.2"
+  }
+}

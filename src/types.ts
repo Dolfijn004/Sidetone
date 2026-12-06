@@ -1,0 +1,129 @@
+export type Sound = {
+  id: string;
+  name: string;
+  file: string;
+  emoji: string;
+  color: string;
+  volume: number;
+  scene: string;
+  hotkey: string;
+  trimStart: number;
+  trimEnd: number;
+  loop: boolean;
+  favorite: boolean;
+  createdAt: number;
+  duration: number;
+  /** Playback rate: 1 = normal, 0.5 = half speed (lower pitch), 2 = double speed (higher pitch). */
+  speed: number;
+  /** Peak-normalize the file when it plays, so quiet clips are audible and loud ones do not clip. */
+  normalize: boolean;
+  /** Fade-in length in milliseconds. */
+  fadeIn: number;
+  /** Fade-out length in milliseconds. */
+  fadeOut: number;
+};
+
+export type Settings = {
+  boardDeviceId: string;
+  boardDeviceLabel: string;
+  monitorDeviceId: string;
+  monitorDeviceLabel: string;
+  micDeviceId: string;
+  micDeviceLabel: string;
+  micPassthrough: boolean;
+  micVolume: number;
+  duckSounds: boolean;
+  localMonitor: boolean;
+  masterVolume: number;
+  ttsVoice: string;
+  ttsRate: number;
+  /** Global accelerator that stops every sound from any app. */
+  panicHotkey: string;
+};
+
+export type Library = {
+  version: number;
+  sounds: Sound[];
+  scenes: string[];
+  settings: Settings;
+};
+
+export type SaveResult = { hotkeyFailures: string[] };
+
+/** Sent once when the window closes so the last un-debounced edit is not lost. */
+export type FlushPayload = {
+  sounds: Sound[];
+  deletedIds: string[];
+  settings: Settings;
+  scenes: string[];
+};
+
+export type TtsVoice = {
+  /** SAPI voice name, or the WinRT voice id (a registry path). */
+  id: string;
+  name: string;
+  culture: string;
+  gender: string;
+  engine: 'sapi' | 'winrt';
+};
+
+export type TtsRequest = {
+  text: string;
+  voice: string;
+  engine: 'sapi' | 'winrt';
+  rate: number;
+};
+
+export type LinkFormat = 'mp3' | 'm4a' | 'wav';
+
+export type LinkRequest = { url: string; format: LinkFormat };
+
+export function defaultSettings(): Settings {
+  return {
+    boardDeviceId: '',
+    boardDeviceLabel: '',
+    monitorDeviceId: '',
+    monitorDeviceLabel: '',
+    micDeviceId: '',
+    micDeviceLabel: '',
+    micPassthrough: false,
+    micVolume: 1,
+    duckSounds: true,
+    localMonitor: true,
+    masterVolume: 1,
+    ttsVoice: '',
+    ttsRate: 0,
+    panicHotkey: 'Control+Alt+Escape',
+  };
+}
+
+export interface Api {
+  getLibrary(): Promise<Library>;
+  patchSound(sound: Sound): Promise<SaveResult>;
+  patchSettings(settings: Settings): Promise<SaveResult>;
+  setScenes(scenes: string[]): Promise<SaveResult>;
+  importFiles(): Promise<Sound[]>;
+  importBuffers(items: { name: string; data: Uint8Array }[]): Promise<Sound[]>;
+  readAudio(file: string): Promise<Uint8Array>;
+  deleteSound(id: string): Promise<SaveResult>;
+  deleteSounds(ids: string[]): Promise<SaveResult>;
+  getHotkeyFailures(): Promise<string[]>;
+  flushSync(payload: FlushPayload): void;
+  openSoundsFolder(): Promise<void>;
+  ttsVoices(force?: boolean): Promise<TtsVoice[]>;
+  ttsSpeak(request: TtsRequest): Promise<Uint8Array>;
+  openSpeechSettings(): Promise<void>;
+  downloadLink(request: LinkRequest): Promise<Sound>;
+  cancelLink(): Promise<void>;
+  updateYtDlp(): Promise<string>;
+  onLinkStatus(cb: (message: string) => void): void;
+  onTrigger(cb: (id: string) => void): void;
+  onStopAll(cb: () => void): void;
+  onFolderImport(cb: (sound: Sound) => void): void;
+}
+
+declare global {
+  interface Window {
+    api: Api;
+  }
+}

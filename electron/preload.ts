@@ -1,0 +1,38 @@
+import { contextBridge, ipcRenderer } from 'electron';
+
+const api = {
+  getLibrary: () => ipcRenderer.invoke('library:get'),
+  patchSound: (sound: unknown) => ipcRenderer.invoke('library:patchSound', sound),
+  patchSettings: (settings: unknown) => ipcRenderer.invoke('library:patchSettings', settings),
+  setScenes: (scenes: unknown) => ipcRenderer.invoke('library:setScenes', scenes),
+  importFiles: () => ipcRenderer.invoke('sounds:import'),
+  importBuffers: (items: { name: string; data: Uint8Array }[]) => ipcRenderer.invoke('sounds:importBuffers', items),
+  readAudio: (file: string) => ipcRenderer.invoke('sounds:read', file),
+  deleteSound: (id: string) => ipcRenderer.invoke('library:deleteSound', id),
+  deleteSounds: (ids: string[]) => ipcRenderer.invoke('library:deleteSounds', ids),
+  getHotkeyFailures: () => ipcRenderer.invoke('library:hotkeyFailures'),
+  flushSync: (payload: unknown) => ipcRenderer.sendSync('library:flushSync', payload),
+  openSoundsFolder: () => ipcRenderer.invoke('sounds:openFolder'),
+  ttsVoices: (force?: boolean) => ipcRenderer.invoke('tts:voices', force === true),
+  ttsSpeak: (request: { text: string; voice: string; engine: 'sapi' | 'winrt'; rate: number }) =>
+    ipcRenderer.invoke('tts:speak', request),
+  openSpeechSettings: () => ipcRenderer.invoke('tts:openSettings'),
+  downloadLink: (request: { url: string; format: 'mp3' | 'm4a' | 'wav' }) =>
+    ipcRenderer.invoke('link:download', request),
+  cancelLink: () => ipcRenderer.invoke('link:cancel'),
+  updateYtDlp: () => ipcRenderer.invoke('link:update'),
+  onLinkStatus: (cb: (message: string) => void) => {
+    ipcRenderer.on('link:status', (_event, message: string) => cb(message));
+  },
+  onTrigger: (cb: (id: string) => void) => {
+    ipcRenderer.on('sound:trigger', (_event, id: string) => cb(id));
+  },
+  onStopAll: (cb: () => void) => {
+    ipcRenderer.on('sound:stop', () => cb());
+  },
+  onFolderImport: (cb: (sound: unknown) => void) => {
+    ipcRenderer.on('sounds:watched', (_event, sound: unknown) => cb(sound));
+  },
+};
+
+contextBridge.exposeInMainWorld('api', api);

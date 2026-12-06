@@ -1,0 +1,1554 @@
+import { AudioEngine } from './audio.js';
+import { defaultSettings } from './types.js';
+import type { Library, LinkFormat, Settings, Sound, TtsVoice } from './types.js';
+
+const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
+const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower/i;
+
+const engine = new AudioEngine(async (file) => {
+  const data = await window.api.readAudio(file);
+  return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+});
+
+const state = {
+  lib: { version: 1, sounds: [], scenes: [], settings: defaultSettings() } as Library,
+  devices: [] as MediaDeviceInfo[],
+  scene: 'all',
+  query: '',
+  editing: null as string | null,
+  capturing: null as string | null,
+  capturingPanic: false,
+  selecting: false,
+  selected: new Set<string>(),
+  hotkeyFailures: [] as string[],
+};
+
+const peaks = new Map<string, Float32Array>();
+
+window.addEventListener('error', (event) => {
+  console.error(`uncaught error: ${event.message}`);
+});
+window.addEventListener('unhandledrejection', (event) => {
+  const reason = event.reason as { message?: string } | undefined;
+  console.error(`unhandled rejection: ${reason?.message ?? String(event.reason)}`);
+});
+
+// ------------------------------------------------------------------ helpers
+
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  props: Record<string, unknown> = {},
+  ...kids: (Node | string | null | undefined | false)[]
+): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key === 'class') node.className = String(value);
+    else if (key === 'text') node.textContent = String(value);
+    else if (key.startsWith('on') && typeof value === 'function') {
+      node.addEventListener(key.slice(2).toLowerCase(), value as EventListener);
+    } else if (key === 'style') node.setAttribute('style', String(value));
+    else if (key === 'value') (node as unknown as { value: string }).value = String(value);
+    else node.setAttribute(key, String(value));
+  }
+  for (const kid of kids) {
+    if (kid !== null && kid !== undefined && kid !== false) node.append(kid);
+  }
+  return node;
+}
+
+const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
+
+const boardSel = $<HTMLSelectElement>('devBoard');
+const monitorSel = $<HTMLSelectElement>('devMonitor');
+const micSel = $<HTMLSelectElement>('devMic');
+const searchInput = $<HTMLInputElement>('search');
+const gridEl = $<HTMLElement>('grid');
+const emptyEl = $<HTMLElement>('empty');
+const scenesEl = $<HTMLElement>('scenes');
+const statusEl = $<HTMLElement>('statusText');
+const voicesEl = $<HTMLElement>('voices');
+const editorEl = $<HTMLElement>('editor');
+const toastsEl = $<HTMLElement>('toasts');
+const metaEl = $<HTMLElement>('libMeta');
+const routeSummaryEl = $<HTMLElement>('routeSummary');
+const routeDotEl = $<HTMLElement>('routeDot');
+const warningEl = $<HTMLElement>('deviceWarning');
+const ttsPanelEl = $<HTMLElement>('ttsPanel');
+const ttsTextEl = $<HTMLTextAreaElement>('ttsText');
+const ttsVoiceEl = $<HTMLSelectElement>('ttsVoice');
+const ttsRateEl = $<HTMLInputElement>('ttsRate');
+const ttsRateOut = $<HTMLOutputElement>('outTtsRate');
+const ttsVoiceHintEl = $<HTMLElement>('ttsVoiceHint');
+const linkPanelEl = $<HTMLElement>('linkPanel');
+const linkUrlEl = $<HTMLInputElement>('linkUrl');
+const linkFormatEl = $<HTMLSelectElement>('linkFormat');
+const linkStatusEl = $<HTMLElement>('linkStatus');
+const selectBtn = $<HTMLButtonElement>('btnSelect');
+const selectionBarEl = $<HTMLElement>('selectionBar');
+const selectionCountEl = $<HTMLElement>('selectionCount');
+const deleteSelectedBtn = $<HTMLButtonElement>('btnDeleteSelected');
+const clearSelectionBtn = $<HTMLButtonElement>('btnClearSelection');
+const panicBtn = $<HTMLButtonElement>('btnPanic');
+const panicClearBtn = $<HTMLButtonElement>('btnPanicClear');
+
+function toast(message: string, bad = false): void {
+  const node = h('div', { class: bad ? 'toast bad' : 'toast', text: message });
+  toastsEl.append(node);
+  window.setTimeout(() => node.remove(), bad ? 6000 : 3200);
+}
+
+function formatTime(seconds: number): string {
+  if (!seconds || !Number.isFinite(seconds)) return '—';
+  const total = Math.round(seconds);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
+function isTyping(target: EventTarget | null): boolean {
+  const node = target as HTMLElement | null;
+  if (!node) return false;
+  const tag = node.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || node.isContentEditable;
+}
+
+// -------------------------------------------------------------------- saves
+
+// The main process owns the library. This side only sends the objects that actually
+// changed, so a save can never overwrite a sound that arrived from the folder watcher,
+// an import or a link download in the meantime.
+const lastSent = {
+  sounds: new Map<string, string>(),
+  settings: '',
+  scenes: '',
+};
+
+let saveTimer: number | null = null;
+let flushing = false;
+let flushAgain = false;
+let libraryLoaded = false;
+
+function markLibrarySynced(): void {
+  lastSent.sounds.clear();
+  for (const sound of state.lib.sounds) lastSent.sounds.set(sound.id, JSON.stringify(sound));
+  lastSent.settings = JSON.stringify(state.lib.settings);
+  lastSent.scenes = JSON.stringify(state.lib.scenes);
+}
+
+function save(): void {
+  if (saveTimer !== null) window.clearTimeout(saveTimer);
+  saveTimer = window.setTimeout(() => {
+    saveTimer = null;
+    void flushSave();
+  }, 220);
+}
+
+async function flushSave(): Promise<void> {
+  if (flushing) {
+    flushAgain = true;
+    return;
+  }
+  flushing = true;
+  try {
+    let failures: string[] | null = null;
+    const alive = new Set(state.lib.sounds.map((sound) => sound.id));
+
+    for (const id of [...lastSent.sounds.keys()]) {
+      if (alive.has(id)) continue;
+      const result = await window.api.deleteSound(id);
+      failures = result?.hotkeyFailures ?? failures;
+      lastSent.sounds.delete(id);
+    }
+
+    for (const sound of state.lib.sounds) {
+      const snapshot = JSON.stringify(sound);
+      if (lastSent.sounds.get(sound.id) === snapshot) continue;
+      const result = await window.api.patchSound(sound);
+      failures = result?.hotkeyFailures ?? failures;
+      lastSent.sounds.set(sound.id, snapshot);
+    }
+
+    const settings = JSON.stringify(state.lib.settings);
+    if (settings !== lastSent.settings) {
+      const result = await window.api.patchSettings(state.lib.settings);
+      failures = result?.hotkeyFailures ?? failures;
+      lastSent.settings = settings;
+    }
+
+    const scenes = JSON.stringify(state.lib.scenes);
+    if (scenes !== lastSent.scenes) {
+      const result = await window.api.setScenes(state.lib.scenes);
+      failures = result?.hotkeyFailures ?? failures;
+      lastSent.scenes = scenes;
+    }
+
+    if (failures) state.hotkeyFailures = failures;
+  } catch (err) {
+    toast(`Could not save: ${(err as Error).message}`, true);
+  } finally {
+    flushing = false;
+    if (flushAgain) {
+      flushAgain = false;
+      void flushSave();
+    }
+  }
+  renderStatus();
+  renderGrid();
+}
+
+/** Synchronous last save when the window is unloading; async IPC would not finish. */
+function flushOnUnload(): void {
+  if (!libraryLoaded) return;
+  try {
+    const alive = new Set(state.lib.sounds.map((sound) => sound.id));
+    const deletedIds = [...lastSent.sounds.keys()].filter((id) => !alive.has(id));
+    const sounds = state.lib.sounds.filter((sound) => lastSent.sounds.get(sound.id) !== JSON.stringify(sound));
+    window.api.flushSync({ sounds, deletedIds, settings: state.lib.settings, scenes: state.lib.scenes });
+  } catch {
+    /* the app is closing */
+  }
+}
+
+// ------------------------------------------------------------------ devices
+
+function resolveId(kind: MediaDeviceKind, id: string, label: string): string {
+  const devices = state.devices.filter((device) => device.kind === kind && device.deviceId);
+  if (!devices.length) return id;
+  if (id && devices.some((device) => device.deviceId === id)) return id;
+  if (label) {
+    const byLabel = devices.find((device) => device.label === label);
+    if (byLabel) return byLabel.deviceId;
+  }
+  return '';
+}
+
+function effectiveSettings(): Settings {
+  const settings = state.lib.settings;
+  const board = state.devices.find((d) => d.kind === 'audiooutput' && d.deviceId === resolveId('audiooutput', settings.boardDeviceId, settings.boardDeviceLabel));
+  const monitor = state.devices.find((d) => d.kind === 'audiooutput' && d.deviceId === resolveId('audiooutput', settings.monitorDeviceId, settings.monitorDeviceLabel));
+  const mic = state.devices.find((d) => d.kind === 'audioinput' && d.deviceId === resolveId('audioinput', settings.micDeviceId, settings.micDeviceLabel));
+  return {
+    ...settings,
+    boardDeviceId: resolveId('audiooutput', settings.boardDeviceId, settings.boardDeviceLabel),
+    boardDeviceLabel: board?.label ?? settings.boardDeviceLabel,
+    monitorDeviceId: resolveId('audiooutput', settings.monitorDeviceId, settings.monitorDeviceLabel),
+    monitorDeviceLabel: monitor?.label ?? settings.monitorDeviceLabel,
+    micDeviceId: resolveId('audioinput', settings.micDeviceId, settings.micDeviceLabel),
+    micDeviceLabel: mic?.label ?? settings.micDeviceLabel,
+  };
+}
+
+function fillSelect(select: HTMLSelectElement, kind: MediaDeviceKind, id: string, label: string): void {
+  const devices = state.devices.filter((device) => device.kind === kind && device.deviceId);
+  select.replaceChildren();
+  select.append(h('option', { value: '', text: kind === 'audioinput' ? 'System default microphone' : 'System default output' }));
+  const seen = new Set<string>();
+  for (const device of devices) {
+    if (seen.has(device.deviceId)) continue;
+    seen.add(device.deviceId);
+    select.append(h('option', { value: device.deviceId, text: device.label || 'Unnamed device' }));
+  }
+  select.value = resolveId(kind, id, label);
+}
+
+async function refreshDevices(): Promise<void> {
+  try {
+    state.devices = await navigator.mediaDevices.enumerateDevices();
+  } catch (err) {
+    state.devices = [];
+    toast(`Could not list audio devices: ${(err as Error).message}`, true);
+  }
+  const settings = state.lib.settings;
+  fillSelect(boardSel, 'audiooutput', settings.boardDeviceId, settings.boardDeviceLabel);
+  fillSelect(monitorSel, 'audiooutput', settings.monitorDeviceId, settings.monitorDeviceLabel);
+  fillSelect(micSel, 'audioinput', settings.micDeviceId, settings.micDeviceLabel);
+  updateRouteSummary();
+  updateWarning();
+}
+
+function updateRouteSummary(): void {
+  const settings = state.lib.settings;
+  const boardName = boardSel.selectedOptions[0]?.text ?? 'System default';
+  const monitorName = monitorSel.selectedOptions[0]?.text ?? 'System default';
+  const parts = [`Sounds → ${boardName}`, `You → ${monitorName}`];
+  if (settings.micPassthrough) parts.push('mic through');
+  routeSummaryEl.textContent = parts.join('  ·  ');
+  routeDotEl.classList.toggle('ok', !!settings.boardDeviceId);
+}
+
+function updateWarning(): void {
+  const settings = state.lib.settings;
+  const boardName = boardSel.selectedOptions[0]?.text ?? '';
+  const problems: string[] = [];
+
+  if (!engine.supportsSinkSelection) {
+    problems.push('This Chromium build cannot select audio outputs, so everything plays on your system default device.');
+  }
+  if (!settings.boardDeviceId) {
+    problems.push('The soundboard is on your system default output — most voice-chat apps will not hear it. Pick your virtual cable as the soundboard output.');
+  } else if (!CABLE_RE.test(boardName)) {
+    problems.push(`Sounds and mic are being sent to "${boardName}". If that is a speaker, use headphones to avoid feedback; if it is a cable, you are all set.`);
+  }
+
+  warningEl.hidden = problems.length === 0;
+  warningEl.textContent = problems.join(' ');
+}
+
+async function applyRouting(restartMic = false): Promise<void> {
+  const effective = effectiveSettings();
+  await engine.applySinks(effective);
+  engine.setLevels(effective);
+  if (state.lib.settings.micPassthrough) {
+    if (restartMic) await engine.startMic(effective.micDeviceId);
+  }
+  updateRouteSummary();
+  updateWarning();
+}
+
+async function enableMic(): Promise<void> {
+  const ok = await engine.startMic(effectiveSettings().micDeviceId);
+  if (ok) state.lib.settings.micPassthrough = true;
+  else state.lib.settings.micPassthrough = false;
+  ($<HTMLInputElement>('chkPassthrough')).checked = state.lib.settings.micPassthrough;
+  save();
+  updateWarning();
+}
+
+async function disableMic(): Promise<void> {
+  engine.stopMic();
+  state.lib.settings.micPassthrough = false;
+  save();
+  updateWarning();
+}
+
+// ------------------------------------------------------------------- render
+
+function visibleSounds(): Sound[] {
+  const query = state.query.trim().toLowerCase();
+  return state.lib.sounds.filter((sound) => {
+    if (state.scene === 'favorites' && !sound.favorite) return false;
+    if (state.scene !== 'all' && state.scene !== 'favorites' && sound.scene !== state.scene) return false;
+    if (query && !sound.name.toLowerCase().includes(query)) return false;
+    return true;
+  });
+}
+
+function renderScenes(): void {
+  scenesEl.replaceChildren();
+  const tabs: { key: string; label: string }[] = [
+    { key: 'all', label: 'All' },
+    { key: 'favorites', label: '★ Favorites' },
+    ...state.lib.scenes.map((scene) => ({ key: scene, label: scene })),
+  ];
+  for (const tab of tabs) {
+    scenesEl.append(
+      h('button', {
+        class: state.scene === tab.key ? 'tab active' : 'tab',
+        text: tab.label,
+        onclick: () => {
+          state.scene = tab.key;
+          renderScenes();
+          renderGrid();
+        },
+      }),
+    );
+  }
+  const addBtn = h('button', { class: 'tab add', text: '＋', title: 'New scene' });
+  addBtn.addEventListener('click', () => {
+    const input = h('input', { class: 'sceneInput', placeholder: 'Scene name', maxlength: '24' });
+    addBtn.replaceWith(input);
+    input.focus();
+    const commit = (): void => {
+      const name = input.value.trim();
+      if (name) {
+        if (!state.lib.scenes.includes(name)) state.lib.scenes.push(name);
+        state.scene = name;
+        save();
+      }
+      renderScenes();
+      renderGrid();
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') commit();
+      if (event.key === 'Escape') renderScenes();
+    });
+    input.addEventListener('blur', commit);
+  });
+  scenesEl.append(addBtn);
+}
+
+function padFor(sound: Sound): HTMLElement {
+  const selected = state.selected.has(sound.id);
+  const pad = h('div', {
+    class: `pad${sound.favorite ? ' fav' : ''}${selected ? ' selected' : ''}`,
+    style: `--accent:${sound.color}`,
+    'data-id': sound.id,
+    title: sound.name,
+  });
+
+  const meta = h('span', { class: 'meta' });
+  if (sound.hotkey) {
+    const failed = state.hotkeyFailures.some((entry) => entry.includes(sound.hotkey));
+    meta.append(h('span', { class: failed ? 'keycap bad' : 'keycap', text: sound.hotkey }));
+  }
+  meta.append(h('span', { text: formatTime(sound.duration) }));
+
+  const hit = h(
+    'button',
+    {
+      class: 'hit',
+      onclick: () => {
+        if (state.selecting) {
+          toggleSelected(sound.id);
+          return;
+        }
+        void trigger(sound);
+      },
+    },
+    h('span', { class: 'emoji', text: sound.emoji || '🔊' }),
+    h('span', { class: 'name', text: sound.name }),
+    meta,
+  );
+
+  const tools = h(
+    'div',
+    { class: 'padTools' },
+    h('button', {
+      class: 'iconBtn',
+      title: 'Preview locally',
+      text: '🎧',
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        void engine.play(sound, 'monitor');
+      },
+    }),
+    h('button', {
+      class: `iconBtn favBtn`,
+      title: sound.favorite ? 'Remove from favorites' : 'Add to favorites',
+      text: '★',
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        sound.favorite = !sound.favorite;
+        save();
+        renderGrid();
+      },
+    }),
+    h('button', {
+      class: 'iconBtn',
+      title: 'Edit',
+      text: '✎',
+      onclick: (event: Event) => {
+        event.stopPropagation();
+        openEditor(sound.id);
+      },
+    }),
+  );
+
+  pad.append(hit, tools, h('span', { class: 'selectTick', text: selected ? '✓' : '' }));
+  return pad;
+}
+
+function renderGrid(): void {
+  const scroll = gridEl.scrollTop;
+  const sounds = visibleSounds();
+  const visible = new Set(sounds.map((sound) => sound.id));
+  for (const id of [...state.selected]) {
+    if (!visible.has(id)) state.selected.delete(id);
+  }
+  gridEl.replaceChildren();
+  const fragment = document.createDocumentFragment();
+  for (const sound of sounds) fragment.append(padFor(sound));
+  gridEl.append(fragment);
+  renderSelectionBar();
+  gridEl.scrollTop = scroll;
+
+  const nothingAtAll = state.lib.sounds.length === 0;
+  emptyEl.hidden = !nothingAtAll;
+  if (nothingAtAll) emptyEl.style.display = '';
+  else emptyEl.style.display = 'none';
+
+  const total = state.lib.sounds.length;
+  const hotkeys = state.lib.sounds.filter((sound) => sound.hotkey).length;
+  metaEl.textContent = `${total} sound${total === 1 ? '' : 's'} · ${hotkeys} hotkey${hotkeys === 1 ? '' : 's'}`;
+  renderStatus();
+}
+
+function renderStatus(): void {
+  const panic = state.lib.settings.panicHotkey;
+  const parts = [
+    panic ? `${panic} = stop anywhere` : '',
+    'Esc = stop (window)',
+    '1–9 = fire the first pads',
+    'hotkeys work while other apps are focused',
+  ].filter(Boolean);
+  if (state.hotkeyFailures.length) parts.unshift(`⚠ hotkeys unavailable: ${state.hotkeyFailures.join(', ')}`);
+  statusEl.textContent = parts.join('  ·  ');
+}
+
+function renderAll(): void {
+  renderScenes();
+  renderGrid();
+  if (state.editing) renderEditor();
+}
+
+// ------------------------------------------------------------------ trigger
+
+async function trigger(sound: Sound): Promise<void> {
+  const target: 'both' | 'board' = state.lib.settings.localMonitor ? 'both' : 'board';
+  await engine.play(sound, target);
+  const pad = gridEl.querySelector(`.pad[data-id="${sound.id}"]`);
+  pad?.classList.add('flash');
+  window.setTimeout(() => pad?.classList.remove('flash'), 200);
+}
+
+// ------------------------------------------------------------------- editor
+
+function openEditor(id: string): void {
+  closeTts();
+  closeLink();
+  state.editing = id;
+  renderEditor();
+}
+
+function closeEditor(): void {
+  state.editing = null;
+  state.capturing = null;
+  renderEditor();
+}
+
+function renderEditor(): void {
+  const sound = state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
+  if (!sound) {
+    editorEl.hidden = true;
+    editorEl.replaceChildren();
+    return;
+  }
+  editorEl.hidden = false;
+  editorEl.replaceChildren();
+
+  const nameInput = h('input', { class: 'edName', value: sound.name, maxlength: '80', spellcheck: 'false' }) as HTMLInputElement;
+  nameInput.addEventListener('input', () => {
+    sound.name = nameInput.value;
+    save();
+    renderGrid();
+  });
+
+  const head = h(
+    'div',
+    { class: 'edHead' },
+    h('span', { class: 'bigEmoji', text: sound.emoji || '🔊' }),
+    nameInput,
+    h('button', { class: 'iconBtn', text: '✕', title: 'Close', onclick: closeEditor }),
+  );
+
+  const canvas = h('canvas', { class: 'wave' }) as HTMLCanvasElement;
+  const trimLabels = h('div', { class: 'trimLabels' });
+  const startRange = h('input', {
+    type: 'range',
+    min: '0',
+    max: '1000',
+    value: String(Math.round(sound.trimStart * 1000)),
+  }) as HTMLInputElement;
+  const endRange = h('input', {
+    type: 'range',
+    min: '0',
+    max: '1000',
+    value: String(Math.round(sound.trimEnd * 1000)),
+  }) as HTMLInputElement;
+
+  const syncTrimLabels = (): void => {
+    trimLabels.replaceChildren(
+      h('span', { text: `Start ${formatTime(sound.duration * sound.trimStart)}` }),
+      h('span', { text: `End ${formatTime(sound.duration * sound.trimEnd)}` }),
+      h('span', { text: formatTime(sound.duration) }),
+    );
+  };
+
+  startRange.addEventListener('input', () => {
+    sound.trimStart = Math.min(Number(startRange.value) / 1000, sound.trimEnd - 0.01);
+    startRange.value = String(Math.round(sound.trimStart * 1000));
+    syncTrimLabels();
+    drawWave(canvas, sound);
+    save();
+  });
+  endRange.addEventListener('input', () => {
+    sound.trimEnd = Math.max(Number(endRange.value) / 1000, sound.trimStart + 0.01);
+    endRange.value = String(Math.round(sound.trimEnd * 1000));
+    syncTrimLabels();
+    drawWave(canvas, sound);
+    save();
+  });
+
+  const volumeOut = h('output', { text: `${Math.round(sound.volume * 100)}%` });
+  const volumeRange = h('input', {
+    type: 'range',
+    min: '0',
+    max: '150',
+    step: '1',
+    value: String(Math.round(sound.volume * 100)),
+  }) as HTMLInputElement;
+  volumeRange.addEventListener('input', () => {
+    sound.volume = Number(volumeRange.value) / 100;
+    volumeOut.textContent = `${volumeRange.value}%`;
+    save();
+  });
+
+  const speedOut = h('output', { text: `${Math.round((sound.speed ?? 1) * 100)}%` });
+  const speedRange = h('input', {
+    type: 'range',
+    min: '50',
+    max: '200',
+    step: '5',
+    value: String(Math.round((sound.speed ?? 1) * 100)),
+  }) as HTMLInputElement;
+  speedRange.addEventListener('input', () => {
+    sound.speed = Number(speedRange.value) / 100;
+    speedOut.textContent = `${speedRange.value}%`;
+    save();
+  });
+
+  const fadeInOut = h('output', { text: `${sound.fadeIn ?? 0} ms` });
+  const fadeInRange = h('input', {
+    type: 'range',
+    min: '0',
+    max: '3000',
+    step: '25',
+    value: String(sound.fadeIn ?? 0),
+  }) as HTMLInputElement;
+  fadeInRange.addEventListener('input', () => {
+    sound.fadeIn = Number(fadeInRange.value);
+    fadeInOut.textContent = `${fadeInRange.value} ms`;
+    save();
+  });
+
+  const fadeOutOut = h('output', { text: `${sound.fadeOut ?? 0} ms` });
+  const fadeOutRange = h('input', {
+    type: 'range',
+    min: '0',
+    max: '3000',
+    step: '25',
+    value: String(sound.fadeOut ?? 0),
+  }) as HTMLInputElement;
+  fadeOutRange.addEventListener('input', () => {
+    sound.fadeOut = Number(fadeOutRange.value);
+    fadeOutOut.textContent = `${fadeOutRange.value} ms`;
+    save();
+  });
+
+  const normalizeInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  normalizeInput.checked = sound.normalize === true;
+  normalizeInput.addEventListener('change', () => {
+    sound.normalize = normalizeInput.checked;
+    save();
+  });
+
+  const hotkeyBtn = h('button', {
+    class: state.capturing === sound.id ? 'hotkeyBtn recording' : 'hotkeyBtn',
+    text: state.capturing === sound.id ? 'Press keys…' : sound.hotkey || 'None',
+  });
+  hotkeyBtn.addEventListener('click', () => {
+    if (sound.hotkey && state.capturing !== sound.id) {
+      state.capturing = sound.id;
+      renderEditor();
+      return;
+    }
+    state.capturing = state.capturing === sound.id ? null : sound.id;
+    renderEditor();
+  });
+
+  const clearHotkey = h('button', {
+    class: 'btn ghost small',
+    text: 'Clear',
+    onclick: () => {
+      sound.hotkey = '';
+      state.capturing = null;
+      save();
+      renderEditor();
+    },
+  });
+
+  const sceneListId = 'sceneOptions';
+  const sceneInput = h('input', {
+    class: 'edInput',
+    value: sound.scene,
+    placeholder: 'Unsorted',
+    list: sceneListId,
+    maxlength: '24',
+  }) as HTMLInputElement;
+  sceneInput.addEventListener('change', () => {
+    sound.scene = sceneInput.value.trim();
+    if (sound.scene && !state.lib.scenes.includes(sound.scene)) state.lib.scenes.push(sound.scene);
+    save();
+    renderScenes();
+    renderGrid();
+  });
+  const datalist = h('datalist', { id: sceneListId });
+  for (const scene of state.lib.scenes) datalist.append(h('option', { value: scene }));
+
+  const emojiInput = h('input', { class: 'edInput', value: sound.emoji, maxlength: '2' }) as HTMLInputElement;
+  emojiInput.addEventListener('input', () => {
+    sound.emoji = emojiInput.value;
+    save();
+    renderGrid();
+  });
+
+  const colorInput = h('input', { type: 'color', value: sound.color }) as HTMLInputElement;
+  colorInput.addEventListener('input', () => {
+    sound.color = colorInput.value;
+    save();
+    renderGrid();
+  });
+
+  const loopInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  loopInput.checked = sound.loop;
+  loopInput.addEventListener('change', () => {
+    sound.loop = loopInput.checked;
+    save();
+  });
+
+  editorEl.append(
+    head,
+    canvas,
+    trimLabels,
+    h('div', { class: 'trimRow' }, startRange, endRange),
+    h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Volume' }), volumeOut), volumeRange),
+    h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Speed / pitch' }), speedOut), speedRange),
+    h(
+      'div',
+      { class: 'edCols' },
+      h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Fade in' }), fadeInOut), fadeInRange),
+      h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Fade out' }), fadeOutOut), fadeOutRange),
+    ),
+    h('label', { class: 'check' }, normalizeInput, h('span', { text: 'Even out loudness (normalize)' })),
+    h(
+      'div',
+      { class: 'edRow' },
+      h('label', {}, h('span', { text: 'Global hotkey' })),
+      h('div', { class: 'row' }, hotkeyBtn, clearHotkey),
+    ),
+    h('div', { class: 'edRow' }, h('label', { text: 'Scene' }), sceneInput, datalist),
+    h('div', { class: 'edGrid2' }, h('div', { class: 'edRow' }, h('label', { text: 'Emoji' }), emojiInput), h('div', { class: 'edRow' }, h('label', { text: 'Color' }), colorInput)),
+    h('label', { class: 'check' }, loopInput, h('span', { text: 'Loop until stopped' })),
+    h(
+      'div',
+      { class: 'edActions' },
+      h('button', {
+        class: 'btn primary',
+        text: '▶ Test',
+        onclick: () => void engine.play(sound, 'both'),
+      }),
+      deleteButton(sound),
+    ),
+  );
+
+  void computePeaks(sound).then(() => {
+    drawWave(canvas, sound);
+    syncTrimLabels();
+  });
+}
+
+async function computePeaks(sound: Sound): Promise<void> {
+  if (peaks.has(sound.id)) return;
+  const buffer = await engine.getBuffer(sound, 'board');
+  if (!buffer) return;
+  const data = buffer.getChannelData(0);
+  const buckets = 900;
+  const step = Math.max(1, Math.floor(data.length / buckets));
+  const result = new Float32Array(buckets);
+  for (let i = 0; i < buckets; i += 1) {
+    let max = 0;
+    const offset = i * step;
+    for (let j = 0; j < step; j += 1) {
+      const value = Math.abs(data[offset + j] ?? 0);
+      if (value > max) max = value;
+    }
+    result[i] = max;
+  }
+  peaks.set(sound.id, result);
+  if (!sound.duration) sound.duration = buffer.duration;
+}
+
+function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
+  const data = peaks.get(sound.id);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const dpr = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth || 340;
+  const height = 88;
+  canvas.width = Math.max(1, Math.round(width * dpr));
+  canvas.height = Math.round(height * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  if (!data) {
+    ctx.fillStyle = 'rgba(255,255,255,0.25)';
+    ctx.font = '12px system-ui';
+    ctx.fillText('waveform unavailable', 12, height / 2);
+    return;
+  }
+  const mid = height / 2;
+  const startX = Math.floor(sound.trimStart * width);
+  const endX = Math.floor(sound.trimEnd * width);
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillRect(0, 0, startX, height);
+  ctx.fillRect(endX, 0, width - endX, height);
+  const barWidth = width / data.length;
+  for (let i = 0; i < data.length; i += 1) {
+    const inside = i >= startX && i <= endX;
+    ctx.fillStyle = inside ? '#8b74ff' : 'rgba(255,255,255,0.22)';
+    const barHeight = Math.max(1, data[i] * mid * 1.9);
+    ctx.fillRect(i * barWidth, mid - barHeight / 2, Math.max(1, barWidth), barHeight);
+  }
+  ctx.fillStyle = 'rgba(139, 116, 255, 0.9)';
+  ctx.fillRect(startX, 0, 1.5, height);
+  ctx.fillRect(endX - 1.5, 0, 1.5, height);
+}
+
+function deleteButton(sound: Sound): HTMLButtonElement {
+  const button = h('button', { class: 'btn del', text: 'Delete' }) as HTMLButtonElement;
+  let armed = false;
+  let timer = 0;
+  button.addEventListener('click', () => {
+    if (!armed) {
+      armed = true;
+      button.textContent = 'Click again to delete';
+      timer = window.setTimeout(() => {
+        armed = false;
+        button.textContent = 'Delete';
+      }, 4000);
+      return;
+    }
+    window.clearTimeout(timer);
+    void deleteSound(sound);
+  });
+  return button;
+}
+
+async function deleteSound(sound: Sound): Promise<void> {
+  try {
+    const result = await window.api.deleteSound(sound.id);
+    state.hotkeyFailures = result.hotkeyFailures;
+  } catch (err) {
+    toast(`Could not delete "${sound.name}": ${(err as Error).message}`, true);
+    return;
+  }
+  state.lib.sounds = state.lib.sounds.filter((entry) => entry.id !== sound.id);
+  lastSent.sounds.delete(sound.id);
+  engine.forget(sound.id);
+  peaks.delete(sound.id);
+  state.editing = null;
+  renderAll();
+  toast(`Moved "${sound.name}" to the Recycle Bin`);
+}
+
+// --------------------------------------------------------------- selection
+
+let bulkArmed = false;
+let bulkTimer = 0;
+
+function resetBulkDelete(): void {
+  bulkArmed = false;
+  window.clearTimeout(bulkTimer);
+  deleteSelectedBtn.textContent = 'Delete';
+}
+
+function setSelecting(on: boolean): void {
+  state.selecting = on;
+  state.selected.clear();
+  resetBulkDelete();
+  selectBtn.textContent = on ? '✓ Done' : '☑ Select';
+  selectBtn.classList.toggle('primary', on);
+  renderGrid();
+}
+
+function renderSelectionBar(): void {
+  selectionBarEl.hidden = !state.selecting;
+  gridEl.classList.toggle('selecting', state.selecting);
+  if (!state.selecting) return;
+  selectionCountEl.textContent = `${state.selected.size} selected`;
+  deleteSelectedBtn.disabled = state.selected.size === 0;
+}
+
+function toggleSelected(id: string): void {
+  if (state.selected.has(id)) state.selected.delete(id);
+  else state.selected.add(id);
+  resetBulkDelete();
+  renderGrid();
+}
+
+async function deleteSelected(): Promise<void> {
+  const ids = [...state.selected];
+  const wanted = new Set(ids);
+  if (!ids.length) return;
+  try {
+    const result = await window.api.deleteSounds(ids);
+    state.hotkeyFailures = result.hotkeyFailures;
+  } catch (err) {
+    toast(`Could not delete: ${(err as Error).message}`, true);
+    return;
+  }
+  state.lib.sounds = state.lib.sounds.filter((sound) => !wanted.has(sound.id));
+  for (const id of ids) {
+    lastSent.sounds.delete(id);
+    engine.forget(id);
+    peaks.delete(id);
+  }
+  if (state.editing && ids.includes(state.editing)) state.editing = null;
+  setSelecting(false);
+  renderAll();
+  toast(`Moved ${ids.length} sound${ids.length === 1 ? '' : 's'} to the Recycle Bin`);
+}
+
+// ---------------------------------------------------------------- hotkeys
+
+function toAccelerator(event: KeyboardEvent): string | null {
+  const mods: string[] = [];
+  if (event.ctrlKey) mods.push('Control');
+  if (event.altKey) mods.push('Alt');
+  if (event.shiftKey) mods.push('Shift');
+  if (event.metaKey) mods.push('Super');
+
+  const key = event.key;
+  if (['Control', 'Alt', 'Shift', 'Meta'].includes(key)) return null;
+
+  let name = '';
+  if (/^F\d{1,2}$/.test(key)) name = key;
+  else if (key.length === 1 && /[a-zA-Z0-9]/.test(key)) name = key.toUpperCase();
+  else {
+    const map: Record<string, string> = {
+      ' ': 'Space',
+      Escape: 'Escape',
+      Enter: 'Return',
+      Tab: 'Tab',
+      Backspace: 'Backspace',
+      Delete: 'Delete',
+      ArrowUp: 'Up',
+      ArrowDown: 'Down',
+      ArrowLeft: 'Left',
+      ArrowRight: 'Right',
+      Home: 'Home',
+      End: 'End',
+      PageUp: 'PageUp',
+      PageDown: 'PageDown',
+      Insert: 'Insert',
+      '-': '-',
+      '=': '=',
+      '+': 'Plus',
+      ',': 'Comma',
+      '.': 'Period',
+      '/': 'Slash',
+      ';': 'Semicolon',
+      "'": "'",
+      '[': '[',
+      ']': ']',
+      '\\': '\\',
+      '`': '`',
+    };
+    name = map[key] ?? '';
+  }
+  if (!name) return null;
+  return [...mods, name].join('+');
+}
+
+function assignHotkey(soundId: string, accelerator: string): void {
+  for (const sound of state.lib.sounds) {
+    if (sound.id !== soundId && sound.hotkey.toLowerCase() === accelerator.toLowerCase()) {
+      sound.hotkey = '';
+    }
+  }
+  const sound = state.lib.sounds.find((entry) => entry.id === soundId);
+  if (!sound) return;
+  sound.hotkey = accelerator;
+  save();
+  toast(`Hotkey set: ${accelerator}`);
+  renderGrid();
+  renderEditor();
+}
+
+// ------------------------------------------------------------------- events
+
+function bindEvents(): void {
+  $<HTMLButtonElement>('btnAdd').addEventListener('click', () => void importViaDialog());
+  $<HTMLButtonElement>('btnStop').addEventListener('click', () => void engine.stopAll());
+
+  selectBtn.addEventListener('click', () => setSelecting(!state.selecting));
+  clearSelectionBtn.addEventListener('click', () => setSelecting(false));
+  deleteSelectedBtn.addEventListener('click', () => {
+    if (!state.selected.size) return;
+    if (!bulkArmed) {
+      bulkArmed = true;
+      deleteSelectedBtn.textContent = `Confirm: move ${state.selected.size} to Recycle Bin`;
+      bulkTimer = window.setTimeout(resetBulkDelete, 4000);
+      return;
+    }
+    void deleteSelected();
+  });
+
+  panicBtn.addEventListener('click', () => {
+    state.capturingPanic = !state.capturingPanic;
+    refreshControls();
+  });
+  panicClearBtn.addEventListener('click', () => {
+    state.lib.settings.panicHotkey = '';
+    state.capturingPanic = false;
+    save();
+    refreshControls();
+    renderStatus();
+  });
+
+  window.addEventListener('beforeunload', flushOnUnload);
+  window.api.onStopAll(() => void engine.stopAll());
+  $<HTMLButtonElement>('btnCable').addEventListener('click', () => {
+    const cable = state.devices.find(
+      (device) => device.kind === 'audiooutput' && device.deviceId && CABLE_RE.test(device.label),
+    );
+    if (!cable) {
+      toast('No virtual cable output found. Install VB-CABLE (or VoiceMeeter) and restart the app.', true);
+      return;
+    }
+    state.lib.settings.boardDeviceId = cable.deviceId;
+    state.lib.settings.boardDeviceLabel = cable.label;
+    boardSel.value = cable.deviceId;
+    save();
+    void applyRouting(true);
+    toast(`Soundboard output → ${cable.label}`);
+  });
+
+  $<HTMLButtonElement>('btnMicPerm').addEventListener('click', () => void grantAccess());
+  $<HTMLButtonElement>('btnFolder').addEventListener('click', () => void window.api.openSoundsFolder());
+
+  $<HTMLButtonElement>('btnTts').addEventListener('click', () => {
+    if (ttsPanelEl.hidden) openTts();
+    else closeTts();
+  });
+  $<HTMLButtonElement>('btnTtsClose').addEventListener('click', closeTts);
+  $<HTMLButtonElement>('btnSay').addEventListener('click', () => void speak(false));
+  $<HTMLButtonElement>('btnTtsLocal').addEventListener('click', () => void speak(true));
+  ttsVoiceEl.addEventListener('change', () => {
+    state.lib.settings.ttsVoice = ttsVoiceEl.value;
+    save();
+  });
+  ttsRateEl.addEventListener('input', () => {
+    state.lib.settings.ttsRate = Number(ttsRateEl.value);
+    ttsRateOut.textContent = ttsRateEl.value;
+    save();
+  });
+  ttsTextEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      void speak(false);
+    }
+  });
+  $<HTMLButtonElement>('btnTtsRefresh').addEventListener('click', () => void loadTtsVoices(true));
+  $<HTMLButtonElement>('btnTtsDutch').addEventListener('click', () => void window.api.openSpeechSettings());
+
+  $<HTMLButtonElement>('btnLink').addEventListener('click', () => {
+    if (linkPanelEl.hidden) openLink();
+    else closeLink();
+  });
+  $<HTMLButtonElement>('btnLinkClose').addEventListener('click', closeLink);
+  $<HTMLButtonElement>('btnLinkGo').addEventListener('click', () => void downloadLink());
+  $<HTMLButtonElement>('btnLinkCancel').addEventListener('click', () => {
+    linkStatusEl.textContent = 'Cancelling…';
+    void window.api.cancelLink();
+  });
+  $<HTMLButtonElement>('btnLinkUpdate').addEventListener('click', () => void updateDownloader());
+  linkUrlEl.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      void downloadLink();
+    }
+  });
+
+  boardSel.addEventListener('change', () => {
+    state.lib.settings.boardDeviceId = boardSel.value;
+    state.lib.settings.boardDeviceLabel = boardSel.value ? boardSel.selectedOptions[0]?.text ?? '' : '';
+    save();
+    void applyRouting();
+  });
+  monitorSel.addEventListener('change', () => {
+    state.lib.settings.monitorDeviceId = monitorSel.value;
+    state.lib.settings.monitorDeviceLabel = monitorSel.value ? monitorSel.selectedOptions[0]?.text ?? '' : '';
+    save();
+    void applyRouting();
+  });
+  micSel.addEventListener('change', () => {
+    state.lib.settings.micDeviceId = micSel.value;
+    state.lib.settings.micDeviceLabel = micSel.value ? micSel.selectedOptions[0]?.text ?? '' : '';
+    save();
+    if (state.lib.settings.micPassthrough) void applyRouting(true);
+    else updateWarning();
+  });
+
+  const passthrough = $<HTMLInputElement>('chkPassthrough');
+  passthrough.addEventListener('change', () => {
+    if (passthrough.checked) void enableMic();
+    else void disableMic();
+  });
+
+  const duck = $<HTMLInputElement>('chkDuck');
+  duck.addEventListener('change', () => {
+    state.lib.settings.duckSounds = duck.checked;
+    void engine.setDucking(duck.checked);
+    save();
+  });
+
+  const local = $<HTMLInputElement>('chkLocal');
+  local.addEventListener('change', () => {
+    state.lib.settings.localMonitor = local.checked;
+    save();
+  });
+
+  const micVolume = $<HTMLInputElement>('micVolume');
+  const micOut = $<HTMLOutputElement>('outMicVol');
+  micVolume.addEventListener('input', () => {
+    state.lib.settings.micVolume = Number(micVolume.value);
+    micOut.textContent = `${Math.round(Number(micVolume.value) * 100)}%`;
+    engine.setLevels({ ...effectiveSettings(), micVolume: state.lib.settings.micVolume });
+    save();
+  });
+
+  const masterVolume = $<HTMLInputElement>('masterVolume');
+  const masterOut = $<HTMLOutputElement>('outMaster');
+  masterVolume.addEventListener('input', () => {
+    state.lib.settings.masterVolume = Number(masterVolume.value);
+    masterOut.textContent = `${Math.round(Number(masterVolume.value) * 100)}%`;
+    engine.setLevels({ ...effectiveSettings(), masterVolume: state.lib.settings.masterVolume });
+    save();
+  });
+
+  navigator.mediaDevices?.addEventListener('devicechange', () => void handleDeviceChange());
+
+  searchInput.addEventListener('input', () => {
+    state.query = searchInput.value;
+    renderGrid();
+  });
+
+  window.addEventListener(
+    'keydown',
+    (event) => {
+      if (state.capturingPanic) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
+          state.capturingPanic = false;
+          refreshControls();
+          return;
+        }
+        const accelerator = toAccelerator(event);
+        if (!accelerator) return;
+        if (!/(Control|Alt|Super)\+/.test(accelerator)) {
+          toast('Add Ctrl or Alt so the panic key does not steal normal typing.', true);
+          return;
+        }
+        state.lib.settings.panicHotkey = accelerator;
+        state.capturingPanic = false;
+        save();
+        refreshControls();
+        renderStatus();
+        toast(`Stop everything: ${accelerator}`);
+        return;
+      }
+
+      if (state.capturing) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Escape') {
+          state.capturing = null;
+          renderEditor();
+          return;
+        }
+        const accelerator = toAccelerator(event);
+        if (!accelerator) return;
+        const isFunctionKey = /^F\d{1,2}$/.test(accelerator);
+        if (!isFunctionKey && !/(Control|Alt|Super)\+/.test(accelerator)) {
+          toast('Add Ctrl or Alt (or use an F-key) so the hotkey does not steal normal typing.', true);
+          return;
+        }
+        const soundId = state.capturing;
+        state.capturing = null;
+        assignHotkey(soundId, accelerator);
+        return;
+      }
+
+      if (isTyping(event.target)) return;
+
+      if (event.key === 'Escape' && state.selecting) {
+        event.preventDefault();
+        setSelecting(false);
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        if (!ttsPanelEl.hidden) closeTts();
+        if (!linkPanelEl.hidden) closeLink();
+        void engine.stopAll();
+        return;
+      }
+      if (/^[1-9]$/.test(event.key) && !state.selecting) {
+        const sound = visibleSounds()[Number(event.key) - 1];
+        if (sound) {
+          event.preventDefault();
+          void trigger(sound);
+        }
+      }
+    },
+    true,
+  );
+
+  // Dropping files still works everywhere; nothing is drawn over the window for it.
+  window.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('drop', (event) => {
+    event.preventDefault();
+    void importDropped(event);
+  });
+}
+
+async function importDropped(event: DragEvent): Promise<void> {
+  const files = [...(event.dataTransfer?.files ?? [])];
+  if (!files.length) return;
+  const accepted: { name: string; data: Uint8Array }[] = [];
+  const rejected: string[] = [];
+  for (const file of files) {
+    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+    if (!AUDIO_EXT.has(ext)) {
+      rejected.push(file.name);
+      continue;
+    }
+    const buffer = await file.arrayBuffer();
+    accepted.push({ name: file.name, data: new Uint8Array(buffer) });
+  }
+  if (rejected.length) toast(`Skipped unsupported file${rejected.length === 1 ? '' : 's'}: ${rejected.join(', ')}`, true);
+  if (!accepted.length) return;
+  await afterImport(await window.api.importBuffers(accepted));
+}
+
+async function importViaDialog(): Promise<void> {
+  const created = await window.api.importFiles();
+  await afterImport(created);
+}
+
+async function afterImport(created: Sound[]): Promise<void> {
+  if (!created.length) return;
+  for (const sound of created) {
+    if (!state.lib.sounds.some((entry) => entry.id === sound.id)) state.lib.sounds.push(sound);
+  }
+  renderAll();
+  for (const sound of created) void fillDuration(sound);
+  toast(`Added ${created.length} sound${created.length === 1 ? '' : 's'}`);
+  save();
+}
+
+async function fillDuration(sound: Sound): Promise<void> {
+  if (sound.duration) return;
+  const buffer = await engine.getBuffer(sound, 'board');
+  if (buffer && !sound.duration) {
+    sound.duration = buffer.duration;
+    save();
+    renderGrid();
+    if (state.editing === sound.id) renderEditor();
+  }
+}
+
+async function backfillDurations(): Promise<void> {
+  for (const sound of [...state.lib.sounds]) {
+    if (sound.duration) continue;
+    await fillDuration(sound);
+  }
+}
+
+async function grantAccess(): Promise<void> {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    stream.getTracks().forEach((track) => track.stop());
+    toast('Microphone access granted — device names are now visible.');
+  } catch (err) {
+    toast(`Could not access the microphone: ${(err as Error).message}`, true);
+  }
+  await refreshDevices();
+  if (state.lib.settings.micPassthrough) await applyRouting(true);
+}
+
+// --------------------------------------------------------------- text to speech
+
+let ttsVoicesLoaded = false;
+
+const voiceValue = (voice: TtsVoice): string => JSON.stringify([voice.engine, voice.id]);
+
+async function loadTtsVoices(force = false): Promise<void> {
+  if (ttsVoicesLoaded && !force) return;
+  try {
+    const voices = await window.api.ttsVoices(force);
+    ttsVoiceEl.replaceChildren();
+    if (!voices.length) {
+      ttsVoiceEl.append(h('option', { value: '', text: 'No voices installed' }));
+      ttsVoiceHintEl.hidden = false;
+      ttsVoiceHintEl.textContent =
+        'No Windows voices were found. Open Windows Settings → Time & language → Language & region.';
+      return;
+    }
+    for (const voice of voices) {
+      ttsVoiceEl.append(h('option', { value: voiceValue(voice), text: `${voice.name} · ${voice.culture}` }));
+    }
+    const saved = state.lib.settings.ttsVoice;
+    const savedVoice = saved
+      ? voices.find((voice) => voiceValue(voice) === saved) ??
+        voices.find((voice) => voice.name === saved || voice.id === saved)
+      : undefined;
+    const dutch = voices.find((voice) => voice.culture.toLowerCase().startsWith('nl'));
+    ttsVoiceEl.value = voiceValue(savedVoice ?? dutch ?? voices[0]);
+    ttsVoicesLoaded = true;
+    ttsVoiceHintEl.hidden = !!dutch;
+    ttsVoiceHintEl.textContent = dutch
+      ? ''
+      : 'No Dutch voice on this PC yet. Windows Settings → Time & language → Language & region → Add a language → Nederlands, tick Speech, install it, then press Refresh voices.';
+  } catch (err) {
+    ttsVoiceEl.replaceChildren(h('option', { value: '', text: 'Voices unavailable' }));
+    toast(`Could not list the Windows voices: ${(err as Error).message}`, true);
+  }
+}
+
+function openTts(): void {
+  closeEditor();
+  closeLink();
+  ttsPanelEl.hidden = false;
+  void loadTtsVoices();
+  ttsTextEl.focus();
+}
+
+function closeTts(): void {
+  ttsPanelEl.hidden = true;
+}
+
+let speaking = false;
+
+async function speak(previewOnly: boolean): Promise<void> {
+  if (speaking) return;
+  const text = ttsTextEl.value.trim();
+  if (!text) {
+    toast('Type something for the voice to say.', true);
+    ttsTextEl.focus();
+    return;
+  }
+  speaking = true;
+  const speakBtn = $<HTMLButtonElement>('btnSay');
+  const previewBtn = $<HTMLButtonElement>('btnTtsLocal');
+  const label = speakBtn.textContent ?? '▶ Speak';
+  speakBtn.disabled = true;
+  previewBtn.disabled = true;
+  speakBtn.textContent = 'Generating…';
+  try {
+    let voiceEngine: 'sapi' | 'winrt' = 'sapi';
+    let voiceId = '';
+    try {
+      const parsed = JSON.parse(ttsVoiceEl.value) as [unknown, unknown];
+      if (Array.isArray(parsed)) {
+        voiceEngine = parsed[0] === 'winrt' ? 'winrt' : 'sapi';
+        voiceId = String(parsed[1] ?? '');
+      }
+    } catch {
+      /* no voice selected */
+    }
+    const bytes = await window.api.ttsSpeak({ text, voice: voiceId, engine: voiceEngine, rate: Number(ttsRateEl.value) });
+    const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
+    const target: 'board' | 'monitor' | 'both' = previewOnly
+      ? 'monitor'
+      : state.lib.settings.localMonitor
+        ? 'both'
+        : 'board';
+    const played = await engine.playBytes(buffer, target);
+    if (!played) toast('The line was generated but could not be played.', true);
+  } catch (err) {
+    toast(`Text to speech failed: ${(err as Error).message}`, true);
+  } finally {
+    speaking = false;
+    speakBtn.disabled = false;
+    previewBtn.disabled = false;
+    speakBtn.textContent = label;
+  }
+}
+
+// ------------------------------------------------------------- link importer
+
+let linkBusy = false;
+
+function openLink(): void {
+  closeEditor();
+  closeTts();
+  linkPanelEl.hidden = false;
+  linkUrlEl.focus();
+}
+
+function closeLink(): void {
+  linkPanelEl.hidden = true;
+}
+
+async function downloadLink(): Promise<void> {
+  if (linkBusy) return;
+  const url = linkUrlEl.value.trim();
+  if (!/^https?:\/\//i.test(url)) {
+    toast('Paste a full http(s) link.', true);
+    linkUrlEl.focus();
+    return;
+  }
+  const button = $<HTMLButtonElement>('btnLinkGo');
+  const cancelButton = $<HTMLButtonElement>('btnLinkCancel');
+  const label = button.textContent ?? 'Download and add';
+  linkBusy = true;
+  button.disabled = true;
+  button.textContent = 'Working…';
+  cancelButton.hidden = false;
+  linkStatusEl.textContent = 'Starting…';
+  try {
+    const sound = await window.api.downloadLink({ url, format: linkFormatEl.value as LinkFormat });
+    if (!state.lib.sounds.some((entry) => entry.id === sound.id)) state.lib.sounds.push(sound);
+    renderAll();
+    void fillDuration(sound);
+    save();
+    toast(`Added “${sound.name}”`);
+    linkUrlEl.value = '';
+    closeLink();
+  } catch (err) {
+    toast(`Download failed: ${(err as Error).message}`, true);
+  } finally {
+    linkBusy = false;
+    button.disabled = false;
+    button.textContent = label;
+    cancelButton.hidden = true;
+    linkStatusEl.textContent = '';
+  }
+}
+
+async function updateDownloader(): Promise<void> {
+  const button = $<HTMLButtonElement>('btnLinkUpdate');
+  button.disabled = true;
+  linkStatusEl.textContent = 'Updating yt-dlp…';
+  try {
+    const message = await window.api.updateYtDlp();
+    linkStatusEl.textContent = message;
+    toast('yt-dlp is up to date');
+  } catch (err) {
+    linkStatusEl.textContent = '';
+    toast(`Could not update yt-dlp: ${(err as Error).message}`, true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+let deviceChangeTimer: number | null = null;
+
+function handleMicLost(): void {
+  if (!state.lib.settings.micPassthrough) return;
+  state.lib.settings.micPassthrough = false;
+  $<HTMLInputElement>('chkPassthrough').checked = false;
+  save();
+  updateWarning();
+  toast('Microphone disconnected — passthrough is off. Pick a device and enable it again.', true);
+}
+
+async function handleDeviceChange(): Promise<void> {
+  if (deviceChangeTimer !== null) window.clearTimeout(deviceChangeTimer);
+  deviceChangeTimer = window.setTimeout(() => {
+    deviceChangeTimer = null;
+    void (async () => {
+      await refreshDevices();
+      if (state.lib.settings.micPassthrough) {
+        const ok = await engine.startMic(effectiveSettings().micDeviceId);
+        if (!ok) {
+          handleMicLost();
+          return;
+        }
+      }
+      await applyRouting(false);
+    })();
+  }, 600);
+}
+
+function refreshControls(): void {
+  const settings = state.lib.settings;
+  $<HTMLInputElement>('chkPassthrough').checked = settings.micPassthrough;
+  $<HTMLInputElement>('chkDuck').checked = settings.duckSounds;
+  $<HTMLInputElement>('chkLocal').checked = settings.localMonitor;
+  const micVolume = $<HTMLInputElement>('micVolume');
+  micVolume.value = String(settings.micVolume);
+  $<HTMLOutputElement>('outMicVol').textContent = `${Math.round(settings.micVolume * 100)}%`;
+  const masterVolume = $<HTMLInputElement>('masterVolume');
+  masterVolume.value = String(settings.masterVolume);
+  $<HTMLOutputElement>('outMaster').textContent = `${Math.round(settings.masterVolume * 100)}%`;
+  ttsRateEl.value = String(settings.ttsRate);
+  ttsRateOut.textContent = ttsRateEl.value;
+  panicBtn.textContent = state.capturingPanic ? 'Press keys…' : settings.panicHotkey || 'None';
+  panicBtn.classList.toggle('recording', state.capturingPanic);
+}
+
+// --------------------------------------------------------------------- boot
+
+async function boot(): Promise<void> {
+  try {
+    state.lib = await window.api.getLibrary();
+    libraryLoaded = true;
+  } catch (err) {
+    toast(`Could not load the library: ${(err as Error).message}`, true);
+  }
+  try {
+    state.hotkeyFailures = await window.api.getHotkeyFailures();
+  } catch {
+    /* the status bar simply shows no failures */
+  }
+  state.lib.settings = { ...defaultSettings(), ...state.lib.settings };
+  markLibrarySynced();
+
+  refreshControls();
+  await engine.init(effectiveSettings());
+  engine.onVoices = (count) => {
+    voicesEl.textContent = count > 0 ? `${count} playing` : '';
+  };
+  engine.onNotice = (message) => toast(message, true);
+  engine.onMicEnded = handleMicLost;
+
+  for (const type of ['pointerdown', 'keydown'] as const) {
+    window.addEventListener(type, () => void engine.resume(), { once: true });
+  }
+
+  bindEvents();
+  await refreshDevices();
+  if (!state.lib.settings.boardDeviceId) $<HTMLDetailsElement>('routing').open = true;
+
+  if (state.lib.settings.micPassthrough) {
+    const ok = await engine.startMic(effectiveSettings().micDeviceId);
+    if (!ok) {
+      state.lib.settings.micPassthrough = false;
+      refreshControls();
+      save();
+    }
+  }
+
+  renderAll();
+  updateWarning();
+  void backfillDurations();
+
+  window.api.onTrigger((id) => {
+    const sound = state.lib.sounds.find((entry) => entry.id === id);
+    if (sound) void trigger(sound);
+  });
+  console.log(
+    `ready: ${state.lib.sounds.length} sounds, ${state.devices.length} audio devices, board output "${boardSel.selectedOptions[0]?.text ?? ''}"`,
+  );
+
+  window.api.onLinkStatus((message) => {
+    linkStatusEl.textContent = message;
+  });
+
+  window.api.onFolderImport((sound) => {
+    if (state.lib.sounds.some((entry) => entry.id === sound.id)) return;
+    state.lib.sounds.push(sound);
+    renderAll();
+    void fillDuration(sound);
+    toast(`Found new sound: ${sound.name}`);
+  });
+}
+
+void boot();

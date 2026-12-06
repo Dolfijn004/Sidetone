@@ -1,0 +1,458 @@
+import type { Settings, Sound } from './types.js';
+
+type DeviceContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
+
+const DUCK_FACTOR = 0.35;
+const DUCK_THRESHOLD = 0.012;
+
+// Decoded audio is cached for instant retriggers, but only a few minutes per output.
+// Longer files are decoded for one play and released when it ends, so a long import
+// cannot pin hundreds of megabytes of PCM in memory forever.
+const CACHE_MAX_SECONDS = 180;
+const CACHE_MAX_SOUND_SECONDS = 45;
+
+type Voice = { gain: GainNode; ctx: DeviceContext };
+
+type PlayOptions = {
+  volume: number;
+  speed: number;
+  normalize: boolean;
+  fadeIn: number;
+  fadeOut: number;
+  loop: boolean;
+  trimStart: number;
+  trimEnd: number;
+};
+
+const DEFAULT_PLAY: PlayOptions = {
+  volume: 1,
+  speed: 1,
+  normalize: false,
+  fadeIn: 0,
+  fadeOut: 0,
+  loop: false,
+  trimStart: 0,
+  trimEnd: 1,
+};
+
+function playOptions(sound: Sound): PlayOptions {
+  return {
+    volume: sound.volume,
+    speed: sound.speed ?? 1,
+    normalize: sound.normalize === true,
+    fadeIn: (sound.fadeIn ?? 0) / 1000,
+    fadeOut: (sound.fadeOut ?? 0) / 1000,
+    loop: sound.loop,
+    trimStart: sound.trimStart,
+    trimEnd: sound.trimEnd,
+  };
+}
+
+/**
+ * Two independent Web Audio graphs:
+ *  - "board"   -> the output other people hear through (e.g. VB-CABLE). Sounds + mic passthrough.
+ *  - "monitor" -> your own headphones/speakers, for previews and local feedback.
+ * Chromium's AudioContext.setSinkId picks the physical device per graph.
+ */
+export class AudioEngine {
+  private board: DeviceContext | null = null;
+  private monitor: DeviceContext | null = null;
+  private soundBus: GainNode | null = null;
+  private micBus: GainNode | null = null;
+  private previewBus: GainNode | null = null;
+  private analyser: AnalyserNode | null = null;
+  private analyserSink: GainNode | null = null;
+  private micStream: MediaStream | null = null;
+  private micNode: MediaStreamAudioSourceNode | null = null;
+  private duckTimer: number | null = null;
+  private buffers = new Map<string, { board?: AudioBuffer; monitor?: AudioBuffer; usedAt: number }>();
+  private cachedSeconds = { board: 0, monitor: 0 };
+  private peaks = new WeakMap<AudioBuffer, number>();
+  private voices = new Map<AudioBufferSourceNode, Voice>();
+  private settings: Settings | null = null;
+
+  onVoices: ((count: number) => void) | null = null;
+  onNotice: ((message: string) => void) | null = null;
+  onMicEnded: (() => void) | null = null;
+
+  constructor(private readBytes: (file: string) => Promise<ArrayBuffer>) {}
+
+  async init(settings: Settings): Promise<void> {
+    this.settings = settings;
+    if (!this.board) this.board = new AudioContext({ latencyHint: 'interactive' }) as DeviceContext;
+    if (!this.monitor) this.monitor = new AudioContext({ latencyHint: 'interactive' }) as DeviceContext;
+
+    this.soundBus = this.board.createGain();
+    this.soundBus.gain.value = settings.masterVolume;
+    this.soundBus.connect(this.board.destination);
+
+    this.micBus = this.board.createGain();
+    this.micBus.gain.value = settings.micVolume;
+    this.micBus.connect(this.board.destination);
+
+    this.previewBus = this.monitor.createGain();
+    this.previewBus.gain.value = settings.masterVolume;
+    this.previewBus.connect(this.monitor.destination);
+
+    await this.applySinks(settings);
+    await this.resume();
+  }
+
+  get supportsSinkSelection(): boolean {
+    return !!this.board && typeof this.board.setSinkId === 'function';
+  }
+
+  async resume(): Promise<void> {
+    for (const ctx of [this.board, this.monitor]) {
+      if (ctx && ctx.state === 'suspended') {
+        try {
+          await ctx.resume();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+  }
+
+  async applySinks(settings: Settings): Promise<void> {
+    this.settings = settings;
+    await this.setSink(this.board, settings.boardDeviceId);
+    await this.setSink(this.monitor, settings.monitorDeviceId);
+    this.applyLevels();
+  }
+
+  private async setSink(ctx: DeviceContext | null, deviceId: string): Promise<boolean> {
+    if (!ctx) return false;
+    if (typeof ctx.setSinkId !== 'function') {
+      this.onNotice?.('This build of Chromium cannot switch audio outputs.');
+      return false;
+    }
+    try {
+      await ctx.setSinkId(deviceId || '');
+      return true;
+    } catch (err) {
+      this.onNotice?.(`Could not switch output device: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  applyLevels(): void {
+    const settings = this.settings;
+    if (!settings || !this.soundBus || !this.micBus || !this.previewBus) return;
+    this.soundBus.gain.value = settings.masterVolume;
+    this.micBus.gain.value = settings.micVolume;
+    this.previewBus.gain.value = settings.masterVolume;
+  }
+
+  setLevels(settings: Settings): void {
+    this.settings = settings;
+    this.applyLevels();
+  }
+
+  async setDucking(enabled: boolean): Promise<void> {
+    if (this.settings) this.settings.duckSounds = enabled;
+    if (enabled) this.startDuckLoop();
+    else this.stopDuckLoop();
+  }
+
+  // ---------------------------------------------------------------- playback
+
+  async play(sound: Sound, target: 'board' | 'monitor' | 'both'): Promise<void> {
+    await this.resume();
+    const options = playOptions(sound);
+    if (target !== 'monitor') {
+      const buffer = await this.buffer(sound, 'board');
+      if (buffer && this.board && this.soundBus) this.start(this.board, this.soundBus, buffer, options);
+    }
+    if (target !== 'board') {
+      const buffer = await this.buffer(sound, 'monitor');
+      if (buffer && this.monitor && this.previewBus) this.start(this.monitor, this.previewBus, buffer, options);
+    }
+  }
+
+  /** Play raw audio bytes (a synthesized WAV, for example) without adding anything to the library. */
+  async playBytes(bytes: ArrayBuffer, target: 'board' | 'monitor' | 'both', overrides: Partial<PlayOptions> = {}): Promise<boolean> {
+    await this.resume();
+    const options: PlayOptions = { ...DEFAULT_PLAY, ...overrides };
+    let played = false;
+    for (const kind of ['board', 'monitor'] as const) {
+      if (kind === 'board' && target === 'monitor') continue;
+      if (kind === 'monitor' && target === 'board') continue;
+      const ctx = kind === 'board' ? this.board : this.monitor;
+      const bus = kind === 'board' ? this.soundBus : this.previewBus;
+      if (!ctx || !bus) continue;
+      try {
+        const copy = bytes.slice(0);
+        const decoded = await ctx.decodeAudioData(copy);
+        this.start(ctx, bus, decoded, options);
+        played = true;
+      } catch (err) {
+        this.onNotice?.(`Could not play audio: ${(err as Error).message}`);
+      }
+    }
+    return played;
+  }
+
+  async stopAll(): Promise<void> {
+    for (const [source, voice] of [...this.voices]) {
+      try {
+        voice.gain.gain.cancelScheduledValues(voice.ctx.currentTime);
+        voice.gain.gain.setTargetAtTime(0.0001, voice.ctx.currentTime, 0.02);
+      } catch {
+        /* ignore */
+      }
+      try {
+        source.stop(voice.ctx.currentTime + 0.12);
+      } catch {
+        /* ignore */
+      }
+    }
+    window.setTimeout(() => {
+      for (const [source, voice] of [...this.voices]) {
+        try {
+          source.disconnect();
+          voice.gain.disconnect();
+        } catch {
+          /* ignore */
+        }
+        this.voices.delete(source);
+      }
+      this.emitVoices();
+    }, 220);
+  }
+
+  private start(ctx: DeviceContext, bus: GainNode, buffer: AudioBuffer, options: PlayOptions): void {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const speed = Math.max(0.25, Math.min(4, Number.isFinite(options.speed) && options.speed > 0 ? options.speed : 1));
+    source.playbackRate.value = speed;
+
+    const duration = buffer.duration;
+    const startAt = Math.max(0, Math.min(duration * options.trimStart, Math.max(0, duration - 0.02)));
+    const endAt = Math.min(duration, Math.max(startAt + 0.02, duration * options.trimEnd));
+    const level = Math.max(0, Math.min(2, options.volume));
+    const boost = options.normalize ? this.normalizationGain(buffer) : 1;
+    const volume = Math.max(0.0001, Math.min(4, level * boost));
+
+    const playSeconds = Math.max(0.02, (endAt - startAt) / speed);
+    const fadeIn = Math.max(0, Math.min(5, options.fadeIn));
+    const fadeOut = Math.max(0, Math.min(5, options.fadeOut));
+    const fadeInSeconds = fadeIn > 0 ? Math.min(fadeIn, playSeconds * 0.9) : 0;
+
+    const gain = ctx.createGain();
+    const now = ctx.currentTime;
+    gain.gain.setValueAtTime(fadeInSeconds > 0 ? 0.0001 : volume, now);
+    if (fadeInSeconds > 0) gain.gain.linearRampToValueAtTime(volume, now + fadeInSeconds);
+    if (!options.loop && fadeOut > 0 && playSeconds > 0.08) {
+      const fadeFrom = Math.max(now + fadeInSeconds, now + playSeconds - fadeOut);
+      gain.gain.setValueAtTime(volume, fadeFrom);
+      gain.gain.linearRampToValueAtTime(0.0001, now + playSeconds);
+    }
+
+    source.connect(gain).connect(bus);
+
+    if (options.loop) {
+      source.loop = true;
+      source.loopStart = startAt;
+      source.loopEnd = endAt;
+      source.start(0, startAt);
+    } else {
+      source.start(0, startAt, Math.max(0.02, endAt - startAt));
+    }
+
+    this.voices.set(source, { gain, ctx });
+    this.emitVoices();
+
+    source.onended = () => {
+      try {
+        source.disconnect();
+        gain.disconnect();
+      } catch {
+        /* ignore */
+      }
+      this.voices.delete(source);
+      this.emitVoices();
+    };
+  }
+
+  /** 0.95 / peak, capped at 4x, so quiet clips are lifted and clipped ones are not pushed further. */
+  private normalizationGain(buffer: AudioBuffer): number {
+    let peak = this.peaks.get(buffer);
+    if (peak === undefined) {
+      peak = 0;
+      for (let channel = 0; channel < buffer.numberOfChannels; channel += 1) {
+        const data = buffer.getChannelData(channel);
+        for (let i = 0; i < data.length; i += 1) {
+          const value = Math.abs(data[i]);
+          if (value > peak) peak = value;
+        }
+      }
+      this.peaks.set(buffer, peak);
+    }
+    if (!peak || peak < 0.0001) return 1;
+    return Math.min(4, 0.95 / peak);
+  }
+
+  private emitVoices(): void {
+    this.onVoices?.(this.voices.size);
+  }
+
+  private async buffer(sound: Sound, kind: 'board' | 'monitor'): Promise<AudioBuffer | null> {
+    const ctx = kind === 'board' ? this.board : this.monitor;
+    if (!ctx) return null;
+
+    const cached = this.cachedBuffer(sound.id, kind);
+    if (cached) return cached;
+
+    try {
+      const bytes = await this.readBytes(sound.file);
+      const copy = bytes.slice(0);
+      const decoded = await ctx.decodeAudioData(copy);
+      this.cacheBuffer(sound.id, kind, decoded);
+      return decoded;
+    } catch (err) {
+      this.onNotice?.(`Could not decode "${sound.name}": ${(err as Error).message}`);
+      return null;
+    }
+  }
+
+  private cachedBuffer(id: string, kind: 'board' | 'monitor'): AudioBuffer | null {
+    const entry = this.buffers.get(id);
+    if (!entry) return null;
+    const buffer = kind === 'board' ? entry.board : entry.monitor;
+    if (!buffer) return null;
+    entry.usedAt = Date.now();
+    return buffer;
+  }
+
+  private cacheBuffer(id: string, kind: 'board' | 'monitor', buffer: AudioBuffer): void {
+    if (buffer.duration > CACHE_MAX_SOUND_SECONDS) return;
+    const entry = this.buffers.get(id) ?? { usedAt: Date.now() };
+    const previous = kind === 'board' ? entry.board : entry.monitor;
+    if (previous) this.cachedSeconds[kind] -= previous.duration;
+    if (kind === 'board') entry.board = buffer;
+    else entry.monitor = buffer;
+    entry.usedAt = Date.now();
+    this.buffers.set(id, entry);
+    this.cachedSeconds[kind] += buffer.duration;
+
+    while (this.cachedSeconds[kind] > CACHE_MAX_SECONDS) {
+      let oldestId: string | null = null;
+      let oldestAt = Number.POSITIVE_INFINITY;
+      for (const [key, value] of this.buffers) {
+        const held = kind === 'board' ? value.board : value.monitor;
+        if (!held) continue;
+        if (value.usedAt < oldestAt) {
+          oldestAt = value.usedAt;
+          oldestId = key;
+        }
+      }
+      if (!oldestId) break;
+      const victim = this.buffers.get(oldestId);
+      const stale = victim ? (kind === 'board' ? victim.board : victim.monitor) : undefined;
+      if (!victim || !stale) break;
+      this.cachedSeconds[kind] -= stale.duration;
+      if (kind === 'board') delete victim.board;
+      else delete victim.monitor;
+      if (!victim.board && !victim.monitor) this.buffers.delete(oldestId);
+    }
+  }
+
+  async getBuffer(sound: Sound, kind: 'board' | 'monitor' = 'board'): Promise<AudioBuffer | null> {
+    await this.resume();
+    return this.buffer(sound, kind);
+  }
+
+  forget(id: string): void {
+    const entry = this.buffers.get(id);
+    if (entry?.board) this.cachedSeconds.board -= entry.board.duration;
+    if (entry?.monitor) this.cachedSeconds.monitor -= entry.monitor.duration;
+    this.buffers.delete(id);
+  }
+
+  // -------------------------------------------------------------------- mic
+
+  async startMic(deviceId: string): Promise<boolean> {
+    if (!this.board || !this.micBus) return false;
+    this.stopMic();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          deviceId: deviceId ? { exact: deviceId } : undefined,
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false,
+          channelCount: 1,
+        },
+        video: false,
+      });
+      await this.resume();
+      this.micStream = stream;
+      this.micNode = this.board.createMediaStreamSource(stream);
+      this.micNode.connect(this.micBus);
+      const track = stream.getAudioTracks()[0];
+      if (track) track.onended = () => this.onMicEnded?.();
+
+      this.analyser = this.board.createAnalyser();
+      this.analyser.fftSize = 512;
+      this.analyser.smoothingTimeConstant = 0.4;
+      this.analyserSink = this.board.createGain();
+      this.analyserSink.gain.value = 0;
+      this.micBus.connect(this.analyser);
+      this.analyser.connect(this.analyserSink).connect(this.board.destination);
+
+      if (this.settings?.duckSounds !== false) this.startDuckLoop();
+      return true;
+    } catch (err) {
+      this.onNotice?.(`Microphone unavailable: ${(err as Error).message}`);
+      return false;
+    }
+  }
+
+  stopMic(): void {
+    this.stopDuckLoop();
+    try {
+      this.micNode?.disconnect();
+      this.analyser?.disconnect();
+      this.analyserSink?.disconnect();
+    } catch {
+      /* ignore */
+    }
+    this.micStream?.getTracks().forEach((track) => {
+      track.onended = null;
+      track.stop();
+    });
+    this.micNode = null;
+    this.micStream = null;
+    this.analyser = null;
+    this.analyserSink = null;
+  }
+
+  private startDuckLoop(): void {
+    if (this.duckTimer !== null) return;
+    this.duckTimer = window.setInterval(() => this.tickDuck(), 90);
+  }
+
+  private stopDuckLoop(): void {
+    if (this.duckTimer !== null) {
+      window.clearInterval(this.duckTimer);
+      this.duckTimer = null;
+    }
+    if (this.soundBus && this.settings) this.soundBus.gain.value = this.settings.masterVolume;
+  }
+
+  private tickDuck(): void {
+    if (!this.analyser || !this.board || !this.soundBus || !this.settings) return;
+    const data = new Float32Array(this.analyser.fftSize);
+    this.analyser.getFloatTimeDomainData(data);
+    let sum = 0;
+    for (let i = 0; i < data.length; i += 1) sum += data[i] * data[i];
+    const rms = Math.sqrt(sum / data.length);
+    const target = rms > DUCK_THRESHOLD ? this.settings.masterVolume * DUCK_FACTOR : this.settings.masterVolume;
+    const current = this.soundBus.gain.value;
+    if (Math.abs(current - target) > 0.02) {
+      this.soundBus.gain.setTargetAtTime(target, this.board.currentTime, 0.08);
+    }
+  }
+}
