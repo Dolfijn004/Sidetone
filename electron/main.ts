@@ -950,6 +950,7 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
     const fullPath = path.join(workDir, fileName);
     const stat = await fsp.stat(fullPath);
     if (stat.size > LINK_MAX_BYTES) {
+      log(`[link] rejected ${fileName}: ${stat.size} bytes (over the ${LINK_MAX_BYTES} byte limit)`);
       throw new Error('That source is larger than 60 MB. Use a shorter video or a lower-bitrate audio source.');
     }
     const sound = await storeBuffer(fileName, await fsp.readFile(fullPath));
