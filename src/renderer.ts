@@ -41,6 +41,7 @@ const peaks = new Map<string, Float32Array>();
 let dragging: string | null = null;
 let draggingScene: string | null = null;
 let dismissPadMenu: (() => void) | null = null;
+let pendingSceneSound: string | null = null;
 
 window.addEventListener('error', (event) => {
   console.error(`uncaught error: ${event.message}`);
@@ -110,6 +111,8 @@ const selectionBarEl = $<HTMLElement>('selectionBar');
 const selectionCountEl = $<HTMLElement>('selectionCount');
 const deleteSelectedBtn = $<HTMLButtonElement>('btnDeleteSelected');
 const exportSelectedBtn = $<HTMLButtonElement>('btnExportSelected');
+const favoriteSelectedBtn = $<HTMLButtonElement>('btnFavoriteSelected');
+const bulkCollectionEl = $<HTMLSelectElement>('bulkCollection');
 const clearSelectionBtn = $<HTMLButtonElement>('btnClearSelection');
 const panicBtn = $<HTMLButtonElement>('btnPanic');
 const panicClearBtn = $<HTMLButtonElement>('btnPanicClear');
@@ -894,7 +897,9 @@ function openSceneMenu(event: MouseEvent, name: string): void {
 function openPadMenu(x: number, y: number, sound: Sound): void {
   dismissPadMenu?.();
   const menu = h('div', { class: 'padMenu', role: 'menu', 'aria-label': 'Pad actions' });
+  let deleteTimer = 0;
   const close = (): void => {
+    window.clearTimeout(deleteTimer);
     menu.remove();
     document.removeEventListener('pointerdown', onPointerDown, true);
     document.removeEventListener('keydown', onKeyDown, true);
@@ -951,14 +956,24 @@ function openPadMenu(x: number, y: number, sound: Sound): void {
     if (state.editing === sound.id) renderEditor();
     toast(sound.favorite ? `Added “${sound.name}” to favorites` : `Removed “${sound.name}” from favorites`);
   });
-  const remove = item(
-    'Delete',
-    () => {
-      close();
-      void deleteSound(sound);
-    },
-    { danger: true },
-  );
+  const remove = item('Delete', undefined, { danger: true });
+  const removeLabel = remove.querySelector<HTMLElement>('.padMenuLabel');
+  let deleteArmed = false;
+  remove.addEventListener('click', () => {
+    if (!deleteArmed) {
+      deleteArmed = true;
+      if (removeLabel) removeLabel.textContent = 'Click again to delete';
+      remove.classList.add('armed');
+      deleteTimer = window.setTimeout(() => {
+        deleteArmed = false;
+        if (removeLabel) removeLabel.textContent = 'Delete';
+        remove.classList.remove('armed');
+      }, 4000);
+      return;
+    }
+    close();
+    void deleteSound(sound);
+  });
 
   const group = h('div', { class: 'padMenuGroup' });
   const addTo = h(
@@ -992,6 +1007,13 @@ function openPadMenu(x: number, y: number, sound: Sound): void {
   } else {
     submenu.append(item('No custom collections yet', undefined, { disabled: true }));
   }
+  submenu.append(
+    h('div', { class: 'padMenuSep' }),
+    item('New collection…', () => {
+      close();
+      beginNewCollectionForSound(sound);
+    }),
+  );
   addTo.addEventListener('click', () => {
     const open = group.classList.toggle('open');
     addTo.setAttribute('aria-expanded', String(open));
@@ -1023,6 +1045,23 @@ function openPadMenu(x: number, y: number, sound: Sound): void {
   window.addEventListener('blur', close);
   window.addEventListener('resize', close);
   window.addEventListener('scroll', onScroll, true);
+}
+
+function beginNewCollectionForSound(sound: Sound): void {
+  pendingSceneSound = sound.id;
+  const input = scenesEl.querySelector<HTMLInputElement>('.sceneInput');
+  if (input) {
+    input.focus({ preventScroll: true });
+    input.select();
+    return;
+  }
+  const addBtn = scenesEl.querySelector<HTMLButtonElement>('.tab.add');
+  if (!addBtn) {
+    pendingSceneSound = null;
+    toast('Could not start a new collection.', true);
+    return;
+  }
+  addBtn.click();
 }
 
 function renderScenes(): void {
@@ -1070,6 +1109,7 @@ function renderScenes(): void {
     const cancel = (focusAdd = false): void => {
       if (finished) return;
       finished = true;
+      pendingSceneSound = null;
       if (input.isConnected) input.replaceWith(addBtn);
       if (focusAdd && addBtn.isConnected) addBtn.focus({ preventScroll: true });
     };
@@ -1082,11 +1122,19 @@ function renderScenes(): void {
         return;
       }
       finished = true;
+      const movingId = pendingSceneSound;
+      pendingSceneSound = null;
       state.lib.scenes.push(name);
       state.scene = name;
+      const moving = movingId ? state.lib.sounds.find((sound) => sound.id === movingId) : undefined;
+      if (moving) moving.scene = name;
       save();
       renderScenes();
       renderGrid();
+      if (moving) {
+        if (state.editing === moving.id) renderEditor();
+        toast(`Added “${moving.name}” to “${name}”`);
+      }
     };
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') {
@@ -1773,6 +1821,44 @@ function setSelecting(on: boolean): void {
   renderGrid();
 }
 
+function renderBulkCollectionOptions(): void {
+  bulkCollectionEl.replaceChildren(
+    h('option', { value: '', text: 'Move to collection…', disabled: true, selected: true }),
+    h('option', { value: '__unsorted', text: 'Unsorted' }),
+    ...state.lib.scenes.map((scene) => h('option', { value: scene, text: scene })),
+  );
+  bulkCollectionEl.value = '';
+  bulkCollectionEl.disabled = state.selected.size === 0;
+}
+
+function favoriteSelected(): void {
+  const ids = new Set(state.selected);
+  const sounds = state.lib.sounds.filter((sound) => ids.has(sound.id));
+  if (!sounds.length) return;
+  const favorite = !sounds.every((sound) => sound.favorite);
+  for (const sound of sounds) sound.favorite = favorite;
+  save();
+  renderGrid();
+  if (state.editing && ids.has(state.editing)) renderEditor();
+  toast(`${favorite ? 'Favorited' : 'Unfavorited'} ${sounds.length} sound${sounds.length === 1 ? '' : 's'}`);
+}
+
+function moveSelectedToCollection(scene: string): void {
+  const ids = new Set(state.selected);
+  const sounds = state.lib.sounds.filter((sound) => ids.has(sound.id));
+  const changed = sounds.filter((sound) => sound.scene !== scene);
+  const target = scene ? `“${scene}”` : 'Unsorted';
+  if (!changed.length) {
+    toast(`Those sounds are already in ${target}.`);
+    return;
+  }
+  for (const sound of changed) sound.scene = scene;
+  save();
+  renderGrid();
+  if (state.editing && ids.has(state.editing)) renderEditor();
+  toast(`Moved ${changed.length} sound${changed.length === 1 ? '' : 's'} to ${target}`);
+}
+
 function renderSelectionBar(): void {
   selectionBarEl.hidden = !state.selecting;
   gridEl.classList.toggle('selecting', state.selecting);
@@ -1780,6 +1866,14 @@ function renderSelectionBar(): void {
   selectionCountEl.textContent = `${state.selected.size} selected`;
   deleteSelectedBtn.disabled = state.selected.size === 0;
   exportSelectedBtn.disabled = state.selected.size === 0;
+  favoriteSelectedBtn.disabled = state.selected.size === 0;
+  const selectedSounds = state.lib.sounds.filter((sound) => state.selected.has(sound.id));
+  const allFavorite = selectedSounds.length > 0 && selectedSounds.every((sound) => sound.favorite);
+  favoriteSelectedBtn.textContent = allFavorite ? '★ Unfavorite' : '☆ Favorite';
+  favoriteSelectedBtn.title = allFavorite
+    ? 'Remove all selected sounds from favorites'
+    : 'Add all selected sounds to favorites';
+  renderBulkCollectionOptions();
 }
 
 function toggleSelected(id: string): void {
@@ -1899,6 +1993,13 @@ function bindEvents(): void {
   exportSelectedBtn.addEventListener('click', () => {
     if (!state.selected.size) return;
     void exportLibrary([...state.selected]);
+  });
+  favoriteSelectedBtn.addEventListener('click', favoriteSelected);
+  bulkCollectionEl.addEventListener('change', () => {
+    const target = bulkCollectionEl.value;
+    bulkCollectionEl.value = '';
+    if (!target || !state.selected.size) return;
+    moveSelectedToCollection(target === '__unsorted' ? '' : target);
   });
   deleteSelectedBtn.addEventListener('click', () => {
     if (!state.selected.size) return;

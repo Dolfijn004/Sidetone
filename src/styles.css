@@ -487,6 +487,10 @@ input[type="range"]::-webkit-slider-thumb {
   color: #ff9a9a;
 }
 
+.padMenuItem.armed {
+  background: rgba(255, 92, 114, 0.18);
+}
+
 .padMenuItem[disabled] {
   opacity: 0.5;
 }
@@ -1178,6 +1182,19 @@ input[type="color"] {
 
 .selectionBar .btn {
   padding: 6px 12px;
+}
+
+.selectionBar .bulkCollection {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 170px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+.selectionBar .bulkCollection:disabled {
+  opacity: 0.45;
 }
 
 /* ----------------------------------------------------------- mic / missing */

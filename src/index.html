@@ -31,7 +31,7 @@
       <div class="topActions">
         <button id="btnLink" class="btn" title="Download a sound from a YouTube (or other) link">⬇ Link</button>
         <button id="btnTts" class="btn" title="Type a line and send it through the soundboard">🗣️ TTS</button>
-        <button id="btnSelect" class="btn" title="Select several sounds to delete" aria-pressed="false">☑ Select</button>
+        <button id="btnSelect" class="btn" title="Select several sounds for bulk actions" aria-pressed="false">☑ Select</button>
         <button id="btnAdd" class="btn primary">＋ Add sounds</button>
         <button id="btnStop" class="btn danger" title="Stop everything (Esc)">■ Stop</button>
       </div>
@@ -238,6 +238,10 @@
 
     <div id="selectionBar" class="selectionBar" hidden>
       <span id="selectionCount" class="count">0 selected</span>
+      <button id="btnFavoriteSelected" class="btn ghost" disabled title="Add all selected sounds to favorites">☆ Favorite</button>
+      <select id="bulkCollection" class="bulkCollection" aria-label="Move selected sounds to a collection" disabled>
+        <option value="" disabled selected>Move to collection…</option>
+      </select>
       <button id="btnExportSelected" class="btn primary" disabled title="Save the selected sounds as a .sbpack file">📦 Export selected</button>
       <button id="btnDeleteSelected" class="btn danger" disabled>Delete</button>
       <button id="btnClearSelection" class="btn ghost">Cancel</button>
