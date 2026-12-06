@@ -34,6 +34,8 @@ const api = {
   exportProfile: () => ipcRenderer.invoke('profile:export'),
   inspectProfile: () => ipcRenderer.invoke('profile:inspect'),
   restoreProfile: (filePath: string) => ipcRenderer.invoke('profile:restore', { path: filePath }),
+  saveRecording: (request: unknown) => ipcRenderer.invoke('sounds:saveRecording', request),
+  showWindow: () => ipcRenderer.invoke('window:show'),
   listBackups: () => ipcRenderer.invoke('backup:list'),
   restoreBackup: (filePath: string) => ipcRenderer.invoke('backup:restore', { path: filePath }),
   openBackupsFolder: () => ipcRenderer.invoke('backup:openFolder'),
@@ -48,6 +50,9 @@ const api = {
   },
   onStopAll: (cb: () => void) => {
     ipcRenderer.on('sound:stop', () => cb());
+  },
+  onRecordToggle: (cb: () => void) => {
+    ipcRenderer.on('record:toggle', () => cb());
   },
   onFolderImport: (cb: (sound: unknown) => void) => {
     ipcRenderer.on('sounds:watched', (_event, sound: unknown) => cb(sound));

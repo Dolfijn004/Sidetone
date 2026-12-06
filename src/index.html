@@ -31,6 +31,7 @@
       <div class="topActions">
         <button id="btnLink" class="btn" title="Download a sound from a YouTube (or other) link">⬇ Link</button>
         <button id="btnTts" class="btn" title="Type a line and send it through the soundboard">🗣️ TTS</button>
+        <button id="btnRecord" class="btn" title="Record from a microphone, cable, or system audio">● Rec</button>
         <button id="btnSelect" class="btn" title="Select several sounds for bulk actions" aria-pressed="false">☑ Select</button>
         <button id="btnAdd" class="btn primary">＋ Add sounds</button>
         <button id="btnStop" class="btn danger" title="Stop everything (Esc)">■ Stop</button>
@@ -277,6 +278,38 @@
       <p id="profileStatus" class="hint" aria-live="polite"></p>
     </aside>
 
+    <aside id="recordPanel" class="ttsPanel" hidden>
+      <div class="edHead">
+        <span class="bigEmoji">●</span>
+        <h2 class="ttsTitle">Record a sound</h2>
+        <button id="btnRecordClose" class="iconBtn" title="Close">✕</button>
+      </div>
+      <div class="edRow">
+        <label for="recordSource">Audio source</label>
+        <select id="recordSource" class="edSelect"></select>
+        <div class="row">
+          <button id="btnRecordRefresh" class="btn ghost small">Refresh devices</button>
+        </div>
+        <span id="recordSourceHint" class="hint"></span>
+      </div>
+      <div class="edRow">
+        <label>Global record hotkey <em>start / stop from any app</em></label>
+        <div class="row">
+          <button id="btnRecordHotkey" class="hotkeyBtn">None</button>
+          <button id="btnRecordHotkeyClear" class="btn ghost small">Clear</button>
+        </div>
+        <span class="hint">A toggle: press once to start, then again to stop and name the clip.</span>
+      </div>
+      <div class="edActions">
+        <button id="btnRecordGo" class="btn primary">● Start recording</button>
+      </div>
+      <p id="recordStatus" class="hint" aria-live="polite"></p>
+      <p class="hint">
+        Input covers microphones, line-in, Stereo Mix and virtual cables. “System audio” records what this computer plays, including games and
+        the soundboard itself.
+      </p>
+    </aside>
+
     <div id="selectionBar" class="selectionBar" hidden>
       <span id="selectionCount" class="count">0 selected</span>
       <button id="btnFavoriteSelected" class="btn ghost" disabled title="Add all selected sounds to favorites">☆ Favorite</button>
@@ -286,6 +319,13 @@
       <button id="btnExportSelected" class="btn primary" disabled title="Save the selected sounds as a .sbpack file">📦 Export selected</button>
       <button id="btnDeleteSelected" class="btn danger" disabled>Delete</button>
       <button id="btnClearSelection" class="btn ghost">Cancel</button>
+    </div>
+
+    <div id="recordBar" class="recordBar" hidden>
+      <span class="recDot" aria-hidden="true"></span>
+      <span id="recordTime">0:00</span>
+      <span id="recordBarSource" class="hint"></span>
+      <button id="btnRecordBarStop" class="btn danger small">Stop</button>
     </div>
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

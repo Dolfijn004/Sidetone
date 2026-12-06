@@ -66,6 +66,11 @@ export type Settings = {
   panicHotkey: string;
   /** Global accelerator that brings the window back; empty means none. */
   showHotkey: string;
+  /** Global accelerator that starts and stops a recording. */
+  recordHotkey: string;
+  /** Audio input device id, or `__system` for the computer's own output. */
+  recordSourceId: string;
+  recordSourceLabel: string;
   /** Keep the app in the tray when the window is closed. */
   closeToTray: boolean;
   /** Start with Windows. Off unless the user opts in. */
@@ -180,6 +185,13 @@ export type TtsRequest = {
 
 export type LinkFormat = 'mp3' | 'm4a' | 'wav';
 
+export type RecordingSaveRequest = {
+  name: string;
+  scene: string;
+  extension: 'webm' | 'ogg';
+  data: Uint8Array;
+};
+
 export type LinkRequest = { url: string; format: LinkFormat };
 
 export type LinkInfo = {
@@ -213,6 +225,9 @@ export function defaultSettings(): Settings {
     ttsRate: 0,
     panicHotkey: 'Control+Alt+Escape',
     showHotkey: '',
+    recordHotkey: '',
+    recordSourceId: '',
+    recordSourceLabel: '',
     closeToTray: true,
     openAtLogin: false,
   };
@@ -248,6 +263,8 @@ export interface Api {
   exportProfile(): Promise<ProfileExportResult | null>;
   inspectProfile(): Promise<ProfileInfo | null>;
   restoreProfile(path: string): Promise<ProfileRestoreResult>;
+  saveRecording(request: RecordingSaveRequest): Promise<Sound>;
+  showWindow(): Promise<void>;
   listBackups(): Promise<BackupInfo[]>;
   restoreBackup(path: string): Promise<ProfileRestoreResult>;
   openBackupsFolder(): Promise<void>;
@@ -255,6 +272,7 @@ export interface Api {
   onLinkStatus(cb: (message: string) => void): void;
   onTrigger(cb: (id: string) => void): void;
   onStopAll(cb: () => void): void;
+  onRecordToggle(cb: () => void): void;
   onFolderImport(cb: (sound: Sound) => void): void;
 }
 

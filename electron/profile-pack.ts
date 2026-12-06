@@ -121,7 +121,7 @@ function readSound(raw: unknown, usedIds: Set<string>): ProfileSound | null {
 
 function hotkeyConflicts(sounds: ProfileSound[], settings: Record<string, unknown>): string[] {
   const used = new Set<string>();
-  const globalKeys = [settings.panicHotkey, settings.showHotkey]
+  const globalKeys = [settings.panicHotkey, settings.showHotkey, settings.recordHotkey]
     .filter((value): value is string => typeof value === 'string')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);

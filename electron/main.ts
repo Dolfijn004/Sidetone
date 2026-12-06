@@ -1,4 +1,18 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  desktopCapturer,
+  dialog,
+  globalShortcut,
+  ipcMain,
+  Menu,
+  nativeImage,
+  net,
+  protocol,
+  session,
+  shell,
+  Tray,
+} from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
@@ -75,6 +89,9 @@ type Settings = {
   ttsRate: number;
   panicHotkey: string;
   showHotkey: string;
+  recordHotkey: string;
+  recordSourceId: string;
+  recordSourceLabel: string;
   closeToTray: boolean;
   openAtLogin: boolean;
 };
@@ -140,6 +157,9 @@ function defaultSettings(): Settings {
     ttsRate: 0,
     panicHotkey: 'Control+Alt+Escape',
     showHotkey: '',
+    recordHotkey: '',
+    recordSourceId: '',
+    recordSourceLabel: '',
     closeToTray: true,
     openAtLogin: false,
   };
@@ -172,6 +192,9 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
     ttsRate: Math.max(-10, Math.min(10, Math.round(num(value.ttsRate, 0)))),
     panicHotkey: typeof value.panicHotkey === 'string' ? value.panicHotkey : base.panicHotkey,
     showHotkey: typeof value.showHotkey === 'string' ? value.showHotkey.trim() : '',
+    recordHotkey: typeof value.recordHotkey === 'string' ? value.recordHotkey.trim() : '',
+    recordSourceId: typeof value.recordSourceId === 'string' ? value.recordSourceId : '',
+    recordSourceLabel: typeof value.recordSourceLabel === 'string' ? value.recordSourceLabel : '',
     closeToTray: typeof value.closeToTray === 'boolean' ? value.closeToTray : base.closeToTray,
     openAtLogin: value.openAtLogin === true,
   };
@@ -255,6 +278,7 @@ function updateTrayMenu(): void {
     Menu.buildFromTemplate([
       { label: show, click: () => showWindow() },
       { label: 'Stop all sounds', click: () => win?.webContents.send('sound:stop') },
+      { label: 'Start/stop recording', click: () => win?.webContents.send('record:toggle') },
       { type: 'separator' },
       {
         label: 'Start with Windows',
@@ -381,6 +405,14 @@ function reconcileHotkeys(): string[] {
       'show',
       () => showWindow(),
       `Show Soundboard (${library.settings.showHotkey})`,
+    );
+  }
+  if (library.settings.recordHotkey) {
+    want(
+      library.settings.recordHotkey,
+      'record',
+      () => win?.webContents.send('record:toggle'),
+      `Record (${library.settings.recordHotkey})`,
     );
   }
   for (const sound of library.sounds) {
@@ -1615,11 +1647,12 @@ function registerIpc(): void {
     const next = normalizeSettings((incoming ?? {}) as Partial<Settings>);
     const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
     const showChanged = next.showHotkey !== library.settings.showHotkey;
+    const recordChanged = next.recordHotkey !== library.settings.recordHotkey;
     const loginChanged = next.openAtLogin !== library.settings.openAtLogin;
     library.settings = next;
     if (loginChanged) applyLoginItem();
     updateTrayMenu();
-    return { hotkeyFailures: await persist(panicChanged || showChanged) };
+    return { hotkeyFailures: await persist(panicChanged || showChanged || recordChanged) };
   });
 
   ipcMain.handle('library:setScenes', async (_event, incoming: unknown) => {
@@ -2141,6 +2174,31 @@ function registerIpc(): void {
     return { created, skipped };
   });
 
+  ipcMain.handle('window:show', () => {
+    showWindow();
+  });
+
+  ipcMain.handle('sounds:saveRecording', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { name?: unknown; scene?: unknown; extension?: unknown; data?: unknown };
+    const data = value.data instanceof Uint8Array ? Buffer.from(value.data) : Buffer.alloc(0);
+    if (!data.length) throw new Error('The recording is empty.');
+    const extension = value.extension === 'ogg' ? 'ogg' : 'webm';
+    const name =
+      typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 80) : 'Recording';
+    const scene = cleanCollectionName(value.scene);
+    const stored = await storeBuffer(`${slug(name)}.${extension}`, data, true);
+    if (!stored.sound) throw new Error('That recording is not a supported audio format.');
+    stored.sound.name = name;
+    stored.sound.scene = scene;
+    stored.sound.order = library.sounds.reduce((max, sound) => Math.max(max, sound.order ?? 0), -1) + 1;
+    library.sounds.push(stored.sound);
+    if (scene && !library.scenes.some((entry) => entry.toLowerCase() === scene.toLowerCase())) {
+      library.scenes.push(scene);
+    }
+    await persist(false);
+    return stored.sound;
+  });
+
   ipcMain.handle('sounds:importBuffers', async (_event, items: { name: string; data: Uint8Array }[]) => {
     const created: Sound[] = [];
     let skipped = 0;
@@ -2356,9 +2414,25 @@ if (!app.requestSingleInstanceLock()) {
 
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
       const name = String(permission);
-      callback(name === 'media' || name === 'audioCapture' || name === 'speaker-selection');
+      callback(
+        name === 'media' || name === 'audioCapture' || name === 'speaker-selection' || name === 'display-capture',
+      );
     });
     session.defaultSession.setPermissionCheckHandler(() => true);
+
+    // Windows loopback: "System audio" records what the computer plays. The
+    // handler picks the primary screen because only its audio is used.
+    session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      try {
+        const sources = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: { width: 0, height: 0 },
+        });
+        callback(sources[0] ? { video: sources[0], audio: 'loopback' } : {});
+      } catch {
+        callback({});
+      }
+    });
 
     ensureDirs();
     loadLibrary();

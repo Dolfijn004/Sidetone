@@ -51,6 +51,9 @@ function profileManifest(overrides = {}) {
     settings: {
       panicHotkey: 'Control+Alt+Escape',
       showHotkey: 'Control+Alt+S',
+      recordHotkey: 'Control+Alt+R',
+      recordSourceId: 'test-input',
+      recordSourceLabel: 'Test microphone',
       micPassthrough: true,
       masterVolume: 0.72,
       closeToTray: false,
@@ -68,6 +71,8 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   assert.equal(parsed.manifest.format, PROFILE_FORMAT);
   assert.equal(parsed.manifest.settings.micPassthrough, true);
   assert.equal(parsed.manifest.settings.masterVolume, 0.72);
+  assert.equal(parsed.manifest.settings.recordSourceId, 'test-input');
+  assert.equal(parsed.manifest.settings.recordSourceLabel, 'Test microphone');
   assert.deepEqual(parsed.manifest.collections, ['Funny']);
   const [sound] = parsed.manifest.sounds;
   assert.equal(sound.id, 'sound-1');
@@ -96,7 +101,7 @@ test('profile parsing reports duplicate and global hotkey conflicts', () => {
   const parsed = parseProfile(
     createProfile(
       profileManifest({
-        settings: { panicHotkey: 'Control+Alt+1', showHotkey: '' },
+        settings: { panicHotkey: 'Control+Alt+1', showHotkey: '', recordHotkey: 'Control+Alt+3' },
         sounds: [
           profileSound({ id: 'sound-1', name: 'First' }),
           profileSound({ id: 'sound-2', name: 'Second' }),
@@ -111,8 +116,9 @@ test('profile parsing reports duplicate and global hotkey conflicts', () => {
     ),
   );
 
-  // First shares the panic key; Second repeats First's pad hotkey. Third is fine.
-  assert.deepEqual(parsed.hotkeyConflicts, ['First', 'Second']);
+  // First shares the panic key; Second repeats First's pad hotkey; Third shares
+  // the record hotkey. All three lose their pad hotkey on restore.
+  assert.deepEqual(parsed.hotkeyConflicts, ['First', 'Second', 'Third']);
 });
 
 test('profile parsing repairs duplicate sound ids and adds referenced collections', () => {
