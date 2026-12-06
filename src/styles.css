@@ -69,7 +69,9 @@ textarea {
 }
 
 .brand .logo {
-  font-size: 26px;
+  width: 28px;
+  height: 28px;
+  flex: none;
   filter: drop-shadow(0 2px 8px rgba(124, 92, 255, 0.5));
 }
 

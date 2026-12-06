@@ -1,4 +1,5 @@
-// Draws the app icon and writes build/icon.ico (16-256 px) plus build/icon.png.
+// Draws the app icon and writes build/icon.ico (16-256 px), build/icon.png
+// (512 px), the 32 px tray icon and the 128 px header icon.
 // Run with: npm run icon
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -163,5 +164,9 @@ const sizes = [16, 32, 48, 64, 128, 256];
 const images = sizes.map((size) => ({ size, png: encodePng(size, render(size)) }));
 writeFileSync(join(outDir, 'icon.ico'), encodeIco(images));
 writeFileSync(join(outDir, 'icon.png'), encodePng(512, render(512)));
+writeFileSync(join(root, 'assets', 'tray.png'), encodePng(32, render(32)));
+writeFileSync(join(root, 'src', 'app-icon.png'), encodePng(128, render(128)));
 
-console.log(`Wrote build/icon.ico (${sizes.join(', ')} px) and build/icon.png (512 px).`);
+console.log(
+  `Wrote build/icon.ico (${sizes.join(', ')} px), build/icon.png (512 px), assets/tray.png (32 px) and src/app-icon.png (128 px).`,
+);

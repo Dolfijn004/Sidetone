@@ -11,7 +11,7 @@ execFileSync(process.execPath, [tsc, '-p', 'tsconfig.renderer.json'], { cwd: roo
 
 const out = join(root, 'dist', 'renderer');
 mkdirSync(out, { recursive: true });
-for (const file of ['index.html', 'styles.css']) {
+for (const file of ['index.html', 'styles.css', 'app-icon.png']) {
   copyFileSync(join(root, 'src', file), join(out, file));
 }
 
