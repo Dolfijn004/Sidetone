@@ -304,7 +304,8 @@ export class AudioEngine {
   }
 
   async stopAll(): Promise<void> {
-    for (const [source, voice] of [...this.voices]) {
+    const targets = [...this.voices];
+    for (const [source, voice] of targets) {
       try {
         voice.gain.gain.cancelScheduledValues(voice.ctx.currentTime);
         voice.gain.gain.setTargetAtTime(0.0001, voice.ctx.currentTime, 0.02);
@@ -318,7 +319,9 @@ export class AudioEngine {
       }
     }
     window.setTimeout(() => {
-      for (const [source, voice] of [...this.voices]) {
+      // Only remove the voices that were playing when this call started; a new
+      // exclusive pad may begin during the fade-out window.
+      for (const [source, voice] of targets) {
         try {
           source.disconnect();
           voice.gain.disconnect();

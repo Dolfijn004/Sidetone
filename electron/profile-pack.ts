@@ -119,12 +119,48 @@ function readSound(raw: unknown, usedIds: Set<string>): ProfileSound | null {
   };
 }
 
-function hotkeyConflicts(sounds: ProfileSound[], settings: Record<string, unknown>): string[] {
-  const used = new Set<string>();
-  const globalKeys = [settings.panicHotkey, settings.showHotkey, settings.recordHotkey]
+/** Global shortcuts always win over a pad's hotkey. Keep this list in one place. */
+export function globalHotkeyKeys(settings: {
+  panicHotkey?: unknown;
+  showHotkey?: unknown;
+  recordHotkey?: unknown;
+}): string[] {
+  return [settings.panicHotkey, settings.showHotkey, settings.recordHotkey]
     .filter((value): value is string => typeof value === 'string')
     .map((value) => value.trim().toLowerCase())
     .filter(Boolean);
+}
+
+/** Keep the first global shortcut and clear later duplicates in registration order. */
+export function dedupeGlobalHotkeys(settings: {
+  panicHotkey?: unknown;
+  showHotkey?: unknown;
+  recordHotkey?: unknown;
+}): { panicHotkey: string; showHotkey: string; recordHotkey: string; cleared: number } {
+  const seen = new Set<string>();
+  let cleared = 0;
+  const take = (value: unknown): string => {
+    const text = typeof value === 'string' ? value.trim() : '';
+    if (!text) return '';
+    const key = text.toLowerCase();
+    if (seen.has(key)) {
+      cleared += 1;
+      return '';
+    }
+    seen.add(key);
+    return text;
+  };
+  return {
+    panicHotkey: take(settings.panicHotkey),
+    showHotkey: take(settings.showHotkey),
+    recordHotkey: take(settings.recordHotkey),
+    cleared,
+  };
+}
+
+function hotkeyConflicts(sounds: ProfileSound[], settings: Record<string, unknown>): string[] {
+  const used = new Set<string>();
+  const globalKeys = globalHotkeyKeys(settings);
   const conflicts: string[] = [];
   for (const sound of sounds) {
     const key = sound.hotkey.trim().toLowerCase();

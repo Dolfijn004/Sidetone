@@ -2140,19 +2140,53 @@ function toAccelerator(event: KeyboardEvent): string | null {
   return [...mods, name].join('+');
 }
 
-function assignHotkey(soundId: string, accelerator: string): void {
+type GlobalHotkeySlot = 'panic' | 'show' | 'record';
+
+function globalHotkeyOwner(
+  accelerator: string,
+  ignore?: GlobalHotkeySlot,
+): { label: string; hotkey: string } | null {
+  const key = accelerator.trim().toLowerCase();
+  if (!key) return null;
+  const entries: { slot: GlobalHotkeySlot; label: string; hotkey: string }[] = [
+    { slot: 'panic', label: 'Stop everything', hotkey: state.lib.settings.panicHotkey },
+    { slot: 'show', label: 'Show Soundboard', hotkey: state.lib.settings.showHotkey },
+    { slot: 'record', label: 'Record', hotkey: state.lib.settings.recordHotkey },
+  ];
+  return (
+    entries.find(
+      (entry) => entry.slot !== ignore && entry.hotkey && entry.hotkey.trim().toLowerCase() === key,
+    ) ?? null
+  );
+}
+
+function soundHotkeyOwner(accelerator: string, exceptId = ''): { name: string; hotkey: string } | null {
+  const key = accelerator.trim().toLowerCase();
+  if (!key) return null;
+  const sound = state.lib.sounds.find(
+    (entry) => entry.id !== exceptId && entry.hotkey && entry.hotkey.trim().toLowerCase() === key,
+  );
+  return sound ? { name: sound.name, hotkey: sound.hotkey } : null;
+}
+
+function assignHotkey(soundId: string, accelerator: string): boolean {
+  const global = globalHotkeyOwner(accelerator);
+  if (global) {
+    toast(`That hotkey is already used by ${global.label} (${global.hotkey}). Choose another.`, true);
+    return false;
+  }
   for (const sound of state.lib.sounds) {
     if (sound.id !== soundId && sound.hotkey.toLowerCase() === accelerator.toLowerCase()) {
       sound.hotkey = '';
     }
   }
   const sound = state.lib.sounds.find((entry) => entry.id === soundId);
-  if (!sound) return;
+  if (!sound) return false;
   sound.hotkey = accelerator;
   save();
   toast(`Hotkey set: ${accelerator}`);
   renderGrid();
-  renderEditor();
+  return true;
 }
 
 // ------------------------------------------------------------------- events
@@ -2456,6 +2490,17 @@ function bindEvents(): void {
           toast('Add Ctrl or Alt so the panic key does not steal normal typing.', true);
           return;
         }
+        const global = globalHotkeyOwner(accelerator, 'panic');
+        const sound = soundHotkeyOwner(accelerator);
+        const clash = global
+          ? `${global.label} (${global.hotkey})`
+          : sound
+            ? `${sound.name} (${sound.hotkey})`
+            : '';
+        if (clash) {
+          toast(`That hotkey is already used by ${clash}. Choose another.`, true);
+          return;
+        }
         state.lib.settings.panicHotkey = accelerator;
         state.capturingPanic = false;
         save();
@@ -2477,6 +2522,17 @@ function bindEvents(): void {
         if (!accelerator) return;
         if (!/(Control|Alt|Super)\+/.test(accelerator)) {
           toast('Add Ctrl or Alt so the hotkey works from other apps.', true);
+          return;
+        }
+        const global = globalHotkeyOwner(accelerator, 'show');
+        const sound = soundHotkeyOwner(accelerator);
+        const clash = global
+          ? `${global.label} (${global.hotkey})`
+          : sound
+            ? `${sound.name} (${sound.hotkey})`
+            : '';
+        if (clash) {
+          toast(`That hotkey is already used by ${clash}. Choose another.`, true);
           return;
         }
         state.lib.settings.showHotkey = accelerator;
@@ -2501,13 +2557,15 @@ function bindEvents(): void {
           toast('Add Ctrl or Alt so the record hotkey works from other apps.', true);
           return;
         }
-        const clash = [
-          state.lib.settings.panicHotkey,
-          state.lib.settings.showHotkey,
-          ...state.lib.sounds.map((sound) => sound.hotkey),
-        ].find((hotkey) => hotkey && hotkey.toLowerCase() === accelerator.toLowerCase());
+        const global = globalHotkeyOwner(accelerator, 'record');
+        const sound = soundHotkeyOwner(accelerator);
+        const clash = global
+          ? `${global.label} (${global.hotkey})`
+          : sound
+            ? `${sound.name} (${sound.hotkey})`
+            : '';
         if (clash) {
-          toast(`That hotkey is already used (${clash}). Clear it first.`, true);
+          toast(`That hotkey is already used by ${clash}. Choose another.`, true);
           return;
         }
         state.lib.settings.recordHotkey = accelerator;
@@ -2534,8 +2592,10 @@ function bindEvents(): void {
           return;
         }
         const soundId = state.capturing;
-        state.capturing = null;
-        assignHotkey(soundId, accelerator);
+        if (assignHotkey(soundId, accelerator)) {
+          state.capturing = null;
+          renderEditor();
+        }
         return;
       }
 
@@ -2757,8 +2817,8 @@ function updateRecordUi(): void {
   recordGoBtn.classList.toggle('danger', recording.active);
   recordGoBtn.classList.toggle('primary', !recording.active);
   recordSourceEl.disabled = recording.active || recording.starting;
-  recordHotkeyBtn.disabled = recording.active;
-  recordHotkeyClearBtn.disabled = recording.active;
+  recordHotkeyBtn.disabled = recording.active || recording.starting;
+  recordHotkeyClearBtn.disabled = recording.active || recording.starting;
   recordBarSourceEl.textContent = recording.active ? recording.sourceLabel : '';
 }
 
@@ -2960,6 +3020,7 @@ function openRecordingSaveDialog(blob: Blob, duration: number, extension: 'webm'
   const discard = h('button', { class: 'btn ghost', text: 'Discard' });
   const saveBtn = h('button', { class: 'btn primary', text: 'Save and edit' });
   let closed = false;
+  let saving = false;
   const cleanup = (): void => {
     if (closed) return;
     closed = true;
@@ -2968,7 +3029,10 @@ function openRecordingSaveDialog(blob: Blob, duration: number, extension: 'webm'
   };
   discard.addEventListener('click', () => dialog.close('discard'));
   dialog.addEventListener('click', (event) => {
-    if (event.target === dialog) dialog.close('discard');
+    if (event.target === dialog && !saving) dialog.close('discard');
+  });
+  dialog.addEventListener('cancel', (event) => {
+    if (saving) event.preventDefault();
   });
   dialog.addEventListener('close', cleanup, { once: true });
   saveBtn.addEventListener('click', () => {
@@ -2989,6 +3053,7 @@ function openRecordingSaveDialog(blob: Blob, duration: number, extension: 'webm'
         return;
       }
       scene = state.lib.scenes.find((entry) => entry.toLowerCase() === scene.toLowerCase()) ?? scene;
+      saving = true;
       saveBtn.disabled = true;
       discard.disabled = true;
       saveBtn.textContent = 'Saving…';
@@ -3012,6 +3077,7 @@ function openRecordingSaveDialog(blob: Blob, duration: number, extension: 'webm'
         }, 0);
         toast(`Saved recording “${sound.name}”`);
       } catch (err) {
+        saving = false;
         saveBtn.disabled = false;
         discard.disabled = false;
         saveBtn.textContent = 'Save and edit';
@@ -3573,6 +3639,7 @@ async function applyRestoredLibrary(result: ProfileRestoreResult): Promise<void>
   state.capturing = null;
   state.capturingPanic = false;
   state.capturingShow = false;
+  state.capturingRecord = false;
   state.hotkeyFailures = result.hotkeyFailures;
   closeProfile();
   closeBackup();
@@ -3608,12 +3675,16 @@ async function runProfileRestore(): Promise<void> {
     savesSuspended = true;
     await engine.stopAll();
     const result = await window.api.restoreProfile(info.path);
-    await applyRestoredLibrary(result);
-    const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
-    const cleared = result.hotkeysCleared
-      ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
-      : '';
-    toast(`Restored ${result.restored} sounds and all settings${skipped}${cleared}`);
+    try {
+      await applyRestoredLibrary(result);
+      const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
+      const cleared = result.hotkeysCleared
+        ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
+        : '';
+      toast(`Restored ${result.restored} sounds and all settings${skipped}${cleared}`);
+    } catch (err) {
+      toast(`The profile was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
+    }
   } catch (err) {
     profileStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
     toast(`Could not restore that profile: ${cleanIpcError(err)}`, true);
@@ -3636,10 +3707,17 @@ async function runBackupRestore(info: BackupInfo): Promise<void> {
     savesSuspended = true;
     await engine.stopAll();
     const result = await window.api.restoreBackup(info.path);
-    await applyRestoredLibrary(result);
-    const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
-    toast(`Restored the backup from ${backupDate(info)}${skipped}`);
-    closeBackup();
+    try {
+      await applyRestoredLibrary(result);
+      const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
+      const cleared = result.hotkeysCleared
+        ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
+        : '';
+      toast(`Restored the backup from ${backupDate(info)}${skipped}${cleared}`);
+      closeBackup();
+    } catch (err) {
+      toast(`The backup was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
+    }
   } catch (err) {
     backupStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
     toast(`Could not restore that backup: ${cleanIpcError(err)}`, true);

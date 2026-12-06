@@ -5,6 +5,8 @@ import test from 'node:test';
 const require = createRequire(import.meta.url);
 const {
   createProfile,
+  dedupeGlobalHotkeys,
+  globalHotkeyKeys,
   PROFILE_FORMAT,
   PROFILE_VERSION,
   parseProfile,
@@ -119,6 +121,18 @@ test('profile parsing reports duplicate and global hotkey conflicts', () => {
   // First shares the panic key; Second repeats First's pad hotkey; Third shares
   // the record hotkey. All three lose their pad hotkey on restore.
   assert.deepEqual(parsed.hotkeyConflicts, ['First', 'Second', 'Third']);
+  assert.deepEqual(
+    globalHotkeyKeys({ panicHotkey: 'Control+Alt+1', showHotkey: '', recordHotkey: ' Control+Alt+3 ' }),
+    ['control+alt+1', 'control+alt+3'],
+  );
+  assert.deepEqual(
+    dedupeGlobalHotkeys({
+      panicHotkey: 'Control+Alt+1',
+      showHotkey: 'control+alt+1',
+      recordHotkey: ' Control+Alt+3 ',
+    }),
+    { panicHotkey: 'Control+Alt+1', showHotkey: '', recordHotkey: 'Control+Alt+3', cleared: 1 },
+  );
 });
 
 test('profile parsing repairs duplicate sound ids and adds referenced collections', () => {

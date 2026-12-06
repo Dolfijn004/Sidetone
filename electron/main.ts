@@ -31,6 +31,8 @@ import {
 import {
   createProfile,
   MAX_PROFILE_BYTES,
+  dedupeGlobalHotkeys,
+  globalHotkeyKeys,
   parseProfile,
   PROFILE_EXTENSION,
   PROFILE_FORMAT,
@@ -1944,7 +1946,7 @@ function registerIpc(): void {
         .filter((sound) => {
           const name = path.basename(sound.file);
           if (!name) return true;
-          return !audioNames.has(name) && !fileExists(path.join(soundsDir(), name));
+          return !audioNames.has(name);
         })
         .map((sound) => sound.name);
       const stat = await fsp.stat(dir).catch(() => null);
@@ -1988,8 +1990,7 @@ function registerIpc(): void {
     for (const sound of backupLibrary.sounds) {
       const base = path.basename(sound.file);
       if (!base) continue;
-      const data = (await fsp.readFile(path.join(target, 'sounds', base)).catch(() => undefined)) ??
-        (await fsp.readFile(path.join(soundsDir(), base)).catch(() => undefined));
+      const data = await fsp.readFile(path.join(target, 'sounds', base)).catch(() => undefined);
       if (data) audio.set(base, data);
       sounds.push({
         ...packSoundFrom(sound),
@@ -2017,7 +2018,15 @@ function registerIpc(): void {
   async function restoreParsedProfile(parsed: ParsedProfile, source: string) {
     const previous = library;
     const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
-    const settings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
+    const normalizedSettings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
+    const deduped = dedupeGlobalHotkeys(normalizedSettings);
+    const settings: Settings = {
+      ...normalizedSettings,
+      panicHotkey: deduped.panicHotkey,
+      showHotkey: deduped.showHotkey,
+      recordHotkey: deduped.recordHotkey,
+    };
+    let hotkeysCleared = deduped.cleared;
     const sceneNames = uniqueCollections([
       ...parsed.manifest.collections,
       ...parsed.manifest.sounds.map((sound) => sound.collection),
@@ -2035,12 +2044,7 @@ function registerIpc(): void {
     const sounds: Sound[] = [];
     const stagedFiles: string[] = [];
     let skipped = 0;
-    let hotkeysCleared = 0;
-    const usedHotkeys = new Set(
-      [settings.panicHotkey, settings.showHotkey]
-        .map((hotkey) => hotkey.trim().toLowerCase())
-        .filter(Boolean),
-    );
+    const usedHotkeys = new Set(globalHotkeyKeys(settings));
     try {
       for (const entry of parsed.manifest.sounds) {
         const data = parsed.audio.get(entry.file);
