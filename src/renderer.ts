@@ -439,18 +439,47 @@ function sortList(list: Sound[], sortBy: SortBy): Sound[] {
   return list;
 }
 
+/** Case- and accent-insensitive text, so "cafe" finds "Café". */
+function foldSearch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase();
+}
+
 function visibleSounds(): Sound[] {
-  const query = state.query.trim().toLowerCase();
+  const tokens = foldSearch(state.query)
+    .split(/\s+/)
+    .filter(Boolean);
   const filtered = state.lib.sounds.filter((sound) => {
     if (state.scene === 'favorites' && !sound.favorite) return false;
     if (state.scene !== 'all' && state.scene !== 'favorites' && sound.scene !== state.scene) return false;
-    if (query) {
-      const haystack = `${sound.name} ${sound.scene} ${sound.emoji} ${sound.hotkey}`.toLowerCase();
-      if (!haystack.includes(query)) return false;
-    }
     return true;
   });
-  return sortList(filtered, state.lib.settings.sortBy);
+  const sortBy = state.lib.settings.sortBy;
+  if (!tokens.length) return sortList(filtered, sortBy);
+
+  // Every word must appear somewhere, in any order. Pads whose name contains all the
+  // words come first, then names with some of them, then scene/emoji/hotkey matches.
+  const buckets: Sound[][] = [[], [], []];
+  for (const sound of filtered) {
+    const name = foldSearch(sound.name);
+    const rest = foldSearch(`${sound.scene} ${sound.emoji} ${sound.hotkey}`);
+    let nameHits = 0;
+    let found = 0;
+    for (const token of tokens) {
+      if (name.includes(token)) {
+        nameHits += 1;
+        found += 1;
+      } else if (rest.includes(token)) {
+        found += 1;
+      }
+    }
+    if (found !== tokens.length) continue;
+    const rank = nameHits === tokens.length ? 0 : nameHits > 0 ? 1 : 2;
+    buckets[rank].push(sound);
+  }
+  return buckets.flatMap((bucket) => sortList(bucket, sortBy));
 }
 
 function nextOrder(): number {
