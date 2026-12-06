@@ -1,10 +1,19 @@
-import { app, BrowserWindow, dialog, globalShortcut, ipcMain, net, protocol, session, shell } from 'electron';
+import { app, BrowserWindow, dialog, globalShortcut, ipcMain, Menu, nativeImage, net, protocol, session, shell, Tray } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
+import {
+  createPack,
+  MAX_PACK_BYTES,
+  PACK_FORMAT,
+  PACK_VERSION,
+  parsePack,
+  type PackManifest,
+  type PackSound,
+} from './library-pack.js';
 
 type Sound = {
   id: string;
@@ -28,6 +37,8 @@ type Sound = {
   normalize: boolean;
   fadeIn: number;
   fadeOut: number;
+  lufs?: number;
+  peak?: number;
 };
 
 type Settings = {
@@ -49,6 +60,9 @@ type Settings = {
   ttsVoice: string;
   ttsRate: number;
   panicHotkey: string;
+  showHotkey: string;
+  closeToTray: boolean;
+  openAtLogin: boolean;
 };
 
 type Library = { version: number; sounds: Sound[]; scenes: string[]; settings: Settings };
@@ -111,6 +125,9 @@ function defaultSettings(): Settings {
     ttsVoice: '',
     ttsRate: 0,
     panicHotkey: 'Control+Alt+Escape',
+    showHotkey: '',
+    closeToTray: true,
+    openAtLogin: false,
   };
 }
 
@@ -140,6 +157,9 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
     ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice : '',
     ttsRate: Math.max(-10, Math.min(10, Math.round(num(value.ttsRate, 0)))),
     panicHotkey: typeof value.panicHotkey === 'string' ? value.panicHotkey : base.panicHotkey,
+    showHotkey: typeof value.showHotkey === 'string' ? value.showHotkey.trim() : '',
+    closeToTray: typeof value.closeToTray === 'boolean' ? value.closeToTray : base.closeToTray,
+    openAtLogin: value.openAtLogin === true,
   };
 }
 
@@ -165,6 +185,8 @@ function normalizeSound(raw: Partial<Sound>): Sound {
     normalize: raw.normalize === true,
     fadeIn: Math.max(0, Math.min(5000, num(raw.fadeIn, 0))),
     fadeOut: Math.max(0, Math.min(5000, num(raw.fadeOut, 0))),
+    ...(typeof raw.lufs === 'number' && Number.isFinite(raw.lufs) ? { lufs: raw.lufs } : {}),
+    ...(typeof raw.peak === 'number' && Number.isFinite(raw.peak) ? { peak: Math.max(0, raw.peak) } : {}),
   };
 }
 
@@ -180,6 +202,87 @@ function normalizeLibrary(raw: unknown): Library {
 
 let library: Library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
 let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false;
+
+function showWindow(): void {
+  if (!win || win.isDestroyed()) {
+    createWindow();
+    return;
+  }
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+/** Keep the OS startup entry in step with the opt-in setting. */
+function applyLoginItem(): void {
+  if (process.platform !== 'win32') return;
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: library.settings.openAtLogin,
+      path: process.execPath,
+      args: app.isPackaged ? [] : [app.getAppPath()],
+    });
+  } catch (err) {
+    log(`[login] could not update the startup entry: ${(err as Error).message}`);
+  }
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const show = library.settings.showHotkey
+    ? `Show Soundboard (${library.settings.showHotkey})`
+    : 'Show Soundboard';
+  tray.setContextMenu(
+    Menu.buildFromTemplate([
+      { label: show, click: () => showWindow() },
+      { label: 'Stop all sounds', click: () => win?.webContents.send('sound:stop') },
+      { type: 'separator' },
+      {
+        label: 'Start with Windows',
+        type: 'checkbox',
+        checked: library.settings.openAtLogin,
+        click: (item) => {
+          library.settings.openAtLogin = item.checked;
+          applyLoginItem();
+          void persist(false);
+          updateTrayMenu();
+          win?.webContents.send('settings:changed', library.settings);
+        },
+      },
+      { type: 'separator' },
+      {
+        label: 'Quit Soundboard',
+        click: () => {
+          quitting = true;
+          app.quit();
+        },
+      },
+    ]),
+  );
+  tray.setToolTip('Soundboard');
+}
+
+function createTray(): void {
+  if (tray) return;
+  try {
+    const image = nativeImage.createFromPath(path.join(app.getAppPath(), 'assets', 'tray.png'));
+    if (image.isEmpty()) {
+      log('[tray] icon missing at assets/tray.png');
+      return;
+    }
+    tray = new Tray(image.resize({ width: 16, height: 16 }));
+    tray.on('click', () => {
+      if (win?.isVisible()) win.hide();
+      else showWindow();
+    });
+    updateTrayMenu();
+    log('[tray] ready');
+  } catch (err) {
+    log(`[tray] could not start: ${(err as Error).message}`);
+  }
+}
 const writing = new Set<string>();
 const queued = new Set<string>();
 const liveChildren = new Set<ChildProcess>();
@@ -253,6 +356,14 @@ function reconcileHotkeys(): string[] {
       'panic',
       () => win?.webContents.send('sound:stop'),
       `Stop everything (${library.settings.panicHotkey})`,
+    );
+  }
+  if (library.settings.showHotkey) {
+    want(
+      library.settings.showHotkey,
+      'show',
+      () => showWindow(),
+      `Show Soundboard (${library.settings.showHotkey})`,
     );
   }
   for (const sound of library.sounds) {
@@ -457,6 +568,11 @@ function createWindow(): void {
   win.once('ready-to-show', () => win?.show());
   win.on('closed', () => {
     win = null;
+  });
+  win.on('close', (event) => {
+    if (quitting || !tray || !library.settings.closeToTray) return;
+    event.preventDefault();
+    win?.hide();
   });
 
   win.webContents.on('did-fail-load', (_event, code, description, url) => {
@@ -1249,6 +1365,29 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
   }
 }
 
+function packSoundFrom(sound: Sound): PackSound {
+  return {
+    file: path.basename(sound.file),
+    name: sound.name,
+    emoji: sound.emoji,
+    color: sound.color,
+    volume: sound.volume,
+    collection: sound.scene,
+    trimStart: sound.trimStart,
+    trimEnd: sound.trimEnd,
+    loop: sound.loop,
+    favorite: sound.favorite,
+    createdAt: sound.createdAt,
+    duration: sound.duration,
+    speed: sound.speed,
+    normalize: sound.normalize,
+    fadeIn: sound.fadeIn,
+    fadeOut: sound.fadeOut,
+    ...(sound.lufs !== undefined ? { lufs: sound.lufs } : {}),
+    ...(sound.peak !== undefined ? { peak: sound.peak } : {}),
+  };
+}
+
 async function deleteSoundsById(ids: string[]): Promise<DeleteOutcome> {
   const wanted = new Set(ids);
   const removed = library.sounds.filter((sound) => wanted.has(sound.id));
@@ -1384,8 +1523,12 @@ function registerIpc(): void {
   ipcMain.handle('library:patchSettings', async (_event, incoming: unknown) => {
     const next = normalizeSettings((incoming ?? {}) as Partial<Settings>);
     const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
+    const showChanged = next.showHotkey !== library.settings.showHotkey;
+    const loginChanged = next.openAtLogin !== library.settings.openAtLogin;
     library.settings = next;
-    return { hotkeyFailures: await persist(panicChanged) };
+    if (loginChanged) applyLoginItem();
+    updateTrayMenu();
+    return { hotkeyFailures: await persist(panicChanged || showChanged) };
   });
 
   ipcMain.handle('library:setScenes', async (_event, incoming: unknown) => {
@@ -1393,6 +1536,141 @@ function registerIpc(): void {
       ? incoming.filter((scene): scene is string => typeof scene === 'string')
       : [];
     return { hotkeyFailures: await persist(false) };
+  });
+
+  ipcMain.handle('library:export', async () => {
+    if (!win) return null;
+    const stamp = new Date().toISOString().slice(0, 10);
+    const picked = await dialog.showSaveDialog(win, {
+      title: 'Export soundboard library',
+      defaultPath: path.join(app.getPath('documents'), `Soundboard library ${stamp}.sbpack`),
+      filters: [{ name: 'Soundboard library', extensions: ['sbpack'] }],
+    });
+    if (picked.canceled || !picked.filePath) return null;
+    const filePath = /\.sbpack$/i.test(picked.filePath) ? picked.filePath : `${picked.filePath}.sbpack`;
+
+    const audio = new Map<string, Buffer>();
+    const sounds: PackSound[] = [];
+    let missing = 0;
+    for (const sound of library.sounds) {
+      if (!sound.file) {
+        missing += 1;
+        continue;
+      }
+      const name = path.basename(sound.file);
+      try {
+        audio.set(name, await fsp.readFile(path.join(soundsDir(), name)));
+      } catch {
+        missing += 1;
+        continue;
+      }
+      sounds.push(packSoundFrom(sound));
+    }
+
+    const manifest: PackManifest = {
+      format: PACK_FORMAT,
+      version: PACK_VERSION,
+      app: 'Soundboard',
+      exportedAt: new Date().toISOString(),
+      collections: library.scenes,
+      sounds,
+    };
+    await fsp.writeFile(filePath, createPack(manifest, audio));
+    log(`[pack] exported ${sounds.length} sounds (${missing} files missing) to ${filePath}`);
+    return { path: filePath, count: sounds.length, missing };
+  });
+
+  ipcMain.handle('library:inspectPack', async () => {
+    if (!win) return null;
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Import a soundboard library',
+      filters: [{ name: 'Soundboard library', extensions: ['sbpack', 'zip'] }],
+      properties: ['openFile'],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    const filePath = picked.filePaths[0];
+    const stat = await fsp.stat(filePath);
+    if (stat.size > MAX_PACK_BYTES) throw new Error('That library pack is larger than 600 MB.');
+    const { manifest } = parsePack(await fsp.readFile(filePath));
+    return {
+      path: filePath,
+      name: path.basename(filePath),
+      exportedAt: manifest.exportedAt,
+      soundCount: manifest.sounds.length,
+      collections: manifest.collections,
+      bytes: stat.size,
+    };
+  });
+
+  ipcMain.handle('library:importPack', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { path?: unknown; target?: { mode?: unknown; collection?: unknown } };
+    const filePath = typeof value.path === 'string' ? value.path : '';
+    if (!filePath) throw new Error('Choose a library pack to import.');
+    const stat = await fsp.stat(filePath).catch(() => null);
+    if (!stat || stat.size > MAX_PACK_BYTES) throw new Error('That library pack could not be read.');
+    const { manifest, audio } = parsePack(await fsp.readFile(filePath));
+
+    let collection = '';
+    if (value.target?.mode === 'collection') {
+      const requested = typeof value.target.collection === 'string' ? value.target.collection.trim().slice(0, 24) : '';
+      if (!requested) throw new Error('Type a collection name for the imported sounds.');
+      if (requested.toLowerCase() === 'all' || requested.toLowerCase() === 'favorites') {
+        throw new Error('That collection name is reserved.');
+      }
+      collection = requested;
+    }
+
+    let order = library.sounds.reduce((max, sound) => Math.max(max, sound.order ?? 0), -1) + 1;
+    const created: Sound[] = [];
+    let skipped = 0;
+    for (const entry of manifest.sounds) {
+      const data = audio.get(entry.file);
+      if (!data) {
+        skipped += 1;
+        continue;
+      }
+      const stored = await storeBuffer(entry.file, data);
+      if (!stored.sound) {
+        skipped += 1;
+        continue;
+      }
+      const sound = normalizeSound({
+        id: stored.sound.id,
+        file: stored.sound.file,
+        name: entry.name,
+        emoji: entry.emoji,
+        color: entry.color,
+        volume: entry.volume,
+        scene: collection,
+        hotkey: '',
+        trimStart: entry.trimStart,
+        trimEnd: entry.trimEnd,
+        loop: entry.loop,
+        favorite: entry.favorite,
+        createdAt: entry.createdAt,
+        order,
+        duration: entry.duration,
+        plays: 0,
+        speed: entry.speed,
+        normalize: entry.normalize,
+        fadeIn: entry.fadeIn,
+        fadeOut: entry.fadeOut,
+        lufs: entry.lufs,
+        peak: entry.peak,
+      });
+      order += 1;
+      created.push(sound);
+      library.sounds.push(sound);
+    }
+
+    const collections: string[] = [];
+    if (created.length && collection && !library.scenes.includes(collection)) {
+      library.scenes.push(collection);
+      collections.push(collection);
+    }
+    if (created.length) await persist(false);
+    log(`[pack] imported ${created.length} sounds into ${collection || 'the main list'} (${skipped} skipped)`);
+    return { created, skipped, collections };
   });
 
   ipcMain.handle('sounds:import', async () => {
@@ -1616,9 +1894,7 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', () => {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.focus();
+    showWindow();
   });
 
   app.whenReady().then(async () => {
@@ -1646,6 +1922,7 @@ if (!app.requestSingleInstanceLock()) {
 
     ensureDirs();
     loadLibrary();
+    applyLoginItem();
     lastHotkeyFailures = reconcileHotkeys();
     await scanSoundsFolder();
     await fsp
@@ -1655,20 +1932,24 @@ if (!app.requestSingleInstanceLock()) {
     await purgeTrash();
     registerIpc();
     createWindow();
+    createTray();
     watchSoundsFolder();
     if (lastHotkeyFailures.length) log(`[hotkeys] unavailable: ${lastHotkeyFailures.join(', ')}`);
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+      showWindow();
     });
   });
 
   app.on('before-quit', () => {
+    quitting = true;
     killChildren();
   });
 
   app.on('will-quit', () => {
     killChildren();
+    tray?.destroy();
+    tray = null;
     registeredHotkeys.clear();
     try {
       globalShortcut.unregisterAll();

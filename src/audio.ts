@@ -1,3 +1,4 @@
+import { loudnessGain } from './loudness.js';
 import type { Settings, Sound } from './types.js';
 
 type DeviceContext = AudioContext & { setSinkId?: (id: string) => Promise<void> };
@@ -18,6 +19,8 @@ type PlayOptions = {
   volume: number;
   speed: number;
   normalize: boolean;
+  /** Precomputed LUFS gain; undefined means fall back to peak normalization. */
+  loudnessGain?: number;
   fadeIn: number;
   fadeOut: number;
   loop: boolean;
@@ -41,6 +44,7 @@ function playOptions(sound: Sound): PlayOptions {
     volume: sound.volume,
     speed: sound.speed ?? 1,
     normalize: sound.normalize === true,
+    loudnessGain: sound.normalize ? loudnessGain(sound.lufs, sound.peak) : undefined,
     fadeIn: (sound.fadeIn ?? 0) / 1000,
     fadeOut: (sound.fadeOut ?? 0) / 1000,
     loop: sound.loop,
@@ -70,6 +74,7 @@ export class AudioEngine {
   private micNode: MediaStreamAudioSourceNode | null = null;
   private duckTimer: number | null = null;
   private buffers = new Map<string, { board?: AudioBuffer; monitor?: AudioBuffer; usedAt: number }>();
+  private pendingBuffers = new Map<string, Promise<AudioBuffer | null>>();
   private cachedSeconds = { board: 0, monitor: 0 };
   private peaks = new WeakMap<AudioBuffer, number>();
   private voices = new Map<AudioBufferSourceNode, Voice>();
@@ -237,6 +242,28 @@ export class AudioEngine {
     return played;
   }
 
+  /**
+   * Decode the pads on screen ahead of the first click. Sequential on purpose:
+   * a burst of parallel decodes is slower than one at a time and can stall the UI.
+   */
+  async preload(sounds: Sound[]): Promise<number> {
+    if (!this.board) return 0;
+    let warmed = 0;
+    for (const sound of sounds) {
+      if (sound.duration > CACHE_MAX_SOUND_SECONDS) continue;
+      let decoded = false;
+      const kinds: ('board' | 'monitor')[] = this.settings?.localMonitor ? ['board', 'monitor'] : ['board'];
+      for (const kind of kinds) {
+        const held = kind === 'board' ? this.buffers.get(sound.id)?.board : this.buffers.get(sound.id)?.monitor;
+        if (held) continue;
+        const buffer = await this.buffer(sound, kind);
+        if (buffer) decoded = true;
+      }
+      if (decoded) warmed += 1;
+    }
+    return warmed;
+  }
+
   /** Stop only the voices belonging to one sound (both outputs). */
   stop(soundId: string): void {
     const targets = [...this.voices].filter(([, voice]) => voice.soundId === soundId);
@@ -313,7 +340,7 @@ export class AudioEngine {
     const startAt = Math.max(0, Math.min(duration * options.trimStart, Math.max(0, duration - 0.02)));
     const endAt = Math.min(duration, Math.max(startAt + 0.02, duration * options.trimEnd));
     const level = Math.max(0, Math.min(2, options.volume));
-    const boost = options.normalize ? this.normalizationGain(buffer) : 1;
+    const boost = options.normalize ? (options.loudnessGain ?? this.normalizationGain(buffer)) : 1;
     const volume = Math.max(0.0001, Math.min(4, level * boost));
 
     const playSeconds = Math.max(0.02, (endAt - startAt) / speed);
@@ -379,7 +406,16 @@ export class AudioEngine {
     this.onVoices?.(this.voices.size);
   }
 
-  private async buffer(sound: Sound, kind: 'board' | 'monitor'): Promise<AudioBuffer | null> {
+  private buffer(sound: Sound, kind: 'board' | 'monitor'): Promise<AudioBuffer | null> {
+    const key = `${sound.id}:${kind}`;
+    const pending = this.pendingBuffers.get(key);
+    if (pending) return pending;
+    const task = this.loadBuffer(sound, kind).finally(() => this.pendingBuffers.delete(key));
+    this.pendingBuffers.set(key, task);
+    return task;
+  }
+
+  private async loadBuffer(sound: Sound, kind: 'board' | 'monitor'): Promise<AudioBuffer | null> {
     const ctx = kind === 'board' ? this.board : this.monitor;
     if (!ctx) return null;
 

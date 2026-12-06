@@ -582,6 +582,11 @@ input[type="range"]::-webkit-slider-thumb {
   opacity: 0.4;
 }
 
+/* first click while the file is still being decoded */
+.pad.loading .hit {
+  opacity: 0.5;
+}
+
 .pad.dropBefore {
   box-shadow: inset 3px 0 0 var(--accent);
 }
@@ -665,6 +670,11 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.loudnessRow {
+  flex-wrap: wrap;
+  align-items: center;
 }
 
 .edHead .bigEmoji {

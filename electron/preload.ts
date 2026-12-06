@@ -27,6 +27,13 @@ const api = {
   inspectLink: (request: { url: string }) => ipcRenderer.invoke('link:inspect', request),
   cancelLink: () => ipcRenderer.invoke('link:cancel'),
   updateYtDlp: () => ipcRenderer.invoke('link:update'),
+  exportLibrary: () => ipcRenderer.invoke('library:export'),
+  inspectLibraryPack: () => ipcRenderer.invoke('library:inspectPack'),
+  importLibraryPack: (filePath: string, target: unknown) =>
+    ipcRenderer.invoke('library:importPack', { path: filePath, target }),
+  onSettingsChanged: (cb: (settings: unknown) => void) => {
+    ipcRenderer.on('settings:changed', (_event, settings: unknown) => cb(settings));
+  },
   onLinkStatus: (cb: (message: string) => void) => {
     ipcRenderer.on('link:status', (_event, message: string) => cb(message));
   },

@@ -25,6 +25,10 @@ export type Sound = {
   fadeIn: number;
   /** Fade-out length in milliseconds. */
   fadeOut: number;
+  /** Integrated loudness in LUFS, measured once from the file. */
+  lufs?: number;
+  /** Linear sample peak (0..1) from the same measurement. */
+  peak?: number;
 };
 
 export type SortBy = 'default' | 'name' | 'newest' | 'plays' | 'manual';
@@ -51,6 +55,12 @@ export type Settings = {
   ttsRate: number;
   /** Global accelerator that stops every sound from any app. */
   panicHotkey: string;
+  /** Global accelerator that brings the window back; empty means none. */
+  showHotkey: string;
+  /** Keep the app in the tray when the window is closed. */
+  closeToTray: boolean;
+  /** Start with Windows. Off unless the user opts in. */
+  openAtLogin: boolean;
 };
 
 export type Library = {
@@ -66,6 +76,22 @@ export type RefreshResult = { added: Sound[]; missing: string[] };
 
 /** Import outcome: `skipped` counts files that were already in the library. */
 export type ImportResult = { created: Sound[]; skipped: number };
+
+export type LibraryPackInfo = {
+  path: string;
+  name: string;
+  exportedAt: string;
+  soundCount: number;
+  collections: string[];
+  bytes: number;
+};
+
+/** Where imported sounds land: the main list or one collection. */
+export type LibraryImportTarget = { mode: 'main' } | { mode: 'collection'; collection: string };
+
+export type LibraryImportResult = { created: Sound[]; skipped: number; collections: string[] };
+
+export type LibraryExportResult = { path: string; count: number; missing: number };
 
 export type DeleteResult = { hotkeyFailures: string[]; token: string | null; count: number };
 
@@ -129,6 +155,9 @@ export function defaultSettings(): Settings {
     ttsVoice: '',
     ttsRate: 0,
     panicHotkey: 'Control+Alt+Escape',
+    showHotkey: '',
+    closeToTray: true,
+    openAtLogin: false,
   };
 }
 
@@ -156,6 +185,10 @@ export interface Api {
   inspectLink(request: { url: string }): Promise<LinkInfo>;
   cancelLink(): Promise<void>;
   updateYtDlp(): Promise<string>;
+  exportLibrary(): Promise<LibraryExportResult | null>;
+  inspectLibraryPack(): Promise<LibraryPackInfo | null>;
+  importLibraryPack(path: string, target: LibraryImportTarget): Promise<LibraryImportResult>;
+  onSettingsChanged(cb: (settings: Settings) => void): void;
   onLinkStatus(cb: (message: string) => void): void;
   onTrigger(cb: (id: string) => void): void;
   onStopAll(cb: () => void): void;

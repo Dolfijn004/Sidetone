@@ -1,6 +1,17 @@
 import { AudioEngine } from './audio.js';
+import { analyzeChannels, TARGET_LUFS } from './loudness.js';
 import { defaultSettings } from './types.js';
-import type { ImportResult, Library, LinkFormat, Settings, SortBy, Sound, TtsVoice } from './types.js';
+import type {
+  ImportResult,
+  Library,
+  LibraryImportTarget,
+  LibraryPackInfo,
+  LinkFormat,
+  Settings,
+  SortBy,
+  Sound,
+  TtsVoice,
+} from './types.js';
 
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
 const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower/i;
@@ -18,6 +29,8 @@ const state = {
   editing: null as string | null,
   capturing: null as string | null,
   capturingPanic: false,
+  capturingShow: false,
+  pack: null as LibraryPackInfo | null,
   selecting: false,
   selected: new Set<string>(),
   missing: new Set<string>(),
@@ -105,6 +118,20 @@ const duckAmountEl = $<HTMLInputElement>('duckAmount');
 const duckThresholdOut = $<HTMLOutputElement>('outDuckThreshold');
 const duckAmountOut = $<HTMLOutputElement>('outDuckAmount');
 const duckHintEl = $<HTMLElement>('duckHint');
+const packPanelEl = $<HTMLElement>('packPanel');
+const packSummaryEl = $<HTMLElement>('packSummary');
+const packTargetEl = $<HTMLSelectElement>('packTarget');
+const packNewCollectionEl = $<HTMLInputElement>('packNewCollection');
+const packStatusEl = $<HTMLElement>('packStatus');
+const exportBtn = $<HTMLButtonElement>('btnExport');
+const importBtn = $<HTMLButtonElement>('btnImport');
+const packCloseBtn = $<HTMLButtonElement>('btnPackClose');
+const packCancelBtn = $<HTMLButtonElement>('btnPackCancel');
+const packImportBtn = $<HTMLButtonElement>('btnPackImport');
+const closeToTrayCheck = $<HTMLInputElement>('chkCloseToTray');
+const openAtLoginCheck = $<HTMLInputElement>('chkOpenAtLogin');
+const showHotkeyBtn = $<HTMLButtonElement>('btnShowHotkey');
+const showHotkeyClearBtn = $<HTMLButtonElement>('btnShowHotkeyClear');
 
 function toast(message: string, bad = false, action?: { label: string; run: () => void }): void {
   const node = h('div', { class: bad ? 'toast bad' : 'toast' }, h('span', { class: 'toastText', text: message }));
@@ -482,6 +509,63 @@ function visibleSounds(): Sound[] {
   return buckets.flatMap((bucket) => sortList(bucket, sortBy));
 }
 
+const measuring = new Set<string>();
+let preloadTimer: number | null = null;
+
+function loudnessLabel(sound: Sound): string {
+  if (sound.lufs === undefined) return 'Loudness has not been measured yet.';
+  const peak =
+    sound.peak !== undefined && sound.peak > 0 ? ` · peak ${(20 * Math.log10(sound.peak)).toFixed(1)} dBFS` : '';
+  const tail = sound.normalize ? ` · matched to ${TARGET_LUFS} LUFS` : ` · target ${TARGET_LUFS} LUFS`;
+  return `${sound.lufs.toFixed(1)} LUFS${peak}${tail}`;
+}
+
+/** Measure each file once, in the background, so loudness matching is ready on first play. */
+async function measureLoudness(sound: Sound): Promise<void> {
+  if (sound.lufs !== undefined && sound.peak !== undefined) return;
+  if (measuring.has(sound.id)) return;
+  measuring.add(sound.id);
+  try {
+    const buffer = await engine.getBuffer(sound, 'board');
+    if (!buffer || buffer.duration > 600) return;
+    const channels: Float32Array[] = [];
+    for (let index = 0; index < buffer.numberOfChannels; index += 1) channels.push(buffer.getChannelData(index));
+    const result = analyzeChannels(channels, buffer.sampleRate);
+    if (!Number.isFinite(result.lufs)) return;
+    sound.lufs = Math.round(result.lufs * 10) / 10;
+    sound.peak = Math.round(result.peak * 10000) / 10000;
+    save();
+  } finally {
+    measuring.delete(sound.id);
+  }
+}
+
+function schedulePreload(): void {
+  if (preloadTimer !== null) window.clearTimeout(preloadTimer);
+  preloadTimer = window.setTimeout(() => {
+    preloadTimer = null;
+    void preloadVisible();
+  }, 350);
+}
+
+async function preloadVisible(): Promise<void> {
+  const sounds = visibleSounds().slice(0, 30);
+  if (!sounds.length) return;
+  const started = performance.now();
+  let warmed = 0;
+  try {
+    for (const sound of sounds) {
+      warmed += await engine.preload([sound]);
+      await measureLoudness(sound);
+    }
+  } catch {
+    /* warm-up is best effort */
+  }
+  if (warmed) {
+    console.log(`preload: warmed ${warmed} of ${sounds.length} visible pads in ${Math.round(performance.now() - started)} ms`);
+  }
+}
+
 function nextOrder(): number {
   return state.lib.sounds.reduce((max, sound) => Math.max(max, sound.order ?? 0), -1) + 1;
 }
@@ -607,7 +691,7 @@ function beginSceneRename(tab: HTMLButtonElement, name: string): void {
       return;
     }
     if (sceneNameTaken(next, name)) {
-      toast('A scene with that name already exists.', true);
+      toast('A collection with that name already exists.', true);
       renderScenes();
       return;
     }
@@ -618,7 +702,7 @@ function beginSceneRename(tab: HTMLButtonElement, name: string): void {
     renderScenes();
     renderGrid();
     if (state.editing) renderEditor();
-    toast(`Renamed scene to “${next}”`);
+    toast(`Renamed collection to “${next}”`);
   };
 
   input.addEventListener('keydown', (event) => {
@@ -634,7 +718,7 @@ function beginSceneRename(tab: HTMLButtonElement, name: string): void {
 }
 
 function deleteScene(name: string): void {
-  if (!window.confirm(`Delete scene “${name}”? Its sounds move to Unsorted.`)) return;
+  if (!window.confirm(`Delete collection “${name}”? Its sounds move to Unsorted.`)) return;
   state.lib.scenes = state.lib.scenes.filter((scene) => scene !== name);
   for (const sound of state.lib.sounds) if (sound.scene === name) sound.scene = '';
   if (state.scene === name) state.scene = 'all';
@@ -642,14 +726,14 @@ function deleteScene(name: string): void {
   renderScenes();
   renderGrid();
   if (state.editing) renderEditor();
-  toast(`Deleted scene “${name}”`);
+  toast(`Deleted collection “${name}”`);
 }
 
 function openSceneMenu(event: MouseEvent, name: string): void {
   document.querySelector('.sceneMenu')?.remove();
   const menu = h('div', { class: 'sceneMenu', role: 'menu' });
-  const rename = h('button', { class: 'sceneMenuItem', role: 'menuitem', text: 'Rename scene' });
-  const remove = h('button', { class: 'sceneMenuItem danger', role: 'menuitem', text: 'Delete scene' });
+  const rename = h('button', { class: 'sceneMenuItem', role: 'menuitem', text: 'Rename collection' });
+  const remove = h('button', { class: 'sceneMenuItem danger', role: 'menuitem', text: 'Delete collection' });
   const close = (): void => {
     menu.remove();
     document.removeEventListener('pointerdown', onPointerDown, true);
@@ -715,11 +799,11 @@ function renderScenes(): void {
     }
     scenesEl.append(button);
   }
-  const addBtn = h('button', { class: 'tab add', text: '＋', title: 'New scene' });
+  const addBtn = h('button', { class: 'tab add', text: '＋', title: 'New collection' });
   addBtn.addEventListener('click', () => {
     const input = h('input', {
       class: 'sceneInput',
-      placeholder: 'Scene name',
+      placeholder: 'Collection name',
       maxlength: '24',
       title: 'Enter to add · Esc or click away to cancel',
     });
@@ -736,7 +820,7 @@ function renderScenes(): void {
       finished = true;
       const name = input.value.trim();
       if (!name || sceneNameTaken(name)) {
-        if (name) toast('A scene with that name already exists.', true);
+        if (name) toast('A collection with that name already exists.', true);
         renderScenes();
         return;
       }
@@ -893,6 +977,7 @@ function renderGrid(): void {
   const hotkeys = state.lib.sounds.filter((sound) => sound.hotkey).length;
   metaEl.textContent = `${total} sound${total === 1 ? '' : 's'} · ${hotkeys} hotkey${hotkeys === 1 ? '' : 's'}`;
   renderStatus();
+  schedulePreload();
 }
 
 function renderStatus(): void {
@@ -922,10 +1007,15 @@ async function trigger(sound: Sound): Promise<void> {
     return;
   }
   const target: 'both' | 'board' = state.lib.settings.localMonitor ? 'both' : 'board';
-  await engine.play(sound, target);
+  const pad = gridEl.querySelector(`.pad[data-id="${sound.id}"]`);
+  pad?.classList.add('loading');
+  try {
+    await engine.play(sound, target);
+  } finally {
+    pad?.classList.remove('loading');
+  }
   sound.plays = (sound.plays ?? 0) + 1;
   save();
-  const pad = gridEl.querySelector(`.pad[data-id="${sound.id}"]`);
   pad?.classList.add('flash');
   window.setTimeout(() => pad?.classList.remove('flash'), 200);
 }
@@ -935,6 +1025,7 @@ async function trigger(sound: Sound): Promise<void> {
 function openEditor(id: string): void {
   closeTts();
   closeLink();
+  closePack();
   state.editing = id;
   renderEditor();
 }
@@ -1097,11 +1188,19 @@ function renderEditor(): void {
     save();
   });
 
+  const loudnessOut = h('span', { class: 'hint' });
+  const refreshLoudness = (): void => {
+    loudnessOut.textContent = loudnessLabel(sound);
+  };
+  refreshLoudness();
+  void measureLoudness(sound).then(refreshLoudness);
+
   const normalizeInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
   normalizeInput.checked = sound.normalize === true;
   normalizeInput.addEventListener('change', () => {
     sound.normalize = normalizeInput.checked;
     save();
+    if (normalizeInput.checked && sound.lufs === undefined) void measureLoudness(sound).then(refreshLoudness);
   });
 
   const hotkeyBtn = h('button', {
@@ -1138,7 +1237,7 @@ function renderEditor(): void {
     class: 'edInput',
     value: sound.scene,
     placeholder: 'Unsorted',
-    'aria-label': 'Scene',
+    'aria-label': 'Collection',
     list: sceneListId,
     maxlength: '24',
   }) as HTMLInputElement;
@@ -1151,7 +1250,7 @@ function renderEditor(): void {
   sceneInput.addEventListener('change', () => {
     const next = sceneInput.value.trim();
     if (next && !state.lib.scenes.includes(next)) {
-      toast('Pick an existing scene, or create one with the + tab.', true);
+      toast('Pick an existing collection, or create one with the + tab.', true);
       sceneInput.value = sound.scene;
       return;
     }
@@ -1205,14 +1304,30 @@ function renderEditor(): void {
       h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Fade in' }), fadeInOut), fadeInRange),
       h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Fade out' }), fadeOutOut), fadeOutRange),
     ),
-    h('label', { class: 'check' }, normalizeInput, h('span', { text: 'Even out loudness (normalize)' })),
+    h('label', { class: 'check' }, normalizeInput, h('span', { text: 'Match loudness to other pads (LUFS)' })),
+    h(
+      'div',
+      { class: 'row loudnessRow' },
+      loudnessOut,
+      h('button', {
+        class: 'btn ghost small',
+        text: 'Re-measure',
+        onclick: () => {
+          sound.lufs = undefined;
+          sound.peak = undefined;
+          save();
+          refreshLoudness();
+          void measureLoudness(sound).then(refreshLoudness);
+        },
+      }),
+    ),
     h(
       'div',
       { class: 'edRow' },
       h('label', {}, h('span', { text: 'Global hotkey' })),
       h('div', { class: 'row' }, hotkeyBtn, clearHotkey),
     ),
-    h('div', { class: 'edRow' }, h('label', { text: 'Scene' }), sceneInput, datalist),
+    h('div', { class: 'edRow' }, h('label', { text: 'Collection' }), sceneInput, datalist),
     h('div', { class: 'edGrid2' }, h('div', { class: 'edRow' }, h('label', { text: 'Emoji' }), emojiInput), h('div', { class: 'edRow' }, h('label', { text: 'Color' }), colorInput)),
     h('label', { class: 'check' }, loopInput, h('span', { text: 'Loop until stopped' })),
     h(
@@ -1249,6 +1364,8 @@ async function relinkSound(sound: Sound): Promise<void> {
     state.missing.delete(sound.id);
     engine.forget(sound.id);
     peaks.delete(sound.id);
+    sound.lufs = undefined;
+    sound.peak = undefined;
     await fillDuration(sound);
     renderAll();
     toast(`Relinked "${sound.name}"`);
@@ -1535,7 +1652,39 @@ function bindEvents(): void {
 
   panicBtn.addEventListener('click', () => {
     state.capturingPanic = !state.capturingPanic;
+    state.capturingShow = false;
     refreshControls();
+  });
+  showHotkeyBtn.addEventListener('click', () => {
+    state.capturingShow = !state.capturingShow;
+    state.capturingPanic = false;
+    state.capturing = null;
+    refreshControls();
+  });
+  showHotkeyClearBtn.addEventListener('click', () => {
+    state.lib.settings.showHotkey = '';
+    state.capturingShow = false;
+    save();
+    refreshControls();
+  });
+  closeToTrayCheck.addEventListener('change', () => {
+    state.lib.settings.closeToTray = closeToTrayCheck.checked;
+    save();
+  });
+  openAtLoginCheck.addEventListener('change', () => {
+    state.lib.settings.openAtLogin = openAtLoginCheck.checked;
+    save();
+  });
+
+  exportBtn.addEventListener('click', () => void exportLibrary());
+  importBtn.addEventListener('click', () => void inspectLibraryPack());
+  packCloseBtn.addEventListener('click', closePack);
+  packCancelBtn.addEventListener('click', closePack);
+  packImportBtn.addEventListener('click', () => void runPackImport());
+  packTargetEl.addEventListener('change', () => {
+    const isNew = packTargetEl.value === '__new';
+    packNewCollectionEl.hidden = !isNew;
+    if (isNew) packNewCollectionEl.focus();
   });
   panicClearBtn.addEventListener('click', () => {
     state.lib.settings.panicHotkey = '';
@@ -1740,6 +1889,28 @@ function bindEvents(): void {
         return;
       }
 
+      if (state.capturingShow) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.key === 'Escape') {
+          state.capturingShow = false;
+          refreshControls();
+          return;
+        }
+        const accelerator = toAccelerator(event);
+        if (!accelerator) return;
+        if (!/(Control|Alt|Super)\+/.test(accelerator)) {
+          toast('Add Ctrl or Alt so the hotkey works from other apps.', true);
+          return;
+        }
+        state.lib.settings.showHotkey = accelerator;
+        state.capturingShow = false;
+        save();
+        refreshControls();
+        toast(`Show Soundboard: ${accelerator}`);
+        return;
+      }
+
       if (state.capturing) {
         event.preventDefault();
         event.stopPropagation();
@@ -1786,6 +1957,7 @@ function bindEvents(): void {
       if (event.key === 'Escape') {
         if (!ttsPanelEl.hidden) closeTts();
         if (!linkPanelEl.hidden) closeLink();
+        if (!packPanelEl.hidden) closePack();
         void engine.stopAll();
         return;
       }
@@ -1946,6 +2118,7 @@ async function loadTtsVoices(force = false): Promise<void> {
 function openTts(): void {
   closeEditor();
   closeLink();
+  closePack();
   ttsPanelEl.hidden = false;
   void loadTtsVoices();
   ttsTextEl.focus();
@@ -2051,6 +2224,116 @@ async function saveSpeak(): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------- library sharing
+
+function closePack(): void {
+  packPanelEl.hidden = true;
+  state.pack = null;
+  packStatusEl.textContent = '';
+}
+
+function renderPackPanel(): void {
+  const info = state.pack;
+  if (!info) return;
+  closeTts();
+  closeLink();
+  closeEditor();
+  packPanelEl.hidden = false;
+  const exported = info.exportedAt ? new Date(info.exportedAt) : null;
+  packSummaryEl.replaceChildren(
+    h('div', { class: 'linkPreviewTitle', text: info.name }),
+    h('div', {
+      class: 'linkPreviewMeta',
+      text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${info.collections.length} collection${
+        info.collections.length === 1 ? '' : 's'
+      } · ${formatBytes(info.bytes)}${exported && !Number.isNaN(exported.getTime()) ? ` · exported ${exported.toLocaleDateString()}` : ''}`,
+    }),
+  );
+  packTargetEl.replaceChildren(
+    h('option', { value: '', text: 'Main list (Unsorted)' }),
+    ...state.lib.scenes.map((collection) => h('option', { value: `c:${collection}`, text: collection })),
+    h('option', { value: '__new', text: 'New collection…' }),
+  );
+  packTargetEl.value = '';
+  packNewCollectionEl.hidden = true;
+  packNewCollectionEl.value = '';
+  packStatusEl.textContent = '';
+}
+
+async function exportLibrary(): Promise<void> {
+  try {
+    const result = await window.api.exportLibrary();
+    if (!result) return;
+    const missing = result.missing
+      ? ` · skipped ${result.missing} missing file${result.missing === 1 ? '' : 's'}`
+      : '';
+    toast(`Exported ${result.count} sound${result.count === 1 ? '' : 's'}${missing}`);
+  } catch (err) {
+    toast(`Could not export the library: ${cleanIpcError(err)}`, true);
+  }
+}
+
+async function inspectLibraryPack(): Promise<void> {
+  try {
+    const info = await window.api.inspectLibraryPack();
+    if (!info) return;
+    state.pack = info;
+    renderPackPanel();
+  } catch (err) {
+    toast(`Could not read that library: ${cleanIpcError(err)}`, true);
+  }
+}
+
+async function runPackImport(): Promise<void> {
+  const info = state.pack;
+  if (!info) return;
+  let target: LibraryImportTarget;
+  const choice = packTargetEl.value;
+  if (choice === '__new') {
+    const collection = packNewCollectionEl.value.trim();
+    if (!collection) {
+      packStatusEl.textContent = 'Type a name for the new collection.';
+      packNewCollectionEl.focus();
+      return;
+    }
+    target = { mode: 'collection', collection };
+  } else if (choice.startsWith('c:')) {
+    target = { mode: 'collection', collection: choice.slice(2) };
+  } else {
+    target = { mode: 'main' };
+  }
+
+  packStatusEl.textContent = 'Importing…';
+  packImportBtn.disabled = true;
+  try {
+    const result = await window.api.importLibraryPack(info.path, target);
+    for (const collection of result.collections) {
+      if (!state.lib.scenes.includes(collection)) state.lib.scenes.push(collection);
+    }
+    for (const sound of result.created) adoptSound(sound);
+    if (!result.created.length) {
+      packStatusEl.textContent = result.skipped
+        ? 'Nothing new: those sounds are already in your library.'
+        : 'Nothing could be imported from that pack.';
+      return;
+    }
+    renderAll();
+    for (const sound of result.created) void fillDuration(sound);
+    save();
+    closePack();
+    const where = target.mode === 'collection' ? `“${target.collection}”` : 'the main list';
+    const skipped = result.skipped
+      ? ` · ${result.skipped} already in the library`
+      : '';
+    toast(`Imported ${result.created.length} sound${result.created.length === 1 ? '' : 's'} into ${where}${skipped}`);
+  } catch (err) {
+    packStatusEl.textContent = '';
+    toast(`Could not import that library: ${cleanIpcError(err)}`, true);
+  } finally {
+    packImportBtn.disabled = false;
+  }
+}
+
 // ------------------------------------------------------------- link importer
 
 let linkBusy = false;
@@ -2058,6 +2341,7 @@ let linkBusy = false;
 function openLink(): void {
   closeEditor();
   closeTts();
+  closePack();
   linkFormatEl.value = state.lib.settings.linkFormat;
   clearLinkPreview();
   linkPanelEl.hidden = false;
@@ -2267,6 +2551,10 @@ function refreshControls(): void {
       : 'Tick “Lower sounds while I’m talking” to use ducking.';
   panicBtn.textContent = state.capturingPanic ? 'Press keys…' : settings.panicHotkey || 'None';
   panicBtn.classList.toggle('recording', state.capturingPanic);
+  showHotkeyBtn.textContent = state.capturingShow ? 'Press keys…' : settings.showHotkey || 'None';
+  showHotkeyBtn.classList.toggle('recording', state.capturingShow);
+  closeToTrayCheck.checked = settings.closeToTray;
+  openAtLoginCheck.checked = settings.openAtLogin;
 }
 
 // --------------------------------------------------------------------- boot
@@ -2335,6 +2623,12 @@ async function boot(): Promise<void> {
     renderAll();
     void fillDuration(sound);
     toast(`Found new sound: ${sound.name}`);
+  });
+
+  window.api.onSettingsChanged((settings) => {
+    state.lib.settings = { ...defaultSettings(), ...settings };
+    refreshControls();
+    renderGrid();
   });
 }
 

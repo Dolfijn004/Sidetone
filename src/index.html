@@ -19,7 +19,7 @@
         </div>
       </div>
       <div class="searchWrap">
-        <input id="search" type="search" placeholder="Search name, scene or emoji…" autocomplete="off" aria-label="Search sounds" />
+        <input id="search" type="search" placeholder="Search name, collection or emoji…" autocomplete="off" aria-label="Search sounds" />
         <select id="sort" class="sortSelect" aria-label="Sort sounds" title="Sort sounds">
           <option value="default">Default order</option>
           <option value="manual">Manual order (drag to arrange)</option>
@@ -97,9 +97,21 @@
             <input type="range" id="masterVolume" min="0" max="1.5" step="0.05" value="1" />
           </div>
         </div>
+        <div class="field">
+          <label>Window &amp; startup</label>
+          <label class="check"><input type="checkbox" id="chkCloseToTray" /> Keep Soundboard running in the tray when I close the window</label>
+          <label class="check"><input type="checkbox" id="chkOpenAtLogin" /> Start Soundboard when I sign in to Windows <em>(optional)</em></label>
+          <div class="row">
+            <button id="btnShowHotkey" class="hotkeyBtn">None</button>
+            <button id="btnShowHotkeyClear" class="btn ghost small">Clear</button>
+          </div>
+          <span class="hint">Click the hotkey and press a combination to bring the window back from any app.</span>
+        </div>
         <div class="routingFoot">
           <button id="btnFolder" class="btn ghost small">📂 Open sounds folder</button>
-          <span class="hint">Drop audio files into that folder and they appear here automatically.</span>
+          <button id="btnExport" class="btn ghost small" title="Save every sound and collection as one shareable file">📦 Export library</button>
+          <button id="btnImport" class="btn ghost small" title="Add sounds from someone else's library file">⬇️ Import library</button>
+          <span class="hint">Export packs your sounds and collections into one .sbpack file you can share. Import adds its sounds without touching your own settings.</span>
         </div>
         <div id="deviceWarning" class="warn" hidden></div>
       </div>
@@ -202,6 +214,26 @@
         The first MP3/WAV download fetches yt-dlp and ffmpeg once (about 105 MB) into this app's data folder, then reuses them. A download stops
         automatically at 60 MB, even when the site hides the file size.
       </p>
+    </aside>
+
+    <aside id="packPanel" class="ttsPanel" hidden>
+      <div class="edHead">
+        <span class="bigEmoji">📦</span>
+        <h2 class="ttsTitle">Import a library</h2>
+        <button id="btnPackClose" class="iconBtn" title="Close">✕</button>
+      </div>
+      <div id="packSummary" class="linkPreview" role="status" aria-live="polite"></div>
+      <div class="edRow">
+        <label for="packTarget">Add sounds to</label>
+        <select id="packTarget" class="edSelect"></select>
+        <input id="packNewCollection" class="edInput" placeholder="New collection name" maxlength="24" hidden />
+        <span class="hint">Pick the main list to leave the sounds unsorted, or a collection to group them under its own tab.</span>
+      </div>
+      <div class="edActions">
+        <button id="btnPackImport" class="btn primary">Import</button>
+        <button id="btnPackCancel" class="btn ghost">Cancel</button>
+      </div>
+      <p id="packStatus" class="hint" aria-live="polite"></p>
     </aside>
 
     <div id="selectionBar" class="selectionBar" hidden>
