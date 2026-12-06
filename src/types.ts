@@ -1,3 +1,5 @@
+export type SoundOutput = 'both' | 'board' | 'monitor';
+
 export type Sound = {
   id: string;
   name: string;
@@ -5,6 +7,8 @@ export type Sound = {
   emoji: string;
   color: string;
   volume: number;
+  /** Where this pad plays: the virtual cable, your headphones, or both. */
+  output: SoundOutput;
   scene: string;
   hotkey: string;
   trimStart: number;

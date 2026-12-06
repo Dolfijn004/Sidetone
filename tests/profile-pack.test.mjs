@@ -19,6 +19,7 @@ function profileSound(overrides = {}) {
     emoji: '📣',
     color: '#7c5cff',
     volume: 0.8,
+    output: 'monitor',
     collection: 'Funny',
     hotkey: 'Control+Alt+1',
     trimStart: 0.1,
@@ -69,6 +70,7 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   const [sound] = parsed.manifest.sounds;
   assert.equal(sound.id, 'sound-1');
   assert.equal(sound.hotkey, 'Control+Alt+1');
+  assert.equal(sound.output, 'monitor');
   assert.equal(sound.favorite, true);
   assert.equal(sound.order, 4);
   assert.equal(sound.plays, 12);

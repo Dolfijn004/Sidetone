@@ -11,6 +11,7 @@ import type {
   Settings,
   SortBy,
   Sound,
+  SoundOutput,
   TtsVoice,
 } from './types.js';
 
@@ -1376,13 +1377,19 @@ function renderAll(): void {
 
 // ------------------------------------------------------------------ trigger
 
+/** A pad's own output wins; the global local-monitor switch still gates "both". */
+function padOutputTarget(sound: Sound): 'both' | 'board' | 'monitor' {
+  if (sound.output === 'monitor' || sound.output === 'board') return sound.output;
+  return state.lib.settings.localMonitor ? 'both' : 'board';
+}
+
 async function trigger(sound: Sound): Promise<void> {
   if (state.missing.has(sound.id)) {
     toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
     openEditor(sound.id);
     return;
   }
-  const target: 'both' | 'board' = state.lib.settings.localMonitor ? 'both' : 'board';
+  const target = padOutputTarget(sound);
   const pad = gridEl.querySelector(`.pad[data-id="${sound.id}"]`);
   pad?.classList.add('loading');
   try {
@@ -1667,6 +1674,19 @@ function renderEditor(): void {
     save();
   });
 
+  const outputSelect = h(
+    'select',
+    { class: 'edSelect', 'aria-label': 'Pad output' },
+    h('option', { value: 'both', text: 'Soundboard and my headphones' }),
+    h('option', { value: 'board', text: 'Soundboard only (other people)' }),
+    h('option', { value: 'monitor', text: 'My headphones only' }),
+  ) as HTMLSelectElement;
+  outputSelect.value = sound.output ?? 'both';
+  outputSelect.addEventListener('change', () => {
+    sound.output = outputSelect.value as SoundOutput;
+    save();
+  });
+
   editorEl.append(
     head,
     ...(missingBanner ? [missingBanner] : []),
@@ -1706,14 +1726,21 @@ function renderEditor(): void {
     ),
     h('div', { class: 'edRow' }, h('label', { text: 'Collection' }), sceneInput, datalist),
     h('div', { class: 'edGrid2' }, h('div', { class: 'edRow' }, h('label', { text: 'Emoji' }), emojiInput), h('div', { class: 'edRow' }, h('label', { text: 'Color' }), colorInput)),
+    h(
+      'div',
+      { class: 'edRow' },
+      h('label', {}, h('span', { text: 'Plays to' }), h('span', { class: 'hint', text: 'per pad' })),
+      outputSelect,
+    ),
     h('label', { class: 'check' }, loopInput, h('span', { text: 'Loop until stopped' })),
     h(
       'div',
       { class: 'edActions' },
       h('button', {
         class: 'btn primary',
-        text: '▶ Test',
-        onclick: () => void engine.play(sound, 'both'),
+        text: '🎧 Test locally',
+        title: 'Play only in your headphones; nothing goes to the soundboard output',
+        onclick: () => void engine.play(sound, 'monitor'),
       }),
       h('button', {
         class: 'btn ghost',

@@ -97,6 +97,7 @@ function readSound(raw: unknown, usedIds: Set<string>): ProfileSound | null {
     emoji: text(sound.emoji, '🔊', 16),
     color: /^#[0-9a-f]{6}$/i.test(text(sound.color, '')) ? text(sound.color, '#7c5cff', 7) : '#7c5cff',
     volume: Math.max(0, Math.min(2, finite(sound.volume, 1))),
+    output: sound.output === 'board' || sound.output === 'monitor' ? sound.output : 'both',
     collection: cleanCollection(sound.collection),
     hotkey: text(sound.hotkey, '', 100),
     trimStart,

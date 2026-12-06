@@ -12,6 +12,7 @@ function packSound(overrides = {}) {
     emoji: '📣',
     color: '#7c5cff',
     volume: 0.8,
+    output: 'board',
     collection: 'Funny',
     trimStart: 0.1,
     trimEnd: 0.9,
@@ -49,6 +50,7 @@ test('a shared pack round-trips sound metadata, collections and favorites', () =
   assert.equal(parsed.manifest.sounds.length, 1);
   const [sound] = parsed.manifest.sounds;
   assert.equal(sound.collection, 'Funny');
+  assert.equal(sound.output, 'board');
   assert.equal(sound.favorite, true);
   assert.equal(sound.trimStart, 0.1);
   assert.equal(sound.trimEnd, 0.9);

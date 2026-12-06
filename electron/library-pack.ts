@@ -22,6 +22,7 @@ export type PackSound = {
   emoji: string;
   color: string;
   volume: number;
+  output: 'both' | 'board' | 'monitor';
   collection: string;
   trimStart: number;
   trimEnd: number;
@@ -258,6 +259,7 @@ function readManifest(raw: unknown): PackManifest {
       emoji: text(sound.emoji, '🔊', 16),
       color: /^#[0-9a-f]{6}$/i.test(text(sound.color, '')) ? text(sound.color, '#7d5bff', 7) : '#7d5bff',
       volume: Math.max(0, Math.min(2, finite(sound.volume, 1))),
+      output: sound.output === 'board' || sound.output === 'monitor' ? sound.output : 'both',
       collection: text(sound.collection, '', 24),
       trimStart,
       trimEnd,
