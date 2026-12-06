@@ -1192,6 +1192,9 @@ function padFor(sound: Sound): HTMLElement {
   );
 
   pad.append(hit, tools, h('span', { class: 'selectTick', text: selected ? '✓' : '', 'aria-hidden': 'true' }));
+  if (sound.favorite) {
+    pad.append(h('span', { class: 'favBadge', text: '★', title: 'Favorite', role: 'img', 'aria-label': 'Favorite' }));
+  }
   return pad;
 }
 

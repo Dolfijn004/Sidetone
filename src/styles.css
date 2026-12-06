@@ -699,6 +699,25 @@ input[type="range"]::-webkit-slider-thumb {
   color: #ffb3bd;
 }
 
+.pad .favBadge {
+  position: absolute;
+  right: 8px;
+  bottom: 6px;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 206, 77, 0.4);
+  background: rgba(255, 206, 77, 0.14);
+  color: #ffd45e;
+  font-size: 10px;
+  line-height: 1;
+  text-shadow: 0 0 8px rgba(255, 206, 77, 0.55);
+  pointer-events: none;
+}
+
 .padTools {
   position: absolute;
   top: 6px;
