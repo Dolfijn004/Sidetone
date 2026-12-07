@@ -6,9 +6,27 @@ hotkeys, per-sound routing and microphone passthrough.
 **Windows 10 or 11, 64-bit.** This is a privately shared build, not signed with a
 commercial certificate.
 
+## Features
+
+- **Play anywhere** — send clips to Discord, a game or voice chat through a virtual audio
+  cable, to your headphones, or to both at once, with per-sound output routing.
+- **Global hotkeys** — trigger pads and stop everything while another app is focused.
+- **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
+  sounds through one input.
+- **Recording** — capture a microphone, the cable or Windows system audio, including one
+  stereo channel, and save straight to a pad.
+- **Sound editor** — volume, hotkey, trim, loop, fade, per-pad overlap/restart/exclusive
+  playback and routing, plus favorites and collections.
+- **Library tools** — search, bulk favorite/move, and portable `.sbpack` exports that keep
+  their collections.
+- **Profiles and backups** — save sounds, settings and hotkeys to a `.sbprofile`, or restore
+  a profile or an automatic pre-restore backup after a conflict check.
+- **Desktop behavior** — close to tray, Start with Windows, and in-app updates from 1.0.1
+  onward.
+
 ## Install
 
-1. Run `Soundboard-Setup-1.0.0.exe`.
+1. Run `Soundboard-Setup-1.0.1.exe`.
 2. Windows will probably show **“Windows protected your PC”**. Click **More info**, then
    **Run anyway**. That warning appears because the installer is not code-signed; it does
    not mean anything is wrong with it.
