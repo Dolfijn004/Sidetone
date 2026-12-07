@@ -10,6 +10,9 @@ commercial certificate.
 
 - **Play anywhere** — send clips to Discord, a game or voice chat through a virtual audio
   cable, to your headphones, or to both at once, with per-sound output routing.
+- **Link download** — paste a YouTube or other supported link, preview the track, and save
+  the audio as MP3, M4A or WAV straight into the library. The downloader is fetched once
+  and can be updated from the same panel.
 - **Global hotkeys** — trigger pads and stop everything while another app is focused.
 - **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
   sounds through one input.
