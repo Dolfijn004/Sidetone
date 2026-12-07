@@ -27,6 +27,7 @@ import {
   type PackManifest,
   type PackSound,
 } from './library-pack.js';
+import { createUpdater } from './updater.js';
 import {
   createProfile,
   MAX_PROFILE_BYTES,
@@ -2468,8 +2469,16 @@ if (!app.requestSingleInstanceLock()) {
     await fsp.rm(ttsDir(), { recursive: true, force: true }).catch(() => undefined);
     await purgeTrash();
     registerIpc();
+    const updater = createUpdater({
+      log,
+      beforeInstall: () => {
+        quitting = true;
+      },
+    });
+    updater.registerIpc();
     createWindow();
     createTray();
+    updater.start();
     watchSoundsFolder();
     if (lastHotkeyFailures.length) log(`[hotkeys] unavailable: ${lastHotkeyFailures.join(', ')}`);
 

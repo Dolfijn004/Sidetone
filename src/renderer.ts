@@ -17,6 +17,7 @@ import type {
   Sound,
   SoundOutput,
   TtsVoice,
+  UpdateState,
 } from './types.js';
 
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
@@ -179,6 +180,59 @@ const recordTimeEl = $<HTMLElement>('recordTime');
 const recordBarSourceEl = $<HTMLElement>('recordBarSource');
 const recordBarStopBtn = $<HTMLButtonElement>('btnRecordBarStop');
 const recordBtn = $<HTMLButtonElement>('btnRecord');
+const updateVersionEl = $<HTMLElement>('updateVersion');
+const updateStatusEl = $<HTMLElement>('updateStatus');
+const updateProgressEl = $<HTMLProgressElement>('updateProgress');
+const updateActionBtn = $<HTMLButtonElement>('btnUpdateAction');
+
+let updateState: UpdateState | null = null;
+
+function renderUpdateState(next: UpdateState): void {
+  updateState = next;
+  updateVersionEl.textContent = `Version ${next.currentVersion}`;
+
+  let message = 'Not checked yet.';
+  let bad = false;
+  if (next.status === 'unavailable') message = 'Updates are available in the installed app.';
+  else if (next.status === 'checking') message = 'Checking for updates…';
+  else if (next.status === 'available') message = `Version ${next.availableVersion ?? 'new'} is available.`;
+  else if (next.status === 'downloading') message = `Downloading ${next.progress}%…`;
+  else if (next.status === 'ready') message = `Version ${next.availableVersion ?? 'new'} is ready. Restart to install.`;
+  else if (next.status === 'up-to-date') message = "You're up to date.";
+  else if (next.status === 'error') {
+    bad = true;
+    message = 'Could not check for updates. Try again in a moment.';
+  }
+  updateStatusEl.textContent = message;
+  updateStatusEl.classList.toggle('bad', bad);
+  updateStatusEl.title = next.error ?? '';
+
+  updateProgressEl.hidden = next.status !== 'downloading';
+  updateProgressEl.value = next.progress;
+
+  if (next.status === 'available') {
+    updateActionBtn.textContent = 'Download update';
+    updateActionBtn.disabled = false;
+  } else if (next.status === 'ready') {
+    updateActionBtn.textContent = 'Restart and install';
+    updateActionBtn.disabled = false;
+  } else if (next.status === 'checking') {
+    updateActionBtn.textContent = 'Checking…';
+    updateActionBtn.disabled = true;
+  } else if (next.status === 'downloading') {
+    updateActionBtn.textContent = 'Downloading…';
+    updateActionBtn.disabled = true;
+  } else if (next.status === 'unavailable') {
+    updateActionBtn.textContent = 'Updates unavailable';
+    updateActionBtn.disabled = true;
+  } else if (next.status === 'error') {
+    updateActionBtn.textContent = 'Try again';
+    updateActionBtn.disabled = false;
+  } else {
+    updateActionBtn.textContent = 'Check for updates';
+    updateActionBtn.disabled = false;
+  }
+}
 
 function toast(message: string, bad = false, action?: { label: string; run: () => void }): void {
   const node = h('div', { class: bad ? 'toast bad' : 'toast' }, h('span', { class: 'toastText', text: message }));
@@ -2256,6 +2310,19 @@ function bindEvents(): void {
     state.lib.settings.openAtLogin = openAtLoginCheck.checked;
     save();
   });
+  updateActionBtn.addEventListener('click', () => {
+    if (!updateState) return;
+    const action = updateState;
+    void (async () => {
+      try {
+        if (action.status === 'available') await window.api.downloadUpdate();
+        else if (action.status === 'ready') await window.api.installUpdate();
+        else await window.api.checkForUpdates();
+      } catch (err) {
+        toast(`Update failed: ${(err as Error).message}`, true);
+      }
+    })();
+  });
 
   exportBtn.addEventListener('click', () => void exportLibrary());
   importBtn.addEventListener('click', () => void inspectLibraryPack());
@@ -4044,6 +4111,12 @@ async function boot(): Promise<void> {
   await refreshFromDisk(false);
 
   refreshControls();
+  try {
+    renderUpdateState(await window.api.getUpdateState());
+  } catch {
+    /* updates are optional; the rest of the app still works */
+  }
+  window.api.onUpdateState(renderUpdateState);
   await engine.init(effectiveSettings());
   engine.onVoices = (count) => {
     voicesEl.textContent = count > 0 ? `${count} playing` : '';

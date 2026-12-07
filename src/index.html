@@ -108,6 +108,18 @@
           </div>
           <span class="hint">Click the hotkey and press a combination to bring the window back from any app.</span>
         </div>
+        <div class="field updatesField">
+          <label>Updates <em>installed app only</em></label>
+          <div class="updateHead">
+            <span id="updateVersion" class="hint">Version …</span>
+            <span id="updateStatus" class="hint" aria-live="polite">Not checked yet.</span>
+          </div>
+          <progress id="updateProgress" class="updateProgress" max="100" value="0" hidden></progress>
+          <div class="row">
+            <button id="btnUpdateAction" class="btn ghost small">Check for updates</button>
+          </div>
+          <span class="hint">Downloads from GitHub and is checked against the published SHA-512 before installing.</span>
+        </div>
         <div class="routingFoot">
           <button id="btnFolder" class="btn ghost small">📂 Open sounds folder</button>
           <button id="btnExport" class="btn ghost small" title="Save every sound and collection as one shareable file">📦 Export library</button>

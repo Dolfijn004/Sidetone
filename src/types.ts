@@ -91,6 +91,25 @@ export type Library = {
 
 export type SaveResult = { hotkeyFailures: string[] };
 
+export type UpdateStatus =
+  | 'unavailable'
+  | 'idle'
+  | 'checking'
+  | 'available'
+  | 'downloading'
+  | 'ready'
+  | 'up-to-date'
+  | 'error';
+
+/** Keep in sync with electron/updater.ts. */
+export type UpdateState = {
+  status: UpdateStatus;
+  currentVersion: string;
+  availableVersion?: string;
+  progress: number;
+  error?: string;
+};
+
 export type RefreshResult = { added: Sound[]; missing: string[] };
 
 /** Import outcome: `skipped` counts files that were already in the library. */
@@ -269,6 +288,11 @@ export interface Api {
   restoreProfile(path: string): Promise<ProfileRestoreResult>;
   saveRecording(request: RecordingSaveRequest): Promise<Sound>;
   showWindow(): Promise<void>;
+  getUpdateState(): Promise<UpdateState>;
+  checkForUpdates(): Promise<void>;
+  downloadUpdate(): Promise<void>;
+  installUpdate(): Promise<void>;
+  onUpdateState(cb: (state: UpdateState) => void): void;
   listBackups(): Promise<BackupInfo[]>;
   restoreBackup(path: string): Promise<ProfileRestoreResult>;
   openBackupsFolder(): Promise<void>;

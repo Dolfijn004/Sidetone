@@ -36,6 +36,13 @@ const api = {
   restoreProfile: (filePath: string) => ipcRenderer.invoke('profile:restore', { path: filePath }),
   saveRecording: (request: unknown) => ipcRenderer.invoke('sounds:saveRecording', request),
   showWindow: () => ipcRenderer.invoke('window:show'),
+  getUpdateState: () => ipcRenderer.invoke('updates:getState'),
+  checkForUpdates: () => ipcRenderer.invoke('updates:check'),
+  downloadUpdate: () => ipcRenderer.invoke('updates:download'),
+  installUpdate: () => ipcRenderer.invoke('updates:install'),
+  onUpdateState: (cb: (state: unknown) => void) => {
+    ipcRenderer.on('updates:state', (_event, state: unknown) => cb(state));
+  },
   listBackups: () => ipcRenderer.invoke('backup:list'),
   restoreBackup: (filePath: string) => ipcRenderer.invoke('backup:restore', { path: filePath }),
   openBackupsFolder: () => ipcRenderer.invoke('backup:openFolder'),

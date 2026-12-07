@@ -324,6 +324,33 @@ input[type="range"]::-webkit-slider-thumb {
   flex-wrap: wrap;
 }
 
+.updatesField {
+  grid-column: 1 / -1;
+  max-width: 620px;
+}
+
+.updateHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+#updateStatus {
+  color: #c2cbdd;
+}
+
+#updateStatus.bad {
+  color: #ff9b9b;
+}
+
+.updateProgress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--accent);
+}
+
 .profileFoot {
   padding-top: 2px;
 }
