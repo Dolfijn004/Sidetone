@@ -1,7 +1,7 @@
 {
   "name": "soundboard",
   "productName": "Soundboard",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "private": true,
   "description": "Desktop soundboard with per-app audio routing, mic passthrough and global hotkeys",
   "author": "Dolfijn",

@@ -11,8 +11,8 @@ commercial certificate.
 - **Play anywhere** — send clips to Discord, a game or voice chat through a virtual audio
   cable, to your headphones, or to both at once, with per-sound output routing.
 - **Link download** — paste a YouTube or other supported link, preview the track, and save
-  the audio as MP3, M4A or WAV straight into the library. The downloader is fetched once
-  and can be updated from the same panel.
+  it as MP3, WAV or the best original audio (M4A when offered) straight into the library.
+  The download tools are fetched once, and yt-dlp can be updated from the same panel.
 - **Global hotkeys** — trigger pads and stop everything while another app is focused.
 - **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
   sounds through one input.
@@ -29,7 +29,7 @@ commercial certificate.
 
 ## Install
 
-1. Run `Soundboard-Setup-1.0.1.exe`.
+1. Run `Soundboard-Setup-1.0.2.exe`.
 2. Windows will probably show **“Windows protected your PC”**. Click **More info**, then
    **Run anyway**. That warning appears because the installer is not code-signed; it does
    not mean anything is wrong with it.
@@ -65,20 +65,23 @@ Discord → Voice & Video.
   copied into the app's own folder, so moving the originals afterwards is fine.
 - **Play** — click a pad. Right-click or use the editor for volume, hotkey, trim, loop,
   fade and routing per sound.
+- **Collections** — use the `＋` beside the collection tabs to add one, then right-click a
+  pad and choose **Add to collection** to file it.
 - **Hotkeys** — click a sound's hotkey field and press a combination. Hotkeys work while
   another app is focused.
-- **Stop everything** — the `■ Stop` button, or `Esc` while the window is focused.
+- **Stop everything** — the `■ Stop all` button, or `Esc` while the window is focused.
 - **Close to tray** — by default the window hides to the tray instead of quitting;
   right-click the tray icon to quit.
-- **Share a pack** — `📦 Export library` writes a `.sbpack` you can send to a friend; they
-  use `⬇️ Import library`. Packs contain sounds and collections, never settings or hotkeys.
+- **Share a pack** — `📦 Export` under **Settings → Library & data** writes a `.sbpack` you
+  can send to a friend; they use `⬇️ Import` there, or **Import library** from
+  **Add sounds**. Packs contain sounds and collections, never settings or hotkeys.
 
 ## Recording
 
 `● Record` can capture your microphone, the cable, or system audio. **System audio** records
-everything the computer plays, but Windows requires one click in the record dialog before
-it starts, even when recording is started from a hotkey. Left/right channel selection
-works for stereo sources.
+everything the computer plays, but Windows requires clicking **Start recording** in the
+**Record** panel first, even when recording is started from a hotkey. Left/right channel
+selection works for stereo sources.
 
 ## Your data
 
@@ -93,5 +96,6 @@ library, so reinstalling later picks it up again.
   must be the cable *output*; they are different devices with similar names.
 - **A hotkey does nothing** — another app already owns that combination. Pick a different
   one; Soundboard warns when it cannot register a hotkey.
-- **Link import fails** — the first import downloads a small YouTube downloader and needs
-  internet access; antivirus or a locked-down network can block it.
+- **Link import fails** — the first MP3/WAV import downloads yt-dlp and ffmpeg (about
+  105 MB) and needs internet access; antivirus or a locked-down network can block it.
+  **Update yt-dlp** in the link panel refreshes the downloader.
