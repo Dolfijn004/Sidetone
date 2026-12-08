@@ -69,6 +69,8 @@ export class AudioEngine {
   private soundBus: GainNode | null = null;
   private micBus: GainNode | null = null;
   private previewBus: GainNode | null = null;
+  private boardMaster: GainNode | null = null;
+  private monitorMaster: GainNode | null = null;
   private boardLimiter: DynamicsCompressorNode | null = null;
   private monitorLimiter: DynamicsCompressorNode | null = null;
   private analyser: AnalyserNode | null = null;
@@ -107,17 +109,25 @@ export class AudioEngine {
       this.monitorLimiter.connect(this.monitor.destination);
     }
 
+    this.boardMaster = this.board.createGain();
+    this.boardMaster.gain.value = settings.masterVolume;
+    this.boardMaster.connect(this.boardLimiter);
+
     this.soundBus = this.board.createGain();
-    this.soundBus.gain.value = settings.masterVolume;
-    this.soundBus.connect(this.boardLimiter);
+    this.soundBus.gain.value = settings.soundsVolume;
+    this.soundBus.connect(this.boardMaster);
 
     this.micBus = this.board.createGain();
     this.micBus.gain.value = settings.micVolume;
-    this.micBus.connect(this.boardLimiter);
+    this.micBus.connect(this.boardMaster);
+
+    this.monitorMaster = this.monitor.createGain();
+    this.monitorMaster.gain.value = settings.masterVolume;
+    this.monitorMaster.connect(this.monitorLimiter);
 
     this.previewBus = this.monitor.createGain();
-    this.previewBus.gain.value = settings.masterVolume;
-    this.previewBus.connect(this.monitorLimiter);
+    this.previewBus.gain.value = settings.soundsVolume;
+    this.previewBus.connect(this.monitorMaster);
 
     await this.applySinks(settings);
     await this.resume();
@@ -189,12 +199,16 @@ export class AudioEngine {
 
   applyLevels(): void {
     const settings = this.settings;
-    if (!settings || !this.soundBus || !this.micBus || !this.previewBus) return;
+    if (!settings || !this.soundBus || !this.micBus || !this.previewBus || !this.boardMaster || !this.monitorMaster) {
+      return;
+    }
     const amount = Math.max(0, Math.min(1, settings.duckAmount ?? DUCK_DEFAULT_AMOUNT));
     const duckFactor = this.ducked && settings.duckSounds ? 1 - amount : 1;
-    this.soundBus.gain.value = settings.masterVolume * duckFactor;
+    this.soundBus.gain.value = settings.soundsVolume * duckFactor;
     this.micBus.gain.value = settings.micVolume;
-    this.previewBus.gain.value = settings.masterVolume;
+    this.previewBus.gain.value = settings.soundsVolume;
+    this.boardMaster.gain.value = settings.masterVolume;
+    this.monitorMaster.gain.value = settings.masterVolume;
   }
 
   setLevels(settings: Settings): void {
@@ -555,7 +569,7 @@ export class AudioEngine {
       this.duckTimer = null;
     }
     this.ducked = false;
-    if (this.soundBus && this.settings) this.soundBus.gain.value = this.settings.masterVolume;
+    if (this.soundBus && this.settings) this.soundBus.gain.value = this.settings.soundsVolume;
   }
 
   private tickDuck(): void {
@@ -575,7 +589,7 @@ export class AudioEngine {
     else if (this.ducked && db < threshold - DUCK_HYSTERESIS_DB) this.ducked = false;
 
     const amount = Math.max(0, Math.min(1, settings.duckAmount ?? DUCK_DEFAULT_AMOUNT));
-    const target = this.ducked ? settings.masterVolume * (1 - amount) : settings.masterVolume;
+    const target = this.ducked ? settings.soundsVolume * (1 - amount) : settings.soundsVolume;
     const current = this.soundBus.gain.value;
     if (Math.abs(current - target) > 0.01) {
       this.soundBus.gain.setTargetAtTime(target, this.board.currentTime, this.ducked ? 0.05 : 0.2);

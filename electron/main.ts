@@ -101,6 +101,7 @@ type Settings = {
   sortBy: 'default' | 'name' | 'newest' | 'plays' | 'manual';
   linkFormat: 'mp3' | 'm4a' | 'wav';
   localMonitor: boolean;
+  soundsVolume: number;
   masterVolume: number;
   ttsVoice: string;
   ttsRate: number;
@@ -170,6 +171,7 @@ function defaultSettings(): Settings {
     sortBy: 'default',
     linkFormat: 'mp3',
     localMonitor: true,
+    soundsVolume: 1,
     masterVolume: 1,
     ttsVoice: '',
     ttsRate: 0,
@@ -187,6 +189,12 @@ function defaultSettings(): Settings {
 function normalizeSettings(raw: Partial<Settings>): Settings {
   const base = defaultSettings();
   const value = raw ?? {};
+  // Older libraries used masterVolume as the pad bus. Keep the loudness those
+  // users already had, and introduce the new final master at unity.
+  const legacyMaster =
+    value.soundsVolume === undefined && typeof value.masterVolume === 'number' && Number.isFinite(value.masterVolume)
+      ? Math.max(0, Math.min(1.5, value.masterVolume))
+      : null;
   return {
     ...base,
     boardDeviceId: typeof value.boardDeviceId === 'string' ? value.boardDeviceId : '',
@@ -206,7 +214,11 @@ function normalizeSettings(raw: Partial<Settings>): Settings {
         : 'default',
     linkFormat: value.linkFormat === 'm4a' || value.linkFormat === 'wav' ? value.linkFormat : 'mp3',
     localMonitor: typeof value.localMonitor === 'boolean' ? value.localMonitor : base.localMonitor,
-    masterVolume: Math.max(0, Math.min(1.5, num(value.masterVolume, base.masterVolume))),
+    soundsVolume: Math.max(0, Math.min(1.5, num(value.soundsVolume, legacyMaster ?? base.soundsVolume))),
+    masterVolume:
+      legacyMaster !== null
+        ? base.masterVolume
+        : Math.max(0, Math.min(1.5, num(value.masterVolume, base.masterVolume))),
     ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice : '',
     ttsRate: Math.max(-10, Math.min(10, Math.round(num(value.ttsRate, 0)))),
     panicHotkey: typeof value.panicHotkey === 'string' ? value.panicHotkey : base.panicHotkey,
@@ -2167,7 +2179,7 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('sounds:import', async () => {
-    if (!win) return [];
+    if (!win) return { created: [], skipped: 0 };
     const result = await dialog.showOpenDialog(win, {
       title: 'Add sounds',
       buttonLabel: 'Add to soundboard',
@@ -2177,7 +2189,7 @@ function registerIpc(): void {
         { name: 'All files', extensions: ['*'] },
       ],
     });
-    if (result.canceled) return [];
+    if (result.canceled) return { created: [], skipped: 0 };
     const created: Sound[] = [];
     let skipped = 0;
     for (const filePath of result.filePaths) {

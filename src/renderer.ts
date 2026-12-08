@@ -1,5 +1,5 @@
 import { AudioEngine } from './audio.js';
-import { analyzeChannels, TARGET_LUFS } from './loudness.js';
+import { analyzeChannels } from './loudness.js';
 import { defaultSettings } from './types.js';
 import type {
   BackupInfo,
@@ -31,6 +31,7 @@ const engine = new AudioEngine(async (file) => {
 const state = {
   lib: { version: 1, sounds: [], scenes: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
+  view: 'sounds' as 'sounds' | 'routing' | 'settings',
   scene: 'all',
   query: '',
   editing: null as string | null,
@@ -97,7 +98,9 @@ const emptyEl = $<HTMLElement>('empty');
 const scenesEl = $<HTMLElement>('scenes');
 const statusEl = $<HTMLElement>('statusText');
 const voicesEl = $<HTMLElement>('voices');
+const sideVoicesEl = $<HTMLElement>('sideVoices');
 const editorEl = $<HTMLElement>('editor');
+const appShellEl = document.querySelector<HTMLElement>('.appShell') as HTMLElement;
 const toastsEl = $<HTMLElement>('toasts');
 const metaEl = $<HTMLElement>('libMeta');
 const routeSummaryEl = $<HTMLElement>('routeSummary');
@@ -116,6 +119,10 @@ const linkStatusEl = $<HTMLElement>('linkStatus');
 const linkPreviewEl = $<HTMLElement>('linkPreview');
 const linkPreviewTitleEl = $<HTMLElement>('linkPreviewTitle');
 const linkPreviewMetaEl = $<HTMLElement>('linkPreviewMeta');
+const linkSuccessEl = $<HTMLElement>('linkSuccess');
+const linkSuccessTitleEl = $<HTMLElement>('linkSuccessTitle');
+const linkSuccessMetaEl = $<HTMLElement>('linkSuccessMeta');
+const linkDoneButton = $<HTMLButtonElement>('btnLinkDone');
 const selectBtn = $<HTMLButtonElement>('btnSelect');
 const selectionBarEl = $<HTMLElement>('selectionBar');
 const selectionCountEl = $<HTMLElement>('selectionCount');
@@ -179,17 +186,57 @@ const recordBarEl = $<HTMLElement>('recordBar');
 const recordTimeEl = $<HTMLElement>('recordTime');
 const recordBarSourceEl = $<HTMLElement>('recordBarSource');
 const recordBarStopBtn = $<HTMLButtonElement>('btnRecordBarStop');
-const recordBtn = $<HTMLButtonElement>('btnRecord');
 const updateVersionEl = $<HTMLElement>('updateVersion');
 const updateStatusEl = $<HTMLElement>('updateStatus');
 const updateProgressEl = $<HTMLProgressElement>('updateProgress');
 const updateActionBtn = $<HTMLButtonElement>('btnUpdateAction');
+const soundsViewEl = $<HTMLElement>('soundsView');
+const routingViewEl = $<HTMLElement>('routingView');
+const settingsViewEl = $<HTMLElement>('settingsView');
+const navSoundsEl = $<HTMLButtonElement>('navSounds');
+const navRoutingEl = $<HTMLButtonElement>('navRouting');
+const navSettingsEl = $<HTMLButtonElement>('navSettings');
+const libCountEl = $<HTMLElement>('libCount');
+const settingsLibraryCountEl = $<HTMLElement>('settingsLibraryCount');
+const addDialogEl = $<HTMLDialogElement>('addDialog');
+const addFilesBtn = $<HTMLButtonElement>('btnAddFiles');
+const addLinkBtn = $<HTMLButtonElement>('btnAddLink');
+const addLibraryBtn = $<HTMLButtonElement>('btnAddLibrary');
+const addRecordBtn = $<HTMLButtonElement>('btnAddRecord');
+const addCloseBtn = $<HTMLButtonElement>('btnAddClose');
+const sideRecordBtn = $<HTMLButtonElement>('btnSideRecord');
+const sideStopBtn = $<HTMLButtonElement>('btnSideStop');
+const sideCableStateEl = $<HTMLElement>('sideCableState');
+const sideCableDeviceEl = $<HTMLElement>('sideCableDevice');
+const sideMicStateEl = $<HTMLElement>('sideMicState');
+const navRouteDotEl = $<HTMLElement>('navRouteDot');
+const routeStatusPillEl = $<HTMLElement>('routeStatusPill');
+const routeStatusDotEl = $<HTMLElement>('routeStatusDot');
+const routeStatusTextEl = $<HTMLElement>('routeStatusText');
+const cableCheckStateEl = $<HTMLElement>('cableCheckState');
+const cableCheckIconEl = $<HTMLElement>('cableCheckIcon');
+const cableCheckBoardEl = $<HTMLElement>('cableCheckBoard');
+const cableCheckMicEl = $<HTMLElement>('cableCheckMic');
+const cableCheckBoardMarkEl = $<HTMLElement>('cableCheckBoardMark');
+const cableCheckMicMarkEl = $<HTMLElement>('cableCheckMicMark');
+const micTransportCheck = $<HTMLInputElement>('chkMicTransport');
+const transportMicStateEl = $<HTMLElement>('transportMicState');
+const soundsVolumeEl = $<HTMLInputElement>('soundsVolume');
+const soundsVolumeOut = $<HTMLOutputElement>('outSounds');
+const routeMicVolumeEl = $<HTMLInputElement>('routeMicVolume');
+const routeMicVolumeOut = $<HTMLOutputElement>('outRouteMicVol');
+const routeSoundsVolumeEl = $<HTMLInputElement>('routeSoundsVolume');
+const routeSoundsVolumeOut = $<HTMLOutputElement>('outRouteSounds');
+const routeMasterVolumeEl = $<HTMLInputElement>('routeMasterVolume');
+const routeMasterVolumeOut = $<HTMLOutputElement>('outRouteMaster');
 
 let updateState: UpdateState | null = null;
 
 function renderUpdateState(next: UpdateState): void {
   updateState = next;
   updateVersionEl.textContent = `Version ${next.currentVersion}`;
+  const version = next.currentVersion.startsWith('v') ? next.currentVersion : `v${next.currentVersion}`;
+  for (const label of document.querySelectorAll<HTMLElement>('.appVersion')) label.textContent = version;
 
   let message = 'Not checked yet.';
   let bad = false;
@@ -232,6 +279,57 @@ function renderUpdateState(next: UpdateState): void {
     updateActionBtn.textContent = 'Check for updates';
     updateActionBtn.disabled = false;
   }
+}
+
+type ViewName = 'sounds' | 'routing' | 'settings';
+
+function setView(view: ViewName): void {
+  state.view = view;
+  soundsViewEl.hidden = view !== 'sounds';
+  routingViewEl.hidden = view !== 'routing';
+  settingsViewEl.hidden = view !== 'settings';
+  for (const [name, button] of [
+    ['sounds', navSoundsEl],
+    ['routing', navRoutingEl],
+    ['settings', navSettingsEl],
+  ] as [ViewName, HTMLButtonElement][]) {
+    const active = name === view;
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  if (view === 'routing') updateRouteSummary();
+  if (view === 'settings') settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
+}
+
+function openAddDialog(): void {
+  if (!addDialogEl.open) addDialogEl.showModal();
+}
+
+function closeAddDialog(): void {
+  if (addDialogEl.open) addDialogEl.close();
+}
+
+function percent(value: number): string {
+  return `${Math.round(value * 100)}%`;
+}
+
+function syncVolumeControls(settings: Settings): void {
+  const values: [HTMLInputElement, HTMLOutputElement, number][] = [
+    [$<HTMLInputElement>('micVolume'), $<HTMLOutputElement>('outMicVol'), settings.micVolume],
+    [routeMicVolumeEl, routeMicVolumeOut, settings.micVolume],
+    [soundsVolumeEl, soundsVolumeOut, settings.soundsVolume],
+    [routeSoundsVolumeEl, routeSoundsVolumeOut, settings.soundsVolume],
+    [$<HTMLInputElement>('masterVolume'), $<HTMLOutputElement>('outMaster'), settings.masterVolume],
+    [routeMasterVolumeEl, routeMasterVolumeOut, settings.masterVolume],
+  ];
+  for (const [input, output, value] of values) {
+    input.value = String(value);
+    output.textContent = percent(value);
+  }
+  micTransportCheck.checked = settings.micPassthrough;
+  transportMicStateEl.textContent = settings.micPassthrough ? 'Live' : 'Off';
+  transportMicStateEl.classList.toggle('on', settings.micPassthrough);
 }
 
 function toast(message: string, bad = false, action?: { label: string; run: () => void }): void {
@@ -480,7 +578,13 @@ function adoptResolvedDevices(): void {
 }
 
 function fillSelect(select: HTMLSelectElement, kind: MediaDeviceKind, id: string, label: string): void {
-  const devices = state.devices.filter((device) => device.kind === kind && device.deviceId);
+  const devices = state.devices.filter(
+    (device) =>
+      device.kind === kind &&
+      device.deviceId &&
+      device.deviceId !== 'default' &&
+      device.deviceId !== 'communications',
+  );
   select.replaceChildren();
   select.append(h('option', { value: '', text: kind === 'audioinput' ? 'System default microphone' : 'System default output' }));
   const seen = new Set<string>();
@@ -517,18 +621,44 @@ function updateRouteSummary(): void {
   const parts = [`Sounds → ${boardName}`, `You → ${monitorName}`];
   if (settings.micPassthrough) parts.push('mic through');
   routeSummaryEl.textContent = parts.join('  ·  ');
-  routeDotEl.classList.toggle('ok', !!settings.boardDeviceId);
+  const selectedOutput = boardSel.value;
+  const cable = !!selectedOutput && CABLE_RE.test(boardName);
+  routeDotEl.classList.toggle('ok', cable);
+  navRouteDotEl.classList.toggle('ok', cable);
+  routeStatusDotEl.classList.toggle('ok', cable);
+  routeStatusPillEl.classList.toggle('ok', cable);
+  routeStatusTextEl.textContent = cable ? 'Cable connected' : state.devices.length ? 'No cable selected' : 'Checking devices…';
+
+  // The sidebar card reports what is actually selected, not a guess.
+  sideCableStateEl.textContent = cable ? 'Cable connected' : selectedOutput ? 'Output selected' : 'System default output';
+  const sideDetail = selectedOutput ? boardName : 'Pick a virtual cable';
+  sideCableDeviceEl.textContent = sideDetail;
+  sideCableDeviceEl.title = sideDetail;
+
+  cableCheckStateEl.textContent = cable ? 'Looks good' : 'Needs a cable';
+  cableCheckIconEl.textContent = cable ? '✓' : '!';
+  cableCheckIconEl.classList.toggle('successIcon', cable);
+  cableCheckIconEl.classList.toggle('warnIcon', !cable);
+  cableCheckBoardMarkEl.textContent = cable ? '✓' : '•';
+  cableCheckBoardEl.textContent = cable
+    ? `Soundboard output → ${boardName}`
+    : `Soundboard output → ${boardName} (pick your cable)`;
+  cableCheckMicMarkEl.textContent = settings.micPassthrough ? '✓' : '•';
+  cableCheckMicEl.textContent = settings.micPassthrough
+    ? 'Mic passthrough → on'
+    : 'Mic stays on your own microphone only';
+
+  settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
 }
 
 function updateWarning(): void {
-  const settings = state.lib.settings;
   const boardName = boardSel.selectedOptions[0]?.text ?? '';
   const problems: string[] = [];
 
   if (!engine.supportsSinkSelection) {
     problems.push('This Chromium build cannot select audio outputs, so everything plays on your system default device.');
   }
-  if (!settings.boardDeviceId) {
+  if (!boardSel.value) {
     problems.push('The soundboard is on your system default output — most voice-chat apps will not hear it. Pick your virtual cable as the soundboard output.');
   } else if (!CABLE_RE.test(boardName)) {
     problems.push(`Sounds and mic are being sent to "${boardName}". If that is a speaker, use headphones to avoid feedback; if it is a cable, you are all set.`);
@@ -628,14 +758,6 @@ function visibleSounds(): Sound[] {
 
 const measuring = new Set<string>();
 let preloadTimer: number | null = null;
-
-function loudnessLabel(sound: Sound): string {
-  if (sound.lufs === undefined) return 'Loudness has not been measured yet.';
-  const peak =
-    sound.peak !== undefined && sound.peak > 0 ? ` · peak ${(20 * Math.log10(sound.peak)).toFixed(1)} dBFS` : '';
-  const tail = sound.normalize ? ` · matched to ${TARGET_LUFS} LUFS` : ` · target ${TARGET_LUFS} LUFS`;
-  return `${sound.lufs.toFixed(1)} LUFS${peak}${tail}`;
-}
 
 /** Measure each file once, in the background, so loudness matching is ready on first play. */
 async function measureLoudness(sound: Sound): Promise<void> {
@@ -1059,6 +1181,10 @@ function openPadMenu(x: number, y: number, sound: Sound): void {
     close();
     openEditor(sound.id);
   });
+  const locate = item('Locate file…', () => {
+    close();
+    void relinkSound(sound);
+  });
   const favorite = item(sound.favorite ? 'Remove from favorites' : 'Add to favorites', () => {
     close();
     sound.favorite = !sound.favorite;
@@ -1131,7 +1257,7 @@ function openPadMenu(x: number, y: number, sound: Sound): void {
   });
   group.append(addTo, submenu);
 
-  menu.append(edit, group, favorite, h('div', { class: 'padMenuSep' }), remove);
+  menu.append(edit, locate, group, favorite, h('div', { class: 'padMenuSep' }), remove);
   document.body.append(menu);
 
   const margin = 8;
@@ -1434,7 +1560,9 @@ function renderGrid(): void {
 
   const total = state.lib.sounds.length;
   const hotkeys = state.lib.sounds.filter((sound) => sound.hotkey).length;
-  metaEl.textContent = `${total} sound${total === 1 ? '' : 's'} · ${hotkeys} hotkey${hotkeys === 1 ? '' : 's'}`;
+  metaEl.textContent = `${total} sound${total === 1 ? '' : 's'} · ${hotkeys} hotkey${hotkeys === 1 ? '' : 's'} · ${state.lib.scenes.length} collection${state.lib.scenes.length === 1 ? '' : 's'}`;
+  libCountEl.textContent = String(total);
+  settingsLibraryCountEl.textContent = `${total} sound${total === 1 ? '' : 's'}`;
   renderStatus();
   schedulePreload();
 }
@@ -1466,6 +1594,7 @@ function padOutputTarget(sound: Sound): 'both' | 'board' | 'monitor' {
 }
 
 async function trigger(sound: Sound): Promise<void> {
+  // Global hotkeys and the tray can still fire a pad while its editor is open.
   if (state.missing.has(sound.id)) {
     toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
     openEditor(sound.id);
@@ -1499,16 +1628,59 @@ async function trigger(sound: Sound): Promise<void> {
 
 // ------------------------------------------------------------------- editor
 
+let editorReturnFocus: HTMLElement | null = null;
+
 function openEditor(id: string): void {
   closePanelsExcept('editor');
+  closeAddDialog();
+  if (!state.editing) {
+    const active = document.activeElement;
+    editorReturnFocus = active instanceof HTMLElement && active !== document.body ? active : null;
+  }
   state.editing = id;
+  appShellEl.inert = true;
   renderEditor();
+  editorEl.querySelector<HTMLButtonElement>('.peBack')?.focus({ preventScroll: true });
 }
 
 function closeEditor(): void {
+  const id = state.editing;
+  if (!id) return;
+  const returnFocus = editorReturnFocus;
+  editorReturnFocus = null;
   state.editing = null;
   state.capturing = null;
   renderEditor();
+  const fallback = gridEl.querySelector<HTMLElement>(`.pad[data-id="${id}"] .hit`);
+  const target = returnFocus?.isConnected ? returnFocus : fallback;
+  target?.focus({ preventScroll: true });
+}
+
+function focusEditorHotkey(): void {
+  editorEl.querySelector<HTMLButtonElement>('.peShortcutCard .hotkeyBtn')?.focus({ preventScroll: true });
+}
+
+/** Keep Tab inside the editor: the shell is inert, but overlays outside it are not. */
+function trapEditorTab(event: KeyboardEvent): boolean {
+  if (!state.editing || event.key !== 'Tab') return false;
+  const items = [...editorEl.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+  )].filter((element) => element.offsetParent !== null);
+  if (!items.length) return false;
+  const first = items[0];
+  const last = items[items.length - 1];
+  const active = document.activeElement as HTMLElement | null;
+  if (event.shiftKey && (active === first || !editorEl.contains(active))) {
+    event.preventDefault();
+    last.focus({ preventScroll: true });
+    return true;
+  }
+  if (!event.shiftKey && (active === last || !editorEl.contains(active))) {
+    event.preventDefault();
+    first.focus({ preventScroll: true });
+    return true;
+  }
+  return false;
 }
 
 type PanelName = 'editor' | 'record' | 'tts' | 'link' | 'pack' | 'profile' | 'backup';
@@ -1527,6 +1699,7 @@ function closePanelsExcept(except: PanelName): void {
 function renderEditor(): void {
   const sound = state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
   if (!sound) {
+    appShellEl.inert = false;
     editorEl.hidden = true;
     editorEl.replaceChildren();
     return;
@@ -1535,18 +1708,6 @@ function renderEditor(): void {
   editorEl.replaceChildren();
 
   const missing = state.missing.has(sound.id);
-  const missingBanner = missing
-    ? h(
-        'div',
-        { class: 'warn missingWarn' },
-        h('span', { text: 'The audio file for this sound is missing.' }),
-        h('button', {
-          class: 'btn ghost small',
-          text: 'Locate file…',
-          onclick: () => void relinkSound(sound),
-        }),
-      )
-    : null;
 
   const nameInput = h('input', {
     class: 'edName',
@@ -1561,16 +1722,41 @@ function renderEditor(): void {
     renderGrid();
   });
 
-  const head = h(
-    'div',
-    { class: 'edHead' },
-    h('span', { class: 'bigEmoji', text: sound.emoji || '🔊' }),
-    nameInput,
-    h('button', { class: 'iconBtn', text: '✕', title: 'Close', 'aria-label': 'Close editor', onclick: closeEditor }),
-  );
+  const emojiTile = h('div', { class: 'peEmoji', text: sound.emoji || '🔊', 'aria-hidden': 'true' });
 
-  const canvas = h('canvas', { class: 'wave' }) as HTMLCanvasElement;
-  const trimLabels = h('div', { class: 'trimLabels' });
+  const hotkeyBtn = h('button', {
+    class: state.capturing === sound.id ? 'hotkeyBtn recording' : 'hotkeyBtn',
+    text: state.capturing === sound.id ? 'Press keys…' : sound.hotkey || 'None',
+    'aria-label':
+      state.capturing === sound.id
+        ? 'Press keys for the global hotkey'
+        : `Global hotkey: ${sound.hotkey || 'none'}`,
+  });
+  hotkeyBtn.addEventListener('click', () => {
+    if (sound.hotkey && state.capturing !== sound.id) {
+      state.capturing = sound.id;
+      renderEditor();
+      focusEditorHotkey();
+      return;
+    }
+    state.capturing = state.capturing === sound.id ? null : sound.id;
+    renderEditor();
+    focusEditorHotkey();
+  });
+
+  const clearHotkey = h('button', {
+    class: 'btn ghost small',
+    text: 'Clear',
+    onclick: () => {
+      sound.hotkey = '';
+      state.capturing = null;
+      save();
+      renderEditor();
+      focusEditorHotkey();
+    },
+  });
+
+  const canvas = h('canvas', { class: 'peWave' }) as HTMLCanvasElement;
   const startRange = h('input', {
     type: 'range',
     min: '0',
@@ -1586,21 +1772,10 @@ function renderEditor(): void {
     'aria-label': 'Trim end',
   }) as HTMLInputElement;
 
-  const syncTrimLabels = (): void => {
-    trimLabels.replaceChildren(
-      h('span', { text: `Start ${sound.duration ? formatClock(sound.duration * sound.trimStart) : '—'}` }),
-      h('span', { text: `End ${sound.duration ? formatClock(sound.duration * sound.trimEnd) : '—'}` }),
-      h('span', {
-        text: `Plays ${sound.duration ? formatClock(playLength(sound)) : '—'}`,
-        title: sound.duration ? `Full file length ${formatClock(sound.duration)}` : undefined,
-      }),
-    );
-  };
-
   startRange.addEventListener('input', () => {
     sound.trimStart = Math.min(Number(startRange.value) / 1000, sound.trimEnd - 0.01);
     startRange.value = String(Math.round(sound.trimStart * 1000));
-    syncTrimLabels();
+    refreshMeta();
     drawWave(canvas, sound);
     save();
     updatePadDuration(sound);
@@ -1608,7 +1783,7 @@ function renderEditor(): void {
   endRange.addEventListener('input', () => {
     sound.trimEnd = Math.max(Number(endRange.value) / 1000, sound.trimStart + 0.01);
     endRange.value = String(Math.round(sound.trimEnd * 1000));
-    syncTrimLabels();
+    refreshMeta();
     drawWave(canvas, sound);
     save();
     updatePadDuration(sound);
@@ -1641,7 +1816,7 @@ function renderEditor(): void {
   speedRange.addEventListener('input', () => {
     sound.speed = Number(speedRange.value) / 100;
     speedOut.textContent = `${speedRange.value}%`;
-    syncTrimLabels();
+    refreshMeta();
     save();
     updatePadDuration(sound);
   });
@@ -1658,6 +1833,7 @@ function renderEditor(): void {
   fadeInRange.addEventListener('input', () => {
     sound.fadeIn = Number(fadeInRange.value);
     fadeInOut.textContent = `${fadeInRange.value} ms`;
+    drawWave(canvas, sound);
     save();
   });
 
@@ -1673,15 +1849,9 @@ function renderEditor(): void {
   fadeOutRange.addEventListener('input', () => {
     sound.fadeOut = Number(fadeOutRange.value);
     fadeOutOut.textContent = `${fadeOutRange.value} ms`;
+    drawWave(canvas, sound);
     save();
   });
-
-  const loudnessOut = h('span', { class: 'hint' });
-  const refreshLoudness = (): void => {
-    loudnessOut.textContent = loudnessLabel(sound);
-  };
-  refreshLoudness();
-  void measureLoudness(sound).then(refreshLoudness);
 
   const normalizeInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
   normalizeInput.checked = sound.normalize === true;
@@ -1691,68 +1861,8 @@ function renderEditor(): void {
     if (normalizeInput.checked && sound.lufs === undefined) void measureLoudness(sound).then(refreshLoudness);
   });
 
-  const hotkeyBtn = h('button', {
-    class: state.capturing === sound.id ? 'hotkeyBtn recording' : 'hotkeyBtn',
-    text: state.capturing === sound.id ? 'Press keys…' : sound.hotkey || 'None',
-    'aria-label':
-      state.capturing === sound.id
-        ? 'Press keys for the global hotkey'
-        : `Global hotkey: ${sound.hotkey || 'none'}`,
-  });
-  hotkeyBtn.addEventListener('click', () => {
-    if (sound.hotkey && state.capturing !== sound.id) {
-      state.capturing = sound.id;
-      renderEditor();
-      return;
-    }
-    state.capturing = state.capturing === sound.id ? null : sound.id;
-    renderEditor();
-  });
-
-  const clearHotkey = h('button', {
-    class: 'btn ghost small',
-    text: 'Clear',
-    onclick: () => {
-      sound.hotkey = '';
-      state.capturing = null;
-      save();
-      renderEditor();
-    },
-  });
-
-  const sceneListId = 'sceneOptions';
-  const sceneInput = h('input', {
-    class: 'edInput',
-    value: sound.scene,
-    placeholder: 'Unsorted',
-    'aria-label': 'Collection',
-    list: sceneListId,
-    maxlength: '24',
-  }) as HTMLInputElement;
-  sceneInput.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      sceneInput.blur();
-    }
-  });
-  sceneInput.addEventListener('change', () => {
-    const next = sceneInput.value.trim();
-    if (next && !state.lib.scenes.includes(next)) {
-      toast('Pick an existing collection, or create one with the + tab.', true);
-      sceneInput.value = sound.scene;
-      return;
-    }
-    if (next === sound.scene) return;
-    sound.scene = next;
-    save();
-    renderScenes();
-    renderGrid();
-  });
-  const datalist = h('datalist', { id: sceneListId });
-  for (const scene of state.lib.scenes) datalist.append(h('option', { value: scene }));
-
   const emojiInput = h('input', {
-    class: 'edInput',
+    class: 'peEmojiInput',
     value: sound.emoji,
     'aria-label': 'Emoji',
   }) as HTMLInputElement;
@@ -1760,15 +1870,24 @@ function renderEditor(): void {
     const next = firstGrapheme(emojiInput.value) || '🔊';
     if (emojiInput.value !== next) emojiInput.value = next;
     sound.emoji = next;
+    emojiTile.textContent = next;
     save();
     renderGrid();
   });
 
-  const colorInput = h('input', { type: 'color', value: sound.color, 'aria-label': 'Pad color' }) as HTMLInputElement;
+  const colorValue = h('span', { class: 'peColorValue', text: sound.color.toUpperCase() });
+  const colorInput = h('input', {
+    class: 'peColorInput',
+    type: 'color',
+    value: sound.color,
+    'aria-label': 'Pad color',
+  }) as HTMLInputElement;
   colorInput.addEventListener('input', () => {
     sound.color = colorInput.value;
+    colorValue.textContent = colorInput.value.toUpperCase();
     save();
     renderGrid();
+    drawWave(canvas, sound);
   });
 
   const loopInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
@@ -1811,25 +1930,110 @@ function renderEditor(): void {
     save();
   });
 
-  editorEl.append(
-    head,
-    ...(missingBanner ? [missingBanner] : []),
-    canvas,
-    trimLabels,
-    h('div', { class: 'trimRow' }, startRange, endRange),
-    h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Volume' }), volumeOut), volumeRange),
-    h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Speed / pitch' }), speedOut), speedRange),
+  const playsText = (): string => (sound.duration ? formatClock(playLength(sound)) : '—');
+  const fullText = () => (sound.duration ? formatClock(sound.duration) : '—');
+  const waveMetaEl = h(
+    'div',
+    { class: 'peWaveMeta' },
+    h('span', { text: `Plays ${playsText()}` }),
+    h('span', { text: `Full file ${fullText()}` }),
+  );
+  const trimStartTimeEl = h('output', { text: sound.duration ? formatClock(sound.duration * sound.trimStart) : '—' });
+  const trimEndTimeEl = h('output', { text: sound.duration ? formatClock(sound.duration * sound.trimEnd) : '—' });
+  const refreshMeta = (): void => {
+    waveMetaEl.replaceChildren(
+      h('span', { text: `Plays ${playsText()}` }),
+      h('span', { text: `Full file ${fullText()}` }),
+    );
+    trimStartTimeEl.textContent = sound.duration ? formatClock(sound.duration * sound.trimStart) : '—';
+    trimEndTimeEl.textContent = sound.duration ? formatClock(sound.duration * sound.trimEnd) : '—';
+  };
+
+  const loudnessValueEl = h('span', { class: 'peStatValue', text: loudnessLufs(sound) });
+  const peakValueEl = h('span', { class: 'peStatValue', text: loudnessPeak(sound) });
+  const refreshLoudness = (): void => {
+    loudnessValueEl.textContent = loudnessLufs(sound);
+    peakValueEl.textContent = loudnessPeak(sound);
+  };
+
+  const collectionSelect = h('select', { class: 'peCollection', 'aria-label': 'Collection' }) as HTMLSelectElement;
+  collectionSelect.append(h('option', { value: '', text: 'Unsorted' }));
+  for (const scene of state.lib.scenes) collectionSelect.append(h('option', { value: scene, text: scene }));
+  collectionSelect.value = state.lib.scenes.includes(sound.scene) ? sound.scene : '';
+  collectionSelect.addEventListener('change', () => {
+    const next = collectionSelect.value;
+    if (next === sound.scene) return;
+    sound.scene = next;
+    save();
+    renderScenes();
+    renderGrid();
+    refreshMeta();
+  });
+
+  const head = h(
+    'header',
+    { class: 'peHead' },
+    h('button', { class: 'peBack', text: '←', title: 'Back to sounds (Esc)', 'aria-label': 'Close editor', onclick: closeEditor }),
+    h('span', { class: 'peHeadDivider' }),
+    emojiTile,
     h(
       'div',
-      { class: 'edCols' },
-      h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Fade in' }), fadeInOut), fadeInRange),
-      h('div', { class: 'edRow' }, h('label', {}, h('span', { text: 'Fade out' }), fadeOutOut), fadeOutRange),
+      { class: 'peHeadCopy' },
+      h('span', { class: 'peKicker', text: 'EDIT SOUND' }),
+      nameInput,
     ),
-    h('label', { class: 'check' }, normalizeInput, h('span', { text: 'Match loudness to other pads (LUFS)' })),
+    collectionSelect,
+    h('span', { class: 'peHeadSpacer' }),
+    h('div', { class: 'peSaved' }, h('span', { text: '✓' }), h('span', { text: 'Saved automatically' })),
+  );
+
+  const fileType = (sound.file.split('.').pop() ?? '').toUpperCase() || 'AUDIO';
+
+  const waveCard = h(
+    'section',
+    { class: 'peCard' },
     h(
       'div',
-      { class: 'row loudnessRow' },
-      loudnessOut,
+      { class: 'peCardHead' },
+      h('div', { class: 'peCardTitle' }, h('span', { class: 'peCardIcon', text: '▤' }), h('h3', { text: 'Waveform' })),
+      h('span', { class: 'peHint', text: `${playsText()} of ${fullText()}` }),
+    ),
+    canvas,
+    h(
+      'div',
+      { class: 'peTrimField' },
+      h('div', { class: 'peTrimHead' }, h('label', { text: 'START' }), trimStartTimeEl),
+      startRange,
+    ),
+    h(
+      'div',
+      { class: 'peTrimField' },
+      h('div', { class: 'peTrimHead' }, h('label', { text: 'END' }), trimEndTimeEl),
+      endRange,
+    ),
+    waveMetaEl,
+  );
+
+  const fileCard = h(
+    'section',
+    { class: 'peCard' },
+    h(
+      'div',
+      { class: 'peCardHead' },
+      h('div', { class: 'peCardTitle' }, h('span', { class: 'peCardIcon', text: '▣' }), h('h3', { text: 'Audio file' })),
+      h('span', { class: 'peBadge', text: fileType }),
+    ),
+    h(
+      'div',
+      { class: 'peStats' },
+      h('div', { class: 'peStat' }, h('span', { class: 'peStatLabel', text: 'DURATION' }), h('span', { class: 'peStatValue', text: fullText() })),
+      h('div', { class: 'peStat' }, h('span', { class: 'peStatLabel', text: 'LOUDNESS' }), loudnessValueEl),
+      h('div', { class: 'peStat' }, h('span', { class: 'peStatLabel', text: 'PEAK' }), peakValueEl),
+    ),
+    h(
+      'div',
+      { class: 'peNormalizeRow' },
+      h('label', { class: 'peSwitch' }, normalizeInput, h('span', { text: 'Match loudness to other pads (LUFS)' })),
       h('button', {
         class: 'btn ghost small',
         text: 'Re-measure',
@@ -1844,49 +2048,120 @@ function renderEditor(): void {
     ),
     h(
       'div',
-      { class: 'edRow' },
-      h('label', {}, h('span', { text: 'Global hotkey' })),
-      h('div', { class: 'row' }, hotkeyBtn, clearHotkey),
+      { class: 'peLocate' },
+      h('span', { text: missing ? '⚠' : '⌂' }),
+      h('span', { text: missing ? 'The audio file for this pad is missing.' : 'Relink a moved or renamed file without losing this pad.' }),
+      h('button', { class: 'btn ghost small', text: 'Locate file…', onclick: () => void relinkSound(sound) }),
     ),
-    h('div', { class: 'edRow' }, h('label', { text: 'Collection' }), sceneInput, datalist),
-    h('div', { class: 'edGrid2' }, h('div', { class: 'edRow' }, h('label', { text: 'Emoji' }), emojiInput), h('div', { class: 'edRow' }, h('label', { text: 'Color' }), colorInput)),
+  );
+
+  const soundCard = h(
+    'section',
+    { class: 'peCard' },
     h(
       'div',
-      { class: 'edRow' },
-      h('label', {}, h('span', { text: 'Plays to' }), h('span', { class: 'hint', text: 'per pad' })),
-      outputSelect,
+      { class: 'peCardHead' },
+      h('div', { class: 'peCardTitle' }, h('span', { class: 'peCardIcon', text: '≡' }), h('h3', { text: 'Sound' })),
+      h('span', { class: 'peHint', text: 'Per-pad level and shape' }),
     ),
     h(
       'div',
-      { class: 'edRow' },
-      h('label', {}, h('span', { text: 'Already playing' }), h('span', { class: 'hint', text: 'when triggered again' })),
-      playbackSelect,
+      { class: 'peSliderField' },
+      h('div', { class: 'peSliderHead' }, h('label', {}, h('span', { text: 'Volume' })), volumeOut),
+      volumeRange,
     ),
-    h('label', { class: 'check' }, loopInput, h('span', { text: 'Loop until stopped' })),
-    h('label', { class: 'check' }, toggleInput, h('span', { text: 'Press again to stop (pad or hotkey)' })),
     h(
       'div',
-      { class: 'edActions' },
-      h('button', {
-        class: 'btn primary',
-        text: '🎧 Test locally',
-        title: 'Play only in your headphones; nothing goes to the soundboard output',
-        onclick: () => void engine.play(sound, 'monitor'),
-      }),
-      h('button', {
-        class: 'btn ghost',
-        text: '■ Stop',
-        title: 'Stop this sound',
-        onclick: () => engine.stop(sound.id),
-      }),
-      deleteButton(sound),
+      { class: 'peSliderField' },
+      h('div', { class: 'peSliderHead' }, h('label', {}, h('span', { text: 'Speed / pitch' })), speedOut),
+      speedRange,
     ),
+    h(
+      'div',
+      { class: 'peFadeRow' },
+      h('div', { class: 'peSliderField' }, h('div', { class: 'peSliderHead' }, h('label', { text: 'Fade in' }), fadeInOut), fadeInRange),
+      h('div', { class: 'peSliderField' }, h('div', { class: 'peSliderHead' }, h('label', { text: 'Fade out' }), fadeOutOut), fadeOutRange),
+    ),
+  );
+
+  const playbackCard = h(
+    'section',
+    { class: 'peCard' },
+    h(
+      'div',
+      { class: 'peCardHead' },
+      h('div', { class: 'peCardTitle' }, h('span', { class: 'peCardIcon', text: '▶' }), h('h3', { text: 'Playback' })),
+      h('span', { class: 'peHint', text: 'Where and how it fires' }),
+    ),
+    h('div', { class: 'peSelectRow' }, h('label', { text: 'PLAYS TO' }), outputSelect),
+    h('div', { class: 'peSelectRow' }, h('label', { text: 'ALREADY PLAYING' }), playbackSelect),
+    h('label', { class: 'peToggleRow' }, h('span', { text: 'Press again to stop' }), toggleInput),
+    h('label', { class: 'peToggleRow' }, h('span', { text: 'Loop until stopped' }), loopInput),
+    h('span', { class: 'peHint', text: 'Pad settings win over the global local-monitor switch.' }),
+  );
+
+  const shortcutCard = h(
+    'section',
+    { class: 'peCard peShortcutCard' },
+    h('div', { class: 'peCardTitle' }, h('span', { class: 'peCardIcon', text: '⌨' }), h('h3', { text: 'Shortcut' })),
+    h('span', { class: 'peHint', text: 'GLOBAL HOTKEY' }),
+    h('div', { class: 'peShortcutRow' }, hotkeyBtn, clearHotkey),
+    h('span', { class: 'peHint', text: 'Works while another app is focused.' }),
+  );
+
+  const appearanceCard = h(
+    'section',
+    { class: 'peCard' },
+    h('div', { class: 'peCardTitle' }, h('span', { class: 'peCardIcon', text: '✨' }), h('h3', { text: 'Appearance' })),
+    h(
+      'div',
+      { class: 'peAppearanceRow' },
+      emojiInput,
+      colorInput,
+      colorValue,
+    ),
+    h('span', { class: 'peHint', text: 'Pad color and emoji show in the grid.' }),
+  );
+
+  const deleteBtn = deleteButton(sound, '✕ Delete sound');
+  deleteBtn.className = 'peDelete';
+
+  const footer = h(
+    'footer',
+    { class: 'peFooter' },
+    deleteBtn,
+    h('span', { class: 'peDeleteHint', text: 'Deletes ask first' }),
+    h('span', { class: 'peFooterSpacer' }),
+    h('button', {
+      class: 'btn ghost',
+      text: '▶ Test locally',
+      title: 'Play only in your headphones; nothing goes to the soundboard output',
+      onclick: () => void engine.play(sound, 'monitor'),
+    }),
+    h('button', {
+      class: 'btn ghost',
+      text: '■ Stop',
+      title: 'Stop this sound',
+      onclick: () => engine.stop(sound.id),
+    }),
+    h('button', { class: 'btn primary', text: '✓ Done', title: 'Close the editor (Esc)', onclick: closeEditor }),
+  );
+
+  editorEl.append(
+    head,
+    h(
+      'div',
+      { class: 'peBody' },
+      h('div', { class: 'peLeft' }, waveCard, fileCard),
+      h('div', { class: 'peRight' }, soundCard, playbackCard, h('div', { class: 'peMetaRow' }, shortcutCard, appearanceCard)),
+    ),
+    footer,
   );
 
   if (!missing) {
     void computePeaks(sound).then(() => {
       drawWave(canvas, sound);
-      syncTrimLabels();
+      refreshMeta();
     });
   }
 }
@@ -1935,47 +2210,84 @@ function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   const dpr = window.devicePixelRatio || 1;
-  const width = canvas.clientWidth || 340;
-  const height = 88;
+  const width = canvas.clientWidth || 640;
+  const height = canvas.clientHeight || 180;
   canvas.width = Math.max(1, Math.round(width * dpr));
-  canvas.height = Math.round(height * dpr);
+  canvas.height = Math.max(1, Math.round(height * dpr));
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
+
+  const mid = height / 2;
+  const pad = 8;
+  const top = pad;
+  const usable = height - pad * 2;
+  const startX = pad + Math.round(sound.trimStart * (width - pad * 2));
+  const endX = pad + Math.round(sound.trimEnd * (width - pad * 2));
+
+  // A faint centre line keeps an empty region readable even when the clip is quiet.
+  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillRect(pad, mid, width - pad * 2, 1);
+
   if (!data) {
-    ctx.fillStyle = 'rgba(255,255,255,0.25)';
-    ctx.font = '12px system-ui';
-    ctx.fillText('waveform unavailable', 12, height / 2);
+    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.font = '11px "Segoe UI", system-ui';
+    ctx.fillText('waveform unavailable', 14, mid + 4);
     return;
   }
-  const mid = height / 2;
-  const startX = Math.floor(sound.trimStart * width);
-  const endX = Math.floor(sound.trimEnd * width);
-  ctx.fillStyle = 'rgba(255,255,255,0.06)';
-  ctx.fillRect(0, 0, startX, height);
-  ctx.fillRect(endX, 0, width - endX, height);
-  const barWidth = width / data.length;
+
+  // Peak envelope: bars outside the trim fade back, the selection keeps the pad colour.
+  const barWidth = (width - pad * 2) / data.length;
   for (let i = 0; i < data.length; i += 1) {
-    const inside = i >= startX && i <= endX;
-    ctx.fillStyle = inside ? '#8b74ff' : 'rgba(255,255,255,0.22)';
-    const barHeight = Math.max(1, data[i] * mid * 1.9);
-    ctx.fillRect(i * barWidth, mid - barHeight / 2, Math.max(1, barWidth), barHeight);
+    const x = pad + i * barWidth;
+    const inside = x >= startX && x <= endX;
+    const barHeight = Math.max(1, data[i] * usable);
+    ctx.fillStyle = inside ? sound.color || '#8b74ff' : 'rgba(255,255,255,0.18)';
+    ctx.fillRect(x, mid - barHeight / 2, Math.max(0.8, barWidth - 0.2), barHeight);
   }
-  ctx.fillStyle = 'rgba(139, 116, 255, 0.9)';
-  ctx.fillRect(startX, 0, 1.5, height);
-  ctx.fillRect(endX - 1.5, 0, 1.5, height);
+
+  // Fade-in and fade-out shape the volume, so show them where they act.
+  const region = Math.max(1, endX - startX);
+  const fadeInPx = Math.min(region, ((sound.fadeIn ?? 0) / 1000 / Math.max(0.01, playLength(sound))) * region);
+  const fadeOutPx = Math.min(region, ((sound.fadeOut ?? 0) / 1000 / Math.max(0.01, playLength(sound))) * region);
+  ctx.strokeStyle = 'rgba(233,237,246,0.5)';
+  ctx.lineWidth = 1.5;
+  if (fadeInPx > 1) {
+    ctx.beginPath();
+    ctx.moveTo(startX, top + usable);
+    ctx.lineTo(startX + fadeInPx, top);
+    ctx.stroke();
+  }
+  if (fadeOutPx > 1) {
+    ctx.beginPath();
+    ctx.moveTo(endX - fadeOutPx, top);
+    ctx.lineTo(endX, top + usable);
+    ctx.stroke();
+  }
+
+  ctx.fillStyle = sound.color || '#8b74ff';
+  ctx.fillRect(startX, top, 2, usable);
+  ctx.fillRect(endX - 2, top, 2, usable);
+
+  ctx.fillStyle = 'rgba(61,220,151,0.95)';
+  ctx.font = '600 9px "Segoe UI", system-ui';
+  ctx.fillText('IN', Math.min(width - 16, Math.max(pad, startX + 4)), height - 3);
+  const outLabel = 'OUT';
+  ctx.fillText(outLabel, Math.min(width - 24, Math.max(pad, endX - 24)), height - 3);
 }
 
-function deleteButton(sound: Sound): HTMLButtonElement {
-  const button = h('button', { class: 'btn del', text: 'Delete' }) as HTMLButtonElement;
+function deleteButton(sound: Sound, label = 'Delete'): HTMLButtonElement {
+  const button = h('button', { class: 'btn del', text: label }) as HTMLButtonElement;
   let armed = false;
   let timer = 0;
   button.addEventListener('click', () => {
     if (!armed) {
       armed = true;
+      button.classList.add('armed');
       button.textContent = 'Click again to delete';
       timer = window.setTimeout(() => {
         armed = false;
-        button.textContent = 'Delete';
+        button.classList.remove('armed');
+        button.textContent = label;
       }, 4000);
       return;
     }
@@ -1983,6 +2295,14 @@ function deleteButton(sound: Sound): HTMLButtonElement {
     void deleteSound(sound);
   });
   return button;
+}
+
+function loudnessLufs(sound: Sound): string {
+  return sound.lufs === undefined ? 'Not measured' : `${sound.lufs.toFixed(1)} LUFS`;
+}
+
+function loudnessPeak(sound: Sound): string {
+  return sound.peak !== undefined && sound.peak > 0 ? `${(20 * Math.log10(sound.peak)).toFixed(1)} dBFS` : '—';
 }
 
 async function undoDelete(token: string): Promise<void> {
@@ -2256,8 +2576,33 @@ function assignHotkey(soundId: string, accelerator: string): boolean {
 // ------------------------------------------------------------------- events
 
 function bindEvents(): void {
-  $<HTMLButtonElement>('btnAdd').addEventListener('click', () => void importViaDialog());
-  $<HTMLButtonElement>('btnStop').addEventListener('click', () => void engine.stopAll());
+  navSoundsEl.addEventListener('click', () => setView('sounds'));
+  navRoutingEl.addEventListener('click', () => setView('routing'));
+  navSettingsEl.addEventListener('click', () => setView('settings'));
+
+  $<HTMLButtonElement>('btnAdd').addEventListener('click', openAddDialog);
+  addCloseBtn.addEventListener('click', closeAddDialog);
+  addDialogEl.addEventListener('click', (event) => {
+    if (event.target === addDialogEl) closeAddDialog();
+  });
+  addFilesBtn.addEventListener('click', () => {
+    closeAddDialog();
+    void importViaDialog();
+  });
+  addLinkBtn.addEventListener('click', () => {
+    closeAddDialog();
+    openLink();
+  });
+  addLibraryBtn.addEventListener('click', () => {
+    closeAddDialog();
+    void inspectLibraryPack();
+  });
+  addRecordBtn.addEventListener('click', () => {
+    closeAddDialog();
+    void openRecord();
+  });
+
+  sideStopBtn.addEventListener('click', () => void engine.stopAll());
 
   selectBtn.addEventListener('click', () => setSelecting(!state.selecting));
   clearSelectionBtn.addEventListener('click', () => setSelecting(false));
@@ -2374,7 +2719,7 @@ function bindEvents(): void {
   $<HTMLButtonElement>('btnMicPerm').addEventListener('click', () => void grantAccess());
   $<HTMLButtonElement>('btnFolder').addEventListener('click', () => void window.api.openSoundsFolder());
 
-  recordBtn.addEventListener('click', () => {
+  sideRecordBtn.addEventListener('click', () => {
     if (recordPanelEl.hidden) void openRecord();
     else closeRecord();
   });
@@ -2429,11 +2774,8 @@ function bindEvents(): void {
   $<HTMLButtonElement>('btnTtsRefresh').addEventListener('click', () => void loadTtsVoices(true));
   $<HTMLButtonElement>('btnTtsDutch').addEventListener('click', () => void window.api.openSpeechSettings());
 
-  $<HTMLButtonElement>('btnLink').addEventListener('click', () => {
-    if (linkPanelEl.hidden) openLink();
-    else closeLink();
-  });
   $<HTMLButtonElement>('btnLinkClose').addEventListener('click', closeLink);
+  linkDoneButton.addEventListener('click', closeLink);
   $<HTMLButtonElement>('btnLinkGo').addEventListener('click', () => void downloadLink());
   $<HTMLButtonElement>('btnLinkCancel').addEventListener('click', () => {
     linkStatusEl.textContent = 'Cancelling…';
@@ -2506,22 +2848,26 @@ function bindEvents(): void {
     save();
   });
 
-  const micVolume = $<HTMLInputElement>('micVolume');
-  const micOut = $<HTMLOutputElement>('outMicVol');
-  micVolume.addEventListener('input', () => {
-    state.lib.settings.micVolume = Number(micVolume.value);
-    micOut.textContent = `${Math.round(Number(micVolume.value) * 100)}%`;
-    engine.setLevels({ ...effectiveSettings(), micVolume: state.lib.settings.micVolume });
-    save();
-  });
+  const bindVolume = (
+    inputs: HTMLInputElement[],
+    key: 'micVolume' | 'soundsVolume' | 'masterVolume',
+  ): void => {
+    for (const input of inputs) {
+      input.addEventListener('input', () => {
+        state.lib.settings[key] = Number(input.value);
+        syncVolumeControls(state.lib.settings);
+        engine.setLevels(effectiveSettings());
+        save();
+      });
+    }
+  };
+  bindVolume([$<HTMLInputElement>('micVolume'), routeMicVolumeEl], 'micVolume');
+  bindVolume([soundsVolumeEl, routeSoundsVolumeEl], 'soundsVolume');
+  bindVolume([$<HTMLInputElement>('masterVolume'), routeMasterVolumeEl], 'masterVolume');
 
-  const masterVolume = $<HTMLInputElement>('masterVolume');
-  const masterOut = $<HTMLOutputElement>('outMaster');
-  masterVolume.addEventListener('input', () => {
-    state.lib.settings.masterVolume = Number(masterVolume.value);
-    masterOut.textContent = `${Math.round(Number(masterVolume.value) * 100)}%`;
-    engine.setLevels({ ...effectiveSettings(), masterVolume: state.lib.settings.masterVolume });
-    save();
+  micTransportCheck.addEventListener('change', () => {
+    if (micTransportCheck.checked) void enableMic();
+    else void disableMic();
   });
 
   navigator.mediaDevices?.addEventListener('devicechange', () => void handleDeviceChange());
@@ -2660,6 +3006,7 @@ function bindEvents(): void {
         if (event.key === 'Escape') {
           state.capturing = null;
           renderEditor();
+          focusEditorHotkey();
           return;
         }
         const accelerator = toAccelerator(event);
@@ -2673,7 +3020,16 @@ function bindEvents(): void {
         if (assignHotkey(soundId, accelerator)) {
           state.capturing = null;
           renderEditor();
+          focusEditorHotkey();
         }
+        return;
+      }
+
+      if (state.editing && event.key === 'Tab' && trapEditorTab(event)) return;
+
+      if (state.editing && event.key === 'Escape') {
+        event.preventDefault();
+        closeEditor();
         return;
       }
 
@@ -2700,15 +3056,19 @@ function bindEvents(): void {
       }
 
       if (event.key === 'Escape') {
-        if (!ttsPanelEl.hidden) closeTts();
-        if (!linkPanelEl.hidden) closeLink();
-        if (!packPanelEl.hidden) closePack();
-        if (!profilePanelEl.hidden) closeProfile();
-        if (!backupPanelEl.hidden) closeBackup();
-        if (!recordPanelEl.hidden) closeRecord();
+        // A drawer or the editor closes first; only a bare window press stops everything.
+        if (!ttsPanelEl.hidden) return void closeTts();
+        if (!linkPanelEl.hidden) return void closeLink();
+        if (!packPanelEl.hidden) return void closePack();
+        if (!profilePanelEl.hidden) return void closeProfile();
+        if (!backupPanelEl.hidden) return void closeBackup();
+        if (!recordPanelEl.hidden) return void closeRecord();
+        if (state.editing) return void closeEditor();
+        if (addDialogEl.open) return void closeAddDialog();
         void engine.stopAll();
         return;
       }
+      if (state.editing) return;
       if (/^[1-9]$/.test(event.key) && !state.selecting) {
         const sound = visibleSounds()[Number(event.key) - 1];
         if (sound) {
@@ -2735,26 +3095,34 @@ function bindEvents(): void {
 }
 
 async function importDropped(event: DragEvent): Promise<void> {
-  const files = [...(event.dataTransfer?.files ?? [])];
-  if (!files.length) return;
-  const accepted: { name: string; data: Uint8Array }[] = [];
-  const rejected: string[] = [];
-  for (const file of files) {
-    const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-    if (!AUDIO_EXT.has(ext)) {
-      rejected.push(file.name);
-      continue;
+  try {
+    const files = [...(event.dataTransfer?.files ?? [])];
+    if (!files.length) return;
+    const accepted: { name: string; data: Uint8Array }[] = [];
+    const rejected: string[] = [];
+    for (const file of files) {
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+      if (!AUDIO_EXT.has(ext)) {
+        rejected.push(file.name);
+        continue;
+      }
+      const buffer = await file.arrayBuffer();
+      accepted.push({ name: file.name, data: new Uint8Array(buffer) });
     }
-    const buffer = await file.arrayBuffer();
-    accepted.push({ name: file.name, data: new Uint8Array(buffer) });
+    if (rejected.length) toast(`Skipped unsupported file${rejected.length === 1 ? '' : 's'}: ${rejected.join(', ')}`, true);
+    if (!accepted.length) return;
+    await afterImport(await window.api.importBuffers(accepted));
+  } catch (err) {
+    toast(`Could not add dropped files: ${cleanIpcError(err)}`, true);
   }
-  if (rejected.length) toast(`Skipped unsupported file${rejected.length === 1 ? '' : 's'}: ${rejected.join(', ')}`, true);
-  if (!accepted.length) return;
-  await afterImport(await window.api.importBuffers(accepted));
 }
 
 async function importViaDialog(): Promise<void> {
-  await afterImport(await window.api.importFiles());
+  try {
+    await afterImport(await window.api.importFiles());
+  } catch (err) {
+    toast(`Could not add files: ${cleanIpcError(err)}`, true);
+  }
 }
 
 async function afterImport(result: ImportResult): Promise<void> {
@@ -2775,7 +3143,11 @@ async function afterImport(result: ImportResult): Promise<void> {
 async function refreshFromDisk(announce: boolean): Promise<void> {
   try {
     const result = await window.api.refreshLibrary();
-    state.missing = new Set(result.missing);
+    const previousMissing = state.missing;
+    const nextMissing = new Set(result.missing);
+    const missingChanged =
+      previousMissing.size !== nextMissing.size || [...nextMissing].some((id) => !previousMissing.has(id));
+    state.missing = nextMissing;
     let added = 0;
     for (const sound of result.added) {
       if (state.lib.sounds.some((entry) => entry.id === sound.id)) continue;
@@ -2784,11 +3156,11 @@ async function refreshFromDisk(announce: boolean): Promise<void> {
     }
     if (added) {
       for (const sound of result.added) void fillDuration(sound);
-      renderAll();
-      if (announce) toast(`Found ${added} new sound${added === 1 ? '' : 's'} in the sounds folder`);
-    } else {
+      renderScenes();
       renderGrid();
-      if (state.editing) renderEditor();
+      if (announce) toast(`Found ${added} new sound${added === 1 ? '' : 's'} in the sounds folder`);
+    } else if (missingChanged) {
+      renderGrid();
     }
   } catch {
     /* the sounds folder may be temporarily unavailable */
@@ -3884,6 +4256,21 @@ function openLink(): void {
 
 function closeLink(): void {
   linkPanelEl.hidden = true;
+  clearLinkSuccess();
+}
+
+function clearLinkSuccess(): void {
+  linkSuccessEl.hidden = true;
+  linkSuccessTitleEl.textContent = '';
+  linkSuccessMetaEl.textContent = '';
+  linkDoneButton.hidden = true;
+}
+
+function showLinkSuccess(sound: Sound): void {
+  linkSuccessTitleEl.textContent = `Added “${sound.name}”`;
+  linkSuccessMetaEl.textContent = `${linkFormatEl.value.toUpperCase()} · now in Sounds`;
+  linkSuccessEl.hidden = false;
+  linkDoneButton.hidden = false;
 }
 
 function clearLinkPreview(): void {
@@ -3892,6 +4279,7 @@ function clearLinkPreview(): void {
   linkPreviewMetaEl.textContent = '';
   linkPreviewMetaEl.classList.remove('bad');
   linkStatusEl.textContent = '';
+  clearLinkSuccess();
 }
 
 function cleanIpcError(err: unknown): string {
@@ -3913,6 +4301,7 @@ async function inspectLink(): Promise<void> {
     linkUrlEl.focus();
     return;
   }
+  clearLinkSuccess();
   const infoButton = $<HTMLButtonElement>('btnLinkInfo');
   const downloadButton = $<HTMLButtonElement>('btnLinkGo');
   linkBusy = true;
@@ -3980,7 +4369,8 @@ async function downloadLink(): Promise<void> {
     toast(`Added “${sound.name}”`);
     linkUrlEl.value = '';
     clearLinkPreview();
-    closeLink();
+    showLinkSuccess(sound);
+    linkUrlEl.focus();
   } catch (err) {
     toast(`Download failed: ${cleanIpcError(err)}`, true);
   } finally {
@@ -4045,10 +4435,26 @@ async function handleDeviceChange(): Promise<void> {
   }, 600);
 }
 
+let lastSideMic = '';
+
+function renderSideMic(rawLevel: number, active: boolean): void {
+  let label = 'Mic off';
+  if (active) {
+    const db = Math.max(-60, Math.min(0, Math.round(20 * Math.log10(Math.max(rawLevel, 0.000001)))));
+    label = `Mic ${db < 0 ? `−${Math.abs(db)}` : '0'} dB`;
+  }
+  if (label === lastSideMic) return;
+  lastSideMic = label;
+  sideMicStateEl.textContent = label;
+  sideMicStateEl.classList.toggle('on', active);
+}
+
 function pumpMicMeter(): void {
   const active = state.lib.settings.micPassthrough && engine.micRunning;
   micMeterEl.classList.toggle('off', !active);
-  const level = active ? Math.min(1, Math.sqrt(engine.getMicLevel()) * 2.4) : 0;
+  const raw = engine.getMicLevel();
+  renderSideMic(raw, active);
+  const level = active ? Math.min(1, Math.sqrt(raw) * 2.4) : 0;
   micMeterFillEl.style.width = `${Math.round(level * 100)}%`;
   window.requestAnimationFrame(pumpMicMeter);
 }
@@ -4058,12 +4464,7 @@ function refreshControls(): void {
   $<HTMLInputElement>('chkPassthrough').checked = settings.micPassthrough;
   $<HTMLInputElement>('chkDuck').checked = settings.duckSounds;
   $<HTMLInputElement>('chkLocal').checked = settings.localMonitor;
-  const micVolume = $<HTMLInputElement>('micVolume');
-  micVolume.value = String(settings.micVolume);
-  $<HTMLOutputElement>('outMicVol').textContent = `${Math.round(settings.micVolume * 100)}%`;
-  const masterVolume = $<HTMLInputElement>('masterVolume');
-  masterVolume.value = String(settings.masterVolume);
-  $<HTMLOutputElement>('outMaster').textContent = `${Math.round(settings.masterVolume * 100)}%`;
+  syncVolumeControls(settings);
   ttsRateEl.value = String(settings.ttsRate);
   ttsRateOut.textContent = ttsRateEl.value;
   sortSel.value = settings.sortBy;
@@ -4090,6 +4491,7 @@ function refreshControls(): void {
   closeToTrayCheck.checked = settings.closeToTray;
   openAtLoginCheck.checked = settings.openAtLogin;
   updateRecordUi();
+  updateRouteSummary();
 }
 
 // --------------------------------------------------------------------- boot
@@ -4120,6 +4522,8 @@ async function boot(): Promise<void> {
   await engine.init(effectiveSettings());
   engine.onVoices = (count) => {
     voicesEl.textContent = count > 0 ? `${count} playing` : '';
+    sideVoicesEl.textContent = count > 0 ? `${count} playing` : '';
+    sideVoicesEl.hidden = count === 0;
   };
   engine.onNotice = (message) => toast(message, true);
   engine.onMicEnded = handleMicLost;
@@ -4129,8 +4533,8 @@ async function boot(): Promise<void> {
   }
 
   bindEvents();
+  setView('sounds');
   await refreshDevices();
-  if (!state.lib.settings.boardDeviceId) $<HTMLDetailsElement>('routing').open = true;
 
   if (state.lib.settings.micPassthrough) {
     const ok = await engine.startMic(effectiveSettings().micDeviceId);
@@ -4171,6 +4575,13 @@ async function boot(): Promise<void> {
     state.lib.settings = { ...defaultSettings(), ...settings };
     refreshControls();
     renderGrid();
+  });
+
+  window.addEventListener('resize', () => {
+    if (!state.editing) return;
+    const canvas = editorEl.querySelector<HTMLCanvasElement>('.peWave');
+    const sound = state.lib.sounds.find((entry) => entry.id === state.editing);
+    if (canvas && sound) drawWave(canvas, sound);
   });
 }
 

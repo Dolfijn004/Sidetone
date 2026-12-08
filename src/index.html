@@ -10,162 +10,391 @@
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
-    <header id="topbar">
-      <div class="brand">
-        <img class="logo" src="./app-icon.png" alt="" draggable="false" />
-        <div>
-          <h1>Soundboard</h1>
-          <p id="libMeta">loading…</p>
+    <div class="appShell">
+      <aside class="sidebar" aria-label="Soundboard">
+        <div class="sideBrand">
+          <img class="logo" src="./app-icon.png" alt="" draggable="false" />
+          <div class="sideBrandCopy">
+            <h1>Soundboard</h1>
+            <p>by Dolfijn · <span class="appVersion">v1.0.1</span></p>
+          </div>
         </div>
-      </div>
-      <div class="searchWrap">
-        <input id="search" type="search" placeholder="Search name, collection or emoji…" autocomplete="off" aria-label="Search sounds" />
-        <select id="sort" class="sortSelect" aria-label="Sort sounds" title="Sort sounds">
-          <option value="default">Default order</option>
-          <option value="manual">Manual order (drag to arrange)</option>
-          <option value="name">Name A–Z</option>
-          <option value="newest">Newest first</option>
-          <option value="plays">Most played</option>
-        </select>
-      </div>
-      <div class="topActions">
-        <button id="btnLink" class="btn" title="Download a sound from a YouTube (or other) link">⬇ Link</button>
-        <button id="btnTts" class="btn" title="Type a line and send it through the soundboard">🗣️ TTS</button>
-        <button id="btnRecord" class="btn" title="Record a microphone, cable, channel, or system audio">● Record</button>
-        <button id="btnSelect" class="btn" title="Select several sounds for bulk actions" aria-pressed="false">☑ Select</button>
-        <button id="btnAdd" class="btn primary">＋ Add sounds</button>
-        <button id="btnStop" class="btn danger" title="Stop everything (Esc)">■ Stop</button>
-      </div>
-    </header>
 
-    <details id="routing" class="routing">
-      <summary>
-        <span class="dot" id="routeDot"></span>
-        <span id="routeSummary">Audio routing</span>
-        <span class="chev">▾</span>
-      </summary>
-      <div class="routingBody">
-        <div class="field">
-          <label for="devBoard">Soundboard output <em>what other people hear</em></label>
-          <div class="row">
-            <select id="devBoard"></select>
-            <button id="btnCable" class="btn ghost" title="Pick a virtual cable automatically">Use cable</button>
+        <div class="sideDivider"></div>
+
+        <nav class="sideNav" aria-label="Main navigation">
+          <button class="navItem active" id="navSounds" data-view="sounds" aria-current="page">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>
+            <span>Sounds</span>
+            <span class="navBadge" id="libCount">0</span>
+          </button>
+          <button class="navItem" id="navRouting" data-view="routing">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7M15 6h5M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="13" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg>
+            <span>Audio routing</span>
+            <span class="navDot" id="navRouteDot"></span>
+          </button>
+          <button class="navItem" id="navSettings" data-view="settings">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.08A1.7 1.7 0 0 0 8.95 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.58 15 1.7 1.7 0 0 0 3 14H3v-4h.08A1.7 1.7 0 0 0 4.6 8.95a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 8.97 4.58 1.7 1.7 0 0 0 10 3V3h4v.08a1.7 1.7 0 0 0 1.05 1.52 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.42 9 1.7 1.7 0 0 0 21 10h.08v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        <div class="sideSpacer"></div>
+
+        <div class="sideStatus" id="sideStatus">
+          <div class="sideStatusTop">
+            <span class="dot" id="routeDot"></span>
+            <span id="sideCableState">System default output</span>
           </div>
+          <span class="sideStatusDevice" id="sideCableDevice">Pick a virtual cable for voice chat</span>
+          <span class="sideStatusMic" id="sideMicState">Mic off</span>
+          <span class="sideStatusVoices" id="sideVoices" hidden></span>
         </div>
-        <div class="field">
-          <label for="devMonitor">Local output <em>what you hear</em></label>
-          <select id="devMonitor"></select>
+
+        <button id="btnSideRecord" class="btn sideRecord" title="Record a microphone, cable or system audio">● Record</button>
+        <button id="btnSideStop" class="btn sideStop" title="Stop everything (Esc)">■ Stop all</button>
+
+        <div class="sideFooter">
+          <span>by Dolfijn</span>
+          <span class="sideFooterSpacer"></span>
+          <span class="appVersion">v1.0.1</span>
         </div>
-        <div class="field">
-          <label for="devMic">Microphone</label>
-          <div class="row">
-            <select id="devMic"></select>
-            <button id="btnMicPerm" class="btn ghost">Grant access</button>
+      </aside>
+
+      <div class="appMain">
+        <section class="view soundsView" id="soundsView">
+          <header class="pageHead">
+            <div class="pageHeadCopy">
+              <h2>Sounds</h2>
+              <p id="libMeta">loading…</p>
+            </div>
+            <div class="pageActions">
+              <div class="searchWrap">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+                <input id="search" type="search" placeholder="Search sounds…" autocomplete="off" aria-label="Search sounds" />
+              </div>
+              <select id="sort" class="sortSelect" aria-label="Sort sounds" title="Sort sounds">
+                <option value="default">Default order</option>
+                <option value="manual">Manual order (drag to arrange)</option>
+                <option value="name">Name A–Z</option>
+                <option value="newest">Newest first</option>
+                <option value="plays">Most played</option>
+              </select>
+              <button id="btnSelect" class="btn selectBtn" title="Select several sounds for bulk actions" aria-pressed="false">
+                <span aria-hidden="true">☑</span> Select
+              </button>
+              <button id="btnTts" class="btn" title="Type a line and send it through the soundboard">
+                <span aria-hidden="true">🗣️</span> TTS
+              </button>
+              <button id="btnAdd" class="btn primary addBtn"><span aria-hidden="true">＋</span> Add sounds</button>
+            </div>
+          </header>
+
+          <div class="soundToolbar">
+            <nav id="scenes" class="scenes" aria-label="Collections"></nav>
+            <span class="toolbarSpacer"></span>
+            <span class="libraryHint">Right-click a pad for actions</span>
           </div>
-        </div>
-        <div class="checks">
-          <label class="check"><input type="checkbox" id="chkPassthrough" /> Pass my mic through to the soundboard output</label>
-          <label class="check"><input type="checkbox" id="chkDuck" /> Lower sounds while I'm talking</label>
-          <label class="check"><input type="checkbox" id="chkLocal" /> Hear sounds locally as well</label>
-        </div>
-        <div class="field">
-          <label>Ducking <em>when you talk</em></label>
-          <div class="duckRow">
-            <label for="duckThreshold">Threshold <output id="outDuckThreshold">-38 dB</output></label>
-            <input type="range" id="duckThreshold" min="-60" max="-20" step="1" value="-38" />
+
+          <div class="libraryArea">
+            <main id="grid" class="grid"></main>
+            <div id="empty" class="empty" hidden></div>
           </div>
-          <div class="duckRow">
-            <label for="duckAmount">How much quieter <output id="outDuckAmount">65%</output></label>
-            <input type="range" id="duckAmount" min="0" max="100" step="5" value="65" />
+        </section>
+
+        <section class="view routeView" id="routingView" hidden>
+          <header class="pageHead">
+            <div class="pageHeadCopy">
+              <h2>Audio routing</h2>
+              <p id="routeSummary">Audio routing</p>
+            </div>
+            <span class="statusPill" id="routeStatusPill">
+              <span class="dot" id="routeStatusDot"></span>
+              <span id="routeStatusText">Checking devices…</span>
+            </span>
+          </header>
+
+          <div class="pageScroll">
+            <div class="routeGrid">
+              <div class="routeLeft">
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle">
+                      <span class="cardIcon" aria-hidden="true">◉</span>
+                      <h3>Where sounds go</h3>
+                    </div>
+                    <span class="hint">Per-pad routing can override this</span>
+                  </div>
+                  <div class="field">
+                    <label for="devBoard">Soundboard output <em>what other people hear</em></label>
+                    <div class="row">
+                      <select id="devBoard"></select>
+                      <button id="btnCable" class="btn ghost" title="Pick a virtual cable automatically">Use cable</button>
+                    </div>
+                    <span class="hint">Discord or your game listens to this device.</span>
+                  </div>
+                  <div class="field">
+                    <label for="devMonitor">Local output <em>what you hear</em></label>
+                    <select id="devMonitor"></select>
+                  </div>
+                  <label class="check"><input type="checkbox" id="chkLocal" /> Hear sounds locally as well</label>
+                </section>
+
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle">
+                      <span class="cardIcon" aria-hidden="true">🎙</span>
+                      <h3>Microphone</h3>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <label for="devMic">Microphone <em>what you say</em></label>
+                    <div class="row">
+                      <select id="devMic"></select>
+                      <button id="btnMicPerm" class="btn ghost">Grant access</button>
+                    </div>
+                  </div>
+                  <label class="check"><input type="checkbox" id="chkPassthrough" /> Pass my mic through to the soundboard output</label>
+                  <span class="hint">Others hear you and the pads through one cable input.</span>
+                </section>
+
+                <section class="card routeHelpCard">
+                  <div class="cardHead">
+                    <div class="cardTitle">
+                      <span class="cardIcon" aria-hidden="true">↗</span>
+                      <h3>First time with a cable?</h3>
+                    </div>
+                  </div>
+                  <div class="helpSteps">
+                    <span>1. Install VB-CABLE and reboot if it asks.</span>
+                    <span>2. Pick your cable as the soundboard output.</span>
+                    <span>3. Set Discord's mic to CABLE Output.</span>
+                  </div>
+                </section>
+              </div>
+
+              <div class="routeRight">
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle">
+                      <span class="cardIcon" aria-hidden="true">▥</span>
+                      <h3>Levels</h3>
+                    </div>
+                  </div>
+                  <div class="sliderField">
+                    <div class="sliderHead"><label for="routeMicVolume">Mic level</label><output id="outRouteMicVol">100%</output></div>
+                    <input type="range" id="routeMicVolume" min="0" max="1.5" step="0.05" value="1" />
+                    <div class="meter" id="micMeter" title="Live microphone level"><div id="micMeterFill"></div></div>
+                  </div>
+                  <div class="sliderField">
+                    <div class="sliderHead"><label for="routeSoundsVolume">Sounds level</label><output id="outRouteSounds">100%</output></div>
+                    <input type="range" id="routeSoundsVolume" min="0" max="1.5" step="0.05" value="1" />
+                  </div>
+                  <div class="sliderField">
+                    <div class="sliderHead"><label for="routeMasterVolume">Master volume</label><output id="outRouteMaster">100%</output></div>
+                    <input type="range" id="routeMasterVolume" min="0" max="1.5" step="0.05" value="1" />
+                  </div>
+                  <span class="hint">Mic is passthrough only. Sounds is every pad. Master is the final mix.</span>
+                </section>
+
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle">
+                      <span class="cardIcon" aria-hidden="true">≈</span>
+                      <h3>Ducking</h3>
+                    </div>
+                  </div>
+                  <label class="check"><input type="checkbox" id="chkDuck" /> Lower sounds while I'm talking</label>
+                  <div class="field">
+                    <div class="sliderHead"><label for="duckThreshold">Threshold</label><output id="outDuckThreshold">-38 dB</output></div>
+                    <input type="range" id="duckThreshold" min="-60" max="-20" step="1" value="-38" />
+                  </div>
+                  <div class="field">
+                    <div class="sliderHead"><label for="duckAmount">How much quieter</label><output id="outDuckAmount">65%</output></div>
+                    <input type="range" id="duckAmount" min="0" max="100" step="5" value="65" />
+                  </div>
+                  <span id="duckHint" class="hint">Enable mic passthrough above to use ducking.</span>
+                </section>
+
+                <section class="card cableCheckCard">
+                  <div class="cardHead">
+                    <div class="cardTitle">
+                      <span id="cableCheckIcon" class="cardIcon" aria-hidden="true">•</span>
+                      <h3>Cable check</h3>
+                    </div>
+                    <span class="hint" id="cableCheckState">Checking…</span>
+                  </div>
+                  <div class="checkRows">
+                    <div class="checkRow"><span class="checkMark" id="cableCheckBoardMark">•</span><span id="cableCheckBoard">Soundboard output</span></div>
+                    <div class="checkRow manual"><span class="checkMark">↗</span><span id="cableCheckDiscord">Check in Discord: set its input to CABLE Output.</span></div>
+                    <div class="checkRow"><span class="checkMark" id="cableCheckMicMark">•</span><span id="cableCheckMic">Mic passthrough off</span></div>
+                  </div>
+                  <span class="hint">Cable Input is where sounds go in; Discord listens to CABLE Output.</span>
+                </section>
+
+                <div id="deviceWarning" class="warn" hidden></div>
+              </div>
+            </div>
           </div>
-          <span id="duckHint" class="hint">Enable mic passthrough above to use ducking.</span>
-        </div>
-        <div class="field">
-          <label>Stop everything <em>works in any app</em></label>
-          <div class="row">
-            <button id="btnPanic" class="hotkeyBtn">Ctrl+Alt+Escape</button>
-            <button id="btnPanicClear" class="btn ghost small">Clear</button>
+        </section>
+
+        <section class="view settingsView" id="settingsView" hidden>
+          <header class="pageHead">
+            <div class="pageHeadCopy">
+              <h2>Settings</h2>
+              <p>App behavior, shortcuts, data and updates.</p>
+            </div>
+            <span class="versionPill"><span class="appVersion">v1.0.1</span> · Windows</span>
+          </header>
+
+          <div class="pageScroll">
+            <div class="settingsGrid">
+              <div class="settingsColumn">
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">▭</span><h3>Window &amp; startup</h3></div>
+                  </div>
+                  <label class="switchRow">
+                    <span><strong>Keep running in the tray</strong><small>Closing hides the window instead of quitting.</small></span>
+                    <input type="checkbox" id="chkCloseToTray" class="switch" />
+                  </label>
+                  <label class="switchRow">
+                    <span><strong>Start with Windows</strong><small>Open Soundboard when you sign in.</small></span>
+                    <input type="checkbox" id="chkOpenAtLogin" class="switch" />
+                  </label>
+                  <div class="field">
+                    <div class="sliderHead"><label>Show window <em>from any app</em></label></div>
+                    <div class="row">
+                      <button id="btnShowHotkey" class="hotkeyBtn">None</button>
+                      <button id="btnShowHotkeyClear" class="btn ghost small">Clear</button>
+                    </div>
+                    <span class="hint">Click the button and press a combination to bring the window back.</span>
+                  </div>
+                </section>
+
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">⌨</span><h3>Shortcuts</h3></div>
+                  </div>
+                  <div class="field">
+                    <div class="sliderHead"><label>Stop everything <em>works in any app</em></label></div>
+                    <div class="row">
+                      <button id="btnPanic" class="hotkeyBtn">Ctrl+Alt+Escape</button>
+                      <button id="btnPanicClear" class="btn ghost small">Clear</button>
+                    </div>
+                  </div>
+                  <div class="field">
+                    <div class="sliderHead"><label>Record start/stop <em>toggle</em></label></div>
+                    <div class="row">
+                      <button id="btnRecordHotkey" class="hotkeyBtn">None</button>
+                      <button id="btnRecordHotkeyClear" class="btn ghost small">Clear</button>
+                    </div>
+                  </div>
+                  <span class="hint">Per-sound hotkeys stay in each pad's editor.</span>
+                </section>
+
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">✨</span><h3>About</h3></div>
+                  </div>
+                  <span class="aboutName">Soundboard by Dolfijn</span>
+                  <span class="hint">Windows 10/11 64-bit · <span class="appVersion">v1.0.1</span></span>
+                </section>
+              </div>
+
+              <div class="settingsColumn">
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">▤</span><h3>Library &amp; data</h3></div>
+                    <span class="hint" id="settingsLibraryCount">0 sounds</span>
+                  </div>
+                  <div class="pathRow"><span>%APPDATA%\Soundboard</span><span aria-hidden="true">📂</span></div>
+                  <div class="row">
+                    <button id="btnFolder" class="btn ghost small">📂 Open folder</button>
+                    <button id="btnExport" class="btn ghost small" title="Save every sound and collection as one shareable file">📦 Export</button>
+                    <button id="btnImport" class="btn ghost small" title="Add sounds from someone else's library file">⬇️ Import</button>
+                  </div>
+                  <span class="hint">Packs (.sbpack) carry sounds and collections; never settings or hotkeys.</span>
+                </section>
+
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">▣</span><h3>Profiles &amp; backups</h3></div>
+                  </div>
+                  <span class="hint">A .sbprofile holds your sounds, collections, settings and hotkeys.</span>
+                  <div class="row wrapRow">
+                    <button id="btnProfileBackup" class="btn ghost small" title="Back up sounds, settings, hotkeys, collections and favorites into one private file">🗄 Back up profile</button>
+                    <button id="btnProfileRestore" class="btn ghost small" title="Restore a full profile from a backup file">♻️ Restore profile</button>
+                    <button id="btnBackups" class="btn ghost small" title="Restore an automatic safety copy made before a profile restore">🕘 Backups</button>
+                  </div>
+                  <span class="hint">Restoring replaces this computer's library and settings.</span>
+                </section>
+
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">↓</span><h3>Updates</h3></div>
+                    <span class="hint" id="updateStatus" aria-live="polite">Not checked yet.</span>
+                  </div>
+                  <div class="updateRow">
+                    <span class="hint" id="updateVersion">Version …</span>
+                    <button id="btnUpdateAction" class="btn ghost small">Check for updates</button>
+                  </div>
+                  <progress id="updateProgress" class="updateProgress" max="100" value="0" hidden></progress>
+                  <span class="hint">Downloads from GitHub and is checked against the published SHA-512 before installing.</span>
+                </section>
+              </div>
+            </div>
           </div>
+        </section>
+
+        <div class="bottomStack">
+          <footer class="transport" aria-label="Audio transport">
+            <label class="transportToggle">
+              <input type="checkbox" id="chkMicTransport" class="switch" />
+              <span>My mic</span>
+            </label>
+            <span id="transportMicState" class="transportLive">Off</span>
+            <span class="transportDivider"></span>
+            <div class="transportSlider">
+              <label for="micVolume">Mic</label>
+              <input type="range" id="micVolume" min="0" max="1.5" step="0.05" value="1" />
+              <output id="outMicVol">100%</output>
+            </div>
+            <div class="transportSlider">
+              <label for="soundsVolume">Sounds</label>
+              <input type="range" id="soundsVolume" min="0" max="1.5" step="0.05" value="1" />
+              <output id="outSounds">100%</output>
+            </div>
+            <div class="transportSlider">
+              <label for="masterVolume">Master</label>
+              <input type="range" id="masterVolume" min="0" max="1.5" step="0.05" value="1" />
+              <output id="outMaster">100%</output>
+            </div>
+
+          </footer>
+          <footer id="statusbar">
+            <span id="statusText" aria-live="polite"></span>
+            <span id="voices" aria-live="polite"></span>
+          </footer>
         </div>
-        <div class="levels">
-          <div class="field">
-            <label for="micVolume">Mic level <output id="outMicVol">100%</output></label>
-            <input type="range" id="micVolume" min="0" max="1.5" step="0.05" value="1" />
-            <div class="meter" id="micMeter" title="Live microphone level"><div id="micMeterFill"></div></div>
-          </div>
-          <div class="field">
-            <label for="masterVolume">Master volume <output id="outMaster">100%</output></label>
-            <input type="range" id="masterVolume" min="0" max="1.5" step="0.05" value="1" />
-          </div>
-        </div>
-        <div class="field">
-          <label>Window &amp; startup</label>
-          <label class="check"><input type="checkbox" id="chkCloseToTray" /> Keep Soundboard running in the tray when I close the window</label>
-          <label class="check"><input type="checkbox" id="chkOpenAtLogin" /> Start Soundboard when I sign in to Windows <em>(optional)</em></label>
-          <div class="row">
-            <button id="btnShowHotkey" class="hotkeyBtn">None</button>
-            <button id="btnShowHotkeyClear" class="btn ghost small">Clear</button>
-          </div>
-          <span class="hint">Click the hotkey and press a combination to bring the window back from any app.</span>
-        </div>
-        <div class="field updatesField">
-          <label>Updates <em>installed app only</em></label>
-          <div class="updateHead">
-            <span id="updateVersion" class="hint">Version …</span>
-            <span id="updateStatus" class="hint" aria-live="polite">Not checked yet.</span>
-          </div>
-          <progress id="updateProgress" class="updateProgress" max="100" value="0" hidden></progress>
-          <div class="row">
-            <button id="btnUpdateAction" class="btn ghost small">Check for updates</button>
-          </div>
-          <span class="hint">Downloads from GitHub and is checked against the published SHA-512 before installing.</span>
-        </div>
-        <div class="routingFoot">
-          <button id="btnFolder" class="btn ghost small">📂 Open sounds folder</button>
-          <button id="btnExport" class="btn ghost small" title="Save every sound and collection as one shareable file">📦 Export library</button>
-          <button id="btnImport" class="btn ghost small" title="Add sounds from someone else's library file">⬇️ Import library</button>
-          <span class="hint">A shared .sbpack contains sounds and collections only. It never imports settings or hotkeys.</span>
-        </div>
-        <div class="routingFoot profileFoot">
-          <button id="btnProfileBackup" class="btn ghost small" title="Back up sounds, settings, hotkeys, collections and favorites into one private file">🗄 Back up profile</button>
-          <button id="btnProfileRestore" class="btn ghost small" title="Restore a full profile from a backup file">♻️ Restore profile</button>
-          <button id="btnBackups" class="btn ghost small" title="Restore an automatic safety copy made before a profile restore">🕘 Backups</button>
-          <span class="hint">A .sbprofile is your whole setup. Keep it private; restoring it replaces this computer's library and settings.</span>
-        </div>
-        <div id="deviceWarning" class="warn" hidden></div>
       </div>
-    </details>
-
-    <nav id="scenes" class="scenes"></nav>
-    <div class="libraryArea">
-      <main id="grid" class="grid"></main>
-
-      <div id="empty" class="empty" hidden></div>
     </div>
 
-    <footer id="statusbar">
-      <span id="statusText" aria-live="polite"></span>
-      <span id="voices" aria-live="polite"></span>
-    </footer>
+    <aside id="editor" class="editor" hidden role="dialog" aria-modal="true" aria-label="Pad editor"></aside>
 
-    <aside id="editor" class="editor" hidden></aside>
-
-    <aside id="ttsPanel" class="ttsPanel" hidden>
-      <div class="edHead">
-        <span class="bigEmoji">🗣️</span>
-        <h2 class="ttsTitle">Text to speech</h2>
+    <aside id="ttsPanel" class="drawer ttsPanel" hidden aria-label="Text to speech">
+      <div class="drawerHead">
+        <span class="drawerIcon">🗣️</span>
+        <div class="drawerTitleCopy">
+          <h2 class="ttsTitle">Text to speech</h2>
+          <span class="hint">Speak a line into the board.</span>
+        </div>
         <button id="btnTtsClose" class="iconBtn" title="Close">✕</button>
       </div>
+      <div class="drawerRule"></div>
       <div class="edRow">
-        <label for="ttsText">Message</label>
-        <textarea
-          id="ttsText"
-          class="edInput ttsText"
-          rows="4"
-          maxlength="600"
-          spellcheck="false"
-          placeholder="Type what the voice should say…"
-        ></textarea>
+        <div class="edLabelRow"><label for="ttsText">Message</label><span class="hint">600 max</span></div>
+        <textarea id="ttsText" class="edInput ttsText" rows="4" maxlength="600" spellcheck="false" placeholder="Type what the voice should say…"></textarea>
         <span class="hint">Ctrl+Enter speaks. Up to 600 characters.</span>
       </div>
       <div class="edRow">
@@ -178,32 +407,39 @@
         <span id="ttsVoiceHint" class="hint" hidden></span>
       </div>
       <div class="edRow">
-        <label for="ttsRate">Rate <output id="outTtsRate">0</output></label>
+        <div class="edLabelRow"><label for="ttsRate">Rate</label><output id="outTtsRate">0</output></div>
         <input type="range" id="ttsRate" min="-8" max="8" step="1" value="0" />
       </div>
-      <div class="edActions">
+      <div class="drawerActions">
         <button id="btnSay" class="btn primary">▶ Speak</button>
-        <button id="btnTtsLocal" class="btn ghost">Preview here</button>
-        <button id="btnTtsSave" class="btn ghost" title="Save this line as a sound in the soundboard">💾 Save</button>
+        <div class="row">
+          <button id="btnTtsLocal" class="btn ghost">Preview here</button>
+          <button id="btnTtsSave" class="btn ghost" title="Save this line as a sound in the soundboard">💾 Save as sound</button>
+        </div>
+        <span class="hint">Speak → soundboard output · Preview → this PC only.</span>
+      </div>
+      <div class="drawerSpacer"></div>
+      <div class="drawerNote">
+        <span class="drawerNoteLabel">VOICE + RATE</span>
+        <span>Your last voice and rate are remembered for the next line.</span>
+        <span class="hint">The drawer stays open after speaking or saving.</span>
       </div>
     </aside>
 
-    <aside id="linkPanel" class="ttsPanel" hidden>
-      <div class="edHead">
-        <span class="bigEmoji">⬇️</span>
-        <h2 class="ttsTitle">Import from a link</h2>
+    <aside id="linkPanel" class="drawer linkDrawer" hidden aria-label="Import from link">
+      <div class="drawerHead">
+        <span class="drawerIcon">🔗</span>
+        <div class="drawerTitleCopy">
+          <h2 class="ttsTitle">Import from link</h2>
+          <span class="hint">YouTube and most sites yt-dlp supports.</span>
+        </div>
         <button id="btnLinkClose" class="iconBtn" title="Close">✕</button>
       </div>
+      <div class="drawerRule"></div>
       <div class="edRow">
         <label for="linkUrl">Link</label>
-        <input
-          id="linkUrl"
-          class="edInput"
-          type="url"
-          spellcheck="false"
-          placeholder="https://www.youtube.com/watch?v=…"
-        />
-        <span class="hint">YouTube and most sites yt-dlp supports. Only the first item of a playlist is imported.</span>
+        <input id="linkUrl" class="edInput" type="url" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…" />
+        <span class="hint">Only the first item of a playlist is imported.</span>
       </div>
       <div class="edRow">
         <label for="linkFormat">Format</label>
@@ -217,27 +453,40 @@
         <div id="linkPreviewTitle" class="linkPreviewTitle"></div>
         <div id="linkPreviewMeta" class="linkPreviewMeta"></div>
       </div>
-      <div class="edActions">
-        <button id="btnLinkGo" class="btn primary">Download and add</button>
-        <button id="btnLinkCancel" class="btn ghost" hidden>Cancel</button>
+      <div id="linkSuccess" class="linkSuccess" role="status" aria-live="polite" hidden>
+        <span class="linkSuccessCheck" aria-hidden="true">✓</span>
+        <div class="linkSuccessCopy">
+          <div id="linkSuccessTitle" class="linkSuccessTitle"></div>
+          <div id="linkSuccessMeta" class="linkSuccessMeta"></div>
+          <div class="linkSuccessHint">The panel stays open after each import.</div>
+        </div>
       </div>
       <div class="row">
         <button id="btnLinkInfo" class="btn ghost small">Preview link</button>
         <button id="btnLinkUpdate" class="btn ghost small">Update yt-dlp</button>
       </div>
       <p id="linkStatus" class="hint linkStatus" aria-live="polite"></p>
-      <p class="hint">
-        The first MP3/WAV download fetches yt-dlp and ffmpeg once (about 105 MB) into this app's data folder, then reuses them. A download stops
-        automatically at 60 MB, even when the site hides the file size.
-      </p>
+      <div class="drawerSpacer"></div>
+      <div class="drawerActions">
+        <div class="row">
+          <button id="btnLinkCancel" class="btn ghost" hidden>Cancel</button>
+          <button id="btnLinkDone" class="btn ghost" hidden>Done</button>
+          <button id="btnLinkGo" class="btn primary">Download and add</button>
+        </div>
+        <span class="hint">The first MP3/WAV download fetches yt-dlp and ffmpeg once (about 105 MB) into this app's data folder, then reuses them. A download stops automatically at 60 MB, even when the site hides the file size.</span>
+      </div>
     </aside>
 
-    <aside id="packPanel" class="ttsPanel" hidden>
-      <div class="edHead">
-        <span class="bigEmoji">📦</span>
-        <h2 class="ttsTitle">Import a library</h2>
+    <aside id="packPanel" class="drawer" hidden aria-label="Import a library">
+      <div class="drawerHead">
+        <span class="drawerIcon">📦</span>
+        <div class="drawerTitleCopy">
+          <h2 class="ttsTitle">Import a library</h2>
+          <span class="hint">Bring in sounds and collections from a pack.</span>
+        </div>
         <button id="btnPackClose" class="iconBtn" title="Close">✕</button>
       </div>
+      <div class="drawerRule"></div>
       <div id="packSummary" class="linkPreview" role="status" aria-live="polite"></div>
       <div class="edRow">
         <label for="packMode">Import as</label>
@@ -253,51 +502,67 @@
         <input id="packNewCollection" class="edInput" placeholder="New collection name" maxlength="24" hidden />
         <span class="hint">Choose the main list to leave everything unsorted, or one collection for the whole pack.</span>
       </div>
-      <div class="edActions">
-        <button id="btnPackImport" class="btn primary">Import</button>
-        <button id="btnPackCancel" class="btn ghost">Cancel</button>
+      <div class="drawerSpacer"></div>
+      <div class="drawerActions">
+        <div class="row">
+          <button id="btnPackImport" class="btn primary">Import</button>
+          <button id="btnPackCancel" class="btn ghost">Cancel</button>
+        </div>
+        <p id="packStatus" class="hint" aria-live="polite"></p>
       </div>
-      <p id="packStatus" class="hint" aria-live="polite"></p>
     </aside>
 
-    <aside id="backupPanel" class="ttsPanel" hidden>
-      <div class="edHead">
-        <span class="bigEmoji">🕘</span>
-        <h2 class="ttsTitle">Restore backups</h2>
+    <aside id="backupPanel" class="drawer" hidden aria-label="Restore backups">
+      <div class="drawerHead">
+        <span class="drawerIcon">🕘</span>
+        <div class="drawerTitleCopy">
+          <h2 class="ttsTitle">Restore backups</h2>
+          <span class="hint">Automatic safety copies from before a restore.</span>
+        </div>
         <button id="btnBackupClose" class="iconBtn" title="Close">✕</button>
       </div>
+      <div class="drawerRule"></div>
       <div id="backupList" class="backupList"></div>
-      <div class="edActions">
+      <div class="drawerSpacer"></div>
+      <div class="drawerActions">
         <button id="btnBackupFolder" class="btn ghost">📂 Open backups folder</button>
+        <p id="backupStatus" class="hint" aria-live="polite"></p>
+        <p class="hint">Every profile restore keeps a full copy of the library and the audio it replaces. Restoring a backup replaces the current library again, and writes another safety copy first.</p>
       </div>
-      <p id="backupStatus" class="hint" aria-live="polite"></p>
-      <p class="hint">
-        Every profile restore keeps a full copy of the library and the audio it replaces. Restoring a backup replaces the current library again, and
-        writes another safety copy first.
-      </p>
     </aside>
 
-    <aside id="profilePanel" class="ttsPanel" hidden>
-      <div class="edHead">
-        <span class="bigEmoji">♻️</span>
-        <h2 class="ttsTitle">Restore profile</h2>
+    <aside id="profilePanel" class="drawer" hidden aria-label="Restore profile">
+      <div class="drawerHead">
+        <span class="drawerIcon">♻️</span>
+        <div class="drawerTitleCopy">
+          <h2 class="ttsTitle">Restore profile</h2>
+          <span class="hint">This replaces the current library and settings.</span>
+        </div>
         <button id="btnProfileClose" class="iconBtn" title="Close">✕</button>
       </div>
+      <div class="drawerRule"></div>
       <div id="profileSummary" class="linkPreview" role="status" aria-live="polite"></div>
       <div id="profileWarnings" class="profileWarnings"></div>
-      <div class="edActions">
-        <button id="btnProfileRestoreGo" class="btn primary">Replace with this profile</button>
-        <button id="btnProfileCancel" class="btn ghost">Cancel</button>
+      <div class="drawerSpacer"></div>
+      <div class="drawerActions">
+        <div class="row">
+          <button id="btnProfileRestoreGo" class="btn primary">Replace with this profile</button>
+          <button id="btnProfileCancel" class="btn ghost">Cancel</button>
+        </div>
+        <p id="profileStatus" class="hint" aria-live="polite"></p>
       </div>
-      <p id="profileStatus" class="hint" aria-live="polite"></p>
     </aside>
 
-    <aside id="recordPanel" class="ttsPanel" hidden>
-      <div class="edHead">
-        <span class="bigEmoji">●</span>
-        <h2 class="ttsTitle">Record a sound</h2>
+    <aside id="recordPanel" class="drawer" hidden aria-label="Record a sound">
+      <div class="drawerHead">
+        <span class="drawerIcon">●</span>
+        <div class="drawerTitleCopy">
+          <h2 class="ttsTitle">Record a sound</h2>
+          <span class="hint">Capture an input or this computer's audio.</span>
+        </div>
         <button id="btnRecordClose" class="iconBtn" title="Close">✕</button>
       </div>
+      <div class="drawerRule"></div>
       <div class="edRow">
         <label for="recordSource">Audio source</label>
         <select id="recordSource" class="edSelect"></select>
@@ -315,23 +580,47 @@
         </select>
         <span class="hint">Use Left or Right when one cable carries two separate feeds. Mono sources fall back to Both.</span>
       </div>
-      <div class="edRow">
-        <label>Global record hotkey <em>start / stop from any app</em></label>
-        <div class="row">
-          <button id="btnRecordHotkey" class="hotkeyBtn">None</button>
-          <button id="btnRecordHotkeyClear" class="btn ghost small">Clear</button>
-        </div>
-        <span class="hint">A toggle: press once to start, then again to stop and name the clip.</span>
-      </div>
-      <div class="edActions">
+      <div class="drawerSpacer"></div>
+      <div class="drawerActions">
         <button id="btnRecordGo" class="btn primary">● Start recording</button>
+        <p id="recordStatus" class="hint" aria-live="polite"></p>
+        <p class="hint">Input covers microphones, line-in, Stereo Mix and virtual cables. “System audio” records what this computer plays, including games and the soundboard itself.</p>
       </div>
-      <p id="recordStatus" class="hint" aria-live="polite"></p>
-      <p class="hint">
-        Input covers microphones, line-in, Stereo Mix and virtual cables. “System audio” records what this computer plays, including games and
-        the soundboard itself.
-      </p>
     </aside>
+
+    <dialog id="addDialog" class="addDialog" aria-label="Add sounds">
+      <div class="addWindow">
+        <div class="addHead">
+          <div>
+            <h2>Add sounds</h2>
+            <p class="hint">Choose where it comes from.</p>
+          </div>
+          <button id="btnAddClose" class="iconBtn" title="Close">✕</button>
+        </div>
+        <div class="addRule"></div>
+        <button id="btnAddFiles" class="addChoice">
+          <span class="addChoiceIcon">📁</span>
+          <span class="addChoiceCopy"><strong>From file</strong><small>Pick one or more audio files from your computer.</small></span>
+          <span class="addChoiceArrow">›</span>
+        </button>
+        <button id="btnAddLink" class="addChoice">
+          <span class="addChoiceIcon">🔗</span>
+          <span class="addChoiceCopy"><strong>From link</strong><small>Download a track from YouTube or another supported site.</small></span>
+          <span class="addChoiceArrow">›</span>
+        </button>
+        <button id="btnAddLibrary" class="addChoice">
+          <span class="addChoiceIcon">📦</span>
+          <span class="addChoiceCopy"><strong>Import library</strong><small>Bring in sounds and collections from a .sbpack file.</small></span>
+          <span class="addChoiceArrow">›</span>
+        </button>
+        <button id="btnAddRecord" class="addChoice">
+          <span class="addChoiceIcon">●</span>
+          <span class="addChoiceCopy"><strong>Record a sound</strong><small>Capture an input or this computer's audio.</small></span>
+          <span class="addChoiceArrow">›</span>
+        </button>
+        <span class="hint addHint">You can also drag audio files onto the window.</span>
+      </div>
+    </dialog>
 
     <div id="selectionBar" class="selectionBar" hidden>
       <span id="selectionCount" class="count">0 selected</span>
@@ -341,6 +630,7 @@
       </select>
       <button id="btnExportSelected" class="btn primary" disabled title="Save the selected sounds as a .sbpack file">📦 Export selected</button>
       <button id="btnDeleteSelected" class="btn danger" disabled>Delete</button>
+      <span class="selectionSpacer"></span>
       <button id="btnClearSelection" class="btn ghost">Cancel</button>
     </div>
 

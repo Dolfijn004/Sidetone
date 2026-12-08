@@ -62,6 +62,9 @@ export type Settings = {
   sortBy: SortBy;
   linkFormat: LinkFormat;
   localMonitor: boolean;
+  /** Every pad before the final mix. */
+  soundsVolume: number;
+  /** The final mixed output, after mic and sound levels. */
   masterVolume: number;
   ttsVoice: string;
   ttsRate: number;
@@ -242,6 +245,7 @@ export function defaultSettings(): Settings {
     sortBy: 'default',
     linkFormat: 'mp3',
     localMonitor: true,
+    soundsVolume: 1,
     masterVolume: 1,
     ttsVoice: '',
     ttsRate: 0,
