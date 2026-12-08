@@ -1378,16 +1378,20 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .peHeadCopy {
+  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 3px;
   min-width: 0;
 }
 
 .peKicker {
+  position: absolute;
+  bottom: calc(100% + 3px);
+  left: 0;
   color: var(--muted);
   font-size: 9.5px;
   letter-spacing: 0.1em;
+  white-space: nowrap;
 }
 
 .edName {
@@ -1398,8 +1402,11 @@ input[type="range"]::-webkit-slider-thumb {
   border-radius: 7px;
   background: var(--surface-2);
   outline: none;
+  overflow: hidden;
   font-size: 17px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .edName:hover,

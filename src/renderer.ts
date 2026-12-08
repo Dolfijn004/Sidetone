@@ -96,6 +96,7 @@ const sortSel = $<HTMLSelectElement>('sort');
 const gridEl = $<HTMLElement>('grid');
 const emptyEl = $<HTMLElement>('empty');
 const scenesEl = $<HTMLElement>('scenes');
+const newCollectionBtn = $<HTMLButtonElement>('btnNewCollection');
 const statusEl = $<HTMLElement>('statusText');
 const voicesEl = $<HTMLElement>('voices');
 const sideVoicesEl = $<HTMLElement>('sideVoices');
@@ -1286,19 +1287,78 @@ function openPadMenu(x: number, y: number, sound: Sound): void {
 
 function beginNewCollectionForSound(sound: Sound): void {
   pendingSceneSound = sound.id;
-  const input = scenesEl.querySelector<HTMLInputElement>('.sceneInput');
+  const input = document.querySelector<HTMLInputElement>('.soundToolbar .sceneInput');
   if (input) {
     input.focus({ preventScroll: true });
     input.select();
     return;
   }
-  const addBtn = scenesEl.querySelector<HTMLButtonElement>('.tab.add');
-  if (!addBtn) {
+  newCollectionBtn.click();
+}
+
+function beginNewCollection(): void {
+  const input = h('input', {
+    class: 'sceneInput',
+    placeholder: 'Collection name',
+    maxlength: '24',
+    title: 'Enter to add · Esc or click away to cancel',
+  });
+  newCollectionBtn.replaceWith(input);
+  let finished = false;
+  const restoreButton = (): void => {
+    if (input.isConnected) input.replaceWith(newCollectionBtn);
+  };
+  const cancel = (focusAdd = false): void => {
+    if (finished) return;
+    finished = true;
     pendingSceneSound = null;
-    toast('Could not start a new collection.', true);
-    return;
-  }
-  addBtn.click();
+    restoreButton();
+    if (focusAdd && newCollectionBtn.isConnected) newCollectionBtn.focus({ preventScroll: true });
+  };
+  const commit = (): void => {
+    if (finished) return;
+    const name = input.value.trim();
+    if (!name || sceneNameTaken(name)) {
+      if (name) toast('A collection with that name already exists.', true);
+      cancel();
+      return;
+    }
+    finished = true;
+    const movingId = pendingSceneSound;
+    pendingSceneSound = null;
+    state.lib.scenes.push(name);
+    state.scene = name;
+    const moving = movingId ? state.lib.sounds.find((sound) => sound.id === movingId) : undefined;
+    if (moving) moving.scene = name;
+    save();
+    restoreButton();
+    renderScenes();
+    renderGrid();
+    if (moving) {
+      if (state.editing === moving.id) renderEditor();
+      toast(`Added “${moving.name}” to “${name}”`);
+    }
+  };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      commit();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      cancel(true);
+    }
+  });
+  input.addEventListener('blur', () => {
+    window.setTimeout(() => {
+      if (finished || !input.isConnected) return;
+      if (document.hasFocus() && document.activeElement !== input) cancel();
+    }, 0);
+  });
+  window.setTimeout(() => {
+    if (finished || !input.isConnected) return;
+    input.focus({ preventScroll: true });
+    input.select();
+  }, 0);
 }
 
 function renderScenes(): void {
@@ -1333,68 +1393,10 @@ function renderScenes(): void {
     }
     scenesEl.append(button);
   }
-  const addBtn = h('button', { class: 'tab add', text: '＋', title: 'New collection' });
-  addBtn.addEventListener('click', () => {
-    const input = h('input', {
-      class: 'sceneInput',
-      placeholder: 'Collection name',
-      maxlength: '24',
-      title: 'Enter to add · Esc or click away to cancel',
-    });
-    addBtn.replaceWith(input);
-    let finished = false;
-    const cancel = (focusAdd = false): void => {
-      if (finished) return;
-      finished = true;
-      pendingSceneSound = null;
-      if (input.isConnected) input.replaceWith(addBtn);
-      if (focusAdd && addBtn.isConnected) addBtn.focus({ preventScroll: true });
-    };
-    const commit = (): void => {
-      if (finished) return;
-      const name = input.value.trim();
-      if (!name || sceneNameTaken(name)) {
-        if (name) toast('A collection with that name already exists.', true);
-        cancel();
-        return;
-      }
-      finished = true;
-      const movingId = pendingSceneSound;
-      pendingSceneSound = null;
-      state.lib.scenes.push(name);
-      state.scene = name;
-      const moving = movingId ? state.lib.sounds.find((sound) => sound.id === movingId) : undefined;
-      if (moving) moving.scene = name;
-      save();
-      renderScenes();
-      renderGrid();
-      if (moving) {
-        if (state.editing === moving.id) renderEditor();
-        toast(`Added “${moving.name}” to “${name}”`);
-      }
-    };
-    input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        commit();
-      } else if (event.key === 'Escape') {
-        event.preventDefault();
-        cancel(true);
-      }
-    });
-    input.addEventListener('blur', () => {
-      window.setTimeout(() => {
-        if (finished || !input.isConnected) return;
-        if (document.hasFocus() && document.activeElement !== input) cancel();
-      }, 0);
-    });
-    window.setTimeout(() => {
-      if (finished || !input.isConnected) return;
-      input.focus({ preventScroll: true });
-      input.select();
-    }, 0);
-  });
-  scenesEl.append(addBtn);
+  const activeTab = scenesEl.querySelector<HTMLElement>('.tab.active');
+  if (activeTab && scenesEl.scrollWidth > scenesEl.clientWidth) {
+    activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
 }
 
 function padFor(sound: Sound): HTMLElement {
@@ -2604,6 +2606,7 @@ function bindEvents(): void {
 
   sideStopBtn.addEventListener('click', () => void engine.stopAll());
 
+  newCollectionBtn.addEventListener('click', beginNewCollection);
   selectBtn.addEventListener('click', () => setSelecting(!state.selecting));
   clearSelectionBtn.addEventListener('click', () => setSelecting(false));
   exportSelectedBtn.addEventListener('click', () => {
