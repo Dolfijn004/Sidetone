@@ -296,8 +296,36 @@ export function defaultSettings(): Settings {
   };
 }
 
+/** How the deck connection stands; keep in sync with electron/deck.ts. */
+export type DeckStatus = 'off' | 'busy' | 'missing' | 'connected' | 'error';
+
+export type DeckSnapshot = {
+  enabled: boolean;
+  status: DeckStatus;
+  message: string;
+  device: { name: string; serial: string } | null;
+  /** Sound id per screen key, or '' for a free slot. */
+  slots: string[];
+  selected: number;
+};
+
+/** What a press on the deck asks the window to do. */
+export type DeckAction =
+  | { type: 'trigger'; soundId: string }
+  | { type: 'stopAll' }
+  | { type: 'volume'; target: 'sounds' | 'master'; delta: number }
+  | { type: 'mute'; target: 'sounds' | 'master' }
+  | { type: 'select'; slot: number };
+
 export interface Api {
   getLibrary(): Promise<Library>;
+  getDeck(): Promise<DeckSnapshot>;
+  setDeckEnabled(enabled: boolean): Promise<DeckSnapshot>;
+  setDeckSlot(slot: number, soundId: string): Promise<DeckSnapshot>;
+  selectDeckSlot(slot: number): Promise<DeckSnapshot>;
+  setDeckImages(images: { slot: number; data: string }[]): Promise<void>;
+  onDeckState(cb: (state: DeckSnapshot) => void): void;
+  onDeckAction(cb: (action: DeckAction) => void): void;
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;
   setScenes(scenes: string[]): Promise<SaveResult>;

@@ -1,4 +1,5 @@
 import { AudioEngine } from './audio.js';
+import { mountDeck, type DeckPanel } from './deck.js';
 import { analyzeChannels } from './loudness.js';
 import { defaultSettings } from './types.js';
 import type {
@@ -30,6 +31,9 @@ const engine = new AudioEngine(async (file) => {
   const data = await window.api.readAudio(file);
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
 });
+
+/** The deck card in Settings; null until the window is ready to draw it. */
+let deckPanel: DeckPanel | null = null;
 
 const state = {
   lib: { version: 1, sounds: [], scenes: [], settings: defaultSettings() } as Library,
@@ -1641,6 +1645,7 @@ function renderAll(): void {
   renderScenes();
   renderGrid();
   renderEditor();
+  deckPanel?.render();
 }
 
 // ------------------------------------------------------------------ trigger
@@ -1667,6 +1672,7 @@ async function trigger(sound: Sound): Promise<void> {
     engine.stop(sound.id);
     pad?.classList.add('flash');
     window.setTimeout(() => pad?.classList.remove('flash'), 200);
+    deckPanel?.sync();
     return;
   }
   if (sound.playback === 'restart') engine.stop(sound.id);
@@ -1682,6 +1688,7 @@ async function trigger(sound: Sound): Promise<void> {
   save();
   pad?.classList.add('flash');
   window.setTimeout(() => pad?.classList.remove('flash'), 200);
+  deckPanel?.sync();
 }
 
 // ------------------------------------------------------------------- editor
@@ -4882,6 +4889,7 @@ async function boot(): Promise<void> {
     voicesEl.textContent = count > 0 ? `${count} playing` : '';
     sideVoicesEl.textContent = count > 0 ? `${count} playing` : '';
     sideVoicesEl.hidden = count === 0;
+    deckPanel?.sync();
   };
   engine.onNotice = (message) => toast(message, true);
   engine.onMicEnded = handleMicLost;
@@ -4889,6 +4897,23 @@ async function boot(): Promise<void> {
   for (const type of ['pointerdown', 'keydown'] as const) {
     window.addEventListener(type, () => void engine.resume(), { once: true });
   }
+
+  deckPanel = mountDeck($<HTMLElement>('deckCard'), {
+    sounds: () => state.lib.sounds,
+    isPlaying: (id) => engine.isPlaying(id),
+    trigger: (sound) => void trigger(sound),
+    stopAll: () => void engine.stopAll(),
+    volume: (target) =>
+      target === 'sounds' ? state.lib.settings.soundsVolume : state.lib.settings.masterVolume,
+    setVolume: (target, value) => {
+      if (target === 'sounds') state.lib.settings.soundsVolume = value;
+      else state.lib.settings.masterVolume = value;
+      syncVolumeControls(state.lib.settings);
+      engine.setLevels(effectiveSettings());
+      save();
+    },
+    toast: (message, bad) => toast(message, bad),
+  });
 
   bindEvents();
   setView('sounds');

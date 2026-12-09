@@ -52,7 +52,10 @@
       "provider": "github",
       "owner": "Dolfijn004",
       "repo": "Sidetone"
-    }
+    },
+    "asarUnpack": [
+      "**/node_modules/node-hid/**"
+    ]
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
@@ -61,9 +64,11 @@
     "typescript": "^5.7.2"
   },
   "dependencies": {
-    "electron-updater": "6.8.12"
+    "electron-updater": "6.8.12",
+    "node-hid": "^3.4.0"
   },
   "allowScripts": {
-    "electron@33.4.11": true
+    "electron@33.4.11": true,
+    "node-hid@3.4.0": true
   }
 }

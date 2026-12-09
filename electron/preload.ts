@@ -2,6 +2,17 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 const api = {
   getLibrary: () => ipcRenderer.invoke('library:get'),
+  getDeck: () => ipcRenderer.invoke('deck:get'),
+  setDeckEnabled: (enabled: boolean) => ipcRenderer.invoke('deck:setEnabled', enabled),
+  setDeckSlot: (slot: number, soundId: string) => ipcRenderer.invoke('deck:setSlot', { slot, soundId }),
+  selectDeckSlot: (slot: number) => ipcRenderer.invoke('deck:select', slot),
+  setDeckImages: (images: { slot: number; data: string }[]) => ipcRenderer.invoke('deck:images', images),
+  onDeckState: (cb: (state: unknown) => void) => {
+    ipcRenderer.on('deck:state', (_event, state: unknown) => cb(state));
+  },
+  onDeckAction: (cb: (action: unknown) => void) => {
+    ipcRenderer.on('deck:action', (_event, action: unknown) => cb(action));
+  },
   patchSound: (sound: unknown) => ipcRenderer.invoke('library:patchSound', sound),
   patchSettings: (settings: unknown) => ipcRenderer.invoke('library:patchSettings', settings),
   setScenes: (scenes: unknown) => ipcRenderer.invoke('library:setScenes', scenes),
