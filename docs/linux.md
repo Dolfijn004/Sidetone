@@ -137,7 +137,8 @@ Chromium captures the computer's own output only on Windows. That is why the
 | Link import (yt-dlp + ffmpeg) | yes, `yt-dlp_linux` and the system `ffmpeg` |
 | Text to speech | yes, through `espeak-ng` |
 | In-app updates | no; update from source or from your distro |
-| Installer, `.deb`, `.rpm`, AppImage | not built yet |
+| AppImage | yes, `npm run dist:linux` |
+| `.deb`, `.rpm`, a package-manager install | not built yet |
 
 ## Known limits
 
