@@ -1,0 +1,30 @@
+{
+  "_type": "playlist",
+  "entries": [
+    {
+      "id": "abc123DEF45",
+      "title": "Carly Rae Jepsen - Run Away With Me (Audio)",
+      "channel": "Carly Rae Jepsen",
+      "duration": 251,
+      "webpage_url": "https://www.youtube.com/watch?v=abc123DEF45"
+    },
+    {
+      "id": "xyz987UVW65",
+      "title": "Run Away With Me (Live)",
+      "uploader": "Concert Clips",
+      "duration": 260,
+      "webpage_url": "https://www.youtube.com/watch?v=xyz987UVW65"
+    },
+    {
+      "id": "abc123DEF45",
+      "title": "Carly Rae Jepsen - Run Away With Me (Audio)",
+      "channel": "Carly Rae Jepsen",
+      "duration": 251,
+      "webpage_url": "https://www.youtube.com/watch?v=abc123DEF45"
+    },
+    {
+      "id": "noTitle",
+      "channel": "Broken entry"
+    }
+  ]
+}

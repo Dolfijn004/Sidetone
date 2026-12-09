@@ -16,6 +16,9 @@ import type {
   SortBy,
   Sound,
   SoundOutput,
+  SpotifyMatch,
+  SpotifyPreview,
+  SpotifyTrack,
   TtsVoice,
   UpdateState,
 } from './types.js';
@@ -49,6 +52,16 @@ const state = {
 };
 
 const peaks = new Map<string, Float32Array>();
+const coverCache = new Map<string, string>();
+
+/** Cover art is stored beside the library; load each file once per session. */
+async function loadCover(file: string): Promise<string> {
+  const known = coverCache.get(file);
+  if (known !== undefined) return known;
+  const data = await window.api.readCover(file);
+  coverCache.set(file, data);
+  return data;
+}
 let dragging: string | null = null;
 let draggingScene: string | null = null;
 let dismissPadMenu: (() => void) | null = null;
@@ -124,6 +137,12 @@ const linkSuccessEl = $<HTMLElement>('linkSuccess');
 const linkSuccessTitleEl = $<HTMLElement>('linkSuccessTitle');
 const linkSuccessMetaEl = $<HTMLElement>('linkSuccessMeta');
 const linkDoneButton = $<HTMLButtonElement>('btnLinkDone');
+const spotifyBlockEl = $<HTMLElement>('spotifyBlock');
+const spotifyCoverEl = $<HTMLImageElement>('spotifyCover');
+const spotifyNameEl = $<HTMLElement>('spotifyName');
+const spotifyMetaEl = $<HTMLElement>('spotifyMeta');
+const spotifyListEl = $<HTMLElement>('spotifyList');
+const spotifyCountEl = $<HTMLElement>('spotifyCount');
 const selectBtn = $<HTMLButtonElement>('btnSelect');
 const selectionBarEl = $<HTMLElement>('selectionBar');
 const selectionCountEl = $<HTMLElement>('selectionCount');
@@ -1435,7 +1454,7 @@ function padFor(sound: Sound): HTMLElement {
     style: `--accent:${sound.color}`,
     'data-id': sound.id,
     draggable: manual ? 'true' : undefined,
-    title: `${sound.name}${missing ? ' (file missing)' : ''} — right-click for actions${manual ? ' · drag or Alt+←/→ to move' : ''}`,
+    title: `${sound.name}${sound.artist ? ` — ${sound.artist}` : ''}${sound.album ? ` · ${sound.album}` : ''}${missing ? ' (file missing)' : ''} — right-click for actions${manual ? ' · drag or Alt+←/→ to move' : ''}`,
   });
   if (manual) bindPadDrag(pad, sound);
   pad.addEventListener('contextmenu', (event) => {
@@ -1455,6 +1474,15 @@ function padFor(sound: Sound): HTMLElement {
       title: sound.duration ? `Full file length ${formatClock(sound.duration)}` : undefined,
     }),
   );
+
+  const art = sound.cover ? h('img', { class: 'padArt', alt: '', loading: 'lazy' }) : null;
+  if (art && sound.cover) {
+    void loadCover(sound.cover)
+      .then((src) => {
+        if (src) art.src = src;
+      })
+      .catch(() => undefined);
+  }
 
   const hit = h(
     'button',
@@ -1476,8 +1504,9 @@ function padFor(sound: Sound): HTMLElement {
         void trigger(sound);
       },
     },
-    h('span', { class: 'emoji', text: sound.emoji || '🔊' }),
+    art ?? h('span', { class: 'emoji', text: sound.emoji || '🔊' }),
     h('span', { class: 'name', text: sound.name }),
+    sound.artist ? h('span', { class: 'padArtist', text: sound.artist }) : null,
     meta,
   );
 
@@ -2827,6 +2856,8 @@ function bindEvents(): void {
     save();
   });
   $<HTMLButtonElement>('btnLinkInfo').addEventListener('click', () => void inspectLink());
+  $<HTMLButtonElement>('btnSpotifyAll').addEventListener('click', () => setSpotifySelection(true));
+  $<HTMLButtonElement>('btnSpotifyNone').addEventListener('click', () => setSpotifySelection(false));
 
   boardSel.addEventListener('change', () => {
     state.lib.settings.boardDeviceId = boardSel.value;
@@ -4312,6 +4343,7 @@ function clearLinkPreview(): void {
   linkPreviewMetaEl.textContent = '';
   linkPreviewMetaEl.classList.remove('bad');
   linkStatusEl.textContent = '';
+  resetSpotifyPanel();
   clearLinkSuccess();
 }
 
@@ -4332,6 +4364,10 @@ async function inspectLink(): Promise<void> {
   if (!/^https?:\/\//i.test(url)) {
     toast('Paste a full http(s) link.', true);
     linkUrlEl.focus();
+    return;
+  }
+  if (isSpotifyLink(url)) {
+    await loadSpotifyPreview(url);
     return;
   }
   clearLinkSuccess();
@@ -4385,6 +4421,10 @@ async function downloadLink(): Promise<void> {
     linkUrlEl.focus();
     return;
   }
+  if (isSpotifyLink(url)) {
+    await spotifyAction(url);
+    return;
+  }
   const button = $<HTMLButtonElement>('btnLinkGo');
   const cancelButton = $<HTMLButtonElement>('btnLinkCancel');
   const label = button.textContent ?? 'Download and add';
@@ -4413,6 +4453,291 @@ async function downloadLink(): Promise<void> {
     cancelButton.hidden = true;
     linkStatusEl.textContent = '';
   }
+}
+
+// ------------------------------------------------------------ spotify importer
+
+const SPOTIFY_LINK_RE =
+  /^https?:\/\/open\.spotify\.com\/(?:embed\/)?(?:intl-[a-z]{2,3}(?:-[a-z]{2,4})?\/)?(?:track|album|playlist)\//i;
+
+type SpotifyRow = {
+  track: SpotifyTrack;
+  on: boolean;
+  matches: SpotifyMatch[];
+  pick: number;
+  status: string;
+  bad: boolean;
+};
+
+let spotifyState: {
+  url: string;
+  preview: SpotifyPreview;
+  rows: SpotifyRow[];
+  phase: 'preview' | 'matches';
+} | null = null;
+
+function isSpotifyLink(value: string): boolean {
+  return SPOTIFY_LINK_RE.test(value.trim());
+}
+
+function resetSpotifyPanel(): void {
+  spotifyState = null;
+  spotifyBlockEl.hidden = true;
+  spotifyListEl.replaceChildren();
+  spotifyNameEl.textContent = '';
+  spotifyMetaEl.textContent = '';
+  spotifyCountEl.textContent = '';
+  spotifyCoverEl.hidden = true;
+  spotifyCoverEl.removeAttribute('src');
+  $<HTMLButtonElement>('btnLinkGo').textContent = 'Download and add';
+}
+
+function updateSpotifyCount(): void {
+  if (!spotifyState) {
+    spotifyCountEl.textContent = '';
+    return;
+  }
+  const chosen = spotifyState.rows.filter((row) => row.on).length;
+  spotifyCountEl.textContent = `${chosen} of ${spotifyState.rows.length} selected`;
+}
+
+function setSpotifySelection(on: boolean): void {
+  if (!spotifyState) return;
+  for (const row of spotifyState.rows) row.on = on;
+  renderSpotifyRows();
+  updateSpotifyCount();
+}
+
+function renderSpotifyRows(): void {
+  if (!spotifyState) return;
+  const picking = spotifyState.phase === 'matches';
+  spotifyListEl.replaceChildren();
+  for (const row of spotifyState.rows) {
+    const check = h('input', {
+      type: 'checkbox',
+      class: 'spotifyCheck',
+      'aria-label': `Include ${row.track.title}`,
+    }) as HTMLInputElement;
+    check.checked = row.on;
+    check.addEventListener('change', () => {
+      row.on = check.checked;
+      updateSpotifyCount();
+    });
+    const copy = h(
+      'div',
+      { class: 'spotifyRowCopy' },
+      h('span', { class: 'spotifyRowTitle', text: row.track.title }),
+      h('span', {
+        class: 'spotifyRowMeta',
+        text: [row.track.artist, row.track.album, row.track.duration ? formatClock(row.track.duration) : '']
+          .filter(Boolean)
+          .join('  ·  '),
+      }),
+    );
+    const line = h(
+      'div',
+      { class: 'spotifyRow' },
+      check,
+      copy,
+      h('span', { class: row.bad ? 'spotifyRowState bad' : 'spotifyRowState', text: row.status }),
+    );
+    if (picking && row.matches.length) {
+      const pick = h('select', { class: 'edSelect spotifyPick', 'aria-label': `Result for ${row.track.title}` });
+      row.matches.forEach((match, index) => {
+        pick.append(
+          h('option', {
+            value: String(index),
+            text: [match.title, match.channel, match.duration ? formatClock(match.duration) : ''].filter(Boolean).join(' · '),
+          }),
+        );
+      });
+      pick.value = String(Math.min(row.pick, row.matches.length - 1));
+      pick.addEventListener('change', () => {
+        row.pick = Math.max(0, Number(pick.value) || 0);
+      });
+      line.append(pick);
+    }
+    spotifyListEl.append(line);
+  }
+  updateSpotifyCount();
+}
+
+function renderSpotifyPanel(): void {
+  if (!spotifyState) {
+    spotifyBlockEl.hidden = true;
+    return;
+  }
+  const { preview, rows } = spotifyState;
+  spotifyBlockEl.hidden = false;
+  if (preview.cover) {
+    spotifyCoverEl.src = preview.cover;
+    spotifyCoverEl.hidden = false;
+  } else {
+    spotifyCoverEl.hidden = true;
+  }
+  spotifyNameEl.textContent = preview.name;
+  const kind = preview.kind === 'playlist' ? 'Playlist' : preview.kind === 'album' ? 'Album' : 'Track';
+  const parts = [kind, preview.owner, `${rows.length} track${rows.length === 1 ? '' : 's'}`].filter(Boolean);
+  if (preview.ignored) parts.push(`${preview.ignored} entry skipped`);
+  spotifyMetaEl.textContent = parts.join('  ·  ');
+  renderSpotifyRows();
+}
+
+async function loadSpotifyPreview(url: string): Promise<void> {
+  if (linkBusy) return;
+  const button = $<HTMLButtonElement>('btnLinkGo');
+  const infoButton = $<HTMLButtonElement>('btnLinkInfo');
+  clearLinkSuccess();
+  linkPreviewEl.hidden = true;
+  linkBusy = true;
+  infoButton.disabled = true;
+  button.disabled = true;
+  button.textContent = 'Reading…';
+  linkStatusEl.textContent = 'Reading the Spotify link…';
+  try {
+    const preview = await window.api.inspectSpotify({ url });
+    spotifyState = {
+      url,
+      preview,
+      rows: preview.tracks.map((track) => ({ track, on: true, matches: [], pick: 0, status: '', bad: false })),
+      phase: 'preview',
+    };
+    renderSpotifyPanel();
+    button.textContent = 'Find matches';
+    linkStatusEl.textContent = preview.tracks.length
+      ? 'Spotify sends the track details, not the audio. Sidetone searches each track on YouTube, and you pick the right result.'
+      : 'Spotify listed no tracks for this link. Paste the separate track links instead.';
+    if (!preview.tracks.length) spotifyBlockEl.hidden = true;
+  } catch (err) {
+    resetSpotifyPanel();
+    linkStatusEl.textContent = '';
+    toast(`Could not read the Spotify link: ${cleanIpcError(err)}`, true);
+  } finally {
+    linkBusy = false;
+    infoButton.disabled = false;
+    button.disabled = false;
+  }
+}
+
+async function findSpotifyMatches(): Promise<void> {
+  if (!spotifyState || linkBusy) return;
+  const chosen = spotifyState.rows.filter((row) => row.on);
+  if (!chosen.length) {
+    toast('Select at least one track.', true);
+    return;
+  }
+  const stateNow = spotifyState;
+  const button = $<HTMLButtonElement>('btnLinkGo');
+  const cancelButton = $<HTMLButtonElement>('btnLinkCancel');
+  linkBusy = true;
+  button.disabled = true;
+  button.textContent = 'Searching…';
+  cancelButton.hidden = false;
+  try {
+    for (const [index, row] of chosen.entries()) {
+      row.status = 'Searching…';
+      row.bad = false;
+      renderSpotifyRows();
+      linkStatusEl.textContent = `Searching ${index + 1} of ${chosen.length}: ${row.track.title}`;
+      try {
+        const matches = await window.api.searchSpotify({ track: row.track });
+        row.matches = matches;
+        row.pick = 0;
+        if (matches.length) {
+          row.status = `${matches.length} result${matches.length === 1 ? '' : 's'}`;
+        } else {
+          row.bad = true;
+          row.status = 'No match found. Add this one by link instead.';
+        }
+      } catch (err) {
+        row.matches = [];
+        row.bad = true;
+        row.status = cleanIpcError(err);
+      }
+      renderSpotifyRows();
+    }
+    stateNow.phase = 'matches';
+    renderSpotifyRows();
+    const found = stateNow.rows.filter((row) => row.on && row.matches.length).length;
+    linkStatusEl.textContent = `Found a match for ${found} of ${chosen.length} track${chosen.length === 1 ? '' : 's'}. Check the list, then download.`;
+    button.textContent = found ? 'Download selected' : 'Find matches';
+  } finally {
+    linkBusy = false;
+    button.disabled = false;
+    cancelButton.hidden = true;
+  }
+}
+
+async function importSpotifyTracks(): Promise<void> {
+  if (!spotifyState || linkBusy) return;
+  const stateNow = spotifyState;
+  const chosen = stateNow.rows.filter((row) => row.on && row.matches.length);
+  if (!chosen.length) {
+    toast('No track has a match to download.', true);
+    return;
+  }
+  const button = $<HTMLButtonElement>('btnLinkGo');
+  const cancelButton = $<HTMLButtonElement>('btnLinkCancel');
+  const format = linkFormatEl.value as LinkFormat;
+  let added = 0;
+  const failed: string[] = [];
+  linkBusy = true;
+  button.disabled = true;
+  button.textContent = 'Downloading…';
+  cancelButton.hidden = false;
+  try {
+    for (const [index, row] of chosen.entries()) {
+      const match = row.matches[Math.min(row.pick, row.matches.length - 1)];
+      row.status = 'Downloading…';
+      row.bad = false;
+      renderSpotifyRows();
+      linkStatusEl.textContent = `Downloading ${index + 1} of ${chosen.length}: ${row.track.title}`;
+      try {
+        const sound = await window.api.downloadSpotify({
+          track: row.track,
+          url: match.url,
+          coverFile: stateNow.preview.coverFile,
+          format,
+        });
+        adoptSound(sound);
+        void fillDuration(sound);
+        added += 1;
+        row.status = 'Added';
+      } catch (err) {
+        // A failed track keeps its row, so nothing disappears without a reason.
+        const message = cleanIpcError(err);
+        row.status = message;
+        row.bad = true;
+        failed.push(message);
+      }
+      renderSpotifyRows();
+    }
+    renderAll();
+    save();
+    const summary = `${added} track${added === 1 ? '' : 's'} added${failed.length ? `, ${failed.length} failed` : ''}`;
+    linkStatusEl.textContent = failed.length
+      ? `${summary}. ${failed.slice(0, 3).join('  ·  ')}${failed.length > 3 ? '  ·  …' : ''}`
+      : summary;
+    if (added) toast(summary);
+    if (failed.length) toast(`${failed.length} track${failed.length === 1 ? '' : 's'} failed. See the list.`, true);
+  } finally {
+    linkBusy = false;
+    button.disabled = false;
+    button.textContent = 'Download selected';
+    cancelButton.hidden = true;
+  }
+}
+
+async function spotifyAction(url: string): Promise<void> {
+  if (!spotifyState || spotifyState.url !== url) {
+    await loadSpotifyPreview(url);
+    return;
+  }
+  if (spotifyState.phase === 'preview') {
+    await findSpotifyMatches();
+    return;
+  }
+  await importSpotifyTracks();
 }
 
 async function updateDownloader(): Promise<void> {
