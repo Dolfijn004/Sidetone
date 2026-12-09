@@ -32,7 +32,7 @@ node_modules/.bin/electron . --no-sandbox --disable-gpu --disable-dev-shm-usage 
 APP=$!
 sleep 18
 echo "=== windows on the display"
-xwininfo -root -tree 2>&1 | grep -iE 'soundboard|electron' || echo "(no window matched)"
+xwininfo -root -tree 2>&1 | grep -iE 'sidetone|soundboard|electron' || echo "(no window matched)"
 echo "=== screenshot"
 import -window root "/out/${DISTRO:-unknown}-app.png" && echo "screenshot ok" || echo "SCREENSHOT-FAILED"
 echo "=== electron stdout/stderr"

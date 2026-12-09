@@ -152,6 +152,28 @@ Chromium captures the computer's own output only on Windows. That is why the
 - **Updates.** The updater replaces the NSIS installer only. The panel shows that in-app
   updates are unavailable.
 
+## AppImage
+
+`npm run dist:linux` builds `release/Sidetone-<version>.AppImage` with electron-builder. The
+file carries Electron, so the target machine needs no Node.js. It is the same version and
+name as the Windows installer.
+
+```bash
+chmod +x Sidetone-1.0.5.AppImage
+./Sidetone-1.0.5.AppImage
+```
+
+The AppImage mounts itself with FUSE. Ubuntu 24.04 needs `libfuse2t64` for that; Arch has
+the `fuse2` package in the AUR only. Without FUSE both start with one variable:
+
+```bash
+APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-1.0.5.AppImage
+```
+
+The app writes to `~/.config/Sidetone` and creates the `Soundboard` sink on start, exactly
+like the source build. There is no `.deb`, no `.rpm` and no AppImage desktop integration:
+the file is meant to run from wherever you put it.
+
 ## Container test
 
 The whole app was built and started headless in three containers. From the repo root:
@@ -174,17 +196,36 @@ done
 `out/<distro>-app.png`. `test-user.sh` prints the app log; `sink-check.js` proves Chromium
 can list and select the virtual sink.
 
-All three runs passed `npm run typecheck`, `npm test` (13 tests) and the sink check, kept
-the window at 1200x820 with the tray ready, and left the app running:
+All three runs passed `npm run typecheck`, `npm test` and the sink check, kept the window at
+1200x820 with the tray ready, and left the app running:
 
 | Distro | Node | Window | Tray | Sink check |
 | --- | --- | --- | --- | --- |
-| Debian 12 | 20.18.1 | `0x200003 "Soundboard"` | ready | selects `Soundboard` |
-| Ubuntu 24.04 | 20.18.1 | `0x200003 "Soundboard"` | ready | selects `Soundboard` |
-| Arch Linux | 26.15.0 | `0x200003 "Soundboard"` | ready | selects `Soundboard` |
+| Debian 12 | 20.18.1 | `0x200003 "Sidetone"` | ready | selects `Soundboard` |
+| Ubuntu 24.04 | 20.18.1 | `0x200003 "Sidetone"` | ready | selects `Soundboard` |
+| Arch Linux | 26.15.0 | `0x200003 "Sidetone"` | ready | selects `Soundboard` |
+
+The built AppImage was tested in the same way, with `APPIMAGE_EXTRACT_AND_RUN=1` because
+the containers have no FUSE. It started from the packaged file, made the `Soundboard` sink
+itself, showed the window and the tray, and `npm test` passed in the same container:
+
+| Distro | Window | Tray | Sink created | `npm test` |
+| --- | --- | --- | --- | --- |
+| Ubuntu 24.04 | `0x200003 "Sidetone"` | ready | `Soundboard` | 17 pass, 0 fail |
+| Arch Linux | `0x200003 "Sidetone"` | ready | `Soundboard` | 17 pass, 0 fail |
+
+```bash
+docker build -t sbl-ubuntu -f tests/containers/Dockerfile.ubuntu tests/containers
+docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
+  bash /src/tests/containers/build-appimage.sh
+docker run --rm -e DISTRO=ubuntu -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
+  bash /src/tests/containers/test-appimage.sh /out/Sidetone-1.0.5.AppImage
+```
 
 The screenshots below are from those runs:
 
 ![The sounds view on Debian 12](linux-screenshots/debian.png)
 ![The sounds view on Ubuntu 24.04](linux-screenshots/ubuntu.png)
 ![The sounds view on Arch Linux](linux-screenshots/arch.png)
+![The AppImage on Ubuntu 24.04](linux-screenshots/ubuntu-appimage.png)
+![The AppImage on Arch Linux](linux-screenshots/arch-appimage.png)
