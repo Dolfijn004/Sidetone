@@ -1072,7 +1072,7 @@ select:focus {
 
 .fuseBanner {
   position: fixed;
-  top: 14px;
+  bottom: 72px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 60;

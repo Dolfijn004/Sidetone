@@ -227,10 +227,14 @@ container:
 
 | Distro | FUSE | Window | Tray | Sink created | `npm test` |
 | --- | --- | --- | --- | --- | --- |
-| Ubuntu 24.04 | yes (libfuse2t64) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
-| Ubuntu 24.04 | no (extract and run) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
-| Arch Linux | yes | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
-| Arch Linux | no (extract and run) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
+| Ubuntu 24.04 | yes (`libfuse2t64` + `fuse`) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
+| Ubuntu 24.04 | no (`/dev/fuse` absent) | `0x200003 "Sidetone"` + banner | ready | `Soundboard` | 29 pass, 0 fail |
+| Arch Linux | yes (`fuse2`) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
+| Arch Linux | no (`/dev/fuse` absent) | `0x200003 "Sidetone"` + banner | ready | `Soundboard` | 29 pass, 0 fail |
+
+The runs without `/dev/fuse` used `APPIMAGE_EXTRACT_AND_RUN=1` and logged
+`[fuse] libfuse.so.2 or /dev/fuse is missing`; the banner with the package names appeared
+in the window.
 
 ```bash
 docker build -t sbl-ubuntu -f tests/containers/Dockerfile.ubuntu tests/containers
@@ -245,5 +249,7 @@ The screenshots below are from those runs:
 ![The sounds view on Debian 12](linux-screenshots/debian.png)
 ![The sounds view on Ubuntu 24.04](linux-screenshots/ubuntu.png)
 ![The sounds view on Arch Linux](linux-screenshots/arch.png)
-![The AppImage on Ubuntu 24.04](linux-screenshots/ubuntu-appimage.png)
-![The AppImage on Arch Linux](linux-screenshots/arch-appimage.png)
+![The AppImage on Ubuntu 24.04 with FUSE](linux-screenshots/ubuntu-appimage-fuse.png)
+![The AppImage on Ubuntu 24.04 without FUSE, with the banner](linux-screenshots/ubuntu-appimage-nofuse.png)
+![The AppImage on Arch Linux with FUSE](linux-screenshots/arch-appimage-fuse.png)
+![The AppImage on Arch Linux without FUSE, with the banner](linux-screenshots/arch-appimage-nofuse.png)
