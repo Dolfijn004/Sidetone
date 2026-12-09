@@ -37,7 +37,8 @@ License, version 3. The installer is not signed with a commercial certificate.
 
 ## Install
 
-1. Run `Sidetone-Setup-1.0.5.exe`.
+1. Open [the releases page](https://github.com/Dolfijn004/Sidetone/releases) and run the
+   newest `Sidetone-Setup-<version>.exe`.
 2. Windows will probably show **“Windows protected your PC”**. Click **More info**, then
    **Run anyway**. That warning appears because the installer is not code-signed; it does
    not mean anything is wrong with it.

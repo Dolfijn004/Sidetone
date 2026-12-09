@@ -2,7 +2,8 @@
 
 ## Supported version
 
-Only the newest release gets security fixes. That is 1.0.5 today.
+Only the newest release gets security fixes. The newest version is the first one on
+[the releases page](https://github.com/Dolfijn004/Sidetone/releases).
 
 ## Report a problem privately
 

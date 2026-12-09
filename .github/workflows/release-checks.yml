@@ -49,6 +49,11 @@ jobs:
   publish:
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
     needs: check
+    # One publish at a time. A second push waits, then sees the release and stops,
+    # so two merges with the same version cannot upload at once.
+    concurrency:
+      group: sidetone-publish
+      cancel-in-progress: false
     runs-on: windows-latest
     timeout-minutes: 30
     permissions:
