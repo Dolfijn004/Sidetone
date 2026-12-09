@@ -1,10 +1,10 @@
 {
   "name": "soundboard",
-  "productName": "Soundboard",
-  "version": "1.0.3",
+  "productName": "Sidetone",
+  "version": "1.0.4",
   "private": true,
   "license": "GPL-3.0-only",
-  "description": "Desktop soundboard with per-app audio routing, mic passthrough and global hotkeys",
+  "description": "Sidetone: a Windows soundboard with per-app audio routing, mic passthrough and global hotkeys",
   "author": "Dolfijn",
   "main": "dist/electron/main.js",
   "scripts": {
@@ -44,7 +44,7 @@
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
-      "artifactName": "Soundboard-Setup-${version}.${ext}",
+      "artifactName": "Sidetone-Setup-${version}.${ext}",
       "include": "build/installer.nsh",
       "deleteAppDataOnUninstall": false
     },

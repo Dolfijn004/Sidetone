@@ -2,7 +2,7 @@
 
 ## Supported version
 
-Only the newest release gets security fixes. That is 1.0.3 today.
+Only the newest release gets security fixes. That is 1.0.4 today.
 
 ## Report a problem privately
 
@@ -16,7 +16,7 @@ If the form is not open to you, send a private message to Dolfijn004 on GitHub.
 
 Please include:
 
-- the Soundboard version (Settings → About),
+- the Sidetone version (Settings → About),
 - your Windows version,
 - what happens, and the steps that make it happen,
 - any file or link that helps.

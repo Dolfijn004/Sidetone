@@ -6,17 +6,17 @@
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:"
     />
-    <title>Soundboard</title>
+    <title>Sidetone</title>
     <link rel="stylesheet" href="./styles.css" />
   </head>
   <body>
     <div class="appShell">
-      <aside class="sidebar" aria-label="Soundboard">
+      <aside class="sidebar" aria-label="Sidetone">
         <div class="sideBrand">
           <img class="logo" src="./app-icon.png" alt="" draggable="false" />
           <div class="sideBrandCopy">
-            <h1>Soundboard</h1>
-            <p>by Dolfijn · <span class="appVersion">v1.0.3</span></p>
+            <h1>Sidetone</h1>
+            <p>by Dolfijn · <span class="appVersion">v1.0.4</span></p>
           </div>
         </div>
 
@@ -57,7 +57,7 @@
         <div class="sideFooter">
           <span>by Dolfijn</span>
           <span class="sideFooterSpacer"></span>
-          <span class="appVersion">v1.0.3</span>
+          <span class="appVersion">v1.0.4</span>
         </div>
       </aside>
 
@@ -127,7 +127,7 @@
                     <span class="hint">Per-pad routing can override this</span>
                   </div>
                   <div class="field">
-                    <label for="devBoard">Soundboard output <em>what other people hear</em></label>
+                    <label for="devBoard">Sidetone output <em>what other people hear</em></label>
                     <div class="row">
                       <select id="devBoard"></select>
                       <button id="btnCable" class="btn ghost" title="Pick a virtual cable automatically">Use cable</button>
@@ -168,7 +168,7 @@
                   </div>
                   <div class="helpSteps">
                     <span>1. Install VB-CABLE and reboot if it asks.</span>
-                    <span>2. Pick your cable as the soundboard output.</span>
+                    <span>2. Pick your cable as the Sidetone output.</span>
                     <span>3. Set Discord's mic to CABLE Output.</span>
                   </div>
                 </section>
@@ -226,7 +226,7 @@
                     <span class="hint" id="cableCheckState">Checking…</span>
                   </div>
                   <div class="checkRows">
-                    <div class="checkRow"><span class="checkMark" id="cableCheckBoardMark">•</span><span id="cableCheckBoard">Soundboard output</span></div>
+                    <div class="checkRow"><span class="checkMark" id="cableCheckBoardMark">•</span><span id="cableCheckBoard">Sidetone output</span></div>
                     <div class="checkRow manual"><span class="checkMark">↗</span><span id="cableCheckDiscord">Check in Discord: set its input to CABLE Output.</span></div>
                     <div class="checkRow"><span class="checkMark" id="cableCheckMicMark">•</span><span id="cableCheckMic">Mic passthrough off</span></div>
                   </div>
@@ -245,7 +245,7 @@
               <h2>Settings</h2>
               <p>App behavior, shortcuts, data and updates.</p>
             </div>
-            <span class="versionPill"><span class="appVersion">v1.0.3</span> · Windows</span>
+            <span class="versionPill"><span class="appVersion">v1.0.4</span> · Windows</span>
           </header>
 
           <div class="pageScroll">
@@ -260,7 +260,7 @@
                     <input type="checkbox" id="chkCloseToTray" class="switch" />
                   </label>
                   <label class="switchRow">
-                    <span><strong>Start with Windows</strong><small>Open Soundboard when you sign in.</small></span>
+                    <span><strong>Start with Windows</strong><small>Open Sidetone when you sign in.</small></span>
                     <input type="checkbox" id="chkOpenAtLogin" class="switch" />
                   </label>
                   <div class="field">
@@ -298,10 +298,10 @@
                   <div class="cardHead">
                     <div class="cardTitle"><span class="cardIcon" aria-hidden="true">✨</span><h3>About</h3></div>
                   </div>
-                  <span class="aboutName">Soundboard by Dolfijn</span>
-                  <span class="hint">Windows 10/11 64-bit · <span class="appVersion">v1.0.3</span></span>
+                  <span class="aboutName">Sidetone by Dolfijn</span>
+                  <span class="hint">Windows 10/11 64-bit · <span class="appVersion">v1.0.4</span></span>
                   <div class="row">
-                    <button id="btnSource" class="btn ghost small" title="Open the Soundboard source code on GitHub">Source code ↗</button>
+                    <button id="btnSource" class="btn ghost small" title="Open the Sidetone source code on GitHub">Source code ↗</button>
                   </div>
                 </section>
               </div>

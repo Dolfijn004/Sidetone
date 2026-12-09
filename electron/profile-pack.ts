@@ -182,10 +182,10 @@ function hotkeyConflicts(sounds: ProfileSound[], settings: Record<string, unknow
 /** Validate the profile manifest; unknown fields are dropped and numbers are clamped. */
 function readManifest(raw: unknown): ProfileManifest {
   const value = (raw ?? {}) as Record<string, unknown>;
-  if (value.format !== PROFILE_FORMAT) throw new Error('That file is not a Soundboard profile.');
+  if (value.format !== PROFILE_FORMAT) throw new Error('That file is not a Sidetone profile.');
   const version = finite(value.version, 0);
   if (version > PROFILE_VERSION) {
-    throw new Error('That profile was made by a newer version of Soundboard.');
+    throw new Error('That profile was made by a newer version of Sidetone.');
   }
   if (!Array.isArray(value.sounds)) throw new Error('That profile has no sounds list.');
 
@@ -207,7 +207,7 @@ function readManifest(raw: unknown): ProfileManifest {
   return {
     format: PROFILE_FORMAT,
     version: PROFILE_VERSION,
-    app: text(value.app, 'Soundboard', 80),
+    app: text(value.app, 'Sidetone', 80),
     exportedAt: text(value.exportedAt, '', 40),
     settings,
     collections,
@@ -235,11 +235,11 @@ export function parseProfile(buffer: Buffer): ParsedProfile {
   try {
     files = readZip(buffer);
   } catch {
-    throw new Error('That file is not a Soundboard profile.');
+    throw new Error('That file is not a Sidetone profile.');
   }
   const manifestBytes = files.get('profile.json');
   if (!manifestBytes && files.has('library.json')) {
-    throw new Error('That is a shared .sbpack, not a private Soundboard profile. Use Import library instead.');
+    throw new Error('That is a shared .sbpack, not a private Sidetone profile. Use Import library instead.');
   }
   if (!manifestBytes) throw new Error('That profile has no profile.json.');
   let raw: unknown;

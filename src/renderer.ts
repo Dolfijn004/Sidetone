@@ -669,8 +669,8 @@ function updateRouteSummary(): void {
   cableCheckIconEl.classList.toggle('warnIcon', !cable);
   cableCheckBoardMarkEl.textContent = cable ? '✓' : '•';
   cableCheckBoardEl.textContent = cable
-    ? `Soundboard output → ${boardName}`
-    : `Soundboard output → ${boardName} (pick your cable)`;
+    ? `Sidetone output → ${boardName}`
+    : `Sidetone output → ${boardName} (pick your cable)`;
   cableCheckMicMarkEl.textContent = settings.micPassthrough ? '✓' : '•';
   cableCheckMicEl.textContent = settings.micPassthrough
     ? 'Mic passthrough → on'
@@ -687,7 +687,7 @@ function updateWarning(): void {
     problems.push('This Chromium build cannot select audio outputs, so everything plays on your system default device.');
   }
   if (!boardSel.value) {
-    problems.push('The soundboard is on your system default output — most voice-chat apps will not hear it. Pick your virtual cable as the soundboard output.');
+    problems.push('The soundboard is on your system default output — most voice-chat apps will not hear it. Pick your virtual cable as the Sidetone output.');
   } else if (!CABLE_RE.test(boardName)) {
     problems.push(`Sounds and mic are being sent to "${boardName}". If that is a speaker, use headphones to avoid feedback; if it is a cable, you are all set.`);
   }
@@ -1929,8 +1929,8 @@ function renderEditor(): void {
   const outputSelect = h(
     'select',
     { class: 'edSelect', 'aria-label': 'Pad output' },
-    h('option', { value: 'both', text: 'Soundboard and my headphones' }),
-    h('option', { value: 'board', text: 'Soundboard only (other people)' }),
+    h('option', { value: 'both', text: 'Sidetone and my headphones' }),
+    h('option', { value: 'board', text: 'Sidetone only (other people)' }),
     h('option', { value: 'monitor', text: 'My headphones only' }),
   ) as HTMLSelectElement;
   outputSelect.value = sound.output ?? 'both';
@@ -2563,7 +2563,7 @@ function globalHotkeyOwner(
   if (!key) return null;
   const entries: { slot: GlobalHotkeySlot; label: string; hotkey: string }[] = [
     { slot: 'panic', label: 'Stop everything', hotkey: state.lib.settings.panicHotkey },
-    { slot: 'show', label: 'Show Soundboard', hotkey: state.lib.settings.showHotkey },
+    { slot: 'show', label: 'Show Sidetone', hotkey: state.lib.settings.showHotkey },
     { slot: 'record', label: 'Record', hotkey: state.lib.settings.recordHotkey },
   ];
   return (
@@ -2743,7 +2743,7 @@ function bindEvents(): void {
     boardSel.value = cable.deviceId;
     save();
     void applyRouting(true);
-    toast(`Soundboard output → ${cable.label}`);
+    toast(`Sidetone output → ${cable.label}`);
   });
 
   $<HTMLButtonElement>('btnMicPerm').addEventListener('click', () => void grantAccess());
@@ -2996,7 +2996,7 @@ function bindEvents(): void {
         state.capturingShow = false;
         save();
         refreshControls();
-        toast(`Show Soundboard: ${accelerator}`);
+        toast(`Show Sidetone: ${accelerator}`);
         return;
       }
 
@@ -4117,7 +4117,7 @@ function renderProfilePanel(): void {
   addProfileWarning(
     `Restoring replaces your current ${info.currentSounds} sound${info.currentSounds === 1 ? '' : 's'} and ${info.currentCollections} collection${
       info.currentCollections === 1 ? '' : 's'
-    }, plus all settings and hotkeys. A safety copy is written to the Soundboard backups folder first.`,
+    }, plus all settings and hotkeys. A safety copy is written to the Sidetone backups folder first.`,
     true,
   );
   if (!info.soundCount) {

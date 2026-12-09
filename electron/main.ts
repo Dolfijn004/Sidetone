@@ -58,6 +58,12 @@ if (profileOverride) {
   app.setPath('userData', dir);
 }
 
+// The product is Sidetone from 1.0.4, but the data folder keeps its old name so
+// the library, log and backups of earlier versions stay in place.
+if (!profileOverride) {
+  app.setPath('userData', path.join(app.getPath('appData'), 'soundboard'));
+}
+
 type Sound = {
   id: string;
   name: string;
@@ -311,8 +317,8 @@ function applyLoginItem(): void {
 function updateTrayMenu(): void {
   if (!tray) return;
   const show = library.settings.showHotkey
-    ? `Show Soundboard (${library.settings.showHotkey})`
-    : 'Show Soundboard';
+    ? `Show Sidetone (${library.settings.showHotkey})`
+    : 'Show Sidetone';
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: show, click: () => showWindow() },
@@ -333,7 +339,7 @@ function updateTrayMenu(): void {
       },
       { type: 'separator' },
       {
-        label: 'Quit Soundboard',
+        label: 'Quit Sidetone',
         click: () => {
           quitting = true;
           app.quit();
@@ -341,7 +347,7 @@ function updateTrayMenu(): void {
       },
     ]),
   );
-  tray.setToolTip('Soundboard');
+  tray.setToolTip('Sidetone');
 }
 
 function createTray(): void {
@@ -443,7 +449,7 @@ function reconcileHotkeys(): string[] {
       library.settings.showHotkey,
       'show',
       () => showWindow(),
-      `Show Soundboard (${library.settings.showHotkey})`,
+      `Show Sidetone (${library.settings.showHotkey})`,
     );
   }
   if (library.settings.recordHotkey) {
@@ -648,7 +654,7 @@ function createWindow(): void {
     show: false,
     backgroundColor: '#0d0f14',
     autoHideMenuBar: true,
-    title: 'Soundboard',
+    title: 'Sidetone',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -1535,7 +1541,7 @@ async function bundleCurrentProfile(): Promise<ProfileBundle> {
     manifest: {
       format: PROFILE_FORMAT,
       version: PROFILE_VERSION,
-      app: 'Soundboard',
+      app: 'Sidetone',
       exportedAt: new Date().toISOString(),
       settings: library.settings as unknown as Record<string, unknown>,
       collections: [...library.scenes],
@@ -1717,7 +1723,7 @@ function diagnosticsReport(devices: unknown): string {
       }, progress ${update.progress}%`
     : 'Update: not started';
   return [
-    'Soundboard diagnostics',
+    'Sidetone diagnostics',
     `Created: ${new Date().toISOString()}`,
     `App: ${app.getVersion()} (${app.isPackaged ? 'installed' : 'development'})`,
     `Windows: ${process.getSystemVersion()} (${process.arch})`,
@@ -1794,12 +1800,12 @@ function registerIpc(): void {
 
     const stamp = new Date().toISOString().slice(0, 10);
     const picked = await dialog.showSaveDialog(win, {
-      title: selected ? 'Export selected sounds' : 'Export soundboard library',
+      title: selected ? 'Export selected sounds' : 'Export Sidetone library',
       defaultPath: path.join(
         app.getPath('documents'),
-        selected ? `Soundboard selection ${stamp}.sbpack` : `Soundboard library ${stamp}.sbpack`,
+        selected ? `Sidetone selection ${stamp}.sbpack` : `Sidetone library ${stamp}.sbpack`,
       ),
-      filters: [{ name: 'Soundboard library', extensions: ['sbpack'] }],
+      filters: [{ name: 'Sidetone library', extensions: ['sbpack'] }],
     });
     if (picked.canceled || !picked.filePath) return null;
     const filePath = /\.sbpack$/i.test(picked.filePath) ? picked.filePath : `${picked.filePath}.sbpack`;
@@ -1826,7 +1832,7 @@ function registerIpc(): void {
     const manifest: PackManifest = {
       format: PACK_FORMAT,
       version: PACK_VERSION,
-      app: 'Soundboard',
+      app: 'Sidetone',
       exportedAt: new Date().toISOString(),
       collections: selected ? library.scenes.filter((scene) => usedScenes.has(scene)) : library.scenes,
       sounds,
@@ -1840,7 +1846,7 @@ function registerIpc(): void {
     if (!win) return null;
     const picked = await dialog.showOpenDialog(win, {
       title: 'Import a soundboard library',
-      filters: [{ name: 'Soundboard library', extensions: ['sbpack', 'zip'] }],
+      filters: [{ name: 'Sidetone library', extensions: ['sbpack', 'zip'] }],
       properties: ['openFile'],
     });
     if (picked.canceled || !picked.filePaths[0]) return null;
@@ -1963,8 +1969,8 @@ function registerIpc(): void {
     const stamp = new Date().toISOString().slice(0, 10);
     const picked = await dialog.showSaveDialog(win, {
       title: 'Back up soundboard profile',
-      defaultPath: path.join(app.getPath('documents'), `Soundboard profile ${stamp}.${PROFILE_EXTENSION}`),
-      filters: [{ name: 'Soundboard profile', extensions: [PROFILE_EXTENSION] }],
+      defaultPath: path.join(app.getPath('documents'), `Sidetone profile ${stamp}.${PROFILE_EXTENSION}`),
+      filters: [{ name: 'Sidetone profile', extensions: [PROFILE_EXTENSION] }],
     });
     if (picked.canceled || !picked.filePath) return null;
     const filePath = new RegExp(`\\.${PROFILE_EXTENSION}$`, 'i').test(picked.filePath)
@@ -1983,7 +1989,7 @@ function registerIpc(): void {
     if (!win) return null;
     const picked = await dialog.showOpenDialog(win, {
       title: 'Restore a soundboard profile',
-      filters: [{ name: 'Soundboard profile', extensions: [PROFILE_EXTENSION] }],
+      filters: [{ name: 'Sidetone profile', extensions: [PROFILE_EXTENSION] }],
       properties: ['openFile'],
     });
     if (picked.canceled || !picked.filePaths[0]) return null;
@@ -2092,7 +2098,7 @@ function registerIpc(): void {
     const root = path.resolve(backupsDir());
     const target = path.resolve(dir);
     if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
-      throw new Error('That backup is outside the Soundboard backups folder.');
+      throw new Error('That backup is outside the Sidetone backups folder.');
     }
     let backupLibrary: Library;
     try {
@@ -2112,7 +2118,7 @@ function registerIpc(): void {
     const manifest: ProfileManifest = {
       format: PROFILE_FORMAT,
       version: PROFILE_VERSION,
-      app: 'Soundboard',
+      app: 'Sidetone',
       exportedAt: new Date().toISOString(),
       settings: backupLibrary.settings as unknown as Record<string, unknown>,
       collections: [...backupLibrary.scenes],

@@ -3,13 +3,13 @@
 //
 // The file name ends in "-local", so this build can never be mistaken for a
 // release. A release build uses `npm run dist:release` and keeps the plain
-// `Soundboard-Setup-<version>.exe` name.
+// `Sidetone-Setup-<version>.exe` name.
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const LOCAL_ARTIFACT = 'Soundboard-Setup-${version}-local.${ext}';
+const LOCAL_ARTIFACT = 'Sidetone-Setup-${version}-local.${ext}';
 
 function run(script, args) {
   execFileSync(process.execPath, [join(root, script), ...args], { cwd: root, stdio: 'inherit' });

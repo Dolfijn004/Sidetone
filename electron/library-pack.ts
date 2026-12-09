@@ -236,7 +236,7 @@ function readManifest(raw: unknown): PackManifest {
   const value = (raw ?? {}) as Record<string, unknown>;
   if (value.format !== PACK_FORMAT) throw new Error('That file is not a soundboard library.');
   const version = finite(value.version, 0);
-  if (version > PACK_VERSION) throw new Error('That library was made by a newer version of Soundboard.');
+  if (version > PACK_VERSION) throw new Error('That library was made by a newer version of Sidetone.');
   if (!Array.isArray(value.sounds)) throw new Error('That library pack has no sounds list.');
 
   const collections = Array.isArray(value.collections)
@@ -283,7 +283,7 @@ function readManifest(raw: unknown): PackManifest {
   return {
     format: PACK_FORMAT,
     version: PACK_VERSION,
-    app: text(value.app, 'Soundboard', 80),
+    app: text(value.app, 'Sidetone', 80),
     exportedAt: text(value.exportedAt, '', 40),
     collections,
     sounds,

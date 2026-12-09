@@ -1,6 +1,6 @@
 # Publish a release
 
-Soundboard is licensed under the GNU GPL, version 3. Every public build must come with the
+Sidetone is licensed under the GNU GPL, version 3. Every public build must come with the
 matching source. Run these steps in order.
 
 ## Which command does what
@@ -9,7 +9,7 @@ matching source. Run these steps in order.
 | --- | --- |
 | `npm run license:check` | Checks the license and notice text only. |
 | `npm run release:check` | Adds the clean tree, tag, origin and release note checks. |
-| `npm run dist` | Local installer, `Soundboard-Setup-<version>-local.exe`. Runs `license:check`. No tag is needed. |
+| `npm run dist` | Local installer, `Sidetone-Setup-<version>-local.exe`. Runs `license:check`. No tag is needed. |
 | `npm run dist:release` | Release installer. Runs `release:check`. |
 
 ## Before the tag
@@ -42,7 +42,7 @@ matching source. Run these steps in order.
 ## Publish
 
 9. Wait for the **publish** job on the tag to finish. It builds the installer and puts
-   `Soundboard-Setup-<version>.exe`, `latest.yml` and the notes on the release.
+   `Sidetone-Setup-<version>.exe`, `latest.yml` and the notes on the release.
 10. Open the public release page. Check that both files are there, that the notes show the
     source link, and that the tag page
     `https://github.com/Dolfijn004/soundboard/tree/v<version>` gives the code that made
@@ -57,7 +57,7 @@ A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tr
 missing tag on `origin`, or notes without the source line turns red.
 
 After the check, the **publish** job builds the installer and uploads
-`Soundboard-Setup-<version>.exe`, `latest.yml` and the notes to the release. It uses the
+`Sidetone-Setup-<version>.exe`, `latest.yml` and the notes to the release. It uses the
 workflow's own token, so you do not need to add a secret. Do not upload the files by
 hand.
 
@@ -69,7 +69,7 @@ hand.
   testing only.
 - Never rename a `-local` file to the release name. Build again with `npm run dist:release`.
 - Never add a limit that the GPL does not allow, such as "no forks" or "no commercial
-  use". You can still ask people not to use the Soundboard name for their own build.
+  use". You can still ask people not to use the Sidetone name for their own build.
 - Keep the source download free and public. Do not delete old tags while an old installer
   is still offered.
 - Keep yt-dlp and ffmpeg as runtime downloads. If you ever pack ffmpeg into the installer,

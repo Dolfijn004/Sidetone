@@ -176,7 +176,7 @@ test('a shared .sbpack cannot be opened as a private profile', () => {
     },
     new Map(),
   );
-  assert.throws(() => parseProfile(pack), /shared \.sbpack, not a private Soundboard profile/i);
+  assert.throws(() => parseProfile(pack), /shared \.sbpack, not a private Sidetone profile/i);
 });
 
 test('a profile from a newer app version is rejected', () => {

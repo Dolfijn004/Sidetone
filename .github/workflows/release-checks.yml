@@ -78,11 +78,11 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           notes="release-notes/${tag}.md"
-          title="Soundboard ${tag}"
+          title="Sidetone ${tag}"
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --title "$title" --notes-file "$notes"
           else
             gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes"
           fi
-          gh release upload "$tag" release/Soundboard-Setup-*.exe release/latest.yml --clobber
+          gh release upload "$tag" release/Sidetone-Setup-*.exe release/latest.yml --clobber
           gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)'
