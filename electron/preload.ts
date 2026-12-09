@@ -25,6 +25,15 @@ const api = {
   downloadLink: (request: { url: string; format: 'mp3' | 'm4a' | 'wav' }) =>
     ipcRenderer.invoke('link:download', request),
   inspectLink: (request: { url: string }) => ipcRenderer.invoke('link:inspect', request),
+  inspectSpotify: (request: { url: string }) => ipcRenderer.invoke('spotify:inspect', request),
+  searchSpotify: (request: { track: unknown }) => ipcRenderer.invoke('spotify:search', request),
+  downloadSpotify: (request: {
+    track: unknown;
+    url: string;
+    coverFile: string;
+    format: 'mp3' | 'm4a' | 'wav';
+  }) => ipcRenderer.invoke('spotify:download', request),
+  readCover: (file: string) => ipcRenderer.invoke('sounds:cover', file),
   cancelLink: () => ipcRenderer.invoke('link:cancel'),
   updateYtDlp: () => ipcRenderer.invoke('link:update'),
   exportLibrary: (ids?: string[]) => ipcRenderer.invoke('library:export', ids ? { ids } : undefined),

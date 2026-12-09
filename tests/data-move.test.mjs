@@ -51,6 +51,18 @@ test('no old folder is not an error', () => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
+test('a moved data folder keeps the Spotify covers', () => {
+  const root = tempRoot();
+  const oldDir = path.join(root, 'Soundboard');
+  const newDir = path.join(root, 'Sidetone');
+  fs.mkdirSync(path.join(oldDir, 'covers'), { recursive: true });
+  fs.writeFileSync(path.join(oldDir, 'covers', 'cover-0123456789ab.jpg'), 'image');
+
+  assert.equal(moveDataFolder(oldDir, newDir), 'moved');
+  assert.equal(fs.readFileSync(path.join(newDir, 'covers', 'cover-0123456789ab.jpg'), 'utf8'), 'image');
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
 test('the old log file gets the new name', () => {
   const root = tempRoot();
   fs.writeFileSync(path.join(root, 'soundboard.log'), 'old');

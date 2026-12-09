@@ -16,6 +16,11 @@ License, version 3. The installer is not signed with a commercial certificate.
 - **Link download** — paste a YouTube or other supported link, preview the track, and save
   it as MP3, WAV or the best original audio (M4A when offered) straight into the library.
   The download tools are fetched once, and yt-dlp can be updated from the same panel.
+- **Spotify import** — paste an `open.spotify.com` track, album or playlist link in the same
+  panel. Sidetone reads the title, artist, album and cover from Spotify, then finds each
+  track with yt-dlp so you can pick the right result and import it. Spotify does not allow
+  downloading its own audio, so the sound comes from the matching public track. No Spotify
+  account is needed.
 - **Global hotkeys** — trigger pads and stop everything while another app is focused.
 - **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
   sounds through one input.

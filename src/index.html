@@ -455,7 +455,7 @@
       <div class="edRow">
         <label for="linkUrl">Link</label>
         <input id="linkUrl" class="edInput" type="url" spellcheck="false" placeholder="https://www.youtube.com/watch?v=…" />
-        <span class="hint">Only the first item of a playlist is imported.</span>
+        <span class="hint">A Spotify track, album or playlist link works too. Only the first item of a YouTube playlist is imported.</span>
       </div>
       <div class="edRow">
         <label for="linkFormat">Format</label>
@@ -468,6 +468,21 @@
       <div id="linkPreview" class="linkPreview" role="status" aria-live="polite" hidden>
         <div id="linkPreviewTitle" class="linkPreviewTitle"></div>
         <div id="linkPreviewMeta" class="linkPreviewMeta"></div>
+      </div>
+      <div id="spotifyBlock" class="spotifyBlock" hidden>
+        <div class="spotifyHead">
+          <img id="spotifyCover" class="spotifyCover" alt="" hidden />
+          <div class="spotifyHeadCopy">
+            <div id="spotifyName" class="linkPreviewTitle"></div>
+            <div id="spotifyMeta" class="linkPreviewMeta"></div>
+          </div>
+        </div>
+        <div class="row spotifyTools">
+          <button id="btnSpotifyAll" class="btn ghost small">All</button>
+          <button id="btnSpotifyNone" class="btn ghost small">None</button>
+          <span id="spotifyCount" class="hint"></span>
+        </div>
+        <div id="spotifyList" class="spotifyList" role="group" aria-label="Spotify tracks"></div>
       </div>
       <div id="linkSuccess" class="linkSuccess" role="status" aria-live="polite" hidden>
         <span class="linkSuccessCheck" aria-hidden="true">✓</span>

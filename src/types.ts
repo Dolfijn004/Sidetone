@@ -39,6 +39,12 @@ export type Sound = {
   lufs?: number;
   /** Linear sample peak (0..1) from the same measurement. */
   peak?: number;
+  /** Singer or band, filled in for tracks that came from Spotify. */
+  artist?: string;
+  /** Album name, filled in for tracks that came from a Spotify album. */
+  album?: string;
+  /** Cover art file in the covers folder. */
+  cover?: string;
 };
 
 export type SortBy = 'default' | 'name' | 'newest' | 'plays' | 'manual';
@@ -222,6 +228,33 @@ export type RecordingSaveRequest = {
 
 export type LinkRequest = { url: string; format: LinkFormat };
 
+export type SpotifyKind = 'track' | 'album' | 'playlist';
+
+export type SpotifyTrack = {
+  id: string;
+  title: string;
+  artist: string;
+  album: string;
+  /** Length in seconds; 0 when Spotify did not send one. */
+  duration: number;
+  playable: boolean;
+};
+
+/** One yt-dlp result the user can pick for a Spotify track. */
+export type SpotifyMatch = { url: string; title: string; channel: string; duration: number };
+
+export type SpotifyPreview = {
+  kind: string;
+  name: string;
+  owner: string;
+  /** Cover art as a data URL for the panel. */
+  cover: string;
+  /** The stored cover file, reused for every imported track. */
+  coverFile: string;
+  tracks: SpotifyTrack[];
+  ignored: number;
+};
+
 export type LinkInfo = {
   title: string;
   uploader: string;
@@ -285,6 +318,10 @@ export interface Api {
   openSpeechSettings(): Promise<void>;
   downloadLink(request: LinkRequest): Promise<Sound>;
   inspectLink(request: { url: string }): Promise<LinkInfo>;
+  inspectSpotify(request: { url: string }): Promise<SpotifyPreview>;
+  searchSpotify(request: { track: SpotifyTrack }): Promise<SpotifyMatch[]>;
+  downloadSpotify(request: { track: SpotifyTrack; url: string; coverFile: string; format: LinkFormat }): Promise<Sound>;
+  readCover(file: string): Promise<string>;
   cancelLink(): Promise<void>;
   updateYtDlp(): Promise<string>;
   exportLibrary(ids?: string[]): Promise<LibraryExportResult | null>;

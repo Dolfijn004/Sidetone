@@ -28,6 +28,19 @@ import {
   type PackManifest,
   type PackSound,
 } from './library-pack.js';
+import {
+  mergeSpotifyMeta,
+  parseSpotifyEmbedPage,
+  parseSpotifyLink,
+  parseSpotifyOembed,
+  parseYtDlpSearch,
+  sanitizeSpotifyTrack,
+  spotifyFailure,
+  spotifySearchQuery,
+  type SpotifyLink,
+  type SpotifyMatch,
+  type SpotifyTrack,
+} from './spotify.js';
 import { createUpdater, type UpdateState } from './updater.js';
 import {
   createProfile,
@@ -103,6 +116,12 @@ type Sound = {
   fadeOut: number;
   lufs?: number;
   peak?: number;
+  /** Singer or band, filled in for tracks that came from Spotify. */
+  artist?: string;
+  /** Album name, filled in for tracks that came from a Spotify album. */
+  album?: string;
+  /** Cover art file in the covers folder. */
+  cover?: string;
 };
 
 type Settings = {
@@ -153,6 +172,7 @@ const MIME: Record<string, string> = {
 
 const rendererRoot = () => path.join(app.getAppPath(), 'dist', 'renderer');
 const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
+const coversDir = () => path.join(app.getPath('userData'), 'covers');
 const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
 const backupPath = () => `${libraryPath()}.bak`;
 const logPath = () => path.join(app.getPath('userData'), 'sidetone.log');
@@ -281,6 +301,11 @@ function normalizeSound(raw: Partial<Sound>): Sound {
     fadeOut: Math.max(0, Math.min(5000, num(raw.fadeOut, 0))),
     ...(typeof raw.lufs === 'number' && Number.isFinite(raw.lufs) ? { lufs: raw.lufs } : {}),
     ...(typeof raw.peak === 'number' && Number.isFinite(raw.peak) ? { peak: Math.max(0, raw.peak) } : {}),
+    ...(typeof raw.artist === 'string' && raw.artist.trim() ? { artist: raw.artist.trim().slice(0, 120) } : {}),
+    ...(typeof raw.album === 'string' && raw.album.trim() ? { album: raw.album.trim().slice(0, 120) } : {}),
+    ...(typeof raw.cover === 'string' && /^[a-z0-9][a-z0-9._-]*\.(?:jpg|jpeg|png|webp)$/i.test(raw.cover)
+      ? { cover: raw.cover }
+      : {}),
   };
 }
 
@@ -415,6 +440,7 @@ function killChildren(): void {
 
 function ensureDirs(): void {
   fs.mkdirSync(soundsDir(), { recursive: true });
+  fs.mkdirSync(coversDir(), { recursive: true });
 }
 
 function loadLibrary(): void {
@@ -1292,10 +1318,10 @@ async function inspectLink(url: string): Promise<LinkInfo> {
   };
 }
 
-async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound> {
+async function downloadFromLink(url: string, format: LinkFormat, meta?: LinkMeta): Promise<Sound> {
   const exe = await ensureYtDlp();
   try {
-    return await downloadWithYtDlp(exe, url, format);
+    return await downloadWithYtDlp(exe, url, format, meta);
   } catch (err) {
     const message = (err as Error).message;
     if (/max-filesize|larger than .*mb/i.test(message)) {
@@ -1315,7 +1341,7 @@ async function downloadFromLink(url: string, format: LinkFormat): Promise<Sound>
       log(`[yt-dlp] retry update failed: ${(updateErr as Error).message}`);
     }
     lastYtDlpCheck = Date.now();
-    return downloadWithYtDlp(path.join(binDir(), 'yt-dlp.exe'), url, format);
+    return downloadWithYtDlp(path.join(binDir(), 'yt-dlp.exe'), url, format, meta);
   }
 }
 
@@ -1348,7 +1374,12 @@ async function rejectOversizedDirectSource(url: string): Promise<void> {
   }
 }
 
-async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat): Promise<Sound> {
+async function downloadWithYtDlp(
+  ytDlp: string,
+  url: string,
+  format: LinkFormat,
+  meta?: LinkMeta,
+): Promise<Sound> {
   await rejectOversizedDirectSource(url);
   const ffmpegDir = format === 'm4a' ? '' : path.dirname(await ensureFfmpeg());
   const workDir = path.join(app.getPath('temp'), 'soundboard-link', randomUUID());
@@ -1466,6 +1497,24 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
     if (stored.duplicate) throw new Error(`That audio is already in the library as “${stored.duplicate.name}”.`);
     if (!stored.sound) throw new Error('The downloaded file is not a supported audio format.');
     const sound = stored.sound;
+    if (meta) {
+      if (meta.title) sound.name = meta.title.slice(0, 80);
+      if (meta.artist) sound.artist = meta.artist.slice(0, 120);
+      if (meta.album) sound.album = meta.album.slice(0, 120);
+      if (/^cover-[a-f0-9]{12}\.(?:jpg|png|webp)$/.test(meta.cover)) sound.cover = meta.cover;
+      // Store the file under the track name, not the title of the video it came from.
+      const ext = path.extname(sound.file);
+      const clean = `${slug(meta.title)}-${sound.id.slice(0, 8)}${ext}`;
+      if (clean !== sound.file) {
+        try {
+          await fsp.rename(path.join(soundsDir(), sound.file), path.join(soundsDir(), clean));
+          soundHashes.delete(sound.file);
+          sound.file = clean;
+        } catch (err) {
+          log(`[spotify] kept the download name: ${(err as Error).message}`);
+        }
+      }
+    }
     library.sounds.push(sound);
     await persist(false);
     notifyLink('Added to the library.');
@@ -1473,6 +1522,115 @@ async function downloadWithYtDlp(ytDlp: string, url: string, format: LinkFormat)
   } finally {
     await fsp.rm(workDir, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+// ------------------------------------------------------------ spotify importer
+
+/** Extra details a Spotify track adds on top of the downloaded audio. */
+type LinkMeta = { title: string; artist: string; album: string; cover: string };
+
+type SpotifyPreview = {
+  kind: string;
+  name: string;
+  owner: string;
+  /** The cover as a data URL, so the window can show it without a remote image. */
+  cover: string;
+  /** The stored cover file, reused for every imported track. */
+  coverFile: string;
+  tracks: SpotifyTrack[];
+  ignored: number;
+};
+
+const SPOTIFY_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Sidetone/1.0';
+const SPOTIFY_PAGE_MAX_BYTES = 4 * 1024 * 1024;
+const COVER_MAX_BYTES = 4 * 1024 * 1024;
+
+async function spotifyRequest(url: string, accept: string): Promise<{ bytes: Buffer; type: string }> {
+  const response = await fetch(url, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(20000),
+    headers: { 'user-agent': SPOTIFY_UA, accept },
+  });
+  if (!response.ok) throw new Error(`Spotify did not answer that link (HTTP ${response.status}).`);
+  const type = (response.headers.get('content-type') ?? '').toLowerCase();
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > SPOTIFY_PAGE_MAX_BYTES) throw new Error('The Spotify answer is too large to read.');
+  return { bytes, type };
+}
+
+async function fetchSpotifyJson(url: string): Promise<unknown> {
+  const { bytes } = await spotifyRequest(url, 'application/json');
+  try {
+    return JSON.parse(bytes.toString('utf8'));
+  } catch {
+    throw new Error('Spotify sent an unreadable answer for that link.');
+  }
+}
+
+/**
+ * Fetch cover art once: keep a file for the library and a data URL for the panel.
+ * The file name comes from the URL, so every track of one album shares a cover.
+ */
+async function fetchCover(url: string): Promise<{ dataUrl: string; file: string }> {
+  if (!/^https?:\/\//i.test(url)) return { dataUrl: '', file: '' };
+  try {
+    const { bytes, type } = await spotifyRequest(url, 'image/*');
+    if (!type.startsWith('image/') || !bytes.length || bytes.length > COVER_MAX_BYTES) {
+      return { dataUrl: '', file: '' };
+    }
+    const ext = type.includes('png') ? '.png' : type.includes('webp') ? '.webp' : '.jpg';
+    const file = `cover-${createHash('sha1').update(url).digest('hex').slice(0, 12)}${ext}`;
+    await fsp.mkdir(coversDir(), { recursive: true });
+    await fsp.writeFile(path.join(coversDir(), file), bytes);
+    return { dataUrl: `data:${type.split(';')[0]};base64,${bytes.toString('base64')}`, file };
+  } catch (err) {
+    log(`[spotify] could not load the cover: ${(err as Error).message}`);
+    return { dataUrl: '', file: '' };
+  }
+}
+
+/** Read the details only: Spotify sends no downloadable audio for a track. */
+async function inspectSpotify(link: SpotifyLink): Promise<SpotifyPreview> {
+  notifyLink('Reading the Spotify link…');
+  const oembed = parseSpotifyOembed(
+    await fetchSpotifyJson(`https://open.spotify.com/oembed?url=${encodeURIComponent(link.url)}`),
+  );
+  const page = await spotifyRequest(`https://open.spotify.com/embed/${link.kind}/${link.id}`, 'text/html');
+  const collection = mergeSpotifyMeta(parseSpotifyEmbedPage(page.bytes.toString('utf8')), oembed);
+  const cover = await fetchCover(collection.coverUrl || oembed.coverUrl);
+  return {
+    kind: collection.kind,
+    name: collection.name || oembed.title,
+    owner: collection.owner,
+    cover: cover.dataUrl,
+    coverFile: cover.file,
+    tracks: collection.tracks,
+    ignored: collection.ignored,
+  };
+}
+
+/** Ask yt-dlp for the same music, so the user can pick the right result. */
+async function searchSpotifyTrack(track: SpotifyTrack): Promise<SpotifyMatch[]> {
+  const exe = await ensureYtDlp();
+  const query = spotifySearchQuery(track);
+  notifyLink(`Searching for “${track.title}”…`);
+  const stdout = await new Promise<string>((resolve, reject) => {
+    const child = trackChild(
+      execFile(
+        exe,
+        ['-J', '--flat-playlist', '--no-warnings', '--playlist-end', '5', `ytsearch5:${query}`],
+        { windowsHide: true, timeout: 120000, maxBuffer: 32 * 1024 * 1024 },
+        (error, output, stderr) => {
+          const text = `${output ?? ''}${stderr ?? ''}`.trim();
+          if (error) reject(new Error(text || error.message));
+          else resolve(output ?? '');
+        },
+      ),
+    );
+    linkChild = child;
+  });
+  linkChild = null;
+  return parseYtDlpSearch(stdout);
 }
 
 function packSoundFrom(sound: Sound): PackSound {
@@ -2352,6 +2510,20 @@ function registerIpc(): void {
     return fsp.readFile(path.join(soundsDir(), safe));
   });
 
+  // Cover art lives beside the library; the window gets it as a data URL.
+  ipcMain.handle('sounds:cover', async (_event, file: unknown) => {
+    const name = path.basename(String(file ?? ''));
+    if (!/^[a-z0-9][a-z0-9._-]*\.(?:jpg|jpeg|png|webp)$/i.test(name)) return '';
+    try {
+      const ext = path.extname(name).toLowerCase();
+      const type = ext === '.png' ? 'image/png' : ext === '.webp' ? 'image/webp' : 'image/jpeg';
+      const data = await fsp.readFile(path.join(coversDir(), name));
+      return `data:${type};base64,${data.toString('base64')}`;
+    } catch {
+      return '';
+    }
+  });
+
   ipcMain.handle('sounds:relink', async (_event, id: unknown) => {
     const sound = library.sounds.find((entry) => entry.id === String(id));
     if (!sound) throw new Error('That sound no longer exists.');
@@ -2528,6 +2700,62 @@ function registerIpc(): void {
   ipcMain.handle('link:update', async () => {
     if (linkBusy) throw new Error('Wait for the current download to finish.');
     return updateYtDlp();
+  });
+
+  ipcMain.handle('spotify:inspect', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { url?: unknown };
+    const url = typeof value.url === 'string' ? value.url.trim() : '';
+    const link = parseSpotifyLink(url);
+    if (!link) throw new Error('That is not a Spotify track, album or playlist link.');
+    if (linkBusy) throw new Error('Wait for the current link to finish.');
+    linkBusy = true;
+    linkCancelled = false;
+    try {
+      return await inspectSpotify(link);
+    } finally {
+      linkBusy = false;
+      linkChild = null;
+    }
+  });
+
+  ipcMain.handle('spotify:search', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { track?: unknown };
+    const track = sanitizeSpotifyTrack(value.track);
+    if (linkBusy) throw new Error('Wait for the current link to finish.');
+    linkBusy = true;
+    linkCancelled = false;
+    try {
+      return await searchSpotifyTrack(track);
+    } catch (err) {
+      throw new Error(spotifyFailure(track, (err as Error).message));
+    } finally {
+      linkBusy = false;
+      linkChild = null;
+    }
+  });
+
+  ipcMain.handle('spotify:download', async (_event, payload: unknown) => {
+    const value = (payload ?? {}) as { track?: unknown; url?: unknown; coverFile?: unknown; format?: unknown };
+    const url = typeof value.url === 'string' ? value.url.trim() : '';
+    if (!/^https?:\/\//i.test(url)) throw new Error('Pick a search result to download.');
+    const track = sanitizeSpotifyTrack(value.track);
+    const cover = typeof value.coverFile === 'string' ? value.coverFile : '';
+    const format: LinkFormat = value.format === 'm4a' || value.format === 'wav' ? value.format : 'mp3';
+    if (linkBusy) throw new Error('Another link is still downloading.');
+    linkBusy = true;
+    try {
+      return await downloadFromLink(url, format, {
+        title: track.title,
+        artist: track.artist,
+        album: track.album,
+        cover,
+      });
+    } catch (err) {
+      throw new Error(spotifyFailure(track, (err as Error).message));
+    } finally {
+      linkBusy = false;
+      linkChild = null;
+    }
   });
 }
 
