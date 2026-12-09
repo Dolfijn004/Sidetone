@@ -1,7 +1,7 @@
 {
   "name": "sidetone",
   "productName": "Sidetone",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "Sidetone: a Windows soundboard with per-app audio routing, mic passthrough and global hotkeys",

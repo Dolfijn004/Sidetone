@@ -25,23 +25,28 @@ matching source. Run these steps in order.
 4. Run `npm run license:check`. Every line must show `ok`.
 5. Commit and push `main`.
 
-## Tag and build
+## Merge and publish
 
-6. Tag the commit you will ship:
+6. Merge the pull request. A push to `main` runs the **publish** job. It reads the version
+   in `package.json`. When that version has no release yet, it makes the tag `v<version>`
+   on the merged commit, builds the installer and publishes the release. When the version
+   is already out, the job stops and says so. Bump the version in every pull request that
+   changes the app.
+7. You can still tag by hand:
 
    ```
    git tag v<version>
    git push origin v<version>
    ```
 
-7. Run `npm run release:check`. It also checks the clean tree, the tag on HEAD, the tag on
-   origin and the source line in the notes. Every line must show `ok`.
-8. Run `npm run dist:release` only if you want the installer on this computer. The tag
+   The same job publishes that tag. Run `npm run release:check` first to catch a dirty
+   tree or a missing notes file.
+8. Run `npm run dist:release` only if you want the installer on this computer. The
    workflow builds the same file, so a release does not need this step.
 
 ## Publish
 
-9. Wait for the **publish** job on the tag to finish. It builds the installer and puts
+9. Wait for the **publish** job to finish. It builds the installer and puts
    `Sidetone-Setup-<version>.exe`, `latest.yml` and the notes on the release.
 10. Open the public release page. Check that both files are there, that the notes show the
     source link, and that the tag page
@@ -56,10 +61,10 @@ matching source. Run these steps in order.
 A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tree, a
 missing tag on `origin`, or notes without the source line turns red.
 
-After the check, the **publish** job builds the installer and uploads
-`Sidetone-Setup-<version>.exe`, `latest.yml` and the notes to the release. It uses the
-workflow's own token, so you do not need to add a secret. Do not upload the files by
-hand.
+The **publish** job runs on a push to `main` and on a `v*` tag. It makes the tag when it
+is missing, builds the installer and uploads `Sidetone-Setup-<version>.exe`, `latest.yml`
+and the notes to the release. It uses the workflow's own token, so you do not need a
+secret. Do not upload the files by hand.
 
 ## Rules
 

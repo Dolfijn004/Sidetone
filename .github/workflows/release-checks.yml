@@ -1,7 +1,7 @@
 name: Release checks
 
-# Checks every change. On a version tag it also builds the installer and
-# publishes the release, so nothing is uploaded by hand.
+# Checks every change. A push to main, or a v* tag, also publishes a release,
+# but only when the version in package.json is new. Nothing is uploaded by hand.
 
 on:
   push:
@@ -47,7 +47,7 @@ jobs:
         run: npm run release:check
 
   publish:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
     needs: check
     runs-on: windows-latest
     timeout-minutes: 30
@@ -65,18 +65,56 @@ jobs:
           node-version: 20
           cache: npm
 
-      - name: Install
-        run: npm ci
+      - name: Read the version
+        id: release
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          echo "tag=v${version}" >> "$GITHUB_OUTPUT"
 
-      - name: Build the release installer
-        run: npm run dist:release
-
-      - name: Publish the release
+      - name: Check whether this version is already out
+        id: state
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag="${GITHUB_REF_NAME}"
+          tag="${{ steps.release.outputs.tag }}"
+          assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
+          if printf '%s\n' "$assets" | grep -qx 'latest.yml' && printf '%s\n' "$assets" | grep -q '\.exe$'; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "$tag is already released with its files. Nothing to do."
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install
+        if: steps.state.outputs.skip != 'true'
+        run: npm ci
+
+      - name: Make the tag when it is missing
+        if: steps.state.outputs.skip != 'true'
+        shell: bash
+        run: |
+          tag="${{ steps.release.outputs.tag }}"
+          if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
+            echo "$tag already exists."
+          else
+            git tag "$tag"
+            git push origin "refs/tags/$tag"
+            echo "Created $tag on ${GITHUB_SHA}."
+          fi
+
+      - name: Build the release installer
+        if: steps.state.outputs.skip != 'true'
+        run: npm run dist:release
+
+      - name: Publish the release
+        if: steps.state.outputs.skip != 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.release.outputs.tag }}"
           notes="release-notes/${tag}.md"
           title="Sidetone ${tag}"
           if gh release view "$tag" >/dev/null 2>&1; then
