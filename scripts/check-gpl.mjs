@@ -89,6 +89,14 @@ check(
   'Add one line: the program comes with no warranty.',
 );
 
+// The update feed must be the repository that holds the source and the notes.
+const publish = pkg.build?.publish ?? {};
+check(
+  publish.provider === 'github' && `${publish.owner}/${publish.repo}` === SOURCE_SLUG,
+  `the update feed is ${SOURCE_SLUG}`,
+  `Set build.publish owner and repo to ${SOURCE_SLUG} in package.json.`,
+);
+
 // 2. The published source, only when a real build is about to run.
 if (strict) {
   const notes = existsSync(join(root, notesPath)) ? read(notesPath) : '';

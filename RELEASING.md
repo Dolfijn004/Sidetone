@@ -41,8 +41,8 @@ matching source. Run these steps in order.
 
 ## Publish
 
-9. Upload `Soundboard-Setup-<version>.exe`, `latest.yml` and the notes to
-   `Dolfijn004/soundboard-releases`.
+9. Upload `Soundboard-Setup-<version>.exe`, `latest.yml` and the notes to the
+   `v<version>` release on `Dolfijn004/soundboard`.
 10. Open the public release page. Check that the notes show the source link, and that the
     tag page `https://github.com/Dolfijn004/soundboard/tree/v<version>` gives the code
     that made this build.

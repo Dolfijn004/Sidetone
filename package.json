@@ -51,7 +51,7 @@
     "publish": {
       "provider": "github",
       "owner": "Dolfijn004",
-      "repo": "soundboard-releases"
+      "repo": "soundboard"
     }
   },
   "devDependencies": {

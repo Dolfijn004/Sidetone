@@ -129,5 +129,4 @@ Copyright (C) 2026 Dolfijn (GitHub: Dolfijn004).
 Source: https://github.com/Dolfijn004/soundboard
 
 The Soundboard name and icon are not part of the license. Only the releases on
-[the release page](https://github.com/Dolfijn004/soundboard-releases/releases) are
-official.
+[the release page](https://github.com/Dolfijn004/soundboard/releases) are official.
