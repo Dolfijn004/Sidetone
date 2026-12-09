@@ -1,8 +1,7 @@
 name: Release checks
 
-# Runs the GPLv3 checks and the tests.
-# The strict release check runs only on a version tag, because it needs a tag
-# on HEAD, a clean tree and release notes for that version.
+# Checks every change. On a version tag it also builds the installer and
+# publishes the release, so nothing is uploaded by hand.
 
 on:
   push:
@@ -46,3 +45,44 @@ jobs:
       - name: Release checks
         if: startsWith(github.ref, 'refs/tags/v')
         run: npm run release:check
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: check
+    runs-on: windows-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Get the code and the tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the release installer
+        run: npm run dist:release
+
+      - name: Publish the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          notes="release-notes/${tag}.md"
+          title="Soundboard ${tag}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$title" --notes-file "$notes"
+          else
+            gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes"
+          fi
+          gh release upload "$tag" release/Soundboard-Setup-*.exe release/latest.yml --clobber
+          gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)'

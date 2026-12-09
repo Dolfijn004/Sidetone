@@ -36,16 +36,17 @@ matching source. Run these steps in order.
 
 7. Run `npm run release:check`. It also checks the clean tree, the tag on HEAD, the tag on
    origin and the source line in the notes. Every line must show `ok`.
-8. Run `npm run dist:release`. It repeats the strict check, then writes
-   `release/Soundboard-Setup-<version>.exe`. The build stops on any problem.
+8. Run `npm run dist:release` only if you want the installer on this computer. The tag
+   workflow builds the same file, so a release does not need this step.
 
 ## Publish
 
-9. Upload `Soundboard-Setup-<version>.exe`, `latest.yml` and the notes to the
-   `v<version>` release on `Dolfijn004/soundboard`.
-10. Open the public release page. Check that the notes show the source link, and that the
-    tag page `https://github.com/Dolfijn004/soundboard/tree/v<version>` gives the code
-    that made this build.
+9. Wait for the **publish** job on the tag to finish. It builds the installer and puts
+   `Soundboard-Setup-<version>.exe`, `latest.yml` and the notes on the release.
+10. Open the public release page. Check that both files are there, that the notes show the
+    source link, and that the tag page
+    `https://github.com/Dolfijn004/soundboard/tree/v<version>` gives the code that made
+    this build.
 
 ## GitHub checks
 
@@ -53,8 +54,12 @@ matching source. Run these steps in order.
 `main`. It installs, type checks, builds, tests, and runs `npm run license:check`.
 
 A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tree, a
-missing tag on `origin`, or notes without the source line turns red. Wait for the green
-check before you upload the installer.
+missing tag on `origin`, or notes without the source line turns red.
+
+After the check, the **publish** job builds the installer and uploads
+`Soundboard-Setup-<version>.exe`, `latest.yml` and the notes to the release. It uses the
+workflow's own token, so you do not need to add a secret. Do not upload the files by
+hand.
 
 ## Rules
 
