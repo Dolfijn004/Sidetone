@@ -5,7 +5,7 @@ RUN pacman -Syu --noconfirm --needed \
       gtk3 nss alsa-lib libxss mesa libxtst libx11 libdrm atk at-spi2-atk cups \
       libxcomposite libxdamage libxfixes libxrandr pango cairo libxkbcommon \
       libayatana-appindicator ttf-dejavu xorg-server-xvfb xorg-xwininfo imagemagick \
-      pulseaudio espeak-ng ffmpeg nodejs npm git curl unzip shadow \
+      pulseaudio espeak-ng ffmpeg nodejs npm git curl unzip shadow fuse2 \
     && useradd -m tester \
     && pacman -Scc --noconfirm
 WORKDIR /work

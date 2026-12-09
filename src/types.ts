@@ -298,6 +298,7 @@ export function defaultSettings(): Settings {
 
 export interface Api {
   platform: string;
+  fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;

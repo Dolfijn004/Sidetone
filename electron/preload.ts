@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 const api = {
   /** The renderer needs this for the few labels and options that differ per OS. */
   platform: process.platform,
+  /** Whether FUSE is present, with the install hint the window shows when it is not. */
+  fuseStatus: () => ipcRenderer.invoke('env:fuse'),
   getLibrary: () => ipcRenderer.invoke('library:get'),
   patchSound: (sound: unknown) => ipcRenderer.invoke('library:patchSound', sound),
   patchSettings: (settings: unknown) => ipcRenderer.invoke('library:patchSettings', settings),

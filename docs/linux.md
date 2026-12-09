@@ -159,16 +159,31 @@ file carries Electron, so the target machine needs no Node.js. It is the same ve
 name as the Windows installer.
 
 ```bash
-chmod +x Sidetone-1.0.5.AppImage
-./Sidetone-1.0.5.AppImage
+chmod +x Sidetone-1.0.6.AppImage
+./Sidetone-1.0.6.AppImage
 ```
 
-The AppImage mounts itself with FUSE. Ubuntu 24.04 needs `libfuse2t64` for that; Arch has
-the `fuse2` package in the AUR only. Without FUSE both start with one variable:
+**FUSE is required.** The AppImage mounts itself with FUSE, and the package has a different
+name per distro:
+
+| Distro | Packages | Install |
+| --- | --- | --- |
+| Ubuntu 24.04 | `libfuse2t64` and `fuse` | `sudo apt install libfuse2t64 fuse` |
+| Debian 12 | `fuse` (pulls `libfuse2`) | `sudo apt install fuse` |
+| Arch Linux | `fuse2` | `sudo pacman -S fuse2` |
+
+The library alone is not enough: the AppImage runtime also calls `fusermount`, which comes
+from the `fuse` package on Debian and Ubuntu and from `fuse2` on Arch.
+
+Without FUSE the AppImage stops before the window opens. The fallback unpacks it to a
+temporary folder instead, needs no package and starts slower:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-1.0.5.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-1.0.6.AppImage
 ```
+
+When FUSE is missing, the app shows a banner with the package names above as soon as it
+runs, and writes `[fuse] libfuse.so.2 or /dev/fuse is missing` to `sidetone.log`.
 
 The app writes to `~/.config/Sidetone` and creates the `Soundboard` sink on start, exactly
 like the source build. There is no `.deb`, no `.rpm` and no AppImage desktop integration:
@@ -205,14 +220,17 @@ All three runs passed `npm run typecheck`, `npm test` and the sink check, kept t
 | Ubuntu 24.04 | 20.18.1 | `0x200003 "Sidetone"` | ready | selects `Soundboard` |
 | Arch Linux | 26.15.0 | `0x200003 "Sidetone"` | ready | selects `Soundboard` |
 
-The built AppImage was tested in the same way, with `APPIMAGE_EXTRACT_AND_RUN=1` because
-the containers have no FUSE. It started from the packaged file, made the `Soundboard` sink
-itself, showed the window and the tray, and `npm test` passed in the same container:
+The built AppImage was tested twice per distro: with the FUSE mount, and with
+`APPIMAGE_EXTRACT_AND_RUN=1` for the machines that have no FUSE. Both runs made the
+`Soundboard` sink itself, showed the window and the tray, and `npm test` passed in the same
+container:
 
-| Distro | Window | Tray | Sink created | `npm test` |
-| --- | --- | --- | --- | --- |
-| Ubuntu 24.04 | `0x200003 "Sidetone"` | ready | `Soundboard` | 17 pass, 0 fail |
-| Arch Linux | `0x200003 "Sidetone"` | ready | `Soundboard` | 17 pass, 0 fail |
+| Distro | FUSE | Window | Tray | Sink created | `npm test` |
+| --- | --- | --- | --- | --- | --- |
+| Ubuntu 24.04 | yes (libfuse2t64) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
+| Ubuntu 24.04 | no (extract and run) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
+| Arch Linux | yes | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
+| Arch Linux | no (extract and run) | `0x200003 "Sidetone"` | ready | `Soundboard` | 29 pass, 0 fail |
 
 ```bash
 docker build -t sbl-ubuntu -f tests/containers/Dockerfile.ubuntu tests/containers

@@ -422,6 +422,41 @@ async function ensureLinuxSink(): Promise<void> {
   }
 }
 
+/**
+ * An AppImage mounts itself with FUSE. When the libraries are missing the runtime stops
+ * before the app starts, so the window can say which package to install as soon as the
+ * app does run (through the extract-and-run fallback).
+ */
+let fuseReport: { present: boolean; hint: string } | null = null;
+
+async function linuxFuseReport(): Promise<{ present: boolean; hint: string }> {
+  if (isWindows) return { present: true, hint: '' };
+  if (fuseReport) return fuseReport;
+  const device = await fsp.access('/dev/fuse').then(() => true).catch(() => false);
+  const library = await new Promise<boolean>((resolve) => {
+    const child = execFile('ldconfig', ['-p'], { timeout: 10000 }, (error, stdout) => {
+      resolve(!error && /libfuse\.so\.2/.test(String(stdout)));
+    });
+    trackChild(child);
+  });
+  // The AppImage runtime also needs the setuid helper, which ships in the `fuse` package.
+  const helper = await new Promise<boolean>((resolve) => {
+    const child = execFile('fusermount', ['-V'], { timeout: 10000 }, (error) => resolve(!error));
+    trackChild(child);
+  });
+  const present = device && library && helper;
+  fuseReport = {
+    present,
+    hint: present
+      ? ''
+      : 'FUSE is missing, so the AppImage cannot mount itself. Install it: Ubuntu 24.04 → ' +
+        'sudo apt install libfuse2t64 fuse, Debian 12 → sudo apt install fuse, Arch → sudo pacman -S fuse2. ' +
+        `Until then start it with APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-${app.getVersion()}.AppImage.`,
+  };
+  if (!present) log('[fuse] libfuse.so.2 or /dev/fuse is missing');
+  return fuseReport;
+}
+
 function createTray(): void {
   if (tray) return;
   try {
@@ -2028,6 +2063,7 @@ function diagnosticsReport(devices: unknown): string {
 function registerIpc(): void {
   ipcMain.handle('library:get', () => library);
   ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
+  ipcMain.handle('env:fuse', () => linuxFuseReport());
   ipcMain.handle('library:refresh', async () => {
     const added = await scanSoundsFolder();
     return { added, missing: missingSoundIds() };

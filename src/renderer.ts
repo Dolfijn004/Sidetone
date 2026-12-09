@@ -4910,6 +4910,15 @@ async function boot(): Promise<void> {
     /* the status bar simply shows no failures */
   }
   state.lib.settings = { ...defaultSettings(), ...state.lib.settings };
+  void window.api
+    .fuseStatus()
+    .then((fuse) => {
+      if (fuse.present || !fuse.hint) return;
+      const banner = $<HTMLElement>('fuseWarning');
+      banner.textContent = fuse.hint;
+      banner.hidden = false;
+    })
+    .catch(() => undefined);
   markLibrarySynced();
   await refreshFromDisk(false);
 
