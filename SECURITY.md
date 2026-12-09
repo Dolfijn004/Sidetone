@@ -2,7 +2,7 @@
 
 ## Supported version
 
-Only the newest release gets security fixes. That is 1.0.4 today.
+Only the newest release gets security fixes. That is 1.0.5 today.
 
 ## Report a problem privately
 
@@ -10,7 +10,7 @@ Do not open a public issue for a security problem.
 
 Use GitHub's private report form:
 
-https://github.com/Dolfijn004/soundboard/security/advisories/new
+https://github.com/Dolfijn004/Sidetone/security/advisories/new
 
 If the form is not open to you, send a private message to Dolfijn004 on GitHub.
 

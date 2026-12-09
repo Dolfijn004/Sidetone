@@ -19,7 +19,7 @@ matching source. Run these steps in order.
 3. Write `release-notes/v<version>.md`. It must include this line, with the real tag:
 
    ```
-   Source: https://github.com/Dolfijn004/soundboard/tree/v<version>
+   Source: https://github.com/Dolfijn004/Sidetone/tree/v<version>
    ```
 
 4. Run `npm run license:check`. Every line must show `ok`.
@@ -45,7 +45,7 @@ matching source. Run these steps in order.
    `Sidetone-Setup-<version>.exe`, `latest.yml` and the notes on the release.
 10. Open the public release page. Check that both files are there, that the notes show the
     source link, and that the tag page
-    `https://github.com/Dolfijn004/soundboard/tree/v<version>` gives the code that made
+    `https://github.com/Dolfijn004/Sidetone/tree/v<version>` gives the code that made
     this build.
 
 ## GitHub checks

@@ -11,8 +11,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const SOURCE_URL = 'https://github.com/Dolfijn004/soundboard';
-const SOURCE_SLUG = 'Dolfijn004/soundboard';
+const SOURCE_URL = 'https://github.com/Dolfijn004/Sidetone';
+const SOURCE_SLUG = 'Dolfijn004/Sidetone';
 const LICENSE_ID = 'GPL-3.0-only';
 const strict = process.argv.includes('--strict');
 const GPL_URL = 'https://www.gnu.org/licenses/gpl-3.0.txt';

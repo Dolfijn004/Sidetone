@@ -42,6 +42,7 @@ import {
   type ProfileManifest,
   type ProfileSound,
 } from './profile-pack.js';
+import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -50,7 +51,7 @@ const APP_ID = 'com.dolfijn.soundboard';
 // A smoke test or portable run can point the app at a throwaway data folder.
 // The startup entry is left untouched in that mode so a test can never change
 // the real "Start with Windows" setting.
-const profileOverride = process.env.SOUNDBOARD_USER_DATA?.trim();
+const profileOverride = (process.env.SIDETONE_USER_DATA ?? process.env.SOUNDBOARD_USER_DATA)?.trim();
 const isolatedProfile = Boolean(profileOverride);
 if (profileOverride) {
   const dir = path.resolve(profileOverride);
@@ -58,10 +59,21 @@ if (profileOverride) {
   app.setPath('userData', dir);
 }
 
-// The product is Sidetone from 1.0.4, but the data folder keeps its old name so
-// the library, log and backups of earlier versions stay in place.
+// The app is Sidetone from 1.0.4. From 1.0.5 the data folder uses the new name
+// too: move the old folder once, so the library, log and backups follow.
+let dataMove: MoveResult = 'none';
 if (!profileOverride) {
-  app.setPath('userData', path.join(app.getPath('appData'), 'soundboard'));
+  const appData = app.getPath('appData');
+  const oldDir = path.join(appData, 'Soundboard');
+  const newDir = path.join(appData, 'Sidetone');
+  dataMove = moveDataFolder(oldDir, newDir);
+  if (dataMove === 'failed') {
+    // Keep the old folder in use, so no sound is lost.
+    app.setPath('userData', oldDir);
+  } else {
+    if (dataMove !== 'none') renameLogFiles(newDir);
+    app.setPath('userData', newDir);
+  }
 }
 
 type Sound = {
@@ -143,7 +155,7 @@ const rendererRoot = () => path.join(app.getAppPath(), 'dist', 'renderer');
 const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
 const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
 const backupPath = () => `${libraryPath()}.bak`;
-const logPath = () => path.join(app.getPath('userData'), 'soundboard.log');
+const logPath = () => path.join(app.getPath('userData'), 'sidetone.log');
 const LOG_TAIL_BYTES = 24 * 1024;
 const LOG_TAIL_LINES = 120;
 
@@ -2538,6 +2550,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.whenReady().then(async () => {
+    log(`[data] folder ${dataMove}`);
     protocol.handle('app', async (request) => {
       const url = new URL(request.url);
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';

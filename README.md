@@ -32,7 +32,7 @@ License, version 3. The installer is not signed with a commercial certificate.
 
 ## Install
 
-1. Run `Sidetone-Setup-1.0.4.exe`.
+1. Run `Sidetone-Setup-1.0.5.exe`.
 2. Windows will probably show **“Windows protected your PC”**. Click **More info**, then
    **Run anyway**. That warning appears because the installer is not code-signed; it does
    not mean anything is wrong with it.
@@ -88,9 +88,10 @@ selection works for stereo sources.
 
 ## Your data
 
-Everything lives in `%APPDATA%\Soundboard`. The folder keeps the old name, so an update from
-1.0.3 finds your sounds again. It holds `library.json` plus the `sounds` folder, and a
-backup of the library is written automatically. **Back up profile** saves sounds, settings
+Everything lives in `%APPDATA%\Sidetone`. An update from an older version moves the old
+`%APPDATA%\Soundboard` folder here once, and then removes it. The folder holds
+`library.json` plus the `sounds` folder, and a backup of the library is written
+automatically. **Back up profile** saves sounds, settings
 and hotkeys to one `.sbprofile` file — keep that file private. Uninstalling keeps your
 library, so reinstalling later picks it up again.
 
@@ -130,7 +131,7 @@ share its source under the same license. The program comes with no warranty.
 
 Copyright (C) 2026 Dolfijn (GitHub: Dolfijn004).
 
-Source: https://github.com/Dolfijn004/soundboard
+Source: https://github.com/Dolfijn004/Sidetone
 
 The Sidetone name and icon are not part of the license. Only the releases on
-[the release page](https://github.com/Dolfijn004/soundboard/releases) are official.
+[the release page](https://github.com/Dolfijn004/Sidetone/releases) are official.
