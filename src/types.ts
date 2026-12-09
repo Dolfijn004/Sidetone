@@ -204,18 +204,18 @@ export type FlushPayload = {
 };
 
 export type TtsVoice = {
-  /** SAPI voice name, or the WinRT voice id (a registry path). */
+  /** SAPI voice name, the WinRT voice id (a registry path), or an espeak-ng language. */
   id: string;
   name: string;
   culture: string;
   gender: string;
-  engine: 'sapi' | 'winrt';
+  engine: 'sapi' | 'winrt' | 'espeak';
 };
 
 export type TtsRequest = {
   text: string;
   voice: string;
-  engine: 'sapi' | 'winrt';
+  engine: 'sapi' | 'winrt' | 'espeak';
   rate: number;
 };
 
@@ -297,6 +297,7 @@ export function defaultSettings(): Settings {
 }
 
 export interface Api {
+  platform: string;
   getLibrary(): Promise<Library>;
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;

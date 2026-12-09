@@ -19,12 +19,16 @@ import type {
   SpotifyMatch,
   SpotifyPreview,
   SpotifyTrack,
+  TtsRequest,
   TtsVoice,
   UpdateState,
 } from './types.js';
 
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
-const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower/i;
+const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower|soundboard/i;
+const isWindows = window.api.platform === 'win32';
+const TTS_LINUX_HINT =
+  'Sidetone uses espeak-ng on Linux. Install it with sudo apt install espeak-ng (Debian/Ubuntu) or sudo pacman -S espeak-ng (Arch).';
 
 const engine = new AudioEngine(async (file) => {
   const data = await window.api.readAudio(file);
@@ -264,7 +268,10 @@ function renderUpdateState(next: UpdateState): void {
 
   let message = 'Not checked yet.';
   let bad = false;
-  if (next.status === 'unavailable') message = 'Updates are available in the installed app.';
+  if (next.status === 'unavailable')
+    message = isWindows
+      ? 'Updates are available in the installed app.'
+      : 'In-app updates replace the Windows installer only. Update a Linux build from source.';
   else if (next.status === 'checking') message = 'Checking for updates…';
   else if (next.status === 'available') message = `Version ${next.availableVersion ?? 'new'} is available.`;
   else if (next.status === 'downloading') message = `Downloading ${next.progress}%…`;
@@ -2764,7 +2771,12 @@ function bindEvents(): void {
       (device) => device.kind === 'audiooutput' && device.deviceId && CABLE_RE.test(device.label),
     );
     if (!cable) {
-      toast('No virtual cable output found. Install VB-CABLE (or VoiceMeeter) and restart the app.', true);
+      toast(
+        isWindows
+          ? 'No virtual cable output found. Install VB-CABLE (or VoiceMeeter) and restart the app.'
+          : 'No virtual sink found. Create one with pactl load-module module-null-sink sink_name=Soundboard, then press Refresh.',
+        true,
+      );
       return;
     }
     state.lib.settings.boardDeviceId = cable.deviceId;
@@ -2834,7 +2846,29 @@ function bindEvents(): void {
     }
   });
   $<HTMLButtonElement>('btnTtsRefresh').addEventListener('click', () => void loadTtsVoices(true));
-  $<HTMLButtonElement>('btnTtsDutch').addEventListener('click', () => void window.api.openSpeechSettings());
+  const ttsDutchBtn = $<HTMLButtonElement>('btnTtsDutch');
+  // espeak-ng is installed by the package manager, so there is nothing to open.
+  if (!isWindows) ttsDutchBtn.hidden = true;
+  ttsDutchBtn.addEventListener('click', () => void window.api.openSpeechSettings());
+  if (!isWindows) $<HTMLElement>('ttsLinuxHint').hidden = false;
+  if (!isWindows) $<HTMLElement>('ttsLinuxHint').textContent = TTS_LINUX_HINT;
+  $<HTMLElement>('openAtLoginTitle').textContent = isWindows ? 'Start with Windows' : 'Start at login';
+  if (!isWindows) {
+    // The cable steps name Windows tools; Linux has the same thing as a sink.
+    $<HTMLElement>('platformName').textContent = 'Linux';
+    $<HTMLElement>('platformLine').textContent = 'Linux';
+    const steps: [string, string][] = [
+      ['cableStep1', '1. Create a sink: pactl load-module module-null-sink sink_name=Soundboard'],
+      ['cableStep2', '2. Pick Soundboard as the soundboard output.'],
+      ['cableStep3', "3. Set Discord's mic to Monitor of Soundboard."],
+    ];
+    for (const [id, text] of steps) $<HTMLElement>(id).textContent = text;
+    $<HTMLElement>('cableCheckDiscord').textContent = "Check in Discord: set its input to Monitor of Soundboard.";
+    $<HTMLElement>('cableCheckHint').textContent =
+      'A null sink is where sounds go in; Discord listens to its monitor.';
+    $<HTMLElement>('recordHint').textContent =
+      'Input covers microphones, line-in and virtual sinks. To record what the computer plays, pick the “Monitor of …” input of your sink.';
+  }
 
   $<HTMLButtonElement>('btnLinkClose').addEventListener('click', closeLink);
   linkDoneButton.addEventListener('click', closeLink);
@@ -3350,7 +3384,9 @@ function fillRecordSources(): void {
   );
   const options: [string, string][] = [['', 'System default input']];
   for (const device of inputs) options.push([device.deviceId, device.label || 'Unnamed input']);
-  options.push(['__system', 'System audio (what you hear)']);
+  // Chromium captures the computer's own output on Windows only. On Linux the
+  // PulseAudio/PipeWire "Monitor of …" input does the same job.
+  if (isWindows) options.push(['__system', 'System audio (what you hear)']);
   recordSourceEl.replaceChildren(...options.map(([value, label]) => h('option', { value, text: label })));
   recordSourceEl.value = options.some(([value]) => value === current) ? current : '';
   recordChannelEl.value =
@@ -3362,7 +3398,9 @@ function fillRecordSources(): void {
     ? 'Device names are hidden until you grant microphone access under Audio routing.'
     : recordSourceEl.value === '__system'
       ? 'Captures everything this computer plays, including the soundboard.'
-      : '';
+      : !isWindows && !inputs.some((device) => /monitor/i.test(device.label))
+        ? 'To record system audio on Linux, load a monitor source: pactl load-module module-null-sink sink_name=Soundboard, then pick “Monitor of Soundboard”.'
+        : '';
 }
 
 function rememberRecordSource(): void {
@@ -3720,8 +3758,9 @@ async function loadTtsVoices(force = false): Promise<void> {
     if (!voices.length) {
       ttsVoiceEl.append(h('option', { value: '', text: 'No voices installed' }));
       ttsVoiceHintEl.hidden = false;
-      ttsVoiceHintEl.textContent =
-        'No Windows voices were found. Open Windows Settings → Time & language → Language & region.';
+      ttsVoiceHintEl.textContent = isWindows
+        ? 'No Windows voices were found. Open Windows Settings → Time & language → Language & region.'
+        : `No espeak-ng voices were found. ${TTS_LINUX_HINT}`;
       return;
     }
     for (const voice of voices) {
@@ -3738,10 +3777,12 @@ async function loadTtsVoices(force = false): Promise<void> {
     ttsVoiceHintEl.hidden = !!dutch;
     ttsVoiceHintEl.textContent = dutch
       ? ''
-      : 'No Dutch voice on this PC yet. Windows Settings → Time & language → Language & region → Add a language → Nederlands, tick Speech, install it, then press Refresh voices.';
+      : isWindows
+        ? 'No Dutch voice on this PC yet. Windows Settings → Time & language → Language & region → Add a language → Nederlands, tick Speech, install it, then press Refresh voices.'
+        : 'No Dutch voice in espeak-ng. Install the language pack (for example sudo apt install espeak-ng-data) and press Refresh voices.';
   } catch (err) {
     ttsVoiceEl.replaceChildren(h('option', { value: '', text: 'Voices unavailable' }));
-    toast(`Could not list the Windows voices: ${(err as Error).message}`, true);
+    toast(`Could not list the voices: ${(err as Error).message}`, true);
   }
 }
 
@@ -3799,11 +3840,13 @@ async function speak(previewOnly: boolean): Promise<void> {
   }
 }
 
-function currentVoice(): { engine: 'sapi' | 'winrt'; id: string } {
+function currentVoice(): { engine: TtsRequest['engine']; id: string } {
   try {
     const parsed = JSON.parse(ttsVoiceEl.value) as [unknown, unknown];
     if (Array.isArray(parsed)) {
-      return { engine: parsed[0] === 'winrt' ? 'winrt' : 'sapi', id: String(parsed[1] ?? '') };
+      const engine =
+        parsed[0] === 'winrt' ? 'winrt' : parsed[0] === 'espeak' ? 'espeak' : 'sapi';
+      return { engine, id: String(parsed[1] ?? '') };
     }
   } catch {
     /* no voice selected */

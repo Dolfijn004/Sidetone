@@ -167,9 +167,9 @@
                     </div>
                   </div>
                   <div class="helpSteps">
-                    <span>1. Install VB-CABLE and reboot if it asks.</span>
-                    <span>2. Pick your cable as the Sidetone output.</span>
-                    <span>3. Set Discord's mic to CABLE Output.</span>
+                    <span id="cableStep1">1. Install VB-CABLE and reboot if it asks.</span>
+                    <span id="cableStep2">2. Pick your cable as the Sidetone output.</span>
+                    <span id="cableStep3">3. Set Discord's mic to CABLE Output.</span>
                   </div>
                 </section>
               </div>
@@ -230,7 +230,7 @@
                     <div class="checkRow manual"><span class="checkMark">↗</span><span id="cableCheckDiscord">Check in Discord: set its input to CABLE Output.</span></div>
                     <div class="checkRow"><span class="checkMark" id="cableCheckMicMark">•</span><span id="cableCheckMic">Mic passthrough off</span></div>
                   </div>
-                  <span class="hint">Cable Input is where sounds go in; Discord listens to CABLE Output.</span>
+                  <span class="hint" id="cableCheckHint">Cable Input is where sounds go in; Discord listens to CABLE Output.</span>
                 </section>
 
                 <div id="deviceWarning" class="warn" hidden></div>
@@ -245,7 +245,7 @@
               <h2>Settings</h2>
               <p>App behavior, shortcuts, data and updates.</p>
             </div>
-            <span class="versionPill"><span class="appVersion">v1.0.6</span> · Windows</span>
+            <span class="versionPill"><span class="appVersion">v1.0.6</span> · <span id="platformName">Windows</span></span>
           </header>
 
           <div class="pageScroll">
@@ -260,7 +260,7 @@
                     <input type="checkbox" id="chkCloseToTray" class="switch" />
                   </label>
                   <label class="switchRow">
-                    <span><strong>Start with Windows</strong><small>Open Sidetone when you sign in.</small></span>
+                    <span><strong id="openAtLoginTitle">Start with Windows</strong><small>Open Sidetone when you sign in.</small></span>
                     <input type="checkbox" id="chkOpenAtLogin" class="switch" />
                   </label>
                   <div class="field">
@@ -299,7 +299,7 @@
                     <div class="cardTitle"><span class="cardIcon" aria-hidden="true">✨</span><h3>About</h3></div>
                   </div>
                   <span class="aboutName">Sidetone by Dolfijn</span>
-                  <span class="hint">Windows 10/11 64-bit · <span class="appVersion">v1.0.6</span></span>
+                  <span class="hint"><span id="platformLine">Windows 10/11 64-bit</span> · <span class="appVersion">v1.0.6</span></span>
                   <div class="row">
                     <button id="btnSource" class="btn ghost small" title="Open the Sidetone source code on GitHub">Source code ↗</button>
                   </div>
@@ -421,6 +421,7 @@
           <button id="btnTtsDutch" class="btn ghost small">Add a voice…</button>
         </div>
         <span id="ttsVoiceHint" class="hint" hidden></span>
+        <span id="ttsLinuxHint" class="hint" hidden></span>
       </div>
       <div class="edRow">
         <div class="edLabelRow"><label for="ttsRate">Rate</label><output id="outTtsRate">0</output></div>
@@ -615,7 +616,7 @@
       <div class="drawerActions">
         <button id="btnRecordGo" class="btn primary">● Start recording</button>
         <p id="recordStatus" class="hint" aria-live="polite"></p>
-        <p class="hint">Input covers microphones, line-in, Stereo Mix and virtual cables. “System audio” records what this computer plays, including games and the soundboard itself.</p>
+        <p class="hint" id="recordHint">Input covers microphones, line-in, Stereo Mix and virtual cables. “System audio” records what this computer plays, including games and the soundboard itself.</p>
       </div>
     </aside>
 

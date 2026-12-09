@@ -3,11 +3,12 @@
 Sidetone is the new name of Soundboard, from version 1.0.4. Your sounds, settings and
 hotkeys stay where they are; only the name, the window and the installer file change.
 
-A Windows soundboard for playing clips into Discord, games or voice chat, with global
-hotkeys, per-sound routing and microphone passthrough.
+A soundboard for playing clips into Discord, games or voice chat, with global hotkeys,
+per-sound routing and microphone passthrough.
 
-**Windows 10 or 11, 64-bit.** Sidetone is free software under the GNU General Public
-License, version 3. The installer is not signed with a commercial certificate.
+**Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Arch and derivatives) from
+source or as an AppImage. Sidetone is free software under the GNU General Public License,
+version 3. The Windows installer is not signed with a commercial certificate.
 
 ## Features
 
@@ -32,8 +33,8 @@ License, version 3. The installer is not signed with a commercial certificate.
   their collections.
 - **Profiles and backups** — save sounds, settings and hotkeys to a `.sbprofile`, or restore
   a profile or an automatic pre-restore backup after a conflict check.
-- **Desktop behavior** — close to tray, Start with Windows, and in-app updates from 1.0.1
-  onward.
+- **Desktop behavior** — close to tray, Start with Windows (start at login on Linux), and
+  in-app updates from 1.0.1 onward. Updates are Windows-only.
 
 ## Install
 
@@ -46,6 +47,28 @@ License, version 3. The installer is not signed with a commercial certificate.
 4. Start **Sidetone** from the Start menu or the desktop shortcut.
 
 Some antivirus tools may also ask once because the app is unsigned. Allow it. The same SmartScreen warning appears again when you install a newer version, since every build is unsigned.
+
+## Linux
+
+There is no Linux installer yet. Build and run from source with Node.js 20 or newer:
+
+```bash
+sudo apt install ffmpeg espeak-ng libayatana-appindicator3-1   # Debian/Ubuntu
+sudo pacman -S ffmpeg espeak-ng libayatana-appindicator        # Arch
+npm install
+npm start
+```
+
+Sounds play on the standard output. For Discord, create a virtual sink and pick it as the
+soundboard output, the Linux version of VB-Cable:
+
+```bash
+pactl load-module module-null-sink sink_name=Soundboard \
+  sink_properties=device.description=Soundboard
+```
+
+Then set Discord's input to `Monitor of Soundboard`. `docs/linux.md` lists every package
+per distro, the PipeWire way to keep the sink, and the features that differ from Windows.
 
 ## Send sounds to Discord, a game or voice chat
 
@@ -94,10 +117,10 @@ selection works for stereo sources.
 
 ## Your data
 
-Everything lives in `%APPDATA%\Sidetone`. An update from an older version moves the old
-`%APPDATA%\Soundboard` folder here once, and then removes it. The folder holds
-`library.json` plus the `sounds` folder, and a backup of the library is written
-automatically. **Back up profile** saves sounds, settings
+Everything lives in `%APPDATA%\Sidetone` on Windows and `~/.config/Sidetone` on Linux. An
+update from an older version moves the old `%APPDATA%\Soundboard` folder here once, and
+then removes it. The folder holds `library.json` plus the `sounds` folder, and a backup of
+the library is written automatically. **Back up profile** saves sounds, settings
 and hotkeys to one `.sbprofile` file — keep that file private. Uninstalling keeps your
 library, so reinstalling later picks it up again.
 
@@ -118,7 +141,8 @@ You need Node.js 20 or newer and Git.
 1. `npm install` — install the build tools.
 2. `npm start` — build and open the app.
 3. `npm test` — build and run the unit tests.
-4. `npm run dist` — write `Sidetone-Setup-<version>-local.exe` to `release/`.
+4. `npm run dist` — write `Sidetone-Setup-<version>-local.exe` to `release/`. This step is
+   Windows-only; `docs/linux.md` shows the Linux build and the AppImage.
 
 `npm run dist` makes a local installer. It needs no tag and no clean tree. It runs
 `npm run license:check` first, so the license and notice text must be in place. The file
