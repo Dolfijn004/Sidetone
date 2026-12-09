@@ -186,5 +186,5 @@ export function createUpdater(options: UpdaterOptions) {
     });
   }
 
-  return { registerIpc, start };
+  return { registerIpc, start, getState: () => ({ ...state }) };
 }

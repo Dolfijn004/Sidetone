@@ -113,6 +113,9 @@ export type UpdateState = {
   error?: string;
 };
 
+/** One audio device as the renderer sees it, for the diagnostics report. */
+export type DiagnosticsDevice = { kind: string; label: string; deviceId: string };
+
 export type RefreshResult = { added: Sound[]; missing: string[] };
 
 /** Import outcome: `skipped` counts files that were already in the library. */
@@ -292,6 +295,11 @@ export interface Api {
   restoreProfile(path: string): Promise<ProfileRestoreResult>;
   saveRecording(request: RecordingSaveRequest): Promise<Sound>;
   showWindow(): Promise<void>;
+  /** Writes a support report (version, update state, devices, log tail) to the clipboard. */
+  copyDiagnostics(devices: DiagnosticsDevice[]): Promise<void>;
+  openLogFolder(): Promise<void>;
+  /** Opens the public source repository in the default browser. */
+  openSource(): Promise<void>;
   getUpdateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<void>;
   downloadUpdate(): Promise<void>;

@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   desktopCapturer,
   dialog,
   globalShortcut,
@@ -27,7 +28,7 @@ import {
   type PackManifest,
   type PackSound,
 } from './library-pack.js';
-import { createUpdater } from './updater.js';
+import { createUpdater, type UpdateState } from './updater.js';
 import {
   createProfile,
   MAX_PROFILE_BYTES,
@@ -137,6 +138,8 @@ const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
 const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
 const backupPath = () => `${libraryPath()}.bak`;
 const logPath = () => path.join(app.getPath('userData'), 'soundboard.log');
+const LOG_TAIL_BYTES = 24 * 1024;
+const LOG_TAIL_LINES = 120;
 
 function log(message: string): void {
   console.log(message);
@@ -1659,6 +1662,84 @@ async function purgeTrash(): Promise<void> {
   }
 }
 
+let updaterStateReader: (() => UpdateState) | null = null;
+
+/** The last lines of the current log, with the rotated file first when it exists. */
+function logTail(): string {
+  const chunks: string[] = [];
+  for (const file of [`${logPath()}.1`, logPath()]) {
+    try {
+      const info = fs.statSync(file);
+      const start = Math.max(0, info.size - LOG_TAIL_BYTES);
+      const handle = fs.openSync(file, 'r');
+      try {
+        const buffer = Buffer.alloc(info.size - start);
+        fs.readSync(handle, buffer, 0, buffer.length, start);
+        let text = buffer.toString('utf8');
+        // The first line starts mid-entry when the file is longer than the window.
+        if (start > 0) text = text.slice(Math.max(0, text.indexOf('\n') + 1));
+        chunks.push(text.trimEnd());
+      } finally {
+        fs.closeSync(handle);
+      }
+    } catch {
+      /* a fresh install may not have a log yet */
+    }
+  }
+  const lines = chunks.join('\n').split('\n').filter(Boolean);
+  return lines.slice(-LOG_TAIL_LINES).join('\n') || '(no log lines yet)';
+}
+
+function deviceLines(raw: unknown): string[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const lines: string[] = [];
+  for (const entry of list.slice(0, 40)) {
+    const item = (entry ?? {}) as { kind?: unknown; label?: unknown; deviceId?: unknown };
+    const kind = typeof item.kind === 'string' && item.kind ? item.kind : 'device';
+    const label =
+      typeof item.label === 'string' && item.label.trim()
+        ? item.label.replace(/\s+/g, ' ').trim().slice(0, 120)
+        : '(name hidden)';
+    const id = typeof item.deviceId === 'string' ? item.deviceId.slice(0, 8) : '';
+    lines.push(`- ${kind}: ${label}${id ? ` [${id}]` : ''}`);
+  }
+  return lines;
+}
+
+/** A plain-text support report for the "Copy diagnostics" button. */
+function diagnosticsReport(devices: unknown): string {
+  const update = updaterStateReader?.();
+  const settings = library.settings;
+  const count = Array.isArray(devices) ? devices.length : 0;
+  const updateLine = update
+    ? `Update: ${update.status}, current ${update.currentVersion}, available ${
+        update.availableVersion ?? 'none'
+      }, progress ${update.progress}%`
+    : 'Update: not started';
+  return [
+    'Soundboard diagnostics',
+    `Created: ${new Date().toISOString()}`,
+    `App: ${app.getVersion()} (${app.isPackaged ? 'installed' : 'development'})`,
+    `Windows: ${process.getSystemVersion()} (${process.arch})`,
+    `Electron: ${process.versions.electron} / Chromium ${process.versions.chrome}`,
+    updateLine,
+    `Update error: ${update?.error ?? 'none'}`,
+    `Sounds: ${library.sounds.length} | Scenes: ${library.scenes.length} | Missing files: ${
+      missingSoundIds().length
+    }`,
+    `Routing: board "${settings.boardDeviceLabel || 'system default'}", monitor "${
+      settings.monitorDeviceLabel || 'system default'
+    }", mic "${settings.micDeviceLabel || 'system default'}"`,
+    `Log file: ${logPath()}`,
+    '',
+    `Audio devices (${count}):`,
+    ...(count ? deviceLines(devices) : ['(none reported)']),
+    '',
+    `Log tail (last ${LOG_TAIL_LINES} lines):`,
+    logTail(),
+  ].join('\n');
+}
+
 function registerIpc(): void {
   ipcMain.handle('library:get', () => library);
   ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
@@ -2332,6 +2413,25 @@ function registerIpc(): void {
     await shell.openPath(soundsDir());
   });
 
+  ipcMain.handle('diag:copy', (_event, devices: unknown) => {
+    clipboard.writeText(diagnosticsReport(devices));
+    log('[diagnostics] report copied');
+  });
+
+  ipcMain.handle('diag:openLog', async () => {
+    if (fs.existsSync(logPath())) {
+      shell.showItemInFolder(logPath());
+      return;
+    }
+    ensureDirs();
+    await shell.openPath(app.getPath('userData'));
+  });
+
+  // The GPL lets users find the source from the program, so Settings has a link.
+  ipcMain.handle('app:openSource', async () => {
+    await shell.openExternal('https://github.com/Dolfijn004/soundboard');
+  });
+
   ipcMain.handle('tts:voices', async (_event, force?: unknown) => {
     // Opening the panel warms the host, so even the first line skips PowerShell startup.
     void ensureTtsHost().catch(() => undefined);
@@ -2487,6 +2587,7 @@ if (!app.requestSingleInstanceLock()) {
         quitting = true;
       },
     });
+    updaterStateReader = updater.getState;
     updater.registerIpc();
     createWindow();
     createTray();

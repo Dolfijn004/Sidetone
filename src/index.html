@@ -16,7 +16,7 @@
           <img class="logo" src="./app-icon.png" alt="" draggable="false" />
           <div class="sideBrandCopy">
             <h1>Soundboard</h1>
-            <p>by Dolfijn · <span class="appVersion">v1.0.2</span></p>
+            <p>by Dolfijn · <span class="appVersion">v1.0.3</span></p>
           </div>
         </div>
 
@@ -57,7 +57,7 @@
         <div class="sideFooter">
           <span>by Dolfijn</span>
           <span class="sideFooterSpacer"></span>
-          <span class="appVersion">v1.0.2</span>
+          <span class="appVersion">v1.0.3</span>
         </div>
       </aside>
 
@@ -245,7 +245,7 @@
               <h2>Settings</h2>
               <p>App behavior, shortcuts, data and updates.</p>
             </div>
-            <span class="versionPill"><span class="appVersion">v1.0.2</span> · Windows</span>
+            <span class="versionPill"><span class="appVersion">v1.0.3</span> · Windows</span>
           </header>
 
           <div class="pageScroll">
@@ -299,7 +299,10 @@
                     <div class="cardTitle"><span class="cardIcon" aria-hidden="true">✨</span><h3>About</h3></div>
                   </div>
                   <span class="aboutName">Soundboard by Dolfijn</span>
-                  <span class="hint">Windows 10/11 64-bit · <span class="appVersion">v1.0.2</span></span>
+                  <span class="hint">Windows 10/11 64-bit · <span class="appVersion">v1.0.3</span></span>
+                  <div class="row">
+                    <button id="btnSource" class="btn ghost small" title="Open the Soundboard source code on GitHub">Source code ↗</button>
+                  </div>
                 </section>
               </div>
 
@@ -342,6 +345,18 @@
                   </div>
                   <progress id="updateProgress" class="updateProgress" max="100" value="0" hidden></progress>
                   <span class="hint">Downloads from GitHub and is checked against the published SHA-512 before installing.</span>
+                </section>
+
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🩺</span><h3>Diagnostics</h3></div>
+                    <span class="hint" id="diagStatus" aria-live="polite"></span>
+                  </div>
+                  <div class="row wrapRow">
+                    <button id="btnDiagnostics" class="btn ghost small" title="Copy the app version, update state, audio devices and the end of the log">📋 Copy diagnostics</button>
+                    <button id="btnOpenLog" class="btn ghost small" title="Open the folder that holds soundboard.log">📂 Open log folder</button>
+                  </div>
+                  <span class="hint">The report holds no sound files. Paste it into your message when you report a problem.</span>
                 </section>
               </div>
             </div>

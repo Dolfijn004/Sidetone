@@ -1,8 +1,9 @@
 {
   "name": "soundboard",
   "productName": "Soundboard",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
+  "license": "GPL-3.0-only",
   "description": "Desktop soundboard with per-app audio routing, mic passthrough and global hotkeys",
   "author": "Dolfijn",
   "main": "dist/electron/main.js",
@@ -12,7 +13,10 @@
     "test": "npm run build && node --test tests",
     "start": "npm run build && electron .",
     "icon": "node scripts/make-icon.mjs",
-    "dist": "npm run build && electron-builder --win nsis --publish never"
+    "license:check": "node scripts/check-gpl.mjs",
+    "release:check": "node scripts/check-gpl.mjs --strict",
+    "dist": "node scripts/build-local.mjs",
+    "dist:release": "npm run release:check && npm run build && electron-builder --win nsis --publish never"
   },
   "build": {
     "appId": "com.dolfijn.soundboard",
@@ -58,5 +62,8 @@
   },
   "dependencies": {
     "electron-updater": "6.8.12"
+  },
+  "allowScripts": {
+    "electron@33.4.11": true
   }
 }

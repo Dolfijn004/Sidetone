@@ -191,6 +191,10 @@ const updateVersionEl = $<HTMLElement>('updateVersion');
 const updateStatusEl = $<HTMLElement>('updateStatus');
 const updateProgressEl = $<HTMLProgressElement>('updateProgress');
 const updateActionBtn = $<HTMLButtonElement>('btnUpdateAction');
+const diagnosticsBtn = $<HTMLButtonElement>('btnDiagnostics');
+const openLogBtn = $<HTMLButtonElement>('btnOpenLog');
+const sourceBtn = $<HTMLButtonElement>('btnSource');
+const diagStatusEl = $<HTMLElement>('diagStatus');
 const soundsViewEl = $<HTMLElement>('soundsView');
 const routingViewEl = $<HTMLElement>('routingView');
 const settingsViewEl = $<HTMLElement>('settingsView');
@@ -279,6 +283,29 @@ function renderUpdateState(next: UpdateState): void {
   } else {
     updateActionBtn.textContent = 'Check for updates';
     updateActionBtn.disabled = false;
+  }
+}
+
+async function copyDiagnostics(): Promise<void> {
+  diagnosticsBtn.disabled = true;
+  diagStatusEl.textContent = 'Collecting…';
+  try {
+    await refreshDevices();
+    await window.api.copyDiagnostics(
+      state.devices.map((device) => ({
+        kind: device.kind,
+        label: device.label,
+        deviceId: device.deviceId,
+      })),
+    );
+    diagStatusEl.textContent = 'Copied. Paste it into your message.';
+    window.setTimeout(() => {
+      if (diagStatusEl.textContent?.startsWith('Copied')) diagStatusEl.textContent = '';
+    }, 6000);
+  } catch (err) {
+    diagStatusEl.textContent = `Could not copy: ${(err as Error).message}`;
+  } finally {
+    diagnosticsBtn.disabled = false;
   }
 }
 
@@ -2721,6 +2748,9 @@ function bindEvents(): void {
 
   $<HTMLButtonElement>('btnMicPerm').addEventListener('click', () => void grantAccess());
   $<HTMLButtonElement>('btnFolder').addEventListener('click', () => void window.api.openSoundsFolder());
+  diagnosticsBtn.addEventListener('click', () => void copyDiagnostics());
+  openLogBtn.addEventListener('click', () => void window.api.openLogFolder());
+  sourceBtn.addEventListener('click', () => void window.api.openSource());
 
   sideRecordBtn.addEventListener('click', () => {
     if (recordPanelEl.hidden) void openRecord();

@@ -3,8 +3,8 @@
 A Windows soundboard for playing clips into Discord, games or voice chat, with global
 hotkeys, per-sound routing and microphone passthrough.
 
-**Windows 10 or 11, 64-bit.** This is a privately shared build, not signed with a
-commercial certificate.
+**Windows 10 or 11, 64-bit.** Soundboard is free software under the GNU General Public
+License, version 3. The installer is not signed with a commercial certificate.
 
 ## Features
 
@@ -29,7 +29,7 @@ commercial certificate.
 
 ## Install
 
-1. Run `Soundboard-Setup-1.0.2.exe`.
+1. Run `Soundboard-Setup-1.0.3.exe`.
 2. Windows will probably show **“Windows protected your PC”**. Click **More info**, then
    **Run anyway**. That warning appears because the installer is not code-signed; it does
    not mean anything is wrong with it.
@@ -99,3 +99,35 @@ library, so reinstalling later picks it up again.
 - **Link import fails** — the first MP3/WAV import downloads yt-dlp and ffmpeg (about
   105 MB) and needs internet access; antivirus or a locked-down network can block it.
   **Update yt-dlp** in the link panel refreshes the downloader.
+
+## Build from source
+
+You need Node.js 20 or newer and Git.
+
+1. `npm install` — install the build tools.
+2. `npm start` — build and open the app.
+3. `npm test` — build and run the unit tests.
+4. `npm run dist` — write `Soundboard-Setup-<version>-local.exe` to `release/`.
+
+`npm run dist` makes a local installer. It needs no tag and no clean tree. It runs
+`npm run license:check` first, so the license and notice text must be in place. The file
+name ends in `-local`, so it cannot be mistaken for a release.
+
+To make a build for other people, run `npm run dist:release`. That command needs a clean
+tree, a `v<version>` tag on the commit, and release notes with the source link. It writes
+`Soundboard-Setup-<version>.exe`, the name the updater expects. See `RELEASING.md` for the
+full steps.
+
+## License
+
+Soundboard is free software: you can use, change and share it under the **GNU General
+Public License, version 3** (`GPL-3.0-only`). If you share a changed version, you must
+share its source under the same license. The program comes with no warranty.
+
+Copyright (C) 2026 Dolfijn (GitHub: Dolfijn004).
+
+Source: https://github.com/Dolfijn004/soundboard
+
+The Soundboard name and icon are not part of the license. Only the releases on
+[the release page](https://github.com/Dolfijn004/soundboard-releases/releases) are
+official.

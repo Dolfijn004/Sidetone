@@ -1,0 +1,71 @@
+# Publish a release
+
+Soundboard is licensed under the GNU GPL, version 3. Every public build must come with the
+matching source. Run these steps in order.
+
+## Which command does what
+
+| Command | What it does |
+| --- | --- |
+| `npm run license:check` | Checks the license and notice text only. |
+| `npm run release:check` | Adds the clean tree, tag, origin and release note checks. |
+| `npm run dist` | Local installer, `Soundboard-Setup-<version>-local.exe`. Runs `license:check`. No tag is needed. |
+| `npm run dist:release` | Release installer. Runs `release:check`. |
+
+## Before the tag
+
+1. Finish the code. `npm run typecheck` and `npm test` must pass.
+2. Raise `version` in `package.json`.
+3. Write `release-notes/v<version>.md`. It must include this line, with the real tag:
+
+   ```
+   Source: https://github.com/Dolfijn004/soundboard/tree/v<version>
+   ```
+
+4. Run `npm run license:check`. Every line must show `ok`.
+5. Commit and push `main`.
+
+## Tag and build
+
+6. Tag the commit you will ship:
+
+   ```
+   git tag v<version>
+   git push origin v<version>
+   ```
+
+7. Run `npm run release:check`. It also checks the clean tree, the tag on HEAD, the tag on
+   origin and the source line in the notes. Every line must show `ok`.
+8. Run `npm run dist:release`. It repeats the strict check, then writes
+   `release/Soundboard-Setup-<version>.exe`. The build stops on any problem.
+
+## Publish
+
+9. Upload `Soundboard-Setup-<version>.exe`, `latest.yml` and the notes to
+   `Dolfijn004/soundboard-releases`.
+10. Open the public release page. Check that the notes show the source link, and that the
+    tag page `https://github.com/Dolfijn004/soundboard/tree/v<version>` gives the code
+    that made this build.
+
+## GitHub checks
+
+`.github/workflows/release-checks.yml` runs on every pull request and on every push to
+`main`. It installs, type checks, builds, tests, and runs `npm run license:check`.
+
+A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tree, a
+missing tag on `origin`, or notes without the source line turns red. Wait for the green
+check before you upload the installer.
+
+## Rules
+
+- Never publish a build from a dirty tree. The tag and the installer must come from one
+  commit.
+- Do not publish a `npm run dist` build. It skips the tag and notes checks; it is for local
+  testing only.
+- Never rename a `-local` file to the release name. Build again with `npm run dist:release`.
+- Never add a limit that the GPL does not allow, such as "no forks" or "no commercial
+  use". You can still ask people not to use the Soundboard name for their own build.
+- Keep the source download free and public. Do not delete old tags while an old installer
+  is still offered.
+- Keep yt-dlp and ffmpeg as runtime downloads. If you ever pack ffmpeg into the installer,
+  ship its license and source offer too.
