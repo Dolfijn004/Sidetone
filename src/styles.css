@@ -2927,3 +2927,107 @@ input[type="range"]::-webkit-slider-thumb {
     padding-bottom: 9px;
   }
 }
+
+/* ----------------------------------------------------------------- deck card */
+
+.deckState.ok {
+  color: var(--ok);
+}
+
+.deckState.bad {
+  color: var(--danger);
+}
+
+.deckInfo {
+  margin: 0;
+}
+
+.deckSlots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deckSlotsOff {
+  opacity: 0.55;
+}
+
+.deckSlot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.deckSlot:hover {
+  border-color: #39415a;
+}
+
+.deckSlotSelected {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22);
+}
+
+.deckSlotFree .deckSlotTitle strong {
+  color: var(--muted);
+}
+
+.deckSlotImg {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 9px;
+  background: #0d0f14;
+}
+
+.deckSlotCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.deckSlotTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.deckSlotTitle strong {
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.deckSlotTitle em {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+
+.deckSlotPick {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.deckSlotPick:focus {
+  border-color: var(--accent);
+}
+
+.deckKeys {
+  margin: 0;
+  line-height: 1.45;
+}
