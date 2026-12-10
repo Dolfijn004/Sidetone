@@ -85,8 +85,11 @@ npm run typecheck  # types only
 ## Build the packages
 
 The same commit makes all four files. Tools: Node.js 20 or newer, and on the build host
-`rpm` and `fakeroot` for the deb and the rpm (`sudo apt install rpm fakeroot`, or `sudo dnf
-install rpm-build`). Arch's `makepkg` only exists on Arch, so that step runs in an
+`rpm`, `fakeroot` and `binutils` (for `ar`) plus `xz-utils` for the deb and the rpm
+(`sudo apt install rpm fakeroot binutils xz-utils`, or `sudo dnf install rpm-build binutils
+xz`). `package.json` also needs `homepage`, `deb.maintainer` and `rpm.maintainer`: without
+them electron-builder stops at the deb or the rpm, and the deb maintainer does not count for
+the rpm. Arch's `makepkg` only exists on Arch, so that step runs in an
 `archlinux` container.
 
 ```bash
