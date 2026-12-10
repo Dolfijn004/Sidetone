@@ -1,4 +1,5 @@
 import { AudioEngine } from './audio.js';
+import { mountDeck, type DeckPanel } from './deck.js';
 import { analyzeChannels } from './loudness.js';
 import { defaultSettings } from './types.js';
 import type {
@@ -35,10 +36,13 @@ const engine = new AudioEngine(async (file) => {
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
 });
 
+/** The deck card in Settings; null until the window is ready to draw it. */
+let deckPanel: DeckPanel | null = null;
+
 const state = {
   lib: { version: 1, sounds: [], scenes: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
-  view: 'sounds' as 'sounds' | 'routing' | 'settings',
+  view: 'sounds' as 'sounds' | 'deck' | 'routing' | 'settings',
   scene: 'all',
   query: '',
   editing: null as string | null,
@@ -219,9 +223,11 @@ const openLogBtn = $<HTMLButtonElement>('btnOpenLog');
 const sourceBtn = $<HTMLButtonElement>('btnSource');
 const diagStatusEl = $<HTMLElement>('diagStatus');
 const soundsViewEl = $<HTMLElement>('soundsView');
+const deckViewEl = $<HTMLElement>('deckView');
 const routingViewEl = $<HTMLElement>('routingView');
 const settingsViewEl = $<HTMLElement>('settingsView');
 const navSoundsEl = $<HTMLButtonElement>('navSounds');
+const navDeckEl = $<HTMLButtonElement>('navDeck');
 const navRoutingEl = $<HTMLButtonElement>('navRouting');
 const navSettingsEl = $<HTMLButtonElement>('navSettings');
 const libCountEl = $<HTMLElement>('libCount');
@@ -335,15 +341,17 @@ async function copyDiagnostics(): Promise<void> {
   }
 }
 
-type ViewName = 'sounds' | 'routing' | 'settings';
+type ViewName = 'sounds' | 'deck' | 'routing' | 'settings';
 
 function setView(view: ViewName): void {
   state.view = view;
   soundsViewEl.hidden = view !== 'sounds';
+  deckViewEl.hidden = view !== 'deck';
   routingViewEl.hidden = view !== 'routing';
   settingsViewEl.hidden = view !== 'settings';
   for (const [name, button] of [
     ['sounds', navSoundsEl],
+    ['deck', navDeckEl],
     ['routing', navRoutingEl],
     ['settings', navSettingsEl],
   ] as [ViewName, HTMLButtonElement][]) {
@@ -1648,6 +1656,7 @@ function renderAll(): void {
   renderScenes();
   renderGrid();
   renderEditor();
+  deckPanel?.render();
 }
 
 // ------------------------------------------------------------------ trigger
@@ -1674,6 +1683,7 @@ async function trigger(sound: Sound): Promise<void> {
     engine.stop(sound.id);
     pad?.classList.add('flash');
     window.setTimeout(() => pad?.classList.remove('flash'), 200);
+    deckPanel?.sync();
     return;
   }
   if (sound.playback === 'restart') engine.stop(sound.id);
@@ -1689,6 +1699,21 @@ async function trigger(sound: Sound): Promise<void> {
   save();
   pad?.classList.add('flash');
   window.setTimeout(() => pad?.classList.remove('flash'), 200);
+  deckPanel?.sync();
+}
+
+/**
+ * One more copy for a deck control that is held down. No toggle, no restart and
+ * no exclusive jump: the copies that already play keep going, so a held key
+ * sounds like a drum roll instead of a stutter.
+ */
+function startDeckCopy(sound: Sound): void {
+  if (state.missing.has(sound.id)) {
+    toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
+    return;
+  }
+  void engine.play(sound, padOutputTarget(sound));
+  deckPanel?.sync();
 }
 
 // ------------------------------------------------------------------- editor
@@ -2642,6 +2667,7 @@ function assignHotkey(soundId: string, accelerator: string): boolean {
 
 function bindEvents(): void {
   navSoundsEl.addEventListener('click', () => setView('sounds'));
+  navDeckEl.addEventListener('click', () => setView('deck'));
   navRoutingEl.addEventListener('click', () => setView('routing'));
   navSettingsEl.addEventListener('click', () => setView('settings'));
 
@@ -4934,6 +4960,7 @@ async function boot(): Promise<void> {
     voicesEl.textContent = count > 0 ? `${count} playing` : '';
     sideVoicesEl.textContent = count > 0 ? `${count} playing` : '';
     sideVoicesEl.hidden = count === 0;
+    deckPanel?.sync();
   };
   engine.onNotice = (message) => toast(message, true);
   engine.onMicEnded = handleMicLost;
@@ -4941,6 +4968,27 @@ async function boot(): Promise<void> {
   for (const type of ['pointerdown', 'keydown'] as const) {
     window.addEventListener(type, () => void engine.resume(), { once: true });
   }
+
+  deckPanel = mountDeck($<HTMLElement>('deckPage'), {
+    sounds: () => state.lib.sounds,
+    isPlaying: (id) => engine.isPlaying(id),
+    repeat: (sound) => startDeckCopy(sound),
+    stop: (soundId) => {
+      engine.stop(soundId);
+      deckPanel?.sync();
+    },
+    stopAll: () => void engine.stopAll(),
+    volume: (target) =>
+      target === 'sounds' ? state.lib.settings.soundsVolume : state.lib.settings.masterVolume,
+    setVolume: (target, value) => {
+      if (target === 'sounds') state.lib.settings.soundsVolume = value;
+      else state.lib.settings.masterVolume = value;
+      syncVolumeControls(state.lib.settings);
+      engine.setLevels(effectiveSettings());
+      save();
+    },
+    toast: (message, bad) => toast(message, bad),
+  });
 
   bindEvents();
   setView('sounds');

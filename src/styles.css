@@ -2927,3 +2927,339 @@ input[type="range"]::-webkit-slider-thumb {
     padding-bottom: 9px;
   }
 }
+
+/* ----------------------------------------------------------------- deck card */
+
+.deckState.ok {
+  color: var(--ok);
+}
+
+.deckState.bad {
+  color: var(--danger);
+}
+
+.deckInfo {
+  margin: 0;
+}
+
+.deckSlots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.deckSlotsOff {
+  opacity: 0.55;
+}
+
+.deckSlot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.deckSlot:hover {
+  border-color: #39415a;
+}
+
+.deckSlotSelected {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22);
+}
+
+.deckSlotFree .deckSlotTitle strong {
+  color: var(--muted);
+}
+
+.deckSlotImg {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 9px;
+  background: #0d0f14;
+}
+
+.deckSlotCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.deckSlotTitle {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.deckSlotTitle strong {
+  color: var(--text);
+  font-size: 11.5px;
+}
+
+.deckSlotTitle em {
+  font-style: normal;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #fbbf24;
+}
+
+.deckSlotPick {
+  width: 100%;
+  padding: 5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.deckSlotPick:focus {
+  border-color: var(--accent);
+}
+
+.deckKeys {
+  margin: 0;
+  line-height: 1.45;
+}
+
+/* ------------------------------------------------------------------ deck page */
+
+.deckState {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.deckPage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.deckPage .card {
+  gap: 10px;
+}
+
+.deckSlotIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.deckSlotJob {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.deckSlotClear {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.deckSlotClear:hover:not(:disabled) {
+  border-color: rgba(255, 107, 129, 0.45);
+  color: #ffb3bd;
+}
+
+.deckSlotClear:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.navSub {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.navItem.active .navSub {
+  color: var(--accent-text);
+}
+
+/* -------------------------------------------------------------- deck drawing */
+
+.deckMapCard {
+  gap: 8px;
+}
+
+.deckMap {
+  --deckKey: clamp(46px, 7.2vw, 86px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background:
+    radial-gradient(120% 90% at 0% 0%, rgba(124, 92, 255, 0.12), transparent 62%),
+    var(--surface-2);
+}
+
+.deckMapSide {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+  gap: 10px;
+  align-self: stretch;
+}
+
+.deckMapMain {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.deckMapKeys,
+.deckMapEncoders {
+  display: grid;
+  grid-template-columns: repeat(3, var(--deckKey));
+  gap: 10px;
+}
+
+.deckTile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: #0d0f14;
+  cursor: pointer;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.deckTile:hover,
+.deckTile:focus-visible {
+  border-color: #39415a;
+  outline: none;
+}
+
+.deckTile-key {
+  width: var(--deckKey);
+}
+
+.deckTile-side,
+.deckTile-encoder {
+  justify-content: center;
+  flex-direction: row;
+  gap: 5px;
+  padding: 5px 6px;
+}
+
+.deckTile-side {
+  width: calc(var(--deckKey) * 0.8);
+}
+
+.deckTile-encoder {
+  width: var(--deckKey);
+  border-radius: 999px;
+}
+
+.deckTileImg {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 10px;
+}
+
+.deckTileIcon {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.deckTileName {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 9px;
+  line-height: 1.2;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 4px 4px;
+}
+
+.deckTile-side .deckTileName,
+.deckTile-encoder .deckTileName {
+  padding: 0;
+  font-size: 8.5px;
+}
+
+.deckTileEmpty .deckTileName {
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.deckTileOff {
+  opacity: 0.5;
+}
+
+.deckTilePlaying {
+  border-color: #2ee6a8;
+  box-shadow:
+    0 0 0 2px rgba(46, 230, 168, 0.35),
+    0 0 18px rgba(46, 230, 168, 0.25);
+}
+
+.deckTileClear {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 5px;
+  background: rgba(13, 15, 20, 0.82);
+  color: var(--muted);
+  font-size: 9px;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.deckTile:hover .deckTileClear,
+.deckTile:focus-visible .deckTileClear,
+.deckTileClear:focus-visible {
+  opacity: 1;
+}
+
+.deckTileClear:hover {
+  color: var(--danger);
+}

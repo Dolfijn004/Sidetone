@@ -1,7 +1,7 @@
 {
   "name": "sidetone",
   "productName": "Sidetone",
-  "version": "1.0.7",
+  "version": "1.0.8",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "Sidetone: a soundboard with per-app audio routing, mic passthrough and global hotkeys",
@@ -66,7 +66,11 @@
       "provider": "github",
       "owner": "Dolfijn004",
       "repo": "Sidetone"
-    }
+    },
+    "npmRebuild": false,
+    "asarUnpack": [
+      "**/node_modules/node-hid/**"
+    ]
   },
   "devDependencies": {
     "@types/node": "^22.10.2",
@@ -75,9 +79,11 @@
     "typescript": "^5.7.2"
   },
   "dependencies": {
-    "electron-updater": "6.8.12"
+    "electron-updater": "6.8.12",
+    "node-hid": "^3.4.0"
   },
   "allowScripts": {
-    "electron@33.4.11": true
+    "electron@33.4.11": true,
+    "node-hid@3.4.0": true
   }
 }

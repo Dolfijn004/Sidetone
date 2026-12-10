@@ -296,10 +296,52 @@ export function defaultSettings(): Settings {
   };
 }
 
+/** How the deck connection stands; keep in sync with electron/deck.ts. */
+export type DeckStatus = 'off' | 'busy' | 'missing' | 'connected' | 'error';
+
+export type DeckSnapshot = {
+  enabled: boolean;
+  status: DeckStatus;
+  message: string;
+  device: { name: string; serial: string } | null;
+  /** Sound id per screen key, or '' for a free slot. */
+  slots: string[];
+  /** Sound id per side key, or '' for its normal job. */
+  side: string[];
+  /** Sound id per encoder press, or '' for its normal job. */
+  encoders: string[];
+  selected: number;
+  /** How often a held control starts its sound again, in milliseconds. */
+  repeatMs: number;
+};
+
+/** What a press on the deck asks the window to do. */
+export type DeckAction =
+  | { type: 'press'; control: string; soundId: string }
+  | { type: 'release'; control: string }
+  | { type: 'stopAll' }
+  | { type: 'volume'; target: 'sounds' | 'master'; delta: number }
+  | { type: 'mute'; target: 'sounds' | 'master' }
+  | { type: 'select'; slot: number };
+
 export interface Api {
   platform: string;
   fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
+  getDeck(): Promise<DeckSnapshot>;
+  setDeckEnabled(enabled: boolean): Promise<DeckSnapshot>;
+  /** Points one key, side key or encoder at a sound, or at nothing. */
+  setDeckControl(
+    kind: 'key' | 'side' | 'encoder',
+    index: number,
+    soundId: string,
+  ): Promise<DeckSnapshot>;
+  selectDeckSlot(slot: number): Promise<DeckSnapshot>;
+  setDeckImages(images: { slot: number; data: string }[]): Promise<void>;
+  /** Feeds one deck report, for a live check without a finger. */
+  injectDeckReport(bytes: number[]): Promise<boolean>;
+  onDeckState(cb: (state: DeckSnapshot) => void): void;
+  onDeckAction(cb: (action: DeckAction) => void): void;
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;
   setScenes(scenes: string[]): Promise<SaveResult>;

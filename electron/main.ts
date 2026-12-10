@@ -57,6 +57,7 @@ import {
   type ProfileSound,
 } from './profile-pack.js';
 import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js';
+import { createDeck, type DeckController, type DeckSnapshot } from './deck.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -321,6 +322,7 @@ function normalizeLibrary(raw: unknown): Library {
 }
 
 let library: Library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+let deck: DeckController | null = null;
 let win: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
@@ -2071,6 +2073,55 @@ function diagnosticsReport(devices: unknown): string {
 
 function registerIpc(): void {
   ipcMain.handle('library:get', () => library);
+
+  // The deck lives in this process: the window only asks for its state and hands
+  // over the images it draws. Every handler stays harmless while it is off.
+  const deckSnapshot = (): DeckSnapshot =>
+    deck?.snapshot() ?? {
+      enabled: false,
+      status: 'off',
+      message: 'The deck is off.',
+      device: null,
+      slots: ['', '', '', '', '', ''],
+      side: ['', '', ''],
+      encoders: ['', '', ''],
+      selected: 0,
+      repeatMs: 150,
+    };
+  ipcMain.handle('deck:get', () => deckSnapshot());
+  ipcMain.handle('deck:setEnabled', (_event, enabled: unknown) => {
+    if (!deck) return deckSnapshot();
+    return deck.setEnabled(enabled === true);
+  });
+  ipcMain.handle('deck:setControl', (_event, payload: unknown) => {
+    if (!deck) return deckSnapshot();
+    const value = (payload ?? {}) as { kind?: unknown; index?: unknown; soundId?: unknown };
+    if (value.kind !== 'key' && value.kind !== 'side' && value.kind !== 'encoder') return deckSnapshot();
+    const soundId = typeof value.soundId === 'string' ? value.soundId : '';
+    return deck.setControl(value.kind, Number(value.index), soundId);
+  });
+  ipcMain.handle('deck:select', (_event, slot: unknown) => {
+    if (!deck) return deckSnapshot();
+    return deck.selectSlot(Number(slot));
+  });
+  if (process.env.SIDETONE_DECK_INJECT === '1') {
+    // A live check on real hardware cannot always press the deck. This feeds a
+    // report through the same decoder, and it exists only when the variable is
+    // set, so a normal run has no such channel.
+    ipcMain.handle('deck:inject', (_event, payload: unknown) => {
+      if (!deck || !Array.isArray(payload)) return false;
+      deck.receive(Buffer.from(payload.map((byte) => Number(byte) & 0xff)));
+      return true;
+    });
+  }
+  ipcMain.handle('deck:images', (_event, payload: unknown) => {
+    if (!deck || !Array.isArray(payload)) return;
+    for (const entry of payload) {
+      const value = (entry ?? {}) as { slot?: unknown; data?: unknown };
+      if (typeof value.data !== 'string') continue;
+      deck.pushImage(Number(value.slot), value.data);
+    }
+  });
   ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
   ipcMain.handle('env:fuse', () => linuxFuseReport());
   ipcMain.handle('library:refresh', async () => {
@@ -2995,6 +3046,12 @@ if (!app.requestSingleInstanceLock()) {
     updaterStateReader = updater.getState;
     updater.registerIpc();
     await ensureLinuxSink();
+    deck = createDeck({
+      userData: app.getPath('userData'),
+      log,
+      onState: (snapshot) => win?.webContents.send('deck:state', snapshot),
+      onAction: (action) => win?.webContents.send('deck:action', action),
+    });
     createWindow();
     createTray();
     updater.start();
@@ -3012,6 +3069,8 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('will-quit', () => {
+    deck?.shutdown();
+    deck = null;
     killChildren();
     tray?.destroy();
     tray = null;
