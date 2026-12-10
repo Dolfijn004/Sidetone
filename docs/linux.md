@@ -5,9 +5,10 @@ Everything that works on Windows works here too, except Chromium's "System audio
 and a tested Stream Dock. The first has a Linux replacement and the deck page ships, but no
 deck was tested on Linux.
 
-Tested on Debian 12 (bookworm), Ubuntu 24.04 and Arch Linux: the build and the unit
-tests on Xvfb/X11, then the real app with a null sink, a tray host and, on Ubuntu, a
-headless Weston session. The measurements are in [Tested behaviour](#tested-behaviour).
+Tested on Debian 12 (bookworm), Ubuntu 24.04, Fedora 41 and Arch Linux: the build and the
+unit tests on Xvfb/X11, then the installed package with a null sink and a tray host. The
+measurements are in [Tested behaviour](#tested-behaviour) and per distro in
+[linux-test-results.md](linux-test-results.md).
 
 ## Install the system packages
 
