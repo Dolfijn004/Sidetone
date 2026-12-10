@@ -9,9 +9,11 @@ const require = createRequire(import.meta.url);
 const {
   DECK_STATE_VERSION,
   actionForInput,
+  controlSound,
   defaultDeckState,
   nextSlot,
   normalizeDeckState,
+  setControlSound,
   slotSound,
 } = require('../dist/electron/deck-actions.js');
 const { createDeck, deckStatePath, readDeckState } = require('../dist/electron/deck.js');
@@ -20,22 +22,34 @@ function stateWith(slots, selected = 0) {
   return normalizeDeckState({ enabled: true, slots, selected });
 }
 
-test('a new deck starts with six free slots and the deck switched off', () => {
+test('a new deck starts with every control free and the deck switched off', () => {
   const state = defaultDeckState();
   assert.equal(state.enabled, false);
   assert.equal(state.version, DECK_STATE_VERSION);
   assert.deepEqual(state.slots, ['', '', '', '', '', '']);
+  assert.deepEqual(state.side, ['', '', '']);
+  assert.deepEqual(state.encoders, ['', '', '']);
   assert.equal(state.selected, 0);
 });
 
-test('a broken file still gives six slots', () => {
-  const state = normalizeDeckState({ enabled: 'yes', slots: ['a', 7, null, 'b'], selected: 99 });
+test('a broken file still gives six keys, three side keys and three encoders', () => {
+  const state = normalizeDeckState({
+    enabled: 'yes',
+    slots: ['a', 7, null, 'b'],
+    side: ['s1', 3],
+    encoders: ['e1'],
+    selected: 99,
+  });
   assert.equal(state.enabled, false, 'only a real true switches the deck on');
   assert.deepEqual(state.slots, ['a', '', '', 'b', '', '']);
+  assert.deepEqual(state.side, ['s1', '', '']);
+  assert.deepEqual(state.encoders, ['e1', '', '']);
   assert.equal(state.selected, 5, 'clamped');
 
   const short = normalizeDeckState({ slots: ['a', 'b'] });
   assert.equal(short.slots.length, 6);
+  assert.equal(short.side.length, 3);
+  assert.equal(short.encoders.length, 3);
   assert.equal(normalizeDeckState(null).slots.length, 6);
 });
 
@@ -49,11 +63,49 @@ test('a screen key plays the sound in its slot', () => {
   assert.equal(actionForInput({ type: 'key', index: 0, down: false }, state), null, 'release');
 });
 
-test('the side keys point and stop', () => {
+test('the side keys point and stop while they carry no sound', () => {
   const state = stateWith([], 3);
   assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), { type: 'select', slot: 2 });
   assert.deepEqual(actionForInput({ type: 'key', index: 7, down: true }, state), { type: 'stopAll' });
   assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'select', slot: 4 });
+});
+
+test('a side key or an encoder press with a sound plays it', () => {
+  let state = normalizeDeckState({ enabled: true });
+  state = setControlSound(state, 'side', 0, 'side-sound');
+  assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), {
+    type: 'trigger',
+    soundId: 'side-sound',
+  });
+  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'select', slot: 1 }, 'the other side keys keep their job');
+
+  state = setControlSound(state, 'encoder', 1, 'encoder-sound');
+  assert.deepEqual(actionForInput({ type: 'encoderPress', index: 1, down: true }, state), {
+    type: 'trigger',
+    soundId: 'encoder-sound',
+  });
+  assert.deepEqual(actionForInput({ type: 'encoderPress', index: 0, down: true }, state), {
+    type: 'mute',
+    target: 'sounds',
+  }, 'an empty encoder keeps its job');
+});
+
+test('a control can be cleared again', () => {
+  let state = normalizeDeckState({ enabled: true });
+  state = setControlSound(state, 'key', 2, 'keep');
+  state = setControlSound(state, 'key', 2, '');
+  assert.equal(slotSound(state, 2), '');
+  assert.equal(controlSound(state, 'key', 2), '');
+  assert.equal(actionForInput({ type: 'key', index: 2, down: true }, state), null);
+});
+
+test('an unknown control or index changes nothing', () => {
+  const state = defaultDeckState();
+  assert.equal(setControlSound(state, 'key', 6, 'x'), state);
+  assert.equal(setControlSound(state, 'key', -1, 'x'), state);
+  assert.equal(setControlSound(state, 'encoder', 3, 'x'), state);
+  assert.equal(controlSound(state, 'side', 3), '');
+  assert.equal(controlSound(state, 'other', 0), '');
 });
 
 test('the first encoder is the sounds volume', () => {
@@ -108,7 +160,7 @@ test('an empty slot is drawn as empty, not as a sound', () => {
   assert.equal(slotSound(state, 1), '');
 });
 
-test('assignments are written to deck.json and read back', () => {
+test('assignments for every control are written to deck.json and read back', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-deck-'));
   const options = {
     userData: root,
@@ -118,8 +170,10 @@ test('assignments are written to deck.json and read back', () => {
   };
 
   const first = createDeck(options);
-  first.setSlot(0, 'sound-1');
-  first.setSlot(3, 'sound-4');
+  first.setControl('key', 0, 'sound-1');
+  first.setControl('key', 3, 'sound-4');
+  first.setControl('side', 1, 'stop-jingle');
+  first.setControl('encoder', 2, 'volume-blip');
   first.selectSlot(2);
   first.shutdown();
 
@@ -130,8 +184,13 @@ test('assignments are written to deck.json and read back', () => {
   const second = createDeck(options);
   const snapshot = second.snapshot();
   assert.deepEqual(snapshot.slots, ['sound-1', '', '', 'sound-4', '', '']);
+  assert.deepEqual(snapshot.side, ['', 'stop-jingle', '']);
+  assert.deepEqual(snapshot.encoders, ['', '', 'volume-blip']);
   assert.equal(snapshot.selected, 2);
   assert.equal(snapshot.enabled, false);
+
+  second.setControl('side', 1, '');
+  assert.deepEqual(second.snapshot().side, ['', '', ''], 'a cleared assignment stays cleared');
   second.shutdown();
 
   fs.rmSync(root, { recursive: true, force: true });
@@ -142,6 +201,7 @@ test('a missing deck.json is not an error', () => {
   const state = readDeckState(deckStatePath(root));
   assert.equal(state.enabled, false);
   assert.equal(state.slots.length, 6);
+  assert.equal(state.side.length, 3);
   fs.rmSync(root, { recursive: true, force: true });
 });
 

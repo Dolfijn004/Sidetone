@@ -113,7 +113,7 @@ test('a key image goes out once and is not sent again', () => {
 
 test('a press on a screen key asks for that slot sound', () => {
   const { controller, deck, actions, done } = setup();
-  for (let slot = 0; slot < 6; slot += 1) controller.setSlot(slot, `sound-${slot + 1}`);
+  for (let slot = 0; slot < 6; slot += 1) controller.setControl('key', slot, `sound-${slot + 1}`);
   controller.setEnabled(true);
 
   for (let slot = 0; slot < 6; slot += 1) {
@@ -144,15 +144,42 @@ test('the side keys and the encoders ask for the right thing', () => {
   assert.deepEqual(actions.at(-1), { type: 'volume', target: 'master', delta: 1 });
   deck.send(report(0x33));
   assert.deepEqual(actions.at(-1), { type: 'mute', target: 'sounds' });
-  controller.setSlot(0, 'first');
+  controller.setControl('key', 0, 'first');
   deck.send(report(0x35));
   assert.deepEqual(actions.at(-1), { type: 'trigger', soundId: 'first' }, 'the middle encoder plays the pointed slot');
   done();
 });
 
+test('a side key with a sound plays it, and clearing it brings the old job back', () => {
+  const { controller, deck, actions, done } = setup();
+  controller.setControl('side', 1, 'jingle');
+  controller.setEnabled(true);
+
+  deck.send(report(0x30));
+  assert.deepEqual(actions.at(-1), { type: 'trigger', soundId: 'jingle' });
+
+  controller.setControl('side', 1, '');
+  deck.send(report(0x30));
+  assert.deepEqual(actions.at(-1), { type: 'stopAll' }, 'no sound means the side key stops everything');
+  done();
+});
+
+test('an encoder press with a sound plays it instead of muting', () => {
+  const { controller, deck, actions, done } = setup();
+  controller.setControl('encoder', 0, 'blip');
+  controller.setEnabled(true);
+
+  deck.send(report(0x33));
+  assert.deepEqual(actions.at(-1), { type: 'trigger', soundId: 'blip' });
+  controller.setControl('encoder', 0, '');
+  deck.send(report(0x33));
+  assert.deepEqual(actions.at(-1), { type: 'mute', target: 'sounds' });
+  done();
+});
+
 test('a run of junk bytes never fires a sound', () => {
   const { controller, deck, actions, done } = setup();
-  controller.setSlot(0, 'first');
+  controller.setControl('key', 0, 'first');
   controller.setEnabled(true);
   deck.send(Buffer.alloc(64));
   deck.send(Buffer.from('hello there, not a report'));

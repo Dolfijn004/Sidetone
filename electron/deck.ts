@@ -11,8 +11,11 @@ import * as path from 'node:path';
 import {
   actionForInput,
   defaultDeckState,
+  isControlKind,
   normalizeDeckState,
+  setControlSound,
   type DeckAction,
+  type DeckControlKind,
   type DeckState,
 } from './deck-actions.js';
 import {
@@ -35,7 +38,12 @@ export type DeckSnapshot = {
   status: DeckStatus;
   message: string;
   device: { name: string; serial: string } | null;
+  /** Sound id per screen key, or `''` for a free slot. */
   slots: string[];
+  /** Sound id per side key, or `''` for its normal job. */
+  side: string[];
+  /** Sound id per encoder press, or `''` for its normal job. */
+  encoders: string[];
   selected: number;
 };
 
@@ -81,7 +89,8 @@ export type DeckOptions = {
 export type DeckController = {
   snapshot(): DeckSnapshot;
   setEnabled(enabled: boolean): DeckSnapshot;
-  setSlot(slot: number, soundId: string): DeckSnapshot;
+  /** Points one key, side key or encoder at a sound, or at nothing. */
+  setControl(kind: DeckControlKind, index: number, soundId: string): DeckSnapshot;
   selectSlot(slot: number): DeckSnapshot;
   /** Shows one key image; `data` is a `data:image/jpeg;base64,…` string. */
   pushImage(slot: number, data: string): void;
@@ -158,6 +167,8 @@ export function createDeck(options: DeckOptions): DeckController {
     message,
     device: model && status === 'connected' ? { name: model.name, serial } : null,
     slots: [...state.slots],
+    side: [...state.side],
+    encoders: [...state.encoders],
     selected: state.selected,
   });
 
@@ -365,13 +376,14 @@ export function createDeck(options: DeckOptions): DeckController {
       }
       return snapshot();
     },
-    setSlot(slot: number, soundId: string): DeckSnapshot {
-      if (!Number.isInteger(slot) || slot < 0 || slot >= SLOT_COUNT) return snapshot();
-      const slots = [...state.slots];
-      slots[slot] = typeof soundId === 'string' ? soundId : '';
-      state = { ...state, slots };
+    setControl(kind: DeckControlKind, index: number, soundId: string): DeckSnapshot {
+      if (!isControlKind(kind)) return snapshot();
+      const next = setControlSound(state, kind, index, soundId);
+      if (next === state) return snapshot();
+      state = next;
       persist();
-      shown.delete(slot);
+      // A screen key only needs a repaint; the other controls show no picture.
+      if (kind === 'key') shown.delete(index);
       emit();
       return snapshot();
     },

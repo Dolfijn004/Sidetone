@@ -42,7 +42,7 @@ let deckPanel: DeckPanel | null = null;
 const state = {
   lib: { version: 1, sounds: [], scenes: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
-  view: 'sounds' as 'sounds' | 'routing' | 'settings',
+  view: 'sounds' as 'sounds' | 'deck' | 'routing' | 'settings',
   scene: 'all',
   query: '',
   editing: null as string | null,
@@ -223,9 +223,11 @@ const openLogBtn = $<HTMLButtonElement>('btnOpenLog');
 const sourceBtn = $<HTMLButtonElement>('btnSource');
 const diagStatusEl = $<HTMLElement>('diagStatus');
 const soundsViewEl = $<HTMLElement>('soundsView');
+const deckViewEl = $<HTMLElement>('deckView');
 const routingViewEl = $<HTMLElement>('routingView');
 const settingsViewEl = $<HTMLElement>('settingsView');
 const navSoundsEl = $<HTMLButtonElement>('navSounds');
+const navDeckEl = $<HTMLButtonElement>('navDeck');
 const navRoutingEl = $<HTMLButtonElement>('navRouting');
 const navSettingsEl = $<HTMLButtonElement>('navSettings');
 const libCountEl = $<HTMLElement>('libCount');
@@ -339,15 +341,17 @@ async function copyDiagnostics(): Promise<void> {
   }
 }
 
-type ViewName = 'sounds' | 'routing' | 'settings';
+type ViewName = 'sounds' | 'deck' | 'routing' | 'settings';
 
 function setView(view: ViewName): void {
   state.view = view;
   soundsViewEl.hidden = view !== 'sounds';
+  deckViewEl.hidden = view !== 'deck';
   routingViewEl.hidden = view !== 'routing';
   settingsViewEl.hidden = view !== 'settings';
   for (const [name, button] of [
     ['sounds', navSoundsEl],
+    ['deck', navDeckEl],
     ['routing', navRoutingEl],
     ['settings', navSettingsEl],
   ] as [ViewName, HTMLButtonElement][]) {
@@ -2649,6 +2653,7 @@ function assignHotkey(soundId: string, accelerator: string): boolean {
 
 function bindEvents(): void {
   navSoundsEl.addEventListener('click', () => setView('sounds'));
+  navDeckEl.addEventListener('click', () => setView('deck'));
   navRoutingEl.addEventListener('click', () => setView('routing'));
   navSettingsEl.addEventListener('click', () => setView('settings'));
 
@@ -4950,7 +4955,7 @@ async function boot(): Promise<void> {
     window.addEventListener(type, () => void engine.resume(), { once: true });
   }
 
-  deckPanel = mountDeck($<HTMLElement>('deckCard'), {
+  deckPanel = mountDeck($<HTMLElement>('deckPage'), {
     sounds: () => state.lib.sounds,
     isPlaying: (id) => engine.isPlaying(id),
     trigger: (sound) => void trigger(sound),

@@ -306,6 +306,10 @@ export type DeckSnapshot = {
   device: { name: string; serial: string } | null;
   /** Sound id per screen key, or '' for a free slot. */
   slots: string[];
+  /** Sound id per side key, or '' for its normal job. */
+  side: string[];
+  /** Sound id per encoder press, or '' for its normal job. */
+  encoders: string[];
   selected: number;
 };
 
@@ -323,7 +327,12 @@ export interface Api {
   getLibrary(): Promise<Library>;
   getDeck(): Promise<DeckSnapshot>;
   setDeckEnabled(enabled: boolean): Promise<DeckSnapshot>;
-  setDeckSlot(slot: number, soundId: string): Promise<DeckSnapshot>;
+  /** Points one key, side key or encoder at a sound, or at nothing. */
+  setDeckControl(
+    kind: 'key' | 'side' | 'encoder',
+    index: number,
+    soundId: string,
+  ): Promise<DeckSnapshot>;
   selectDeckSlot(slot: number): Promise<DeckSnapshot>;
   setDeckImages(images: { slot: number; data: string }[]): Promise<void>;
   onDeckState(cb: (state: DeckSnapshot) => void): void;

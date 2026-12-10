@@ -100,8 +100,7 @@ const step = (name, value) => {
   console.log(`${name}: ${typeof value === 'string' ? value : JSON.stringify(value)}`);
 };
 
-// 1. Open Settings and read the first six pads.
-await evaluate(`document.getElementById('navSettings').click()`);
+// 1. Read the first six pads from the library.
 const pads = await evaluate(`
   Array.from(document.querySelectorAll('#grid .pad'))
     .slice(0, 6)
@@ -109,11 +108,13 @@ const pads = await evaluate(`
 `);
 step('first six pads', pads);
 
-// 2. Switch the deck on (unless it already is) and wait for its state.
+// 2. Open the Deck page, switch the deck on (unless it already is) and wait.
+await evaluate(`document.getElementById('navDeck').click()`);
+await new Promise((resolve) => setTimeout(resolve, 400));
 await evaluate(`if (!document.getElementById('chkDeck').checked) document.getElementById('chkDeck').click()`);
 await new Promise((resolve) => setTimeout(resolve, 2500));
 const stateText = () =>
-  evaluate(`document.getElementById('deckCard')?.querySelector('.deckState')?.textContent ?? ''`);
+  evaluate(`document.getElementById('deckPage')?.querySelector('.deckState')?.textContent ?? ''`);
 step('deck state', await stateText());
 
 if (ENABLE_ONLY) {
@@ -123,23 +124,34 @@ if (ENABLE_ONLY) {
 
 // The vendor app may still hold the deck; ask once more after it is closed.
 if (/Stream Dock app/i.test(await stateText())) {
-  await evaluate(`Array.from(document.querySelectorAll('#deckCard .btn')).find((b) => b.textContent === 'Check again')?.click()`);
+  await evaluate(`Array.from(document.querySelectorAll('#deckPage .btn')).find((b) => b.textContent === 'Check again')?.click()`);
   await new Promise((resolve) => setTimeout(resolve, 3000));
   step('deck state after check again', await stateText());
 }
 
-// 3. Point each key at a pad.
-for (let slot = 0; slot < pads.length; slot += 1) {
-  await evaluate(`window.api.setDeckSlot(${slot}, ${JSON.stringify(pads[slot].id)})`);
+// 3. Point the first five keys at a pad, then point the last one at a pad
+// through the page itself, the way a hand would.
+for (let slot = 0; slot < pads.length - 1; slot += 1) {
+  await evaluate(`window.api.setDeckControl('key', ${slot}, ${JSON.stringify(pads[slot].id)})`);
 }
+await new Promise((resolve) => setTimeout(resolve, 500));
+const lastSlot = pads.length - 1;
+const picked = await evaluate(`(() => {
+  const pick = document.querySelectorAll('#deckPage .deckSlotPick')[${lastSlot}];
+  if (!pick) return 'no picker';
+  pick.value = ${JSON.stringify(pads[lastSlot]?.id ?? '')};
+  pick.dispatchEvent(new Event('change', { bubbles: true }));
+  return pick.selectedOptions[0]?.textContent ?? '';
+})()`);
+step(`key ${lastSlot + 1} picked on the page`, picked);
 await new Promise((resolve) => setTimeout(resolve, 800));
 step(
   'deck slots',
-  await evaluate(`Array.from(document.querySelectorAll('#deckCard .deckSlotPick')).map((pick) => pick.selectedOptions[0]?.textContent ?? '')`),
+  await evaluate(`Array.from(document.querySelectorAll('#deckPage .deckSlotPick')).slice(0, 6).map((pick) => pick.selectedOptions[0]?.textContent ?? '')`),
 );
 
 // 4. Draw every key and remember the picture it had when it was idle.
-const idle = await evaluate(`Array.from(document.querySelectorAll('#deckCard .deckSlotImg')).map((img) => img.src)`);
+const idle = await evaluate(`Array.from(document.querySelectorAll('#deckPage .deckSlotImg')).map((img) => img.src)`);
 step('idle images', idle.map((src) => `${src.length} chars`));
 
 // 5. Press keys 1-6 in the window and read the playing state each time.
@@ -149,7 +161,7 @@ for (let index = 0; index < pads.length; index += 1) {
   await new Promise((resolve) => setTimeout(resolve, 700));
   const state = await evaluate(`({
     voices: document.getElementById('voices')?.textContent ?? '',
-    image: document.querySelectorAll('#deckCard .deckSlotImg')[${index}]?.src ?? '',
+    image: document.querySelectorAll('#deckPage .deckSlotImg')[${index}]?.src ?? '',
   })`);
   const changed = state.image !== idle[index];
   plays.push({ key: index + 1, pad: pads[index]?.name, voices: state.voices, deckImageChanged: changed });

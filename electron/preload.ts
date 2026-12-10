@@ -8,7 +8,8 @@ const api = {
   getLibrary: () => ipcRenderer.invoke('library:get'),
   getDeck: () => ipcRenderer.invoke('deck:get'),
   setDeckEnabled: (enabled: boolean) => ipcRenderer.invoke('deck:setEnabled', enabled),
-  setDeckSlot: (slot: number, soundId: string) => ipcRenderer.invoke('deck:setSlot', { slot, soundId }),
+  setDeckControl: (kind: string, index: number, soundId: string) =>
+    ipcRenderer.invoke('deck:setControl', { kind, index, soundId }),
   selectDeckSlot: (slot: number) => ipcRenderer.invoke('deck:select', slot),
   setDeckImages: (images: { slot: number; data: string }[]) => ipcRenderer.invoke('deck:images', images),
   onDeckState: (cb: (state: unknown) => void) => {
