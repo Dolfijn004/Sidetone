@@ -35,9 +35,10 @@ import {
   commitWrites,
   DECK_VENDORS,
   decodeReports,
-  ELGATO_FIRMWARE_REPORT,
-  ELGATO_SERIAL_REPORT,
+  familyOf,
   findDeckModel,
+  findKnownDeck,
+  identityReads,
   imageWrites,
   initWrites,
   modelInfo,
@@ -250,7 +251,8 @@ export function createDeck(options: DeckOptions): DeckController {
   let lastError = '';
 
   const counts = () => ({
-    keys: model ? model.displays : 6,
+    // A deck without a screen (the Pedal) still has keys that play a sound.
+    keys: model ? model.displays || model.keys : 6,
     side: model ? model.side : 3,
     encoders: model ? model.encoders : 3,
   });
@@ -320,13 +322,16 @@ export function createDeck(options: DeckOptions): DeckController {
     }
   }
 
-  function readFeature(id: number, label: string): string {
+  function readFeature(
+    spec: { reportId: number; offset: number; size: number } | null,
+    label: string,
+  ): string {
     const read = device?.getFeatureReport;
-    if (!read) return '';
+    if (!read || !spec) return '';
     try {
-      const data = read.call(device, id, 32);
+      const data = read.call(device, spec.reportId, spec.size);
       const text = Buffer.from(data)
-        .subarray(id === ELGATO_SERIAL_REPORT ? 2 : 6)
+        .subarray(spec.offset)
         .toString('utf8')
         .replace(/[^\x20-\x7e]/g, '')
         .trim();
@@ -393,9 +398,12 @@ export function createDeck(options: DeckOptions): DeckController {
   function busMessage(unknown: HidDeviceInfo[]): string {
     const first = unknown[0];
     const vendor = DECK_VENDORS[first.vendorId] ?? 'unknown vendor';
+    const known = findKnownDeck(first.vendorId, first.productId);
     const more = unknown.length > 1 ? ` and ${unknown.length - 1} more` : '';
+    const what = known ? known.name : `${vendor} deck`;
+    const why = known ? ` (${known.reason})` : '';
     return (
-      `Found ${vendor} deck ${hex(first.vendorId)}:${hex(first.productId)}${more}, ` +
+      `Found ${what} ${hex(first.vendorId)}:${hex(first.productId)}${more}${why}, ` +
       'but Sidetone does not drive that model yet. Copy the deck report on this page and send it.'
     );
   }
@@ -431,15 +439,14 @@ export function createDeck(options: DeckOptions): DeckController {
     writeAll(initWrites(candidate.model));
     writeAll(brightnessWrites(candidate.model, BRIGHTNESS));
     writeAll(resetWrites(candidate.model));
-    if (candidate.model.protocol === 'elgato') {
-      firmware = readFeature(ELGATO_FIRMWARE_REPORT, 'firmware');
-      if (!serial) {
-        const fromDeck = readFeature(ELGATO_SERIAL_REPORT, 'serial');
-        if (fromDeck) serial = fromDeck;
-      }
+    const identity = identityReads(candidate.model);
+    firmware = readFeature(identity.firmware, 'firmware');
+    if (!serial) {
+      const fromDeck = readFeature(identity.serial, 'serial');
+      if (fromDeck) serial = fromDeck;
     }
     // Streamdock decks blank every key at connect; Elgato shows its logo.
-    if (candidate.model.protocol === 'streamdock') writeAll(clearWrites(candidate.model));
+    if (familyOf(candidate.model).protocol === 'streamdock') writeAll(clearWrites(candidate.model));
     shown.clear();
     status = 'connected';
     message = `${candidate.model.name} is ready.`;
@@ -564,7 +571,9 @@ export function createDeck(options: DeckOptions): DeckController {
       `Status: ${status}`,
       `Message: ${message}`,
       `Model: ${model ? `${model.name} (${model.id})` : 'none chosen'}`,
+      `Family: ${model ? `${familyOf(model).name} (${model.family})` : 'none'}`,
       `Model USB: ${model ? `${hex(model.vendorId)}:${hex(model.productId)}` : 'none'}`,
+      `Tried on hardware: ${model ? (model.tested ? 'yes' : 'no') : 'none'}`,
       `Serial: ${serial || 'none'}`,
       `Firmware: ${firmware || 'not read'}`,
       `Opened: ${

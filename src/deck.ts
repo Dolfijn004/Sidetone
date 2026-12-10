@@ -25,8 +25,8 @@ import {
 import type { DeckAction, DeckModelCard, DeckSnapshot, Sound } from './types.js';
 
 const KEY_SIZE = 64;
-/** Screen keys a state file can hold; the largest model has 15. */
-const SLOT_CAP = 15;
+/** Screen keys a state file can hold; the largest model has 36. */
+const SLOT_CAP = 36;
 const VOLUME_STEP = 0.02;
 const VOLUME_MAX = 1.5;
 const OFF = '#0d0f14';
@@ -43,6 +43,7 @@ const ENCODER_TWIST =
 const DEFAULT_MODEL: DeckModelCard = {
   id: 'ajazz-akp03e',
   name: 'Ajazz Stream Dock AKP03E',
+  family: 'streamdock',
   protocol: 'streamdock',
   keys: 9,
   displays: 6,
@@ -203,6 +204,60 @@ export function drawKey(
   return scratch?.toDataURL('image/jpeg', 0.88) ?? '';
 }
 
+/**
+ * The Mini and the 2017 deck want a BMP, not a JPEG. The canvas already holds
+ * the turned picture, so this only repacks the pixels: 24-bit, bottom-up, rows
+ * padded to four bytes.
+ */
+function bmpDataUrl(ctx: CanvasRenderingContext2D, size: number): string {
+  const { data } = ctx.getImageData(0, 0, size, size);
+  const rowSize = Math.ceil((size * 3) / 4) * 4;
+  const pixelBytes = rowSize * size;
+  const out = new Uint8Array(54 + pixelBytes);
+  const view = new DataView(out.buffer);
+  out[0] = 0x42; // B
+  out[1] = 0x4d; // M
+  view.setUint32(2, out.length, true);
+  view.setUint32(10, 54, true);
+  view.setUint32(14, 40, true);
+  view.setInt32(18, size, true);
+  view.setInt32(22, size, true);
+  view.setUint16(26, 1, true);
+  view.setUint16(28, 24, true);
+  view.setUint32(34, pixelBytes, true);
+  for (let y = 0; y < size; y += 1) {
+    const source = (size - 1 - y) * size * 4;
+    let target = 54 + y * rowSize;
+    for (let x = 0; x < size; x += 1) {
+      const pixel = source + x * 4;
+      out[target] = data[pixel + 2];
+      out[target + 1] = data[pixel + 1];
+      out[target + 2] = data[pixel];
+      target += 3;
+    }
+  }
+  let binary = '';
+  for (let index = 0; index < out.length; index += 0x8000) {
+    binary += String.fromCharCode(...out.subarray(index, index + 0x8000));
+  }
+  return `data:image/bmp;base64,${btoa(binary)}`;
+}
+
+/** One key picture in the format the connected model accepts. */
+function keyImage(
+  sound: Sound | null,
+  playing: boolean,
+  selected: boolean,
+  rotation: 0 | 90 | 180 | 270,
+  model: DeckModelCard,
+): string {
+  const size = Math.max(1, model.image.width);
+  const jpeg = drawKey(sound, playing, selected, rotation, size);
+  if (model.image.format !== 'bmp') return jpeg;
+  const ctx = canvasContext(size);
+  return ctx ? bmpDataUrl(ctx, size) : jpeg;
+}
+
 type Row = {
   kind: ControlKind;
   index: number;
@@ -338,7 +393,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   function buildRow(kind: ControlKind, index: number): Row {
     const row = element('div', 'deckSlot');
     let preview: HTMLImageElement | null = null;
-    if (kind === 'key') {
+    if (kind === 'key' && active.displays > 0) {
       preview = element('img', 'deckSlotImg');
       preview.alt = '';
       preview.width = KEY_SIZE;
@@ -502,7 +557,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       : `empty|${playing}`;
     const held = tilePaint.get(key);
     if (held && held.sig === sig) return held.data;
-    const data = drawKey(sound, playing, false, 0, active.image.width);
+    const data = keyImage(sound, playing, false, 0, active);
     tilePaint.set(key, { sig, data });
     return data;
   }
@@ -541,7 +596,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     keyGroup.list.textContent = '';
     sideGroup.list.textContent = '';
     encoderGroup.list.textContent = '';
-    for (let slot = 0; slot < active.displays; slot += 1) {
+    const keyCount = active.displays || active.keys;
+    for (let slot = 0; slot < keyCount; slot += 1) {
       const row = buildRow('key', slot);
       rows.push(row);
       keyGroup.list.append(row.row);
@@ -556,7 +612,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       rows.push(row);
       encoderGroup.list.append(row.row);
     }
-    keyGroup.section.hidden = active.displays === 0;
+    keyGroup.section.hidden = keyCount === 0;
+    mapCard.hidden = active.displays === 0;
     sideGroup.section.hidden = active.side === 0;
     encoderGroup.section.hidden = active.encoders === 0;
     twistHint.hidden = active.encoders === 0;
@@ -599,7 +656,9 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     statusLine.classList.toggle('ok', snapshot.status === 'connected');
     info.textContent = snapshot.enabled
       ? snapshot.message
-      : `The deck is off. Switch it on to let Sidetone use the ${active.displays} keys.`;
+      : `The deck is off. Switch it on to let Sidetone use the ${
+          active.displays || active.keys
+        } keys.`;
     tryAgain.hidden = !snapshot.enabled || snapshot.status === 'connected';
     for (const row of rows) row.row.classList.toggle('deckSlotsOff', !snapshot.enabled);
 
@@ -634,7 +693,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       row.clear.disabled = !id;
 
       if (row.preview) {
-        const data = drawKey(sound, sound ? ctx.isPlaying(sound.id) : false, selected, 0, active.image.width);
+        const data = keyImage(sound, sound ? ctx.isPlaying(sound.id) : false, selected, 0, active);
         if (data && row.preview.getAttribute('src') !== data) row.preview.setAttribute('src', data);
       }
       if (rebuild || row.pick.value !== (sound ? id : '')) fillOptions(row.pick, sound ? id : '');
@@ -647,17 +706,11 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     for (let slot = 0; slot < active.displays; slot += 1) {
       const sound = soundFor(snapshot.slots[slot] ?? '');
       const playing = sound ? ctx.isPlaying(sound.id) : false;
-      const data = drawKey(
-        sound,
-        playing,
-        slot === snapshot.selected,
-        active.image.rotation,
-        active.image.width,
-      );
+      const data = keyImage(sound, playing, slot === snapshot.selected, active.image.rotation, active);
       if (!data) continue;
       // The page shows the same picture, playing bar included, but upright.
       const preview = rows.find((row) => row.kind === 'key' && row.index === slot)?.preview;
-      const upright = drawKey(sound, playing, slot === snapshot.selected, 0, active.image.width);
+      const upright = keyImage(sound, playing, slot === snapshot.selected, 0, active);
       if (preview && upright && preview.getAttribute('src') !== upright) {
         preview.setAttribute('src', upright);
       }

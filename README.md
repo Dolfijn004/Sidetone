@@ -87,12 +87,20 @@ per distro, the PipeWire way to keep the sink, and the features that differ from
 
 ## Decks
 
-Sidetone drives two deck families from the **Deck** page:
+Sidetone drives four deck families from the **Deck** page. A family owns the wire
+format; a model only adds its USB ids and its geometry, so one family covers many decks.
 
-- **Ajazz Stream Dock AKP03E** (USB `0300:3002`): six screen keys, three side keys and
-  three encoder presses.
-- **Elgato Stream Deck MK.2** (USB `0fd9:0080`, and the 2019 board `0fd9:006d`): fifteen
-  keys in three rows of five, each with its own sound.
+| Family | Models | USB ids | Picture | Keys |
+| --- | --- | --- | --- | --- |
+| Ajazz / Mirabox Stream Dock | AKP03E, AKP03, AKP03R, AKP153E/R rev. 2, Mirabox 293, 293 V2.5/V3/S V3, K1 Pro, Fifine D6 rev. 2, upHere 293 V3 | `0300`, `5500`, `6603`, `5548`, `3142`, `1200` | JPEG | 6 to 15 screens, 0 to 3 side keys, 0 to 3 encoders |
+| Elgato expanded | MK.2 and its 15-key boards, XL, +, + XL, Neo, Pedal | `0fd9:0080`, `006d`, `00a5`, `00b9`, `006c`, `008f`, `00ba`, `0084`, `00c6`, `009a`, `0086` | JPEG | 3 to 36 |
+| Elgato Mini | Mini, Mini 2022, Mini Discord, 6-key module | `0fd9:0063`, `0090`, `00b3`, `00b8` | BMP | 6 |
+| Elgato 2017 | the first 15-key Stream Deck | `0fd9:0060` | BMP | 15 |
+
+The exact table is `electron/deck-families.ts`: every model names its source, and only
+the AKP03E is marked as tried on hardware. A deck Sidetone knows but does not drive yet
+(the Ajazz AKP05 family, the first Mirabox boards, the Ulanzi D200, the Elgato Studio) is
+named on the page with the reason, never dropped as "no deck found".
 
 Close the vendor app before you switch the deck on: the Stream Dock app, or the Elgato
 Stream Deck app (also from its tray icon). Only one program can hold the deck.
@@ -108,6 +116,38 @@ Then unplug the deck and plug it back in. If the deck is not recognised, the Dec
 names the USB ids it saw. Press **Copy deck report** there and send that text back: it
 holds the HID devices, the model Sidetone chose, the first reports in hex, the app
 version and the OS.
+
+### Add a deck model
+
+When a new deck speaks a protocol Sidetone already knows, adding it is one entry in
+`DECK_MODELS` in `electron/deck-families.ts`:
+
+```ts
+{
+  id: 'brand-model',            // unique, lower case
+  name: 'Brand Model',          // shown on the Deck page
+  vendorId: 0x1234,             // from `lsusb`, Device Manager or the deck report
+  productId: 0x5678,
+  family: 'streamdock',         // which wire format it speaks
+  keys: 15, displays: 15, side: 0, encoders: 0,
+  cols: 5, rows: 3,
+  image: { width: 112, height: 112, rotation: 180, quality: 88 },
+  control: { usagePage: 0xffa0, usage: 1 },
+  tested: false,
+  source: 'where the ids and the picture size come from',
+  note: 'anything a user should know',
+}
+```
+
+Nothing else changes: the family supplies the report layout, the packet size, the
+brightness and reset commands, the firmware and serial reads, and the input report. Set
+`packetSize` on the model only when it differs from its family (the first Mirabox 293
+writes 512-byte packets). A model with `displays: 0` has keys but no screen, like the
+Pedal.
+
+A deck with a new protocol needs a family in `DECK_FAMILIES` and its encode/decode code
+in `electron/deck-protocol.ts`. Add the ids to `build/70-sidetone-deck.rules` too, and a
+fixture to `tests/deck-protocol.test.mjs` so the layout is checked without hardware.
 
 ## Send sounds to Discord, a game or voice chat
 

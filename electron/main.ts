@@ -2083,7 +2083,7 @@ function registerIpc(): void {
       message: 'The deck is off.',
       device: null,
       model: null,
-      slots: Array.from({ length: 15 }, () => ''),
+      slots: Array.from({ length: 36 }, () => ''),
       side: ['', '', ''],
       encoders: ['', '', ''],
       selected: 0,

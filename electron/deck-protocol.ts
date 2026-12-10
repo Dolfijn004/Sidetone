@@ -1,218 +1,100 @@
 /**
- * The decks Sidetone can drive, and the wire format of each family.
+ * The wire formats of the deck families.
  *
- * Two families are spoken here:
+ * Four families are spoken here:
  *
- *   streamdock  Ajazz and Mirabox: report id 0, then a packet padded to 1024
- *               bytes that starts with 00 "CRT" 00 00 and a three letter
- *               command. The layout was read from an AKP03E on Windows.
+ *   streamdock       Ajazz and Mirabox: report id 0, then a packet padded to the
+ *                    model's packet size that starts with 00 "CRT" 00 00 and a
+ *                    three letter command. The AKP03E layout was measured on
+ *                    this computer; the other models follow the Mirabox SDK.
  *
- *   elgato      Elgato Stream Deck MK.2 and its 15-key siblings (0x006d,
- *               0x0080, 0x00a5, 0x00b9): output report 0x02 with command 0x07,
- *               an 8-byte header and a 72x72 JPEG in 1024-byte writes.
- *               Brightness and reset are feature reports. The numbers come from
- *               Elgato's Stream Deck HID API reference and the
- *               python-elgato-streamdeck driver.
+ *   elgato           Elgato expanded family (MK.2, XL, +, + XL, Neo, Pedal):
+ *                    output report 0x02 with command 0x07, an 8-byte header and
+ *                    a JPEG in 1024-byte writes. Brightness and reset are
+ *                    feature reports; keys arrive in one input report.
  *
- * A model the table does not know is never driven: `findDeckModel` returns null
- * and the caller reports what it saw instead of staying quiet.
+ *   elgato-mini      Elgato Mini family: report 0x02 with command 0x01, a
+ *                    16-byte header and a BMP in 1024-byte writes. Brightness
+ *                    and reset use feature reports 0x05/0x0B.
+ *
+ *   elgato-original  The 2017 15-key deck: 8191-byte writes, a 16-byte header,
+ *                    a BMP in two parts, and key numbers mirrored per row.
+ *
+ * A model only supplies its USB ids and geometry; the family supplies the wire
+ * format. See `deck-families.ts`.
  */
+import {
+  DECK_FAMILIES,
+  DECK_MODELS,
+  DECK_UNSUPPORTED,
+  DECK_VENDORS,
+  familyById,
+  findDeckModel,
+  findKnownDeck,
+  modelById,
+  type DeckFamily,
+  type DeckImageFormat,
+  type DeckModel,
+} from './deck-families.js';
 
-/** One deck family the app knows how to talk to. */
-export type DeckProtocol = 'streamdock' | 'elgato';
-
-/** The picture a model accepts on a key. */
-export type DeckImage = {
-  width: number;
-  height: number;
-  /** Turn the upright picture needs before it goes out. */
-  rotation: 0 | 90 | 180 | 270;
-  quality: number;
-  format: 'jpeg';
+export {
+  DECK_FAMILIES,
+  DECK_MODELS,
+  DECK_UNSUPPORTED,
+  DECK_VENDORS,
+  findDeckModel,
+  findKnownDeck,
+  modelById,
 };
+export type { DeckFamily, DeckImageFormat, DeckModel };
 
-/** One model, with everything the page and the wire need. */
-export type DeckModel = {
-  id: string;
-  name: string;
-  vendorId: number;
-  productId: number;
-  protocol: DeckProtocol;
-  /** Addressable buttons, screens and side keys together. */
-  keys: number;
-  /** Buttons that show a picture; they are the first `displays` keys. */
-  displays: number;
-  /** Buttons without a screen, on the left of the keys. */
-  side: number;
-  encoders: number;
-  /** Screen keys per row and the number of rows. */
-  cols: number;
-  rows: number;
-  /** Bytes per output write, report id counted. */
-  packetSize: number;
-  image: DeckImage;
-  /**
-   * The interface that takes commands, when the device offers more than one.
-   * `null` means "take the first interface that opens"; the MK.2 exposes the
-   * same vendor page under several usages, so a fixed number is a trap.
-   */
-  control: { usagePage: number; usage: number } | null;
-  /** Where the numbers come from. */
-  source: string;
-  note: string;
-};
-
-const AJAZZ_SOURCE = 'Measured on the AKP03E in this app (serial C771C7782A27).';
-const ELGATO_SOURCE = "Elgato Stream Deck HID API and the python-elgato-streamdeck driver.";
-
-export const DECK_MODELS: DeckModel[] = [
-  {
-    id: 'ajazz-akp03e',
-    name: 'Ajazz Stream Dock AKP03E',
-    vendorId: 0x0300,
-    productId: 0x3002,
-    protocol: 'streamdock',
-    keys: 9,
-    displays: 6,
-    side: 3,
-    encoders: 3,
-    cols: 3,
-    rows: 2,
-    packetSize: 1024,
-    image: { width: 64, height: 64, rotation: 90, quality: 88, format: 'jpeg' },
-    control: { usagePage: 65440, usage: 1 },
-    source: AJAZZ_SOURCE,
-    note: 'The deck this app was built for.',
-  },
-  {
-    id: 'elgato-mk2',
-    name: 'Elgato Stream Deck MK.2',
-    vendorId: 0x0fd9,
-    productId: 0x0080,
-    protocol: 'elgato',
-    keys: 15,
-    displays: 15,
-    side: 0,
-    encoders: 0,
-    cols: 5,
-    rows: 3,
-    packetSize: 1024,
-    image: { width: 72, height: 72, rotation: 180, quality: 88, format: 'jpeg' },
-    control: null,
-    source: ELGATO_SOURCE,
-    note: 'Fifteen keys in five columns; the picture goes out upside down.',
-  },
-  {
-    id: 'elgato-stream-deck-2019',
-    name: 'Elgato Stream Deck (2019, MK.2 board)',
-    vendorId: 0x0fd9,
-    productId: 0x006d,
-    protocol: 'elgato',
-    keys: 15,
-    displays: 15,
-    side: 0,
-    encoders: 0,
-    cols: 5,
-    rows: 3,
-    packetSize: 1024,
-    image: { width: 72, height: 72, rotation: 180, quality: 88, format: 'jpeg' },
-    control: null,
-    source: ELGATO_SOURCE,
-    note: 'The 2019 15-key board. Many units sold as MK.2 report this id.',
-  },
-  {
-    id: 'elgato-mk2-scissor',
-    name: 'Elgato Stream Deck MK.2 (scissor keys)',
-    vendorId: 0x0fd9,
-    productId: 0x00a5,
-    protocol: 'elgato',
-    keys: 15,
-    displays: 15,
-    side: 0,
-    encoders: 0,
-    cols: 5,
-    rows: 3,
-    packetSize: 1024,
-    image: { width: 72, height: 72, rotation: 180, quality: 88, format: 'jpeg' },
-    control: null,
-    source: ELGATO_SOURCE,
-    note: 'The same 15-key deck with scissor switches.',
-  },
-  {
-    id: 'elgato-mk2-module',
-    name: 'Elgato Stream Deck 15-key module',
-    vendorId: 0x0fd9,
-    productId: 0x00b9,
-    protocol: 'elgato',
-    keys: 15,
-    displays: 15,
-    side: 0,
-    encoders: 0,
-    cols: 5,
-    rows: 3,
-    packetSize: 1024,
-    image: { width: 72, height: 72, rotation: 180, quality: 88, format: 'jpeg' },
-    control: null,
-    source: ELGATO_SOURCE,
-    note: 'The removable 15-key module.',
-  },
-];
-
-/** Screen keys a state file can hold; the largest model has 15. */
-export const SLOT_COUNT = 15;
+/** Screen keys a state file can hold; the largest model has 36. */
+export const SLOT_COUNT = 36;
 export const SIDE_KEY_COUNT = 3;
-export const ENCODER_COUNT = 3;
+export const ENCODER_COUNT = 6;
 
-/** Vendors whose decks Sidetone might one day drive. A hit here is never silent. */
-export const DECK_VENDORS: Record<number, string> = {
-  0x0300: 'Ajazz',
-  0x5548: 'Ajazz',
-  0x5500: 'Mirabox',
-  0x6602: 'Mirabox',
-  0x6603: 'Mirabox',
-  0x0fd9: 'Elgato',
-};
-
-/** Feature report ids an Elgato deck answers on. */
-export const ELGATO_FIRMWARE_REPORT = 0x05;
-export const ELGATO_SERIAL_REPORT = 0x06;
-
-export function findDeckModel(vendorId: number, productId: number): DeckModel | null {
-  return (
-    DECK_MODELS.find((model) => model.vendorId === vendorId && model.productId === productId) ?? null
-  );
+export function familyOf(model: DeckModel): DeckFamily {
+  const family = familyById(model.family);
+  if (!family) throw new Error(`model ${model.id} names an unknown family ${model.family}`);
+  return family;
 }
 
-export function modelById(id: unknown): DeckModel | null {
-  return DECK_MODELS.find((model) => model.id === id) ?? null;
+export function packetSizeOf(model: DeckModel): number {
+  return model.packetSize ?? familyOf(model).packetSize;
+}
+
+export function imageFormatOf(model: DeckModel): DeckImageFormat {
+  return familyOf(model).imageFormat;
 }
 
 /** What the window needs about a model; nothing about USB or protocols. */
 export type DeckModelInfo = {
   id: string;
   name: string;
-  protocol: DeckProtocol;
+  family: string;
+  protocol: DeckFamily['protocol'];
   keys: number;
   displays: number;
   side: number;
   encoders: number;
   cols: number;
   rows: number;
-  image: DeckImage;
+  image: { width: number; height: number; rotation: 0 | 90 | 180 | 270; quality: number; format: DeckImageFormat };
 };
 
 export function modelInfo(model: DeckModel): DeckModelInfo {
   return {
     id: model.id,
     name: model.name,
-    protocol: model.protocol,
+    family: model.family,
+    protocol: familyOf(model).protocol,
     keys: model.keys,
     displays: model.displays,
     side: model.side,
     encoders: model.encoders,
     cols: model.cols,
     rows: model.rows,
-    image: { ...model.image },
+    image: { ...model.image, format: imageFormatOf(model) },
   };
 }
 
@@ -233,7 +115,7 @@ const HEAD = [0x00, 0x43, 0x52, 0x54, 0x00, 0x00]; // 00 "CRT" 00 00
 
 /** Report id 0, then the packet padded to the model's packet size. */
 function crtReport(model: DeckModel, bytes: number[]): Buffer {
-  const buffer = Buffer.alloc(1 + model.packetSize);
+  const buffer = Buffer.alloc(1 + packetSizeOf(model));
   for (let index = 0; index < bytes.length && index < buffer.length; index += 1) {
     buffer[index] = bytes[index] & 0xff;
   }
@@ -253,6 +135,7 @@ function crtBrightness(model: DeckModel, percent: number): DeckWrite[] {
 }
 
 function crtImage(model: DeckModel, key: number, payload: Buffer): DeckWrite[] {
+  const size = packetSizeOf(model);
   const writes = [
     output(
       crtReport(model, [
@@ -268,9 +151,9 @@ function crtImage(model: DeckModel, key: number, payload: Buffer): DeckWrite[] {
       ]),
     ),
   ];
-  for (let offset = 0; offset < payload.length; offset += model.packetSize) {
-    const part = Buffer.alloc(1 + model.packetSize);
-    payload.copy(part, 1, offset, Math.min(offset + model.packetSize, payload.length));
+  for (let offset = 0; offset < payload.length; offset += size) {
+    const part = Buffer.alloc(1 + size);
+    payload.copy(part, 1, offset, Math.min(offset + size, payload.length));
     writes.push(output(part));
   }
   return writes;
@@ -291,12 +174,13 @@ function crtClear(model: DeckModel, key?: number): DeckWrite[] {
 // -------------------------------------------------------------------- elgato
 
 /** One write: report 0x02, command 0x07, 8-byte header, then 1016 image bytes. */
-function elgatoImage(key: number, payload: Buffer): DeckWrite[] {
-  const capacity = 1024 - 8;
+function elgatoImage(model: DeckModel, key: number, payload: Buffer): DeckWrite[] {
+  const size = packetSizeOf(model);
+  const capacity = size - 8;
   const writes: DeckWrite[] = [];
   for (let offset = 0, page = 0; offset < payload.length; offset += capacity, page += 1) {
     const end = Math.min(offset + capacity, payload.length);
-    const data = Buffer.alloc(1024);
+    const data = Buffer.alloc(size);
     data[0] = 0x02;
     data[1] = 0x07;
     data[2] = key & 0xff;
@@ -309,15 +193,79 @@ function elgatoImage(key: number, payload: Buffer): DeckWrite[] {
   return writes;
 }
 
-/** A 32-byte feature report: report id 0x03, a command, then its payload. */
-function elgatoFeature(command: number, payload: number[] = []): DeckWrite {
-  const data = Buffer.alloc(32);
-  data[0] = 0x03;
+/** Mini: report 0x02, command 0x01, 16-byte header, 1008 image bytes. */
+function miniImage(model: DeckModel, key: number, payload: Buffer): DeckWrite[] {
+  const size = packetSizeOf(model);
+  const capacity = size - 16;
+  const writes: DeckWrite[] = [];
+  for (let offset = 0, page = 0; offset < payload.length; offset += capacity, page += 1) {
+    const end = Math.min(offset + capacity, payload.length);
+    const data = Buffer.alloc(size);
+    data[0] = 0x02;
+    data[1] = 0x01;
+    data[2] = page & 0xff;
+    data[3] = 0x00;
+    data[4] = end === payload.length ? 0x01 : 0x00;
+    data[5] = key & 0xff;
+    payload.copy(data, 16, offset, end);
+    writes.push(output(data));
+  }
+  return writes;
+}
+
+/** 2017 deck: 8191-byte writes, 16-byte header, key numbers mirrored per row. */
+function originalImage(model: DeckModel, key: number, payload: Buffer): DeckWrite[] {
+  const size = packetSizeOf(model);
+  const capacity = size - 16;
+  const writes: DeckWrite[] = [];
+  const wireKey = mirrorKey(model, key);
+  for (let offset = 0, page = 1; offset < payload.length; offset += capacity, page += 1) {
+    const end = Math.min(offset + capacity, payload.length);
+    const data = Buffer.alloc(size);
+    data[0] = 0x02;
+    data[1] = 0x01;
+    data[2] = page & 0xff;
+    data[3] = 0x00;
+    data[4] = end === payload.length ? 0x01 : 0x00;
+    data[5] = (wireKey + 1) & 0xff;
+    payload.copy(data, 16, offset, end);
+    writes.push(output(data));
+  }
+  return writes;
+}
+
+/** The 2017 deck counts its keys from the right in every row. */
+function mirrorKey(model: DeckModel, key: number): number {
+  const cols = Math.max(1, model.cols);
+  const column = key % cols;
+  return key - column + (cols - 1 - column);
+}
+
+/** A feature report: report id, command, then its payload, zero padded. */
+function featureReport(
+  spec: { reportId: number; size: number },
+  command: number,
+  payload: number[] = [],
+): DeckWrite {
+  const data = Buffer.alloc(spec.size);
+  data[0] = spec.reportId;
   data[1] = command;
-  for (let index = 0; index < payload.length && index < 30; index += 1) {
+  for (let index = 0; index < payload.length && index < spec.size - 2; index += 1) {
     data[2 + index] = payload[index] & 0xff;
   }
   return feature(data);
+}
+
+function featureWrites(family: DeckFamily, which: 'brightness' | 'reset', percent = 0): DeckWrite[] {
+  const spec = family[which];
+  if (!spec || spec.kind !== 'feature') return [];
+  if (which === 'brightness') {
+    const value = Math.max(0, Math.min(100, Math.round(percent)));
+    // The Mini and the 2017 deck carry three magic bytes before the level.
+    const payload = spec.size === 17 ? [0xaa, 0xd1, 0x01, value] : [value];
+    return [featureReport(spec, spec.command, payload)];
+  }
+  return [featureReport(spec, spec.command)];
 }
 
 /**
@@ -325,8 +273,8 @@ function elgatoFeature(command: number, payload: number[] = []): DeckWrite {
  * key-image stream on open, so a partial upload from an earlier run cannot
  * corrupt the first picture.
  */
-function elgatoInit(): DeckWrite[] {
-  const blank = Buffer.alloc(1024);
+function elgatoInit(model: DeckModel): DeckWrite[] {
+  const blank = Buffer.alloc(packetSizeOf(model));
   blank[0] = 0x02;
   return [output(blank)];
 }
@@ -341,22 +289,25 @@ function guardKey(model: DeckModel, key: number): void {
 
 /** The first writes after opening: hello, and the stream reset. */
 export function initWrites(model: DeckModel): DeckWrite[] {
-  return model.protocol === 'elgato' ? elgatoInit() : crtInit(model);
+  const family = familyOf(model);
+  if (family.protocol === 'streamdock') return crtInit(model);
+  return elgatoInit(model);
 }
 
 /** Brightness. A feature report on Elgato, a normal write on the Ajazz. */
 export function brightnessWrites(model: DeckModel, percent: number): DeckWrite[] {
-  if (model.protocol === 'elgato') {
-    const value = Math.max(0, Math.min(100, Math.round(percent)));
-    return [elgatoFeature(0x08, [value])];
+  const family = familyOf(model);
+  if (family.brightness?.kind === 'crt') {
+    return crtBrightness(model, percent);
   }
-  return crtBrightness(model, percent);
+  return featureWrites(family, 'brightness', percent);
 }
 
 /** Shows the deck's own logo, so the panel is not left with old pictures. */
 export function resetWrites(model: DeckModel): DeckWrite[] {
-  if (model.protocol === 'elgato') return [elgatoFeature(0x02)];
-  return crtClear(model);
+  const family = familyOf(model);
+  if (family.reset?.kind === 'crt') return crtClear(model);
+  return featureWrites(family, 'reset');
 }
 
 /** The image header plus one write per packet. */
@@ -364,23 +315,34 @@ export function imageWrites(model: DeckModel, key: number, payload: Buffer): Dec
   guardKey(model, key);
   if (!payload.length) throw new Error('empty image');
   if (payload.length > 0xffff) throw new Error('image is too large for one key');
-  if (model.protocol === 'elgato') return elgatoImage(key, payload);
-  return crtImage(model, key, payload);
+  const family = familyOf(model);
+  if (family.protocol === 'streamdock') return crtImage(model, key, payload);
+  if (family.protocol === 'elgato-mini') return miniImage(model, key, payload);
+  if (family.protocol === 'elgato-original') return originalImage(model, key, payload);
+  return elgatoImage(model, key, payload);
 }
 
 /** Elgato commits on the last chunk; the Ajazz needs an explicit "STP". */
 export function commitWrites(model: DeckModel): DeckWrite[] {
-  return model.protocol === 'elgato' ? [] : crtCommit(model);
+  return familyOf(model).protocol === 'streamdock' ? crtCommit(model) : [];
 }
 
 /** Blanks every key, or one key when `key` is given. */
 export function clearWrites(model: DeckModel, key?: number): DeckWrite[] {
-  if (model.protocol === 'elgato') {
-    // The show-logo feature report clears every key at once; one key at a time
-    // would need a 72x72 black JPEG, which the page paints over anyway.
-    return typeof key === 'number' ? [] : [elgatoFeature(0x02)];
-  }
-  return crtClear(model, key);
+  const family = familyOf(model);
+  if (family.reset?.kind === 'crt') return crtClear(model, key);
+  // The show-logo feature report clears every key at once; one key at a time
+  // would need a blank picture, which the page paints over anyway.
+  return typeof key === 'number' ? [] : featureWrites(family, 'reset');
+}
+
+/** Where the firmware and the serial number live, when the family has them. */
+export function identityReads(model: DeckModel): {
+  firmware: { reportId: number; offset: number; size: number } | null;
+  serial: { reportId: number; offset: number; size: number } | null;
+} {
+  const family = familyOf(model);
+  return { firmware: family.firmware, serial: family.serial };
 }
 
 export type DeckInput =
@@ -421,9 +383,9 @@ export function decodeDeckReport(data: Buffer | Uint8Array): DeckInput | null {
 }
 
 /**
- * Elgato input report: 0x01, command 0x00, a little-endian length, then one
- * byte per key (1 = pressed). Every key comes in one report, so a reader gets a
- * list instead of a single event.
+ * Elgato expanded input report: 0x01, command 0x00, a little-endian length,
+ * then one byte per key (1 = pressed). Every key comes in one report, so a
+ * reader gets a list instead of a single event.
  */
 function decodeElgato(model: DeckModel, data: Buffer | Uint8Array): DeckInput[] {
   if (data.length < 4 || data[0] !== 0x01 || data[1] !== 0x00) return [];
@@ -439,10 +401,39 @@ function decodeElgato(model: DeckModel, data: Buffer | Uint8Array): DeckInput[] 
   return events;
 }
 
+/** Mini input report: report 0x01, then one byte per key. */
+function decodeMini(model: DeckModel, data: Buffer | Uint8Array): DeckInput[] {
+  if (data.length < 2 || data[0] !== 0x01) return [];
+  const count = Math.min(model.keys, data.length - 1);
+  const events: DeckInput[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const state = data[1 + index];
+    if (state !== 0x00 && state !== 0x01) continue;
+    events.push({ type: 'key', index, down: state === 0x01 });
+  }
+  return events;
+}
+
+/** 2017 deck input report: report 0x01, then one byte per key, mirrored per row. */
+function decodeOriginal(model: DeckModel, data: Buffer | Uint8Array): DeckInput[] {
+  if (data.length < 2 || data[0] !== 0x01) return [];
+  const count = Math.min(model.keys, data.length - 1);
+  const events: DeckInput[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const state = data[1 + index];
+    if (state !== 0x00 && state !== 0x01) continue;
+    events.push({ type: 'key', index: mirrorKey(model, index), down: state === 0x01 });
+  }
+  return events;
+}
+
 /** Every input event in one report, for the model that is connected. */
 export function decodeReports(model: DeckModel, data: Buffer | Uint8Array): DeckInput[] {
   if (!data || !data.length) return [];
-  if (model.protocol === 'elgato') return decodeElgato(model, data);
+  const family = familyOf(model);
+  if (family.input === 'elgato-keys') return decodeElgato(model, data);
+  if (family.input === 'elgato-mini-keys') return decodeMini(model, data);
+  if (family.input === 'elgato-original-keys') return decodeOriginal(model, data);
   const input = decodeDeckReport(data);
   return input ? [input] : [];
 }

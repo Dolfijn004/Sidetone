@@ -367,16 +367,28 @@ test('an MK.2 key with no sound does nothing, and the deck has no side jobs', ()
   done();
 });
 
-test('an Elgato deck the table does not know is named, not dropped', () => {
+test('an Elgato deck the table does not drive is named, not dropped', () => {
   const unknown = [
-    { vendorId: 0x0fd9, productId: 0x006c, usagePage: 0xff00, usage: 1, path: 'fake-xl', product: 'Stream Deck XL' },
+    { vendorId: 0x0fd9, productId: 0x00aa, usagePage: 0xff00, usage: 1, path: 'fake-studio', product: 'Stream Deck Studio' },
   ];
   const { controller, done } = setup({ interfaces: unknown });
   const snapshot = controller.setEnabled(true);
   assert.equal(snapshot.status, 'unsupported');
-  assert.match(snapshot.message, /Elgato/);
-  assert.match(snapshot.message, /0x0fd9:0x006c/);
+  assert.match(snapshot.message, /Elgato Stream Deck Studio/);
+  assert.match(snapshot.message, /0x0fd9:0x00aa/);
   assert.match(snapshot.message, /deck report/);
+  done();
+});
+
+test('an Elgato id that is not in any table still names the brand', () => {
+  const unknown = [
+    { vendorId: 0x0fd9, productId: 0x00ff, usagePage: 0xff00, usage: 1, path: 'fake-new', product: 'Stream Deck' },
+  ];
+  const { controller, done } = setup({ interfaces: unknown });
+  const snapshot = controller.setEnabled(true);
+  assert.equal(snapshot.status, 'unsupported');
+  assert.match(snapshot.message, /Elgato deck/);
+  assert.match(snapshot.message, /0x0fd9:0x00ff/);
   done();
 });
 
@@ -401,13 +413,13 @@ test('the deck report holds the devices, the model and the first reports', () =>
 
 test('the report of an unknown deck says what was seen', () => {
   const unknown = [
-    { vendorId: 0x0fd9, productId: 0x006c, usagePage: 0xff00, usage: 1, path: 'fake-xl', product: 'Stream Deck XL' },
+    { vendorId: 0x0fd9, productId: 0x00aa, usagePage: 0xff00, usage: 1, path: 'fake-studio', product: 'Stream Deck Studio' },
   ];
   const { controller, done } = setup({ interfaces: unknown });
   controller.setEnabled(true);
   const text = controller.report();
   assert.match(text, /Status: unsupported/);
   assert.match(text, /Not driven yet \(1\)/);
-  assert.match(text, /Elgato 0x0fd9:0x006c/);
+  assert.match(text, /Elgato 0x0fd9:0x00aa/);
   done();
 });
