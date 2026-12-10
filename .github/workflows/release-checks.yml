@@ -2,6 +2,7 @@ name: Release checks
 
 # Checks every change. A push to main, or a v* tag, also publishes a release,
 # but only when the version in package.json is new. Nothing is uploaded by hand.
+# One release holds both installers: the Windows Setup exe and the Linux AppImage.
 
 on:
   push:
@@ -10,6 +11,13 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+
+# A second push to the same branch waits for the first run to finish. Then it
+# reads the version, sees the release with both files, and stops. So two merges
+# cannot publish the same version at once.
+concurrency:
+  group: sidetone-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -46,29 +54,23 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         run: npm run release:check
 
-  publish:
+  # Reads the version, makes the tag, and creates the release with its notes.
+  # The two build jobs below add their own files to that release.
+  prepare:
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
     needs: check
-    # One publish at a time. A second push waits, then sees the release and stops,
-    # so two merges with the same version cannot upload at once.
-    concurrency:
-      group: sidetone-publish
-      cancel-in-progress: false
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     permissions:
       contents: write
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      skip: ${{ steps.state.outputs.skip }}
     steps:
       - name: Get the code and the tags
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
 
       - name: Read the version
         id: release
@@ -85,16 +87,23 @@ jobs:
         run: |
           tag="${{ steps.release.outputs.tag }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
-          if printf '%s\n' "$assets" | grep -qx 'latest.yml' && printf '%s\n' "$assets" | grep -q '\.exe$'; then
+          if printf '%s\n' "$assets" | grep -qx 'latest.yml' \
+            && printf '%s\n' "$assets" | grep -q '\.exe$' \
+            && printf '%s\n' "$assets" | grep -q '\.AppImage$'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "$tag is already released with its files. Nothing to do."
+            echo "$tag is already released with both installers. Nothing to do."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Install
+      - name: Check the release notes
         if: steps.state.outputs.skip != 'true'
-        run: npm ci
+        shell: bash
+        run: |
+          test -f "release-notes/${{ steps.release.outputs.tag }}.md" || {
+            echo "release-notes/${{ steps.release.outputs.tag }}.md is missing. Add it before the version goes out."
+            exit 1
+          }
 
       - name: Make the tag when it is missing
         if: steps.state.outputs.skip != 'true'
@@ -109,11 +118,7 @@ jobs:
             echo "Created $tag on ${GITHUB_SHA}."
           fi
 
-      - name: Build the release installer
-        if: steps.state.outputs.skip != 'true'
-        run: npm run dist:release
-
-      - name: Publish the release
+      - name: Create the release with its notes
         if: steps.state.outputs.skip != 'true'
         shell: bash
         env:
@@ -127,5 +132,49 @@ jobs:
           else
             gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes"
           fi
-          gh release upload "$tag" release/Sidetone-Setup-*.exe release/latest.yml --clobber
-          gh release view "$tag" --json url,assets --jq '.url, (.assets[].name)'
+
+  # Both jobs run side by side and upload different files to the same release.
+  build:
+    needs: prepare
+    if: needs.prepare.result == 'success' && needs.prepare.outputs.skip != 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: Windows
+            command: npm run dist:release
+            files: release/Sidetone-Setup-*.exe release/latest.yml
+          - os: ubuntu-latest
+            name: Linux
+            command: npm run release:check && npm run dist:linux
+            # In-app updates stay Windows-only, so latest-linux.yml is not uploaded.
+            files: release/Sidetone-*.AppImage
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - name: Get the code and the tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Build the ${{ matrix.name }} installer
+        shell: bash
+        run: ${{ matrix.command }}
+
+      - name: Upload the ${{ matrix.name }} installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ needs.prepare.outputs.tag }}" ${{ matrix.files }} --clobber
