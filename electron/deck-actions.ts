@@ -5,6 +5,9 @@
  * Every control can carry a sound: the six screen keys, the three side keys and
  * the three encoder presses. A control with no sound keeps its normal job
  * (pointing at a slot, stopping everything, the volume).
+ *
+ * A press and a release are separate actions: the window needs the release to
+ * stop repeating while a control stays down.
  */
 import { SLOT_COUNT, type DeckInput } from './deck-protocol.js';
 
@@ -13,7 +16,8 @@ export type DeckVolumeTarget = 'sounds' | 'master';
 export type DeckControlKind = 'key' | 'side' | 'encoder';
 
 export type DeckAction =
-  | { type: 'trigger'; soundId: string }
+  | { type: 'press'; control: string; soundId: string }
+  | { type: 'release'; control: string }
   | { type: 'stopAll' }
   | { type: 'volume'; target: DeckVolumeTarget; delta: number }
   | { type: 'mute'; target: DeckVolumeTarget }
@@ -31,11 +35,16 @@ export type DeckState = {
   encoders: string[];
   /** The slot the middle encoder and the side keys point at. */
   selected: number;
+  /** How often a held control starts its sound again, in milliseconds. */
+  repeatMs: number;
 };
 
-export const DECK_STATE_VERSION = 2;
+export const DECK_STATE_VERSION = 3;
 export const SIDE_COUNT = 3;
 export const ENCODER_COUNT = 3;
+export const DECK_REPEAT_MS = 150;
+export const MIN_REPEAT_MS = 80;
+export const MAX_REPEAT_MS = 1000;
 
 const CONTROL_COUNT: Record<DeckControlKind, number> = {
   key: SLOT_COUNT,
@@ -53,6 +62,13 @@ function blanks(count: number): string[] {
   return Array.from({ length: count }, () => '');
 }
 
+/** A repeat tempo from the file or from the page, kept in a usable range. */
+export function clampRepeatMs(value: unknown): number {
+  const ms = Math.trunc(Number(value));
+  if (!Number.isFinite(ms)) return DECK_REPEAT_MS;
+  return Math.min(MAX_REPEAT_MS, Math.max(MIN_REPEAT_MS, ms));
+}
+
 export function defaultDeckState(): DeckState {
   return {
     version: DECK_STATE_VERSION,
@@ -61,6 +77,7 @@ export function defaultDeckState(): DeckState {
     side: blanks(SIDE_COUNT),
     encoders: blanks(ENCODER_COUNT),
     selected: 0,
+    repeatMs: DECK_REPEAT_MS,
   };
 }
 
@@ -82,6 +99,7 @@ export function normalizeDeckState(input: unknown): DeckState {
     side: readList(value.side, SIDE_COUNT),
     encoders: readList(value.encoders, ENCODER_COUNT),
     selected: Number.isFinite(selected) ? Math.min(SLOT_COUNT - 1, Math.max(0, selected)) : 0,
+    repeatMs: clampRepeatMs(value.repeatMs),
   };
 }
 
@@ -126,10 +144,15 @@ export function nextSlot(slot: number, delta: number): number {
   return wrapSlot(slot + delta);
 }
 
+/** A stable name for one control, so a release finds its own hold again. */
+export function controlName(kind: DeckControlKind, index: number): string {
+  return `${kind}-${index}`;
+}
+
 /**
  * The layout, in one place:
  *
- *   screen key 1-6   play or stop the sound on that key
+ *   screen key 1-6   play the sound on that key, and stop it on the next press
  *   side key 6 (up)  its sound, or point at the previous slot
  *   side key 7 (home) its sound, or stop every sound
  *   side key 8 (down) its sound, or point at the next slot
@@ -139,16 +162,20 @@ export function nextSlot(slot: number, delta: number): number {
  *   encoder 2 press  its sound, or play or stop the slot it points at
  *   encoder 3 twist  master volume
  *   encoder 3 press  its sound, or mute the master volume
+ *
+ * A control with a sound sends a press and a release; the window repeats the
+ * sound while the control stays down and stops it on the next press.
  */
 export function actionForInput(input: DeckInput, state: DeckState): DeckAction | null {
   if (input.type === 'key') {
-    if (!input.down) return null;
-    if (input.index < SLOT_COUNT) {
-      const soundId = slotSound(state, input.index);
-      return soundId ? { type: 'trigger', soundId } : null;
+    const isScreenKey = input.index < SLOT_COUNT;
+    const kind: DeckControlKind = isScreenKey ? 'key' : 'side';
+    const index = isScreenKey ? input.index : input.index - SLOT_COUNT;
+    const soundId = controlSound(state, kind, index);
+    if (!input.down) {
+      return soundId ? { type: 'release', control: controlName(kind, index) } : null;
     }
-    const side = controlSound(state, 'side', input.index - SLOT_COUNT);
-    if (side) return { type: 'trigger', soundId: side };
+    if (soundId) return { type: 'press', control: controlName(kind, index), soundId };
     if (input.index === 6) return { type: 'select', slot: nextSlot(state.selected, -1) };
     if (input.index === 7) return { type: 'stopAll' };
     if (input.index === 8) return { type: 'select', slot: nextSlot(state.selected, 1) };
@@ -162,14 +189,12 @@ export function actionForInput(input: DeckInput, state: DeckState): DeckAction |
     return null;
   }
 
-  if (!input.down) return null;
-  const pressed = controlSound(state, 'encoder', input.index);
-  if (pressed) return { type: 'trigger', soundId: pressed };
+  // The middle encoder falls back to the slot it points at.
+  const fallback = input.index === 1 ? slotSound(state, state.selected) : '';
+  const soundId = controlSound(state, 'encoder', input.index) || fallback;
+  if (!input.down) return soundId ? { type: 'release', control: controlName('encoder', input.index) } : null;
+  if (soundId) return { type: 'press', control: controlName('encoder', input.index), soundId };
   if (input.index === 0) return { type: 'mute', target: 'sounds' };
-  if (input.index === 1) {
-    const soundId = slotSound(state, state.selected);
-    return soundId ? { type: 'trigger', soundId } : null;
-  }
   if (input.index === 2) return { type: 'mute', target: 'master' };
   return null;
 }

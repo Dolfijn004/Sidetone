@@ -7,8 +7,12 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const {
+  DECK_REPEAT_MS,
   DECK_STATE_VERSION,
+  MAX_REPEAT_MS,
+  MIN_REPEAT_MS,
   actionForInput,
+  clampRepeatMs,
   controlSound,
   defaultDeckState,
   nextSlot,
@@ -30,6 +34,7 @@ test('a new deck starts with every control free and the deck switched off', () =
   assert.deepEqual(state.side, ['', '', '']);
   assert.deepEqual(state.encoders, ['', '', '']);
   assert.equal(state.selected, 0);
+  assert.equal(state.repeatMs, DECK_REPEAT_MS, 'a held key repeats every 150 ms by default');
 });
 
 test('a broken file still gives six keys, three side keys and three encoders', () => {
@@ -53,14 +58,28 @@ test('a broken file still gives six keys, three side keys and three encoders', (
   assert.equal(normalizeDeckState(null).slots.length, 6);
 });
 
-test('a screen key plays the sound in its slot', () => {
+test('the repeat tempo from deck.json is kept between 80 and 1000 ms', () => {
+  assert.equal(normalizeDeckState({ repeatMs: 200 }).repeatMs, 200);
+  assert.equal(normalizeDeckState({ repeatMs: 10 }).repeatMs, MIN_REPEAT_MS);
+  assert.equal(normalizeDeckState({ repeatMs: 4000 }).repeatMs, MAX_REPEAT_MS);
+  assert.equal(normalizeDeckState({ repeatMs: 'fast' }).repeatMs, DECK_REPEAT_MS);
+  assert.equal(normalizeDeckState({}).repeatMs, DECK_REPEAT_MS);
+  assert.equal(clampRepeatMs(150), 150);
+});
+
+test('a screen key asks for a press and a release', () => {
   const state = stateWith(['sound-1', '', 'sound-3']);
   assert.deepEqual(actionForInput({ type: 'key', index: 0, down: true }, state), {
-    type: 'trigger',
+    type: 'press',
+    control: 'key-0',
     soundId: 'sound-1',
   });
+  assert.deepEqual(actionForInput({ type: 'key', index: 0, down: false }, state), {
+    type: 'release',
+    control: 'key-0',
+  });
   assert.equal(actionForInput({ type: 'key', index: 1, down: true }, state), null, 'empty slot');
-  assert.equal(actionForInput({ type: 'key', index: 0, down: false }, state), null, 'release');
+  assert.equal(actionForInput({ type: 'key', index: 1, down: false }, state), null, 'empty slot release');
 });
 
 test('the side keys point and stop while they carry no sound', () => {
@@ -68,26 +87,38 @@ test('the side keys point and stop while they carry no sound', () => {
   assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), { type: 'select', slot: 2 });
   assert.deepEqual(actionForInput({ type: 'key', index: 7, down: true }, state), { type: 'stopAll' });
   assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'select', slot: 4 });
+  assert.equal(actionForInput({ type: 'key', index: 7, down: false }, state), null);
 });
 
-test('a side key or an encoder press with a sound plays it', () => {
+test('a side key or an encoder press with a sound asks for a press and a release', () => {
   let state = normalizeDeckState({ enabled: true });
   state = setControlSound(state, 'side', 0, 'side-sound');
   assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), {
-    type: 'trigger',
+    type: 'press',
+    control: 'side-0',
     soundId: 'side-sound',
+  });
+  assert.deepEqual(actionForInput({ type: 'key', index: 6, down: false }, state), {
+    type: 'release',
+    control: 'side-0',
   });
   assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'select', slot: 1 }, 'the other side keys keep their job');
 
   state = setControlSound(state, 'encoder', 1, 'encoder-sound');
   assert.deepEqual(actionForInput({ type: 'encoderPress', index: 1, down: true }, state), {
-    type: 'trigger',
+    type: 'press',
+    control: 'encoder-1',
     soundId: 'encoder-sound',
+  });
+  assert.deepEqual(actionForInput({ type: 'encoderPress', index: 1, down: false }, state), {
+    type: 'release',
+    control: 'encoder-1',
   });
   assert.deepEqual(actionForInput({ type: 'encoderPress', index: 0, down: true }, state), {
     type: 'mute',
     target: 'sounds',
   }, 'an empty encoder keeps its job');
+  assert.equal(actionForInput({ type: 'encoderPress', index: 0, down: false }, state), null);
 });
 
 test('a control can be cleared again', () => {
@@ -121,7 +152,7 @@ test('the first encoder is the sounds volume', () => {
   });
 });
 
-test('the middle encoder points at a slot and plays it', () => {
+test('the middle encoder points at a slot and plays it like that key', () => {
   const state = stateWith(['', 'sound-2'], 0);
   assert.deepEqual(actionForInput({ type: 'encoderTwist', index: 1, delta: 1 }, state), {
     type: 'select',
@@ -129,8 +160,12 @@ test('the middle encoder points at a slot and plays it', () => {
   });
   assert.deepEqual(
     actionForInput({ type: 'encoderPress', index: 1, down: true }, stateWith(['', 'sound-2'], 1)),
-    { type: 'trigger', soundId: 'sound-2' },
+    { type: 'press', control: 'encoder-1', soundId: 'sound-2' },
     'its press does what that key does',
+  );
+  assert.deepEqual(
+    actionForInput({ type: 'encoderPress', index: 1, down: false }, stateWith(['', 'sound-2'], 1)),
+    { type: 'release', control: 'encoder-1' },
   );
   assert.equal(actionForInput({ type: 'encoderPress', index: 1, down: true }, state), null, 'empty slot');
 });
@@ -188,11 +223,26 @@ test('assignments for every control are written to deck.json and read back', () 
   assert.deepEqual(snapshot.encoders, ['', '', 'volume-blip']);
   assert.equal(snapshot.selected, 2);
   assert.equal(snapshot.enabled, false);
+  assert.equal(snapshot.repeatMs, DECK_REPEAT_MS);
 
   second.setControl('side', 1, '');
   assert.deepEqual(second.snapshot().side, ['', '', ''], 'a cleared assignment stays cleared');
   second.shutdown();
 
+  fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('a repeat tempo written by hand in deck.json is used', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-deck-'));
+  fs.writeFileSync(path.join(root, 'deck.json'), JSON.stringify({ repeatMs: 120 }), 'utf8');
+  const deck = createDeck({
+    userData: root,
+    log: () => {},
+    onState: () => {},
+    onAction: () => {},
+  });
+  assert.equal(deck.snapshot().repeatMs, 120);
+  deck.shutdown();
   fs.rmSync(root, { recursive: true, force: true });
 });
 

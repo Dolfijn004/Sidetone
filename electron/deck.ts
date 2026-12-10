@@ -45,6 +45,8 @@ export type DeckSnapshot = {
   /** Sound id per encoder press, or `''` for its normal job. */
   encoders: string[];
   selected: number;
+  /** How often a held control starts its sound again, in milliseconds. */
+  repeatMs: number;
 };
 
 type HidDeviceInfo = {
@@ -92,6 +94,12 @@ export type DeckController = {
   /** Points one key, side key or encoder at a sound, or at nothing. */
   setControl(kind: DeckControlKind, index: number, soundId: string): DeckSnapshot;
   selectSlot(slot: number): DeckSnapshot;
+  /**
+   * Feeds one report the way the device would. Only a live check needs this:
+   * a finger on the deck is not always there, and the report is decoded by the
+   * same code either way.
+   */
+  receive(data: Buffer): void;
   /** Shows one key image; `data` is a `data:image/jpeg;base64,…` string. */
   pushImage(slot: number, data: string): void;
   /** Drops the cached images, so the next push paints every key again. */
@@ -160,6 +168,8 @@ export function createDeck(options: DeckOptions): DeckController {
   let serial = '';
   let retry: NodeJS.Timeout | null = null;
   const shown = new Map<number, string>();
+  /** Controls that are down right now, so a doubled report is not a new press. */
+  const down = new Set<string>();
 
   const snapshot = (): DeckSnapshot => ({
     enabled: state.enabled,
@@ -170,6 +180,7 @@ export function createDeck(options: DeckOptions): DeckController {
     side: [...state.side],
     encoders: [...state.encoders],
     selected: state.selected,
+    repeatMs: state.repeatMs,
   });
 
   function emit(): void {
@@ -196,6 +207,7 @@ export function createDeck(options: DeckOptions): DeckController {
     model = null;
     serial = '';
     shown.clear();
+    down.clear();
     if (!current) return;
     try {
       current.removeAllListeners();
@@ -215,6 +227,14 @@ export function createDeck(options: DeckOptions): DeckController {
     if (!input) return;
     const action = actionForInput(input, state);
     if (!action) return;
+    if (action.type === 'press') {
+      if (down.has(action.control)) return;
+      down.add(action.control);
+      options.log(`[deck] ${action.control} press`);
+    } else if (action.type === 'release') {
+      if (!down.delete(action.control)) return;
+      options.log(`[deck] ${action.control} release`);
+    }
     if (action.type === 'select') {
       state = { ...state, selected: action.slot };
       persist();
@@ -386,6 +406,13 @@ export function createDeck(options: DeckOptions): DeckController {
       if (kind === 'key') shown.delete(index);
       emit();
       return snapshot();
+    },
+    receive(data: Buffer): void {
+      try {
+        handleInput(data);
+      } catch (error) {
+        options.log(`[deck] input failed: ${(error as Error).message}`);
+      }
     },
     selectSlot(slot: number): DeckSnapshot {
       const next = Math.min(SLOT_COUNT - 1, Math.max(0, Math.trunc(slot)));

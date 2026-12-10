@@ -80,6 +80,7 @@ test('switching the deck on opens it, greets it and clears it', () => {
   assert.equal(snapshot.enabled, true);
   assert.equal(snapshot.status, 'connected');
   assert.equal(snapshot.device?.serial, 'C771C7782A27');
+  assert.equal(snapshot.repeatMs, 150, 'the window is told the tempo for a held key');
 
   const text = (buffer, from, length) => buffer.subarray(from, from + length).toString('latin1');
   const commands = deck.writes.map((write) => text(write, 6, 3));
@@ -111,18 +112,40 @@ test('a key image goes out once and is not sent again', () => {
   done();
 });
 
-test('a press on a screen key asks for that slot sound', () => {
+test('a key press and its release reach the window', () => {
   const { controller, deck, actions, done } = setup();
   for (let slot = 0; slot < 6; slot += 1) controller.setControl('key', slot, `sound-${slot + 1}`);
   controller.setEnabled(true);
 
   for (let slot = 0; slot < 6; slot += 1) {
     deck.send(report(slot + 1));
-    assert.deepEqual(actions.at(-1), { type: 'trigger', soundId: `sound-${slot + 1}` });
+    assert.deepEqual(actions.at(-1), {
+      type: 'press',
+      control: `key-${slot}`,
+      soundId: `sound-${slot + 1}`,
+    });
+    deck.send(report(slot + 1, 0));
+    assert.deepEqual(actions.at(-1), { type: 'release', control: `key-${slot}` });
   }
-  const count = actions.length;
-  deck.send(report(3, 0));
-  assert.equal(actions.length, count, 'a release does nothing');
+  done();
+});
+
+test('holding a key gives one press and one release, not a stream of presses', () => {
+  const { controller, deck, actions, done } = setup();
+  controller.setControl('key', 0, 'drum');
+  controller.setEnabled(true);
+
+  deck.send(report(1));
+  deck.send(report(1));
+  deck.send(report(1));
+  assert.deepEqual(
+    actions.filter((action) => action.type === 'press'),
+    [{ type: 'press', control: 'key-0', soundId: 'drum' }],
+    'the window repeats; the deck only says down once',
+  );
+
+  deck.send(report(1, 0));
+  assert.deepEqual(actions.at(-1), { type: 'release', control: 'key-0' });
   done();
 });
 
@@ -146,7 +169,9 @@ test('the side keys and the encoders ask for the right thing', () => {
   assert.deepEqual(actions.at(-1), { type: 'mute', target: 'sounds' });
   controller.setControl('key', 0, 'first');
   deck.send(report(0x35));
-  assert.deepEqual(actions.at(-1), { type: 'trigger', soundId: 'first' }, 'the middle encoder plays the pointed slot');
+  assert.deepEqual(actions.at(-1), { type: 'press', control: 'encoder-1', soundId: 'first' }, 'the middle encoder plays the pointed slot');
+  deck.send(report(0x35, 0));
+  assert.deepEqual(actions.at(-1), { type: 'release', control: 'encoder-1' });
   done();
 });
 
@@ -156,7 +181,9 @@ test('a side key with a sound plays it, and clearing it brings the old job back'
   controller.setEnabled(true);
 
   deck.send(report(0x30));
-  assert.deepEqual(actions.at(-1), { type: 'trigger', soundId: 'jingle' });
+  assert.deepEqual(actions.at(-1), { type: 'press', control: 'side-1', soundId: 'jingle' });
+  deck.send(report(0x30, 0));
+  assert.deepEqual(actions.at(-1), { type: 'release', control: 'side-1' });
 
   controller.setControl('side', 1, '');
   deck.send(report(0x30));
@@ -170,7 +197,9 @@ test('an encoder press with a sound plays it instead of muting', () => {
   controller.setEnabled(true);
 
   deck.send(report(0x33));
-  assert.deepEqual(actions.at(-1), { type: 'trigger', soundId: 'blip' });
+  assert.deepEqual(actions.at(-1), { type: 'press', control: 'encoder-0', soundId: 'blip' });
+  deck.send(report(0x33, 0));
+  assert.deepEqual(actions.at(-1), { type: 'release', control: 'encoder-0' });
   controller.setControl('encoder', 0, '');
   deck.send(report(0x33));
   assert.deepEqual(actions.at(-1), { type: 'mute', target: 'sounds' });

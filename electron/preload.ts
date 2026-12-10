@@ -8,6 +8,7 @@ const api = {
     ipcRenderer.invoke('deck:setControl', { kind, index, soundId }),
   selectDeckSlot: (slot: number) => ipcRenderer.invoke('deck:select', slot),
   setDeckImages: (images: { slot: number; data: string }[]) => ipcRenderer.invoke('deck:images', images),
+  injectDeckReport: (bytes: number[]) => ipcRenderer.invoke('deck:inject', bytes),
   onDeckState: (cb: (state: unknown) => void) => {
     ipcRenderer.on('deck:state', (_event, state: unknown) => cb(state));
   },

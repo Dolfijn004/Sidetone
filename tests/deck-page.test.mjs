@@ -40,3 +40,10 @@ test('the deck page lets every control carry a sound', () => {
   assert.ok(deck.includes('Remove this assignment'), 'a row can be cleared');
   assert.ok(deck.includes('EMPTY'), 'a key picture is drawn by the app itself');
 });
+
+test('the page explains the rule for a held control, in Dutch', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes('Vasthouden herhaalt'), 'the rule is on the page');
+  assert.ok(deck.includes('ms opnieuw'), 'it names the tempo from deck.json');
+  assert.ok(deck.includes('stopt het geluid'), 'it says the second press stops the sound');
+});

@@ -1695,6 +1695,20 @@ async function trigger(sound: Sound): Promise<void> {
   deckPanel?.sync();
 }
 
+/**
+ * One more copy for a deck control that is held down. No toggle, no restart and
+ * no exclusive jump: the copies that already play keep going, so a held key
+ * sounds like a drum roll instead of a stutter.
+ */
+function startDeckCopy(sound: Sound): void {
+  if (state.missing.has(sound.id)) {
+    toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
+    return;
+  }
+  void engine.play(sound, padOutputTarget(sound));
+  deckPanel?.sync();
+}
+
 // ------------------------------------------------------------------- editor
 
 let editorReturnFocus: HTMLElement | null = null;
@@ -4906,7 +4920,11 @@ async function boot(): Promise<void> {
   deckPanel = mountDeck($<HTMLElement>('deckPage'), {
     sounds: () => state.lib.sounds,
     isPlaying: (id) => engine.isPlaying(id),
-    trigger: (sound) => void trigger(sound),
+    repeat: (sound) => startDeckCopy(sound),
+    stop: (soundId) => {
+      engine.stop(soundId);
+      deckPanel?.sync();
+    },
     stopAll: () => void engine.stopAll(),
     volume: (target) =>
       target === 'sounds' ? state.lib.settings.soundsVolume : state.lib.settings.masterVolume,
