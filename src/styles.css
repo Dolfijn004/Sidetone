@@ -3019,3 +3019,77 @@ input[type="range"]::-webkit-slider-thumb {
   margin: 0;
   line-height: 1.45;
 }
+
+/* ------------------------------------------------------------------ deck page */
+
+.deckState {
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.deckPage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 760px;
+}
+
+.deckPage .card {
+  gap: 10px;
+}
+
+.deckSlotIcon {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.deckSlotJob {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+
+.deckSlotClear {
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.deckSlotClear:hover:not(:disabled) {
+  border-color: rgba(255, 107, 129, 0.45);
+  color: #ffb3bd;
+}
+
+.deckSlotClear:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.navSub {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.navItem.active .navSub {
+  color: var(--accent-text);
+}

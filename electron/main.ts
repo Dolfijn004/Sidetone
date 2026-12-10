@@ -1930,6 +1930,8 @@ function registerIpc(): void {
       message: 'The deck is off.',
       device: null,
       slots: ['', '', '', '', '', ''],
+      side: ['', '', ''],
+      encoders: ['', '', ''],
       selected: 0,
     };
   ipcMain.handle('deck:get', () => deckSnapshot());
@@ -1937,12 +1939,12 @@ function registerIpc(): void {
     if (!deck) return deckSnapshot();
     return deck.setEnabled(enabled === true);
   });
-  ipcMain.handle('deck:setSlot', (_event, payload: unknown) => {
+  ipcMain.handle('deck:setControl', (_event, payload: unknown) => {
     if (!deck) return deckSnapshot();
-    const value = (payload ?? {}) as { slot?: unknown; soundId?: unknown };
-    const slot = Number(value.slot);
+    const value = (payload ?? {}) as { kind?: unknown; index?: unknown; soundId?: unknown };
+    if (value.kind !== 'key' && value.kind !== 'side' && value.kind !== 'encoder') return deckSnapshot();
     const soundId = typeof value.soundId === 'string' ? value.soundId : '';
-    return deck.setSlot(slot, soundId);
+    return deck.setControl(value.kind, Number(value.index), soundId);
   });
   ipcMain.handle('deck:select', (_event, slot: unknown) => {
     if (!deck) return deckSnapshot();

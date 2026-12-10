@@ -28,6 +28,11 @@
             <span>Sounds</span>
             <span class="navBadge" id="libCount">0</span>
           </button>
+          <button class="navItem" id="navDeck" data-view="deck">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="8" height="7" rx="1.6"/><rect x="13" y="4" width="8" height="7" rx="1.6"/><rect x="3" y="13" width="8" height="7" rx="1.6"/><rect x="13" y="13" width="8" height="7" rx="1.6"/></svg>
+            <span>Deck</span>
+            <small class="navSub" id="deckNavState">Off</small>
+          </button>
           <button class="navItem" id="navRouting" data-view="routing">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7M15 6h5M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="13" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg>
             <span>Audio routing</span>
@@ -239,6 +244,23 @@
           </div>
         </section>
 
+        <section class="view deckView" id="deckView" hidden>
+          <header class="pageHead">
+            <div class="pageHeadCopy">
+              <h2>Deck</h2>
+              <p id="deckSummary">Ajazz Stream Dock AKP03E</p>
+            </div>
+            <span class="statusPill" id="deckPill">
+              <span class="dot" id="deckPillDot"></span>
+              <span id="deckPillText">Off</span>
+            </span>
+          </header>
+
+          <div class="pageScroll">
+            <div class="deckPage" id="deckPage"></div>
+          </div>
+        </section>
+
         <section class="view settingsView" id="settingsView" hidden>
           <header class="pageHead">
             <div class="pageHeadCopy">
@@ -293,8 +315,6 @@
                   </div>
                   <span class="hint">Per-sound hotkeys stay in each pad's editor.</span>
                 </section>
-
-                <section class="card deckCard" id="deckCard" aria-label="Deck"></section>
 
                 <section class="card">
                   <div class="cardHead">
