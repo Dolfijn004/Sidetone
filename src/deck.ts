@@ -9,6 +9,7 @@
  * Every control can carry a sound: the six screen keys, the three side keys and
  * the three encoder presses. A control with no sound keeps its normal job.
  */
+import { DeckHolds } from './deck-hold.js';
 import type { DeckAction, DeckSnapshot, Sound } from './types.js';
 
 const KEY_SIZE = 64;
@@ -33,7 +34,10 @@ const ENCODER_TWIST =
 export type DeckContext = {
   sounds(): Sound[];
   isPlaying(id: string): boolean;
-  trigger(sound: Sound): void;
+  /** One more copy of a sound, with nothing cut off and no toggle. */
+  repeat(sound: Sound): void;
+  /** Stops every copy of one sound. */
+  stop(soundId: string): void;
   stopAll(): void;
   volume(target: 'sounds' | 'master'): number;
   setVolume(target: 'sounds' | 'master', value: number): void;
@@ -189,6 +193,7 @@ const EMPTY_SNAPSHOT: DeckSnapshot = {
   side: ['', '', ''],
   encoders: ['', '', ''],
   selected: 0,
+  repeatMs: 150,
 };
 
 export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
@@ -367,16 +372,30 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   }
 
   const twistHint = element('p', 'hint deckKeys', ENCODER_TWIST);
-  const keysHint = element(
-    'p',
-    'hint deckKeys',
-    'A key plays its sound, and a second press stops it when the sound is set to toggle. The sound plays through the same path as a pad, so it goes out over your cable and speakers.',
-  );
-  root.append(keysHint, twistHint);
+  // The rule for a held control, in Dutch because the owner asked for it in his
+  // own words. The tempo comes from deck.json.
+  const ruleHint = element('p', 'hint deckRule');
+  root.append(ruleHint, twistHint);
 
   // ------------------------------------------------------------------ states
+  const holds = new DeckHolds({
+    isPlaying: (id) => ctx.isPlaying(id),
+    start: (id) => {
+      const sound = soundFor(id);
+      if (sound) ctx.repeat(sound);
+    },
+    stop: (id) => ctx.stop(id),
+    every: (callback, ms) => window.setInterval(callback, ms),
+    cancel: (timer) => window.clearInterval(timer as number),
+  });
+
   function renderStatus(): void {
     toggle.checked = snapshot.enabled;
+    holds.setRepeatMs(snapshot.repeatMs);
+    ruleHint.textContent =
+      `Vasthouden herhaalt: houd een toets vast en het geluid start elke ${snapshot.repeatMs} ms opnieuw, ` +
+      'zonder de vorige weergave af te kappen. Nog een druk op dezelfde knop stopt het geluid; ' +
+      'is het al afgelopen, dan start de volgende druk weer.';
     statusLine.textContent = SHORT[snapshot.status] ?? '';
     statusLine.classList.toggle('bad', snapshot.status === 'error');
     statusLine.classList.toggle('ok', snapshot.status === 'connected');
@@ -453,6 +472,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       encoders: Array.from({ length: 3 }, (_, index) => next.encoders?.[index] ?? ''),
     };
     if (!wasConnected && snapshot.status === 'connected') shown.clear();
+    if (!snapshot.enabled) holds.clear();
     renderStatus();
     renderRows();
     sync();
@@ -469,16 +489,19 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   function handleAction(action: DeckAction): void {
     switch (action.type) {
-      case 'trigger': {
+      case 'press': {
         const sound = soundFor(action.soundId);
         if (!sound) {
           ctx.toast('That deck control points at a sound that is gone. Pick another one on the Deck page.', true);
           return;
         }
-        ctx.trigger(sound);
+        holds.press(action.control, sound.id);
         window.setTimeout(sync, 150);
         return;
       }
+      case 'release':
+        holds.release(action.control);
+        return;
       case 'stopAll':
         ctx.stopAll();
         window.setTimeout(sync, 150);

@@ -311,11 +311,14 @@ export type DeckSnapshot = {
   /** Sound id per encoder press, or '' for its normal job. */
   encoders: string[];
   selected: number;
+  /** How often a held control starts its sound again, in milliseconds. */
+  repeatMs: number;
 };
 
 /** What a press on the deck asks the window to do. */
 export type DeckAction =
-  | { type: 'trigger'; soundId: string }
+  | { type: 'press'; control: string; soundId: string }
+  | { type: 'release'; control: string }
   | { type: 'stopAll' }
   | { type: 'volume'; target: 'sounds' | 'master'; delta: number }
   | { type: 'mute'; target: 'sounds' | 'master' }
@@ -335,6 +338,8 @@ export interface Api {
   ): Promise<DeckSnapshot>;
   selectDeckSlot(slot: number): Promise<DeckSnapshot>;
   setDeckImages(images: { slot: number; data: string }[]): Promise<void>;
+  /** Feeds one deck report, for a live check without a finger. */
+  injectDeckReport(bytes: number[]): Promise<boolean>;
   onDeckState(cb: (state: DeckSnapshot) => void): void;
   onDeckAction(cb: (action: DeckAction) => void): void;
   patchSound(sound: Sound): Promise<SaveResult>;

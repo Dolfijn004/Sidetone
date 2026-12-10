@@ -2086,6 +2086,7 @@ function registerIpc(): void {
       side: ['', '', ''],
       encoders: ['', '', ''],
       selected: 0,
+      repeatMs: 150,
     };
   ipcMain.handle('deck:get', () => deckSnapshot());
   ipcMain.handle('deck:setEnabled', (_event, enabled: unknown) => {
@@ -2103,6 +2104,16 @@ function registerIpc(): void {
     if (!deck) return deckSnapshot();
     return deck.selectSlot(Number(slot));
   });
+  if (process.env.SIDETONE_DECK_INJECT === '1') {
+    // A live check on real hardware cannot always press the deck. This feeds a
+    // report through the same decoder, and it exists only when the variable is
+    // set, so a normal run has no such channel.
+    ipcMain.handle('deck:inject', (_event, payload: unknown) => {
+      if (!deck || !Array.isArray(payload)) return false;
+      deck.receive(Buffer.from(payload.map((byte) => Number(byte) & 0xff)));
+      return true;
+    });
+  }
   ipcMain.handle('deck:images', (_event, payload: unknown) => {
     if (!deck || !Array.isArray(payload)) return;
     for (const entry of payload) {
