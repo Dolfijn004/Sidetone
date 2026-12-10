@@ -2,11 +2,22 @@
  * The deck, for the main process.
  *
  * Sidetone only takes the deck when the user switches it on. The vendor app
- * ("Stream Dock AJAZZ") drives the same hardware, so Sidetone checks for it first
- * and steps back instead of fighting over the device.
+ * ("Stream Dock AJAZZ" or the Elgato Stream Deck app) drives the same hardware,
+ * so Sidetone checks for it first and steps back instead of fighting over the
+ * device.
+ *
+ * A deck is looked up by its USB vendor and product id in `deck-protocol.ts`.
+ * Two families are supported: the Ajazz AKP03E (report "CRT" packets) and the
+ * Elgato 15-key family, MK.2 included (report 0x02 with 72x72 JPEGs). A deck
+ * from a known vendor with an unknown id is reported by name and id, never
+ * dropped in silence.
+ *
+ * `report()` builds the text behind the "Copy deck report" button: what HID
+ * devices were seen, which model was chosen, and the first raw reports.
  */
 import { execFileSync } from 'node:child_process';
 import * as fs from 'node:fs';
+import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   actionForInput,
@@ -19,18 +30,25 @@ import {
   type DeckState,
 } from './deck-actions.js';
 import {
-  brightnessReport,
-  clearReports,
-  commitReport,
-  decodeDeckReport,
+  brightnessWrites,
+  clearWrites,
+  commitWrites,
+  DECK_VENDORS,
+  decodeReports,
+  ELGATO_FIRMWARE_REPORT,
+  ELGATO_SERIAL_REPORT,
   findDeckModel,
-  imageReports,
-  initReports,
+  imageWrites,
+  initWrites,
+  modelInfo,
+  resetWrites,
   SLOT_COUNT,
   type DeckModel,
+  type DeckModelInfo,
+  type DeckWrite,
 } from './deck-protocol.js';
 
-export type DeckStatus = 'off' | 'busy' | 'missing' | 'connected' | 'error';
+export type DeckStatus = 'off' | 'busy' | 'missing' | 'unsupported' | 'connected' | 'error';
 
 /** What the window shows about the deck. Small on purpose: it crosses IPC often. */
 export type DeckSnapshot = {
@@ -38,6 +56,8 @@ export type DeckSnapshot = {
   status: DeckStatus;
   message: string;
   device: { name: string; serial: string } | null;
+  /** The model that governs the drawing and the key count; null until one is found. */
+  model: DeckModelInfo | null;
   /** Sound id per screen key, or `''` for a free slot. */
   slots: string[];
   /** Sound id per side key, or `''` for its normal job. */
@@ -57,6 +77,9 @@ type HidDeviceInfo = {
   path?: string;
   serialNumber?: string;
   product?: string;
+  manufacturer?: string;
+  interface?: number;
+  release?: number;
 };
 
 export type HidApi = {
@@ -70,12 +93,31 @@ export type HidHandle = {
   on(event: 'data', listener: (data: Buffer) => void): void;
   on(event: 'error', listener: (error: Error) => void): void;
   removeAllListeners(): void;
+  /** Feature writes carry brightness and reset on an Elgato deck. */
+  sendFeatureReport?(data: number[] | Buffer): number;
+  /** Feature reads give the firmware and the serial number on an Elgato deck. */
+  getFeatureReport?(reportId: number, length?: number): Buffer;
 };
 
-/** Programs that drive this deck. Sidetone leaves the deck alone while one runs. */
-const VENDOR_PROCESSES = ['Stream Dock AJAZZ.exe', 'StreamDock.exe', 'StreamDock AJAZZ.exe'];
+/** Programs that drive a deck. Sidetone leaves the deck alone while one runs. */
+const VENDOR_PROCESSES: Record<number, string[]> = {
+  0x0300: ['Stream Dock AJAZZ.exe', 'StreamDock.exe', 'StreamDock AJAZZ.exe'],
+  0x0fd9: ['StreamDeck.exe', 'Elgato StreamDeck.exe', 'Elgato.StreamDeck.exe'],
+};
+const VENDOR_APP_NAME: Record<number, string> = {
+  0x0300: 'Stream Dock app',
+  0x0fd9: 'Elgato Stream Deck app',
+};
 const RETRY_MS = 15000;
 const BRIGHTNESS = 80;
+/** Raw reports kept for the deck report: enough to see a press, not a transcript. */
+const REPORT_KEEP = 20;
+
+const hex = (value: number): string => `0x${value.toString(16).padStart(4, '0')}`;
+const reportHex = (data: Buffer | Uint8Array): string =>
+  Array.from(data)
+    .map((byte) => byte.toString(16).padStart(2, '0'))
+    .join(' ');
 
 export type DeckOptions = {
   /** The app's data folder, so deck.json sits beside library.json. */
@@ -85,7 +127,9 @@ export type DeckOptions = {
   onAction(action: DeckAction): void;
   /** A test can hand in its own HID module and its own vendor-app check. */
   hid?: HidApi | null;
-  vendorRunning?: () => boolean;
+  vendorRunning?: (vendorId?: number) => boolean;
+  /** Shown at the top of the deck report; the app version from package.json. */
+  appVersion?: string;
 };
 
 export type DeckController = {
@@ -104,6 +148,8 @@ export type DeckController = {
   pushImage(slot: number, data: string): void;
   /** Drops the cached images, so the next push paints every key again. */
   invalidate(): void;
+  /** The text behind the "Copy deck report" button. */
+  report(): string;
   shutdown(): void;
 };
 
@@ -141,21 +187,41 @@ function loadHid(): HidApi | null {
   }
 }
 
-function vendorRunning(): boolean {
+function vendorRunning(vendorId?: number): boolean {
   if (process.platform !== 'win32') return false;
-  for (const name of VENDOR_PROCESSES) {
-    try {
-      const out = execFileSync('tasklist.exe', ['/FI', `IMAGENAME eq ${name}`, '/NH'], {
-        encoding: 'utf8',
-        timeout: 4000,
-        windowsHide: true,
-      });
-      if (out.toLowerCase().includes(name.toLowerCase())) return true;
-    } catch {
-      /* no tasklist answer means no match */
+  const vendors = vendorId === undefined ? Object.keys(VENDOR_PROCESSES).map(Number) : [vendorId];
+  for (const vendor of vendors) {
+    for (const name of VENDOR_PROCESSES[vendor] ?? []) {
+      try {
+        const out = execFileSync('tasklist.exe', ['/FI', `IMAGENAME eq ${name}`, '/NH'], {
+          encoding: 'utf8',
+          timeout: 4000,
+          windowsHide: true,
+        });
+        if (out.toLowerCase().includes(name.toLowerCase())) return true;
+      } catch {
+        /* no tasklist answer means no match */
+      }
     }
   }
   return false;
+}
+
+/**
+ * The order in which interfaces of one device are tried. A vendor page is the
+ * one that takes commands; the keyboard and mouse pages reject them or belong
+ * to the OS. When a model names its page, that page comes first.
+ */
+function interfaceRank(model: DeckModel, info: HidDeviceInfo): number {
+  if (
+    model.control &&
+    info.usagePage === model.control.usagePage &&
+    info.usage === model.control.usage
+  ) {
+    return 0;
+  }
+  if (typeof info.usagePage === 'number' && info.usagePage >= 0xff00) return 1;
+  return 2;
 }
 
 export function createDeck(options: DeckOptions): DeckController {
@@ -166,16 +232,35 @@ export function createDeck(options: DeckOptions): DeckController {
   let status: DeckStatus = state.enabled ? 'missing' : 'off';
   let message = state.enabled ? 'Looking for a deck…' : 'The deck is off.';
   let serial = '';
+  let firmware = '';
+  /** The interface that was opened, so a report shows which page answered. */
+  let opened: { path: string; usagePage?: number; usage?: number } | null = null;
   let retry: NodeJS.Timeout | null = null;
   const shown = new Map<number, string>();
   /** Controls that are down right now, so a doubled report is not a new press. */
   const down = new Set<string>();
+  /** The last look at the USB bus, for the deck report. */
+  let scan: { at: string; devices: HidDeviceInfo[]; unknown: HidDeviceInfo[] } = {
+    at: '',
+    devices: [],
+    unknown: [],
+  };
+  /** The first raw reports, in hex. A new session starts with an empty list. */
+  let reports: string[] = [];
+  let lastError = '';
+
+  const counts = () => ({
+    keys: model ? model.displays : 6,
+    side: model ? model.side : 3,
+    encoders: model ? model.encoders : 3,
+  });
 
   const snapshot = (): DeckSnapshot => ({
     enabled: state.enabled,
     status,
     message,
     device: model && status === 'connected' ? { name: model.name, serial } : null,
+    model: model ? modelInfo(model) : null,
     slots: [...state.slots],
     side: [...state.side],
     encoders: [...state.encoders],
@@ -206,6 +291,8 @@ export function createDeck(options: DeckOptions): DeckController {
     device = null;
     model = null;
     serial = '';
+    firmware = '';
+    opened = null;
     shown.clear();
     down.clear();
     if (!current) return;
@@ -217,35 +304,152 @@ export function createDeck(options: DeckOptions): DeckController {
     }
   }
 
-  function writeAll(reports: Buffer[]): void {
+  function writeAll(writes: DeckWrite[]): void {
     if (!device) return;
-    for (const report of reports) device.write(report);
+    for (const write of writes) {
+      if (write.kind === 'feature') {
+        const send = device.sendFeatureReport;
+        if (!send) {
+          options.log('[deck] this build cannot send feature reports; skipping brightness/reset');
+          continue;
+        }
+        send.call(device, Array.from(write.data));
+        continue;
+      }
+      device.write(write.data);
+    }
+  }
+
+  function readFeature(id: number, label: string): string {
+    const read = device?.getFeatureReport;
+    if (!read) return '';
+    try {
+      const data = read.call(device, id, 32);
+      const text = Buffer.from(data)
+        .subarray(id === ELGATO_SERIAL_REPORT ? 2 : 6)
+        .toString('utf8')
+        .replace(/[^\x20-\x7e]/g, '')
+        .trim();
+      if (text) options.log(`[deck] ${label}: ${text}`);
+      return text;
+    } catch (error) {
+      options.log(`[deck] ${label} read failed: ${(error as Error).message}`);
+      return '';
+    }
   }
 
   function handleInput(data: Buffer): void {
-    const input = decodeDeckReport(data);
-    if (!input) return;
-    const action = actionForInput(input, state);
-    if (!action) return;
-    if (action.type === 'press') {
-      if (down.has(action.control)) return;
-      down.add(action.control);
-      options.log(`[deck] ${action.control} press`);
-    } else if (action.type === 'release') {
-      if (!down.delete(action.control)) return;
-      options.log(`[deck] ${action.control} release`);
+    if (reports.length < REPORT_KEEP) reports.push(reportHex(data));
+    if (!model) return;
+    const events = decodeReports(model, data);
+    for (const input of events) {
+      const action = actionForInput(input, state, counts());
+      if (!action) continue;
+      if (action.type === 'press') {
+        if (down.has(action.control)) continue;
+        down.add(action.control);
+        options.log(`[deck] ${action.control} press`);
+      } else if (action.type === 'release') {
+        if (!down.delete(action.control)) continue;
+        options.log(`[deck] ${action.control} release`);
+      }
+      if (action.type === 'select') {
+        state = { ...state, selected: action.slot };
+        persist();
+        emit();
+        continue;
+      }
+      if (action.type === 'stopAll') options.log('[deck] stop all');
+      options.onAction(action);
     }
-    if (action.type === 'select') {
-      state = { ...state, selected: action.slot };
-      persist();
-      emit();
-      return;
-    }
-    if (action.type === 'stopAll') options.log('[deck] stop all');
-    options.onAction(action);
   }
 
   const checkVendor = options.vendorRunning ?? vendorRunning;
+
+  function scanBus(hid: HidApi): {
+    known: { model: DeckModel; info: HidDeviceInfo }[];
+    unknown: HidDeviceInfo[];
+  } {
+    const known: { model: DeckModel; info: HidDeviceInfo }[] = [];
+    const unknown: HidDeviceInfo[] = [];
+    let devices: HidDeviceInfo[] = [];
+    try {
+      devices = hid.devices();
+    } catch (error) {
+      lastError = (error as Error).message;
+      devices = [];
+    }
+    for (const info of devices) {
+      if (typeof info.vendorId !== 'number' || typeof info.productId !== 'number') continue;
+      const candidate = findDeckModel(info.vendorId, info.productId);
+      if (candidate) known.push({ model: candidate, info });
+      else if (DECK_VENDORS[info.vendorId]) unknown.push(info);
+    }
+    known.sort((a, b) => interfaceRank(a.model, a.info) - interfaceRank(b.model, b.info));
+    scan = { at: new Date().toISOString(), devices, unknown };
+    return { known, unknown };
+  }
+
+  function busMessage(unknown: HidDeviceInfo[]): string {
+    const first = unknown[0];
+    const vendor = DECK_VENDORS[first.vendorId] ?? 'unknown vendor';
+    const more = unknown.length > 1 ? ` and ${unknown.length - 1} more` : '';
+    return (
+      `Found ${vendor} deck ${hex(first.vendorId)}:${hex(first.productId)}${more}, ` +
+      'but Sidetone does not drive that model yet. Copy the deck report on this page and send it.'
+    );
+  }
+
+  function open(candidate: { model: DeckModel; info: HidDeviceInfo }): void {
+    const hid = options.hid === undefined ? loadHid() : options.hid;
+    if (!hid) throw new Error('the deck driver did not load');
+    const handle = new hid.HID(candidate.info.path ?? '');
+    handle.on('error', (error) => {
+      options.log(`[deck] device error: ${error.message}`);
+      closeDevice();
+      status = 'error';
+      message = 'The deck stopped answering. Unplug it and plug it back in.';
+      emit();
+      scheduleRetry();
+    });
+    handle.on('data', (data) => {
+      try {
+        handleInput(data);
+      } catch (error) {
+        options.log(`[deck] input failed: ${(error as Error).message}`);
+      }
+    });
+
+    device = handle;
+    model = candidate.model;
+    opened = {
+      path: candidate.info.path ?? '',
+      usagePage: candidate.info.usagePage,
+      usage: candidate.info.usage,
+    };
+    serial = (candidate.info.serialNumber ?? '').trim();
+    writeAll(initWrites(candidate.model));
+    writeAll(brightnessWrites(candidate.model, BRIGHTNESS));
+    writeAll(resetWrites(candidate.model));
+    if (candidate.model.protocol === 'elgato') {
+      firmware = readFeature(ELGATO_FIRMWARE_REPORT, 'firmware');
+      if (!serial) {
+        const fromDeck = readFeature(ELGATO_SERIAL_REPORT, 'serial');
+        if (fromDeck) serial = fromDeck;
+      }
+    }
+    // Streamdock decks blank every key at connect; Elgato shows its logo.
+    if (candidate.model.protocol === 'streamdock') writeAll(clearWrites(candidate.model));
+    shown.clear();
+    status = 'connected';
+    message = `${candidate.model.name} is ready.`;
+    options.log(
+      `[deck] connected: ${candidate.model.name} ${hex(candidate.model.vendorId)}:${hex(
+        candidate.model.productId,
+      )} ${serial}`,
+    );
+    emit();
+  }
 
   function connect(): void {
     if (retry) {
@@ -259,16 +463,6 @@ export function createDeck(options: DeckOptions): DeckController {
       return;
     }
 
-    if (checkVendor()) {
-      closeDevice();
-      status = 'busy';
-      message = 'The Stream Dock app is using this deck. Close it and Sidetone takes over.';
-      options.log('[deck] busy: the vendor app is running');
-      emit();
-      scheduleRetry();
-      return;
-    }
-
     const hid = options.hid === undefined ? loadHid() : options.hid;
     if (!hid) {
       closeDevice();
@@ -279,70 +473,63 @@ export function createDeck(options: DeckOptions): DeckController {
       return;
     }
 
-    let found: { model: DeckModel; info: HidDeviceInfo } | null = null;
-    try {
-      for (const info of hid.devices()) {
-        const candidate = findDeckModel(info.vendorId, info.productId);
-        if (!candidate) continue;
-        const control = candidate.control;
-        if (info.usagePage !== control.usagePage || info.usage !== control.usage) continue;
-        found = { model: candidate, info };
-        break;
-      }
-    } catch {
-      found = null;
-    }
-
-    if (!found) {
+    const { known, unknown } = scanBus(hid);
+    if (!known.length) {
       closeDevice();
-      status = 'missing';
-      message = 'No deck found. Plug it in and Sidetone tries again in a moment.';
+      reports = [];
+      if (unknown.length) {
+        status = 'unsupported';
+        message = busMessage(unknown);
+        options.log(`[deck] unsupported: ${hex(unknown[0].vendorId)}:${hex(unknown[0].productId)}`);
+      } else {
+        status = 'missing';
+        message = 'No deck found. Plug it in and Sidetone tries again in a moment.';
+      }
       emit();
       scheduleRetry();
       return;
     }
 
-    try {
-      const handle = new hid.HID(found.info.path ?? '');
-      handle.on('error', (error) => {
-        options.log(`[deck] device error: ${error.message}`);
-        closeDevice();
-        status = 'error';
-        message = 'The deck stopped answering. Unplug it and plug it back in.';
-        emit();
-        scheduleRetry();
-      });
-      handle.on('data', (data) => {
-        try {
-          handleInput(data);
-        } catch (error) {
-          options.log(`[deck] input failed: ${(error as Error).message}`);
-        }
-      });
-
-      device = handle;
-      model = found.model;
-      serial = (found.info.serialNumber ?? '').trim();
-      writeAll(initReports(found.model));
-      writeAll([brightnessReport(found.model, BRIGHTNESS)]);
-      writeAll(clearReports(found.model));
-      shown.clear();
-      status = 'connected';
-      message = `${found.model.name} is ready.`;
-      options.log(`[deck] connected: ${found.model.name} ${serial}`);
-      emit();
-    } catch (error) {
+    const vendor = known[0].model.vendorId;
+    if (checkVendor(vendor)) {
       closeDevice();
-      status = 'error';
-      message = 'The deck could not be opened. Close the Stream Dock app and try again.';
-      options.log(`[deck] open failed: ${(error as Error).message}`);
+      status = 'busy';
+      message = `The ${
+        VENDOR_APP_NAME[vendor] ?? 'deck app'
+      } is using this deck. Close it and Sidetone takes over.`;
+      options.log('[deck] busy: the vendor app is running');
       emit();
+      scheduleRetry();
+      return;
     }
+
+    let opened = false;
+    for (const candidate of known) {
+      try {
+        open(candidate);
+        opened = true;
+        break;
+      } catch (error) {
+        lastError = (error as Error).message;
+        options.log(
+          `[deck] open failed for ${hex(candidate.info.vendorId)}:${hex(candidate.info.productId)} ` +
+            `usage ${candidate.info.usagePage ?? '?'}/${candidate.info.usage ?? '?'}: ${lastError}`,
+        );
+        closeDevice();
+      }
+    }
+    if (opened) return;
+
+    status = 'error';
+    message =
+      'The deck was found but could not be opened. Close the vendor app (also from the tray) and try again.';
+    emit();
+    scheduleRetry();
   }
 
   function pushImage(slot: number, data: string): void {
     if (status !== 'connected' || !device || !model) return;
-    if (!Number.isInteger(slot) || slot < 0 || slot >= SLOT_COUNT) return;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= Math.min(SLOT_COUNT, model.displays)) return;
     if (shown.get(slot) === data) return;
 
     const comma = data.indexOf(',');
@@ -356,12 +543,68 @@ export function createDeck(options: DeckOptions): DeckController {
     if (!jpeg.length) return;
 
     try {
-      writeAll(imageReports(model, slot, jpeg));
-      writeAll([commitReport(model)]);
+      writeAll(imageWrites(model, slot, jpeg));
+      writeAll(commitWrites(model));
       shown.set(slot, data);
     } catch (error) {
       options.log(`[deck] image for key ${slot + 1} failed: ${(error as Error).message}`);
     }
+  }
+
+  function report(): string {
+    // Electron knows the Windows build; plain Node (a test) only has the kernel.
+    const systemVersion =
+      (process as NodeJS.Process & { getSystemVersion?: () => string }).getSystemVersion?.() ??
+      os.release();
+    const lines = [
+      'Sidetone deck report',
+      `Created: ${new Date().toISOString()}`,
+      `App: ${options.appVersion ?? 'unknown'}`,
+      `OS: ${process.platform} ${process.arch} (${systemVersion})`,
+      `Status: ${status}`,
+      `Message: ${message}`,
+      `Model: ${model ? `${model.name} (${model.id})` : 'none chosen'}`,
+      `Model USB: ${model ? `${hex(model.vendorId)}:${hex(model.productId)}` : 'none'}`,
+      `Serial: ${serial || 'none'}`,
+      `Firmware: ${firmware || 'not read'}`,
+      `Opened: ${
+        opened
+          ? `${opened.path || 'no path'} (usage ${
+              typeof opened.usagePage === 'number' ? hex(opened.usagePage) : '?'
+            }/${typeof opened.usage === 'number' ? hex(opened.usage) : '?'})`
+          : 'nothing'
+      }`,
+      `Vendor app running: ${checkVendor() ? 'yes' : 'no'}`,
+      `Last open error: ${lastError || 'none'}`,
+      `USB scan: ${scan.at || 'not yet'}`,
+      '',
+      `All HID devices (${scan.devices.length}):`,
+    ];
+    if (!scan.devices.length) lines.push('(none reported)');
+    for (const info of scan.devices) {
+      const tags = [
+        `usage ${
+          typeof info.usagePage === 'number' ? hex(info.usagePage) : '?'
+        }/${typeof info.usage === 'number' ? hex(info.usage) : '?'}`,
+        info.interface === undefined ? '' : `iface ${info.interface}`,
+        info.product ? `"${info.product}"` : '',
+        info.manufacturer ? `by ${info.manufacturer}` : '',
+        info.serialNumber ? `serial ${info.serialNumber}` : '',
+        info.path ? `path ${info.path}` : '',
+      ].filter(Boolean);
+      lines.push(`- ${hex(info.vendorId)}:${hex(info.productId)} ${tags.join(', ')}`);
+    }
+    if (scan.unknown.length) {
+      lines.push('', `Not driven yet (${scan.unknown.length}):`);
+      for (const info of scan.unknown) {
+        const vendor = DECK_VENDORS[info.vendorId] ?? 'unknown vendor';
+        lines.push(`- ${vendor} ${hex(info.vendorId)}:${hex(info.productId)}`);
+      }
+    }
+    lines.push('', `First HID reports (${reports.length}), hex:`);
+    if (!reports.length) lines.push('(none yet: press a key on the deck)');
+    for (const entry of reports) lines.push(`- ${entry}`);
+    return lines.join('\n');
   }
 
   if (state.enabled) {
@@ -415,7 +658,8 @@ export function createDeck(options: DeckOptions): DeckController {
       }
     },
     selectSlot(slot: number): DeckSnapshot {
-      const next = Math.min(SLOT_COUNT - 1, Math.max(0, Math.trunc(slot)));
+      const limit = Math.max(1, counts().keys);
+      const next = Math.min(limit - 1, Math.max(0, Math.trunc(slot)));
       if (next === state.selected) return snapshot();
       state = { ...state, selected: next };
       persist();
@@ -426,6 +670,7 @@ export function createDeck(options: DeckOptions): DeckController {
     invalidate(): void {
       shown.clear();
     },
+    report,
     shutdown(): void {
       if (retry) {
         clearTimeout(retry);

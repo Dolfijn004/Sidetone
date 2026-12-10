@@ -41,6 +41,13 @@ test('the deck page lets every control carry a sound', () => {
   assert.ok(deck.includes('EMPTY'), 'a key picture is drawn by the app itself');
 });
 
+test('the page can copy a deck report for a deck that does not work', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes('Copy deck report'), 'the button is on the page');
+  assert.ok(deck.includes('copyDeckReport'), 'and it asks the main process for the report');
+  assert.ok(deck.includes('Not supported'), 'an unknown deck gets its own state');
+});
+
 test('the page explains the rule for a held control, in Dutch', () => {
   const deck = read('deck.js');
   assert.ok(deck.includes('Vasthouden herhaalt'), 'the rule is on the page');

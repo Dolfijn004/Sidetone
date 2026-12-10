@@ -85,6 +85,30 @@ pactl load-module module-null-sink sink_name=Soundboard \
 Then set Discord's input to `Monitor of Soundboard`. `docs/linux.md` lists every package
 per distro, the PipeWire way to keep the sink, and the features that differ from Windows.
 
+## Decks
+
+Sidetone drives two deck families from the **Deck** page:
+
+- **Ajazz Stream Dock AKP03E** (USB `0300:3002`): six screen keys, three side keys and
+  three encoder presses.
+- **Elgato Stream Deck MK.2** (USB `0fd9:0080`, and the 2019 board `0fd9:006d`): fifteen
+  keys in three rows of five, each with its own sound.
+
+Close the vendor app before you switch the deck on: the Stream Dock app, or the Elgato
+Stream Deck app (also from its tray icon). Only one program can hold the deck.
+
+On Linux, install the udev rule once so your user may open the deck:
+
+```bash
+sudo cp build/70-sidetone-deck.rules /etc/udev/rules.d/
+sudo udevadm control --reload-rules && sudo udevadm trigger
+```
+
+Then unplug the deck and plug it back in. If the deck is not recognised, the Deck page
+names the USB ids it saw. Press **Copy deck report** there and send that text back: it
+holds the HID devices, the model Sidetone chose, the first reports in hex, the app
+version and the OS.
+
 ## Send sounds to Discord, a game or voice chat
 
 Out of the box sounds play on your normal speakers. To send them to other people you need

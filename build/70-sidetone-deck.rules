@@ -1,0 +1,18 @@
+# Sidetone deck access on Linux.
+#
+# node-hid opens the deck through /dev/hidraw*, which root owns by default.
+# Install this file so the user who runs Sidetone can read and write the deck:
+#
+#   sudo cp build/70-sidetone-deck.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#
+# Then unplug the deck and plug it back in.
+
+# Ajazz Stream Dock AKP03E (the deck this app was built for).
+KERNEL=="hidraw*", ATTRS{idVendor}=="0300", ATTRS{idProduct}=="3002", MODE="0660", TAG+="uaccess"
+
+# Elgato Stream Deck MK.2 and its 15-key siblings: 2019 board, scissor keys, module.
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="0080", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="006d", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="00a5", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", ATTRS{idProduct}=="00b9", MODE="0660", TAG+="uaccess"

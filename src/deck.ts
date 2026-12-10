@@ -3,26 +3,30 @@
  *
  * Sidetone draws every key itself: the emoji the sound already has, its name in
  * the app's own colours, and a green bar while the sound plays. The picture is
- * turned a quarter turn before it goes out, because the panel is mounted that
- * way; the picture on this page stays upright.
+ * turned the way the connected model needs before it goes out (a quarter turn
+ * for the Ajazz, half a turn for the MK.2); the picture on this page stays
+ * upright.
  *
- * Every control can carry a sound: the six screen keys, the three side keys and
- * the three encoder presses. A control with no sound keeps its normal job.
+ * The page follows the model the app found: six screen keys, three side keys
+ * and three encoders on the Ajazz, fifteen screen keys on an Elgato MK.2. A
+ * control with no sound keeps its normal job.
  */
 import { DeckHolds } from './deck-hold.js';
 import {
+  buildDeckLayout,
   controlId,
-  DECK_LAYOUT,
   ENCODER_ICONS,
   pickerSelector,
   SIDE_ICONS,
   tileLabel,
+  type DeckLayoutModel,
   type DeckTile,
 } from './deck-layout.js';
-import type { DeckAction, DeckSnapshot, Sound } from './types.js';
+import type { DeckAction, DeckModelCard, DeckSnapshot, Sound } from './types.js';
 
 const KEY_SIZE = 64;
-const SLOTS = 6;
+/** Screen keys a state file can hold; the largest model has 15. */
+const SLOT_CAP = 15;
 const VOLUME_STEP = 0.02;
 const VOLUME_MAX = 1.5;
 const OFF = '#0d0f14';
@@ -34,6 +38,20 @@ const ENCODER_JOBS = ['mutes the sounds volume', 'plays the pointed slot', 'mute
 
 const ENCODER_TWIST =
   'Turning encoder 1 sets the sounds volume, encoder 2 picks a slot, and encoder 3 sets the master volume.';
+
+/** The Ajazz layout, for a page that has no deck yet. */
+const DEFAULT_MODEL: DeckModelCard = {
+  id: 'ajazz-akp03e',
+  name: 'Ajazz Stream Dock AKP03E',
+  protocol: 'streamdock',
+  keys: 9,
+  displays: 6,
+  side: 3,
+  encoders: 3,
+  cols: 3,
+  rows: 2,
+  image: { width: 64, height: 64, rotation: 90, quality: 88, format: 'jpeg' },
+};
 
 export type DeckContext = {
   sounds(): Sound[];
@@ -67,17 +85,16 @@ function element<K extends keyof HTMLElementTagNameMap>(
   return node;
 }
 
-/** One canvas is reused: six keys are drawn often, and this stays cheap. */
+/** One canvas is reused: keys are drawn often, and this stays cheap. */
 let scratch: HTMLCanvasElement | null = null;
 
-function canvasContext(): CanvasRenderingContext2D | null {
-  if (!scratch) {
-    scratch = document.createElement('canvas');
-    scratch.width = KEY_SIZE;
-    scratch.height = KEY_SIZE;
+function canvasContext(size: number): CanvasRenderingContext2D | null {
+  if (!scratch) scratch = document.createElement('canvas');
+  if (scratch.width !== size || scratch.height !== size) {
+    scratch.width = size;
+    scratch.height = size;
   }
-  const ctx = scratch.getContext('2d');
-  return ctx ?? null;
+  return scratch.getContext('2d') ?? null;
 }
 
 /** Two short lines fit a key; the rest gets an ellipsis. */
@@ -107,24 +124,33 @@ function wrapName(name: string, ctx: CanvasRenderingContext2D, maxWidth: number)
 
 /**
  * One key picture as a JPEG data URL.
- * `sound` is null for a free slot. `turned` adds the quarter turn the panel
- * needs; the picture on the page is drawn upright.
+ * `sound` is null for a free slot. `rotation` is the turn the panel needs; the
+ * picture on the page is drawn upright. `size` is the model's key size.
  */
 export function drawKey(
   sound: Sound | null,
   playing: boolean,
   selected: boolean,
-  turned = true,
+  rotation: 0 | 90 | 180 | 270 = 90,
+  size = KEY_SIZE,
 ): string {
-  const ctx = canvasContext();
+  const ctx = canvasContext(size);
   if (!ctx) return '';
+  const scale = size / KEY_SIZE;
 
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  ctx.clearRect(0, 0, KEY_SIZE, KEY_SIZE);
-  if (turned) {
-    ctx.translate(KEY_SIZE, 0);
+  ctx.clearRect(0, 0, size, size);
+  if (rotation === 90) {
+    ctx.translate(size, 0);
     ctx.rotate(Math.PI / 2);
+  } else if (rotation === 180) {
+    ctx.translate(size, size);
+    ctx.rotate(Math.PI);
+  } else if (rotation === 270) {
+    ctx.translate(0, size);
+    ctx.rotate(-Math.PI / 2);
   }
+  ctx.scale(scale, scale);
 
   ctx.fillStyle = OFF;
   ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
@@ -193,7 +219,8 @@ const EMPTY_SNAPSHOT: DeckSnapshot = {
   status: 'off',
   message: 'The deck is off.',
   device: null,
-  slots: ['', '', '', '', '', ''],
+  model: null,
+  slots: Array.from({ length: SLOT_CAP }, () => ''),
   side: ['', '', ''],
   encoders: ['', '', ''],
   selected: 0,
@@ -203,6 +230,7 @@ const EMPTY_SNAPSHOT: DeckSnapshot = {
 export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   root.textContent = '';
   let snapshot: DeckSnapshot = EMPTY_SNAPSHOT;
+  let active: DeckModelCard = DEFAULT_MODEL;
   let optionSignature = '';
   const shown = new Map<number, string>();
   const rows: Row[] = [];
@@ -213,6 +241,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     off: 'Off',
     busy: 'In use',
     missing: 'No deck',
+    unsupported: 'Not supported',
     connected: 'Ready',
     error: 'Error',
   };
@@ -220,6 +249,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     off: 'Off · turn it on',
     busy: 'In use',
     missing: 'No deck',
+    unsupported: 'Not supported',
     connected: 'Ready',
     error: 'Error',
   };
@@ -244,26 +274,38 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   const switchCopy = element('span');
   switchCopy.append(
     element('strong', '', 'Use my deck with Sidetone'),
-    element('small', '', 'Sidetone takes the deck while the Stream Dock app stays closed.'),
+    element('small', '', 'Sidetone takes the deck while the vendor app stays closed.'),
   );
   switchRow.append(switchCopy, toggle);
 
   const info = element('p', 'hint deckInfo');
+  const actionRow = element('div', 'row wrapRow');
   const tryAgain = element('button', 'btn ghost small', 'Check again');
   tryAgain.hidden = true;
-  statusCard.append(statusHead, switchRow, info, tryAgain);
+  const reportBtn = element('button', 'btn ghost small', '📋 Copy deck report');
+  reportBtn.type = 'button';
+  reportBtn.title =
+    'Copy the HID devices, the model Sidetone chose, the first reports in hex, the app version and the OS';
+  actionRow.append(tryAgain, reportBtn);
+  const reportHint = element(
+    'span',
+    'hint',
+    'A deck that is not recognised is named here. Copy the report and send it back when the deck still does not work.',
+  );
+  statusCard.append(statusHead, switchRow, info, actionRow, reportHint);
 
   /** A card with a title and one list of controls. */
-  function group(title: string, hintText: string): HTMLDivElement {
+  function group(title: string, hintText: string): { list: HTMLDivElement; section: HTMLElement } {
     const section = element('section', 'card');
     const head = element('div', 'cardHead');
     const titleWrap = element('div', 'cardTitle');
     titleWrap.append(element('h3', '', title));
-    head.append(titleWrap, element('span', 'hint', hintText));
+    const hint = element('span', 'hint', hintText);
+    head.append(titleWrap, hint);
     const list = element('div', 'deckSlots');
     section.append(head, list);
     root.append(section);
-    return list;
+    return { list, section };
   }
 
   function soundFor(id: string): Sound | null {
@@ -355,14 +397,15 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   }
 
   // ---------------------------------------------------------------- drawing
-  // The deck as it lies in front of the user: side keys on the left, six keys in
-  // two rows of three, the encoders under them. A tile is the same control as a
-  // row in the list below, so a click always opens that row's picker.
+  // The deck as it lies in front of the user: side keys on the left, the screen
+  // keys in rows, the encoders under them. A tile is the same control as a row
+  // in the list below, so a click always opens that row's picker.
   const mapCard = element('section', 'card deckMapCard');
   const mapHead = element('div', 'cardHead');
   const mapTitle = element('div', 'cardTitle');
   mapTitle.append(element('h3', '', 'The deck in front of you'));
-  mapHead.append(mapTitle, element('span', 'hint', 'click a key to pick its sound'));
+  const mapHint = element('span', 'hint', 'click a key to pick its sound');
+  mapHead.append(mapTitle, mapHint);
   const map = element('div', 'deckMap');
   const sideCol = element('div', 'deckMapSide');
   const mainCol = element('div', 'deckMapMain');
@@ -453,15 +496,13 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     return { tile, node, img, name, clear };
   }
 
-  for (const tile of DECK_LAYOUT) tileViews.push(buildTile(tile));
-
   function tileImage(key: string, sound: Sound | null, playing: boolean): string {
     const sig = sound
       ? `${sound.id}|${sound.name}|${sound.emoji}|${sound.color ?? ''}|${playing}`
       : `empty|${playing}`;
     const held = tilePaint.get(key);
     if (held && held.sig === sig) return held.data;
-    const data = drawKey(sound, playing, false, false);
+    const data = drawKey(sound, playing, false, 0, active.image.width);
     tilePaint.set(key, { sig, data });
     return data;
   }
@@ -484,34 +525,55 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   root.append(statusCard);
 
-  const keyList = group('Screen keys', 'six keys, one sound each');
-  const keyRows: Row[] = [];
-  for (let slot = 0; slot < SLOTS; slot += 1) {
-    const row = buildRow('key', slot);
-    rows.push(row);
-    keyRows.push(row);
-    keyList.append(row.row);
-  }
-
-  const sideList = group('Side keys', 'a sound, or their normal job');
-  for (let side = 0; side < 3; side += 1) {
-    const row = buildRow('side', side);
-    rows.push(row);
-    sideList.append(row.row);
-  }
-
-  const encoderList = group('Encoders', 'the press can play a sound');
-  for (let encoder = 0; encoder < 3; encoder += 1) {
-    const row = buildRow('encoder', encoder);
-    rows.push(row);
-    encoderList.append(row.row);
-  }
+  const keyGroup = group('Screen keys', 'one sound each');
+  const sideGroup = group('Side keys', 'a sound, or their normal job');
+  const encoderGroup = group('Encoders', 'the press can play a sound');
 
   const twistHint = element('p', 'hint deckKeys', ENCODER_TWIST);
   // The rule for a held control, in Dutch because the owner asked for it in his
   // own words. The tempo comes from deck.json.
   const ruleHint = element('p', 'hint deckRule');
   root.append(ruleHint, twistHint);
+
+  /** Rebuilds the list rows for the model that is connected. */
+  function rebuildRows(): void {
+    rows.length = 0;
+    keyGroup.list.textContent = '';
+    sideGroup.list.textContent = '';
+    encoderGroup.list.textContent = '';
+    for (let slot = 0; slot < active.displays; slot += 1) {
+      const row = buildRow('key', slot);
+      rows.push(row);
+      keyGroup.list.append(row.row);
+    }
+    for (let side = 0; side < active.side; side += 1) {
+      const row = buildRow('side', side);
+      rows.push(row);
+      sideGroup.list.append(row.row);
+    }
+    for (let encoder = 0; encoder < active.encoders; encoder += 1) {
+      const row = buildRow('encoder', encoder);
+      rows.push(row);
+      encoderGroup.list.append(row.row);
+    }
+    keyGroup.section.hidden = active.displays === 0;
+    sideGroup.section.hidden = active.side === 0;
+    encoderGroup.section.hidden = active.encoders === 0;
+    twistHint.hidden = active.encoders === 0;
+  }
+
+  /** Rebuilds the drawing for the model that is connected. */
+  function rebuildTiles(): void {
+    tileViews.length = 0;
+    tilePaint.clear();
+    sideCol.textContent = '';
+    keyGrid.textContent = '';
+    encoderRow.textContent = '';
+    keyGrid.style.gridTemplateColumns = `repeat(${Math.max(1, active.cols)}, var(--deckKey))`;
+    sideCol.hidden = active.side === 0;
+    encoderRow.hidden = active.encoders === 0;
+    for (const tile of buildDeckLayout(active as DeckLayoutModel)) tileViews.push(buildTile(tile));
+  }
 
   // ------------------------------------------------------------------ states
   const holds = new DeckHolds({
@@ -533,11 +595,11 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       'zonder de vorige weergave af te kappen. Nog een druk op dezelfde knop stopt het geluid; ' +
       'is het al afgelopen, dan start de volgende druk weer.';
     statusLine.textContent = SHORT[snapshot.status] ?? '';
-    statusLine.classList.toggle('bad', snapshot.status === 'error');
+    statusLine.classList.toggle('bad', snapshot.status === 'error' || snapshot.status === 'unsupported');
     statusLine.classList.toggle('ok', snapshot.status === 'connected');
     info.textContent = snapshot.enabled
       ? snapshot.message
-      : 'The deck is off. Switch it on to let Sidetone use the six keys.';
+      : `The deck is off. Switch it on to let Sidetone use the ${active.displays} keys.`;
     tryAgain.hidden = !snapshot.enabled || snapshot.status === 'connected';
     for (const row of rows) row.row.classList.toggle('deckSlotsOff', !snapshot.enabled);
 
@@ -572,7 +634,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       row.clear.disabled = !id;
 
       if (row.preview) {
-        const data = drawKey(sound, sound ? ctx.isPlaying(sound.id) : false, selected, false);
+        const data = drawKey(sound, sound ? ctx.isPlaying(sound.id) : false, selected, 0, active.image.width);
         if (data && row.preview.getAttribute('src') !== data) row.preview.setAttribute('src', data);
       }
       if (rebuild || row.pick.value !== (sound ? id : '')) fillOptions(row.pick, sound ? id : '');
@@ -582,14 +644,20 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   function sync(): void {
     const images: { slot: number; data: string }[] = [];
-    for (let slot = 0; slot < SLOTS; slot += 1) {
+    for (let slot = 0; slot < active.displays; slot += 1) {
       const sound = soundFor(snapshot.slots[slot] ?? '');
       const playing = sound ? ctx.isPlaying(sound.id) : false;
-      const data = drawKey(sound, playing, slot === snapshot.selected);
+      const data = drawKey(
+        sound,
+        playing,
+        slot === snapshot.selected,
+        active.image.rotation,
+        active.image.width,
+      );
       if (!data) continue;
       // The page shows the same picture, playing bar included, but upright.
-      const preview = keyRows[slot]?.preview;
-      const upright = drawKey(sound, playing, slot === snapshot.selected, false);
+      const preview = rows.find((row) => row.kind === 'key' && row.index === slot)?.preview;
+      const upright = drawKey(sound, playing, slot === snapshot.selected, 0, active.image.width);
       if (preview && upright && preview.getAttribute('src') !== upright) {
         preview.setAttribute('src', upright);
       }
@@ -603,12 +671,20 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   function applyState(next: DeckSnapshot): void {
     const wasConnected = snapshot.status === 'connected';
+    const nextModel = next.model ?? DEFAULT_MODEL;
+    const modelChanged = nextModel.id !== active.id;
     snapshot = {
       ...next,
-      slots: Array.from({ length: SLOTS }, (_, index) => next.slots[index] ?? ''),
+      slots: Array.from({ length: SLOT_CAP }, (_, index) => next.slots[index] ?? ''),
       side: Array.from({ length: 3 }, (_, index) => next.side?.[index] ?? ''),
       encoders: Array.from({ length: 3 }, (_, index) => next.encoders?.[index] ?? ''),
     };
+    active = nextModel;
+    if (modelChanged) {
+      shown.clear();
+      rebuildRows();
+      rebuildTiles();
+    }
     if (!wasConnected && snapshot.status === 'connected') shown.clear();
     if (!snapshot.enabled) holds.clear();
     renderStatus();
@@ -673,9 +749,28 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   tryAgain.addEventListener('click', () => {
     void window.api.setDeckEnabled(true).then(applyState);
   });
+  reportBtn.addEventListener('click', () => {
+    reportBtn.disabled = true;
+    void window.api
+      .copyDeckReport()
+      .then((text) => {
+        ctx.toast(
+          text
+            ? 'Deck report copied. Paste it into your message.'
+            : 'The deck report is empty. Switch the deck on and try again.',
+          !text,
+        );
+      })
+      .catch((error: Error) => ctx.toast(`Could not copy the deck report: ${error.message}`, true))
+      .finally(() => {
+        reportBtn.disabled = false;
+      });
+  });
   window.api.onDeckState((next) => applyState(next));
   window.api.onDeckAction((action) => handleAction(action));
 
+  rebuildRows();
+  rebuildTiles();
   void window.api.getDeck().then(applyState);
 
   renderStatus();

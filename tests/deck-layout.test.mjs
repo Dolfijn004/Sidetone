@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const { DECK_LAYOUT, ENCODER_LABELS, SIDE_LABELS, controlId, pickerSelector, tileLabel, tilesOf } =
+const { DECK_LAYOUT, ENCODER_LABELS, SIDE_LABELS, buildDeckLayout, controlId, pickerSelector, tileLabel, tilesOf } =
   await import('../dist/renderer/deck-layout.js');
 
 test('the drawing carries every control exactly once', () => {
@@ -48,6 +48,34 @@ test('the side keys are a column on the left and the encoders sit under the keys
       [2, 2],
     ],
   );
+});
+
+test('an MK.2 draws fifteen keys in three rows of five and nothing else', () => {
+  const layout = buildDeckLayout({ displays: 15, cols: 5, rows: 3, side: 0, encoders: 0 });
+  assert.equal(layout.length, 15, 'no side keys and no encoders');
+  assert.deepEqual(
+    tilesOf('key', layout).map((tile) => [tile.row, tile.column]),
+    [
+      [0, 0],
+      [0, 1],
+      [0, 2],
+      [0, 3],
+      [0, 4],
+      [1, 0],
+      [1, 1],
+      [1, 2],
+      [1, 3],
+      [1, 4],
+      [2, 0],
+      [2, 1],
+      [2, 2],
+      [2, 3],
+      [2, 4],
+    ],
+  );
+  assert.equal(tilesOf('side', layout).length, 0);
+  assert.equal(tilesOf('encoder', layout).length, 0);
+  assert.equal(tileLabel('key', 14), 'Key 15');
 });
 
 test('a tile is called the same as its list row', () => {
