@@ -50,17 +50,17 @@ Some antivirus tools may also ask once because the app is unsigned. Allow it. Th
 
 ## Linux
 
-There is no Linux installer yet, but there is a self-contained AppImage. Get
-`Sidetone-<version>.AppImage` from the release page, then:
+Linux gets a self-contained AppImage. Get `Sidetone-<version>.AppImage` from the
+[releases page](https://github.com/Dolfijn004/Sidetone/releases), then:
 
 ```bash
-chmod +x Sidetone-1.0.5.AppImage
-./Sidetone-1.0.5.AppImage
+chmod +x Sidetone-<version>.AppImage
+./Sidetone-<version>.AppImage
 ```
 
-Ubuntu 24.04 needs `libfuse2t64` for that; without FUSE use
-`APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-1.0.5.AppImage`. To build the AppImage or run the
-app from source (Node.js 20 or newer):
+Ubuntu 24.04 needs `libfuse2t64` and `fuse` for that; without FUSE use
+`APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-<version>.AppImage`. To build the AppImage,
+or run the app from source (Node.js 20 or newer):
 
 ```bash
 sudo apt install ffmpeg espeak-ng libayatana-appindicator3-1   # Debian/Ubuntu
