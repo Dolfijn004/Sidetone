@@ -28,6 +28,7 @@ import {
   type PackManifest,
   type PackSound,
 } from './library-pack.js';
+import { espeakRate, isWindows, parseEspeakVoices, ytDlpTarget } from './linux.js';
 import {
   mergeSpotifyMeta,
   parseSpotifyEmbedPage,
@@ -336,7 +337,7 @@ function showWindow(): void {
 
 /** Keep the OS startup entry in step with the opt-in setting. */
 function applyLoginItem(): void {
-  if (isolatedProfile || process.platform !== 'win32') return;
+  if (isolatedProfile) return;
   try {
     app.setLoginItemSettings({
       openAtLogin: library.settings.openAtLogin,
@@ -344,7 +345,8 @@ function applyLoginItem(): void {
       args: app.isPackaged ? [] : [app.getAppPath()],
       // Pin the registry value name instead of relying on the AUMID default,
       // so the uninstaller knows exactly which Run value to delete.
-      name: APP_ID,
+      // Linux writes a .desktop file in ~/.config/autostart and takes no name.
+      ...(isWindows ? { name: APP_ID } : {}),
     });
   } catch (err) {
     log(`[login] could not update the startup entry: ${(err as Error).message}`);
@@ -363,7 +365,7 @@ function updateTrayMenu(): void {
       { label: 'Start/stop recording', click: () => win?.webContents.send('record:toggle') },
       { type: 'separator' },
       {
-        label: 'Start with Windows',
+        label: isWindows ? 'Start with Windows' : 'Start at login',
         type: 'checkbox',
         checked: library.settings.openAtLogin,
         click: (item) => {
@@ -385,6 +387,74 @@ function updateTrayMenu(): void {
     ]),
   );
   tray.setToolTip('Sidetone');
+}
+
+/**
+ * On Linux the virtual cable is a PulseAudio/PipeWire sink. Create the same
+ * `Soundboard` sink that VB-Cable provides on Windows, so "Use cable" works on
+ * a fresh machine. Best effort: without pactl the app still runs.
+ */
+async function ensureLinuxSink(): Promise<void> {
+  if (isWindows) return;
+  const run = (args: string[]): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const child = execFile('pactl', args, { timeout: 10000 }, (error, stdout, stderr) => {
+        if (error) reject(new Error(String(stderr).trim() || error.message));
+        else resolve(String(stdout ?? ''));
+      });
+      trackChild(child);
+    });
+  try {
+    const sinks = await run(['list', 'short', 'sinks']);
+    if (/^\d+\tSoundboard\t/m.test(sinks)) {
+      log('[audio] virtual sink Soundboard is present');
+      return;
+    }
+    await run([
+      'load-module',
+      'module-null-sink',
+      'sink_name=Soundboard',
+      'sink_properties=device.description=Soundboard',
+    ]);
+    log('[audio] created the virtual sink Soundboard');
+  } catch (err) {
+    log(`[audio] could not create the virtual sink Soundboard: ${(err as Error).message}`);
+  }
+}
+
+/**
+ * An AppImage mounts itself with FUSE. When the libraries are missing the runtime stops
+ * before the app starts, so the window can say which package to install as soon as the
+ * app does run (through the extract-and-run fallback).
+ */
+let fuseReport: { present: boolean; hint: string } | null = null;
+
+async function linuxFuseReport(): Promise<{ present: boolean; hint: string }> {
+  if (isWindows) return { present: true, hint: '' };
+  if (fuseReport) return fuseReport;
+  const device = await fsp.access('/dev/fuse').then(() => true).catch(() => false);
+  const library = await new Promise<boolean>((resolve) => {
+    const child = execFile('ldconfig', ['-p'], { timeout: 10000 }, (error, stdout) => {
+      resolve(!error && /libfuse\.so\.2/.test(String(stdout)));
+    });
+    trackChild(child);
+  });
+  // The AppImage runtime also needs the setuid helper, which ships in the `fuse` package.
+  const helper = await new Promise<boolean>((resolve) => {
+    const child = execFile('fusermount', ['-V'], { timeout: 10000 }, (error) => resolve(!error));
+    trackChild(child);
+  });
+  const present = device && library && helper;
+  fuseReport = {
+    present,
+    hint: present
+      ? ''
+      : 'FUSE is missing, so the AppImage cannot mount itself. Install it: Ubuntu 24.04 → ' +
+        'sudo apt install libfuse2t64 fuse, Debian 12 → sudo apt install fuse, Arch → sudo pacman -S fuse2. ' +
+        `Until then start it with APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-${app.getVersion()}.AppImage.`,
+  };
+  if (!present) log('[fuse] libfuse.so.2 or /dev/fuse is missing');
+  return fuseReport;
 }
 
 function createTray(): void {
@@ -418,12 +488,21 @@ function trackChild<T extends ChildProcess>(child: T): T {
 
 function killTree(child: ChildProcess): void {
   const pid = child.pid;
-  if (pid && process.platform === 'win32') {
+  if (pid && isWindows) {
     try {
       spawn('taskkill', ['/pid', String(pid), '/t', '/f'], { windowsHide: true, stdio: 'ignore' });
       return;
     } catch {
       /* fall through to kill() */
+    }
+  }
+  if (pid && !isWindows) {
+    // yt-dlp runs in its own process group, so ffmpeg dies with it.
+    try {
+      process.kill(-pid, 'SIGKILL');
+      return;
+    } catch {
+      /* the group is already gone */
     }
   }
   try {
@@ -764,7 +843,7 @@ function watchSoundsFolder(): void {
 
 // -------------------------------------------------------------- text to speech
 
-type TtsVoice = { id: string; name: string; culture: string; gender: string; engine: 'sapi' | 'winrt' };
+type TtsVoice = { id: string; name: string; culture: string; gender: string; engine: 'sapi' | 'winrt' | 'espeak' };
 
 const TTS_VOICES_PS1 = [
   'param([string]$OutPath)',
@@ -860,6 +939,48 @@ const TTS_WINRT_VOICES_PS1 = [
 
 
 
+const ESPEAK_HINT =
+  'Install espeak-ng first: sudo apt install espeak-ng (Debian/Ubuntu) or sudo pacman -S espeak-ng (Arch).';
+
+/** Every espeak-ng call: the voices list and each spoken line. */
+function runEspeak(args: string[], timeout: number): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile('espeak-ng', args, { timeout, maxBuffer: 4 * 1024 * 1024 }, (error, stdout, stderr) => {
+      if (!error) {
+        resolve(String(stdout ?? ''));
+        return;
+      }
+      const missing = (error as NodeJS.ErrnoException).code === 'ENOENT';
+      reject(new Error(missing ? ESPEAK_HINT : String(stderr).trim() || error.message));
+    });
+    trackChild(child);
+  });
+}
+
+async function listEspeakVoices(): Promise<TtsVoice[]> {
+  return parseEspeakVoices(await runEspeak(['--voices'], 15000)).map((voice) => ({
+    ...voice,
+    engine: 'espeak' as const,
+  }));
+}
+
+/** espeak-ng writes a WAV, so one line serves both the preview and a saved pad. */
+async function synthesizeEspeak(text: string, voice: string, rate: number): Promise<Buffer> {
+  await fsp.mkdir(ttsDir(), { recursive: true });
+  const id = randomUUID();
+  const textFile = path.join(ttsDir(), `line-${id}.txt`);
+  const outFile = path.join(ttsDir(), `voice-${id}.wav`);
+  await fsp.writeFile(textFile, text, 'utf8');
+  try {
+    // The text travels in a file, so a leading dash can never become a flag.
+    await runEspeak(['-v', voice || 'en', '-s', String(espeakRate(rate)), '-w', outFile, '-f', textFile], 60000);
+    return await fsp.readFile(outFile);
+  } finally {
+    await fsp.unlink(textFile).catch(() => undefined);
+    await fsp.unlink(outFile).catch(() => undefined);
+  }
+}
+
 let ttsVoiceCache: TtsVoice[] | null = null;
 let ttsHost: ChildProcess | null = null;
 let ttsHostStarting: Promise<ChildProcess> | null = null;
@@ -943,7 +1064,7 @@ function handleTtsHostLine(line: string): void {
 }
 
 async function startTtsHost(): Promise<ChildProcess> {
-  if (process.platform !== 'win32') throw new Error('Text to speech uses the voices installed in Windows.');
+  if (!isWindows) throw new Error('The Windows speech host is not used on Linux.');
   ttsHostScriptPath = ttsHostScriptPath ?? (await writeTtsScript('tts-host.ps1', TTS_HOST_PS1));
   const child = spawn(
     'powershell.exe',
@@ -1043,7 +1164,10 @@ async function readTtsVoices(
 async function listTtsVoices(force = false): Promise<TtsVoice[]> {
   if (force) ttsVoiceCache = null;
   if (ttsVoiceCache) return ttsVoiceCache;
-  if (process.platform !== 'win32') throw new Error('Text to speech uses the voices installed in Windows.');
+  if (!isWindows) {
+    ttsVoiceCache = await listEspeakVoices();
+    return ttsVoiceCache;
+  }
 
   // SAPI5 (System.Speech) sees the old desktop voices; the modern Windows speech pack voices
   // (including the Dutch one) are only exposed through the WinRT synthesizer.
@@ -1070,10 +1194,10 @@ async function listTtsVoices(force = false): Promise<TtsVoice[]> {
 async function synthesizeTtsNow(
   text: string,
   voice: string,
-  engine: 'sapi' | 'winrt',
+  engine: TtsVoice['engine'],
   rate: number,
 ): Promise<Uint8Array> {
-  if (process.platform !== 'win32') throw new Error('Text to speech uses the voices installed in Windows.');
+  if (!isWindows) return new Uint8Array(await synthesizeEspeak(text, voice, rate));
   const id = randomUUID();
   const outPath = path.join(ttsDir(), `voice-${id}.wav`);
   const winrt = engine === 'winrt';
@@ -1097,7 +1221,7 @@ async function synthesizeTtsNow(
 function synthesizeTts(
   text: string,
   voice: string,
-  engine: 'sapi' | 'winrt',
+  engine: TtsVoice['engine'],
   rate: number,
 ): Promise<Uint8Array> {
   // The host handles one line at a time, so overlapping calls queue instead of mixing output.
@@ -1122,7 +1246,6 @@ type LinkInfo = {
   live: boolean;
 };
 
-const YTDLP_URL = 'https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe';
 const FFMPEG_URL = 'https://github.com/eugeneware/ffmpeg-static/releases/download/b6.0/ffmpeg-win32-x64.gz';
 
 const YTDLP_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
@@ -1214,13 +1337,15 @@ async function fetchBytes(url: string, label: string): Promise<Buffer> {
 }
 
 async function installYtDlp(exe: string): Promise<void> {
-  const bytes = await fetchBytes(YTDLP_URL, 'the YouTube downloader (yt-dlp)');
+  const bytes = await fetchBytes(ytDlpTarget().url, 'the YouTube downloader (yt-dlp)');
   await fsp.mkdir(binDir(), { recursive: true });
   await fsp.writeFile(exe, bytes);
+  // Linux will not run a download without the execute bit.
+  if (!isWindows) await fsp.chmod(exe, 0o755);
 }
 
 async function updateYtDlp(): Promise<string> {
-  const exe = path.join(binDir(), 'yt-dlp.exe');
+  const exe = path.join(binDir(), ytDlpTarget().file);
   if (!fileExists(exe)) {
     await installYtDlp(exe);
     return 'Downloaded the latest yt-dlp.';
@@ -1237,7 +1362,7 @@ async function updateYtDlp(): Promise<string> {
 }
 
 async function ensureYtDlp(): Promise<string> {
-  const exe = path.join(binDir(), 'yt-dlp.exe');
+  const exe = path.join(binDir(), ytDlpTarget().file);
   if (!fileExists(exe)) {
     await installYtDlp(exe);
     lastYtDlpCheck = Date.now();
@@ -1259,6 +1384,22 @@ async function ensureYtDlp(): Promise<string> {
 }
 
 async function ensureFfmpeg(): Promise<string> {
+  if (!isWindows) {
+    // Distro packages put ffmpeg in PATH; yt-dlp finds it there by itself.
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = execFile('ffmpeg', ['-version'], { timeout: 15000 }, (error) =>
+          error ? reject(error) : resolve(),
+        );
+        trackChild(child);
+      });
+      return '';
+    } catch {
+      throw new Error(
+        'ffmpeg is not installed. Install it: sudo apt install ffmpeg (Debian/Ubuntu) or sudo pacman -S ffmpeg (Arch).',
+      );
+    }
+  }
   const exe = path.join(binDir(), 'ffmpeg.exe');
   if (fileExists(exe)) return exe;
   const gz = await fetchBytes(FFMPEG_URL, 'the audio converter (ffmpeg)');
@@ -1341,7 +1482,7 @@ async function downloadFromLink(url: string, format: LinkFormat, meta?: LinkMeta
       log(`[yt-dlp] retry update failed: ${(updateErr as Error).message}`);
     }
     lastYtDlpCheck = Date.now();
-    return downloadWithYtDlp(path.join(binDir(), 'yt-dlp.exe'), url, format, meta);
+    return downloadWithYtDlp(path.join(binDir(), ytDlpTarget().file), url, format, meta);
   }
 }
 
@@ -1381,7 +1522,7 @@ async function downloadWithYtDlp(
   meta?: LinkMeta,
 ): Promise<Sound> {
   await rejectOversizedDirectSource(url);
-  const ffmpegDir = format === 'm4a' ? '' : path.dirname(await ensureFfmpeg());
+  const ffmpegDir = format === 'm4a' ? '' : await ensureFfmpeg();
   const workDir = path.join(app.getPath('temp'), 'soundboard-link', randomUUID());
   await fsp.mkdir(workDir, { recursive: true });
   try {
@@ -1395,14 +1536,15 @@ async function downloadWithYtDlp(
       '--progress-template',
       LINK_PROGRESS_TEMPLATE,
       '--no-warnings',
-      '--windows-filenames',
+      ...(isWindows ? ['--windows-filenames'] : []),
       '-o',
       path.join(workDir, '%(title).90s.%(ext)s'),
     ];
     if (format === 'm4a') {
       args.push('-f', 'bestaudio[ext=m4a]/bestaudio');
     } else {
-      args.push('-x', '--audio-format', format, '--audio-quality', '0', '--ffmpeg-location', ffmpegDir);
+      args.push('-x', '--audio-format', format, '--audio-quality', '0');
+      if (ffmpegDir) args.push('--ffmpeg-location', ffmpegDir);
     }
     args.push(url);
 
@@ -1410,7 +1552,9 @@ async function downloadWithYtDlp(
     linkCancelled = false;
     linkWorkerPid = null;
     await new Promise<void>((resolve, reject) => {
-      const child = trackChild(spawn(ytDlp, args, { windowsHide: true }));
+      // Detached on Linux gives the download its own process group, so a cancel
+      // also stops the ffmpeg that yt-dlp starts.
+      const child = trackChild(spawn(ytDlp, args, { windowsHide: true, detached: !isWindows }));
       linkChild = child;
       let lookupActive = true;
       const workerLookup = lookupYtDlpWorker(child.pid ?? 0, (pid) => {
@@ -1896,7 +2040,7 @@ function diagnosticsReport(devices: unknown): string {
     'Sidetone diagnostics',
     `Created: ${new Date().toISOString()}`,
     `App: ${app.getVersion()} (${app.isPackaged ? 'installed' : 'development'})`,
-    `Windows: ${process.getSystemVersion()} (${process.arch})`,
+    `OS: ${process.getSystemVersion()} (${process.arch}, ${process.platform})`,
     `Electron: ${process.versions.electron} / Chromium ${process.versions.chrome}`,
     updateLine,
     `Update error: ${update?.error ?? 'none'}`,
@@ -1919,6 +2063,7 @@ function diagnosticsReport(devices: unknown): string {
 function registerIpc(): void {
   ipcMain.handle('library:get', () => library);
   ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
+  ipcMain.handle('env:fuse', () => linuxFuseReport());
   ipcMain.handle('library:refresh', async () => {
     const added = await scanSoundsFolder();
     return { added, missing: missingSoundIds() };
@@ -2629,6 +2774,8 @@ function registerIpc(): void {
   });
 
   ipcMain.handle('tts:openSettings', async () => {
+    // Windows Settings has no Linux counterpart; the panel shows the package name instead.
+    if (!isWindows) return;
     await shell.openExternal('ms-settings:regionlanguage');
   });
 
@@ -2637,7 +2784,7 @@ function registerIpc(): void {
     const text = typeof value.text === 'string' ? value.text.trim().slice(0, 800) : '';
     if (!text) throw new Error('There is no text to speak.');
     const voice = typeof value.voice === 'string' ? value.voice : '';
-    const engine = value.engine === 'winrt' ? 'winrt' : 'sapi';
+    const engine = value.engine === 'winrt' ? 'winrt' : value.engine === 'espeak' ? 'espeak' : 'sapi';
     const rate = Math.max(-10, Math.min(10, Math.round(num(value.rate, 0))));
     return synthesizeTts(text, voice, engine, rate);
   });
@@ -2648,7 +2795,7 @@ function registerIpc(): void {
     const text = typeof value.text === 'string' ? value.text.trim().slice(0, 800) : '';
     if (!text) throw new Error('There is no text to save.');
     const voice = typeof value.voice === 'string' ? value.voice : '';
-    const engine = value.engine === 'winrt' ? 'winrt' : 'sapi';
+    const engine = value.engine === 'winrt' ? 'winrt' : value.engine === 'espeak' ? 'espeak' : 'sapi';
     const rate = Math.max(-10, Math.min(10, Math.round(num(value.rate, 0))));
     const label = text.replace(/\s+/g, ' ').slice(0, 80);
     const wav = await synthesizeTts(text, voice, engine, rate);
@@ -2806,6 +2953,8 @@ if (!app.requestSingleInstanceLock()) {
     // Windows loopback: "System audio" records what the computer plays. The
     // handler picks the primary screen because only its audio is used.
     session.defaultSession.setDisplayMediaRequestHandler(async (_request, callback) => {
+      // Chromium has no loopback capture on Linux; use a monitor source instead.
+      if (!isWindows) return callback({});
       try {
         const sources = await desktopCapturer.getSources({
           types: ['screen'],
@@ -2836,6 +2985,7 @@ if (!app.requestSingleInstanceLock()) {
     });
     updaterStateReader = updater.getState;
     updater.registerIpc();
+    await ensureLinuxSink();
     createWindow();
     createTray();
     updater.start();

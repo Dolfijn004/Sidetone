@@ -16,6 +16,7 @@
     "license:check": "node scripts/check-gpl.mjs",
     "release:check": "node scripts/check-gpl.mjs --strict",
     "dist": "node scripts/build-local.mjs",
+    "dist:linux": "npm run build && electron-builder --linux appimage --publish never",
     "dist:release": "npm run release:check && npm run build && electron-builder --win nsis --publish never"
   },
   "build": {
@@ -28,6 +29,19 @@
       "dist/**/*",
       "assets/**/*"
     ],
+    "linux": {
+      "target": [
+        {
+          "target": "appimage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png",
+      "category": "AudioVideo",
+      "artifactName": "Sidetone-${version}.${ext}"
+    },
     "win": {
       "target": [
         {

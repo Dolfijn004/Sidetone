@@ -23,11 +23,13 @@ type UpdaterOptions = {
 };
 
 /**
- * The Windows build uses NSIS; the same updater handles AppImage when the
- * Linux port is ready. The feed is the public release repository.
+ * Only the Windows NSIS installer can replace itself in place. A Linux build
+ * runs from source or from the distro, so the panel reports that instead.
+ * The feed is the public release repository.
  */
 export function createUpdater(options: UpdaterOptions) {
-  const disabled = !app.isPackaged || process.env.SOUNDBOARD_DISABLE_UPDATES === '1';
+  const disabled =
+    !app.isPackaged || process.env.SOUNDBOARD_DISABLE_UPDATES === '1' || process.platform !== 'win32';
   let checkInFlight = false;
   let downloadInFlight = false;
 
@@ -166,7 +168,11 @@ export function createUpdater(options: UpdaterOptions) {
 
   function start(): void {
     if (disabled) {
-      options.log('[updater] updates are disabled outside the installed app');
+      options.log(
+        process.platform === 'win32'
+          ? '[updater] updates are disabled outside the installed app'
+          : '[updater] in-app updates only replace the Windows installer; Linux builds update from source',
+      );
       return;
     }
     options.log(`[updater] ${state.currentVersion} ready; checking in 6 seconds`);

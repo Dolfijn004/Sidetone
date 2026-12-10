@@ -1070,6 +1070,18 @@ select:focus {
   line-height: 1.4;
 }
 
+.fuseBanner {
+  position: fixed;
+  bottom: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  max-width: 760px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
 .warn {
   padding: 10px 12px;
   border: 1px solid rgba(255, 196, 83, 0.3);

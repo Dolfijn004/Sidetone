@@ -1,0 +1,12 @@
+FROM archlinux:latest
+# The default geo mirror timed out from the test host; this one answered.
+RUN printf 'Server = https://ftp.halifax.rwth-aachen.de/archlinux/%s/os/%s\n' '$repo' '$arch' > /etc/pacman.d/mirrorlist
+RUN pacman -Syu --noconfirm --needed \
+      gtk3 nss alsa-lib libxss mesa libxtst libx11 libdrm atk at-spi2-atk cups \
+      libxcomposite libxdamage libxfixes libxrandr pango cairo libxkbcommon \
+      libayatana-appindicator ttf-dejavu xorg-server-xvfb xorg-xwininfo imagemagick \
+      pulseaudio espeak-ng ffmpeg nodejs npm git curl unzip shadow fuse2 \
+      python python-dbus python-gobject xdotool dbus stalonetray weston \
+    && useradd -m tester \
+    && pacman -Scc --noconfirm
+WORKDIR /work

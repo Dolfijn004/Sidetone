@@ -1,0 +1,60 @@
+[
+  {
+    "step": "app",
+    "title": "Sidetone",
+    "version": "",
+    "pads": 3
+  },
+  {
+    "step": "pad-single",
+    "file": "arch-appimage-extract-pad1.wav",
+    "rate": 44100,
+    "length": 2.97,
+    "active": 2,
+    "peakDb": -4.9,
+    "rmsDb": -9.6,
+    "tone440": 0.561,
+    "tone880": 0,
+    "tone550": 0.001,
+    "recorderError": ""
+  },
+  {
+    "step": "pad-volume-50",
+    "file": "arch-appimage-extract-pad2.wav",
+    "rate": 44100,
+    "length": 2.92,
+    "active": 2,
+    "peakDb": -10.9,
+    "rmsDb": -15.6,
+    "tone440": 0,
+    "tone880": 0.285,
+    "tone550": 0,
+    "recorderError": ""
+  },
+  {
+    "step": "pad-two",
+    "file": "arch-appimage-extract-two-pads.wav",
+    "rate": 44100,
+    "length": 3.12,
+    "active": 2.19,
+    "peakDb": -2.3,
+    "rmsDb": -8.9,
+    "tone440": 0.522,
+    "tone880": 0.261,
+    "tone550": 0,
+    "recorderError": ""
+  },
+  {
+    "step": "long-stopped",
+    "file": "arch-appimage-extract-long-stopped.wav",
+    "rate": 44100,
+    "length": 4.76,
+    "active": 2.64,
+    "peakDb": -4.9,
+    "rmsDb": -10.7,
+    "tone440": 0,
+    "tone880": 0,
+    "tone550": 0.547,
+    "recorderError": ""
+  }
+]

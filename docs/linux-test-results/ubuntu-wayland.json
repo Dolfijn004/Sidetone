@@ -1,0 +1,84 @@
+[
+  {
+    "step": "app",
+    "title": "Sidetone",
+    "version": "",
+    "pads": 3
+  },
+  {
+    "step": "pad-single",
+    "file": "ubuntu-wayland-pad1.wav",
+    "rate": 44100,
+    "length": 2.94,
+    "active": 2.07,
+    "peakDb": -4.9,
+    "rmsDb": -9.7,
+    "tone440": 0.33,
+    "tone880": 0,
+    "tone550": 0,
+    "recorderError": ""
+  },
+  {
+    "step": "pad-volume-50",
+    "file": "ubuntu-wayland-pad2.wav",
+    "rate": 44100,
+    "length": 3.04,
+    "active": 2,
+    "peakDb": -10.9,
+    "rmsDb": -15.7,
+    "tone440": 0,
+    "tone880": 0.284,
+    "tone550": 0,
+    "recorderError": ""
+  },
+  {
+    "step": "pad-two",
+    "file": "ubuntu-wayland-two-pads.wav",
+    "rate": 44100,
+    "length": 3.21,
+    "active": 2.23,
+    "peakDb": -1.5,
+    "rmsDb": -9,
+    "tone440": 0.511,
+    "tone880": 0.255,
+    "tone550": 0,
+    "recorderError": ""
+  },
+  {
+    "step": "long-stopped",
+    "file": "ubuntu-wayland-long-stopped.wav",
+    "rate": 44100,
+    "length": 5.05,
+    "active": 2.94,
+    "peakDb": -4.9,
+    "rmsDb": -10.7,
+    "tone440": 0.001,
+    "tone880": 0.001,
+    "tone550": 0.248,
+    "recorderError": ""
+  },
+  {
+    "step": "hotkey-failures",
+    "failures": [
+      "Stop everything (Control+Alt+Escape)",
+      "Tone 440 (Control+1)",
+      "Tone 880 (Control+2)",
+      "Long 550 (Control+3)"
+    ]
+  },
+  {
+    "step": "fuse",
+    "status": {
+      "present": false,
+      "hint": "FUSE is missing, so the AppImage cannot mount itself. Install it: Ubuntu 24.04 → sudo apt install libfuse2t64 fuse, Debian 12 → sudo apt install fuse, Arch → sudo pacman -S fuse2. Until then start it with APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-1.0.6.AppImage."
+    }
+  },
+  {
+    "step": "display",
+    "screen": [
+      1280,
+      900
+    ],
+    "audioContext": "running"
+  }
+]
