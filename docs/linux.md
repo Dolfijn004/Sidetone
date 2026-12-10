@@ -281,6 +281,9 @@ the link panel through the DevTools protocol, records the sink monitor with `par
 measures length, peak, RMS and the level at 440, 550 and 880 Hz with
 `audio-fixture.py`. Every run writes the captures and a `-results.json` to `out/`.
 
+Every number above comes from `docs/linux-test-results/<run>.json`, the file the test wrote
+during that run; the constants and the measurements are in `audio-fixture.py`.
+
 What the harness does not cover: a real GNOME or KDE session, a physical microphone, a
 real deck, and the Windows build.
 

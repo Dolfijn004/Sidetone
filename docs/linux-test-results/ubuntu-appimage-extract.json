@@ -1,0 +1,163 @@
+[
+  {
+    "step": "app",
+    "title": "Sidetone",
+    "version": "",
+    "pads": 3
+  },
+  {
+    "step": "pad-single",
+    "file": "ubuntu-appimage-extract-pad1.wav",
+    "rate": 44100,
+    "length": 2.92,
+    "active": 2.05,
+    "peakDb": -4.9,
+    "rmsDb": -9.6,
+    "tone440": 0.43,
+    "tone880": 0.001,
+    "tone550": 0.001,
+    "recorderError": ""
+  },
+  {
+    "step": "pad-volume-50",
+    "file": "ubuntu-appimage-extract-pad2.wav",
+    "rate": 44100,
+    "length": 2.92,
+    "active": 2,
+    "peakDb": -10.9,
+    "rmsDb": -15.6,
+    "tone440": 0,
+    "tone880": 0.285,
+    "tone550": 0,
+    "recorderError": ""
+  },
+  {
+    "step": "pad-two",
+    "file": "ubuntu-appimage-extract-two-pads.wav",
+    "rate": 44100,
+    "length": 3.13,
+    "active": 2.2,
+    "peakDb": -1.4,
+    "rmsDb": -8.9,
+    "tone440": 0.519,
+    "tone880": 0.259,
+    "tone550": 0,
+    "recorderError": ""
+  },
+  {
+    "step": "long-stopped",
+    "file": "ubuntu-appimage-extract-long-stopped.wav",
+    "rate": 44100,
+    "length": 4.72,
+    "active": 2.62,
+    "peakDb": -4.9,
+    "rmsDb": -10.6,
+    "tone440": 0.001,
+    "tone880": 0,
+    "tone550": 0.549,
+    "recorderError": ""
+  },
+  {
+    "step": "hotkey",
+    "file": "ubuntu-appimage-extract-hotkey.wav",
+    "rate": 44100,
+    "length": 2.86,
+    "active": 2,
+    "peakDb": -4.9,
+    "rmsDb": -9.4,
+    "tone440": 0.57,
+    "tone880": 0,
+    "tone550": 0,
+    "recorderError": "",
+    "focusedOtherWindow": true,
+    "focusedWindow": "stalonetray",
+    "appWindows": [
+      "12582913",
+      "12582915",
+      "10485763"
+    ],
+    "trayWindow": "6291457"
+  },
+  {
+    "step": "hotkey-failures",
+    "failures": []
+  },
+  {
+    "step": "fuse",
+    "status": {
+      "present": false,
+      "hint": "FUSE is missing, so the AppImage cannot mount itself. Install it: Ubuntu 24.04 → sudo apt install libfuse2t64 fuse, Debian 12 → sudo apt install fuse, Arch → sudo pacman -S fuse2. Until then start it with APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-1.0.6.AppImage."
+    }
+  },
+  {
+    "step": "display",
+    "screen": [
+      1280,
+      900
+    ],
+    "audioContext": "running"
+  },
+  {
+    "step": "spotify-preview",
+    "status": "Spotify sends the track details, not the audio. Sidetone searches each track on YouTube, and you pick the right result.",
+    "name": "Never Gonna Give You Up",
+    "meta": "Track  ·  1 track",
+    "count": "1 of 1 selected",
+    "rows": 1
+  },
+  {
+    "step": "spotify-search",
+    "status": "Found a match for 1 of 1 track. Check the list, then download.",
+    "list": "Never Gonna Give You UpRick Astley · 3:345 resultsNever Gonna Give You Up (2022 Remaster) · Rick Astley · 3:34Rick Astley - Never Gonna Give You Up (Official Video) (4K Remaster) · Rick Astley · 3:34Rick Astley - Never Gonna Give You Up (HQ) · Funnyjunk · 3:36Never Gonna Give You Up · Rick Astley · 3:34Never Gonna Give You Up By Rick Astley [High Pitched] · High Pitched · 3:33",
+    "rows": 1,
+    "buttons": [
+      "Cancel",
+      "Download selected"
+    ],
+    "toast": "",
+    "changed": true
+  },
+  {
+    "step": "deck",
+    "sideButtons": [
+      "Sounds\n            3",
+      "Audio routing",
+      "Settings",
+      "● Record",
+      "■ Stop all",
+      "✕",
+      "Refresh voices",
+      "Add a voice…",
+      "▶ Speak",
+      "Preview here",
+      "💾 Save as sound",
+      "✕",
+      "All",
+      "None",
+      "Preview link",
+      "Update yt-dlp",
+      "Cancel",
+      "Done",
+      "Download selected",
+      "📦\n        \n          Import a library\n          Bring in sounds and collections from a pack.\n        \n        ✕\n      \n      \n      \n      \n        Import as\n        \n          Keep the pack's collections\n          Put everything in one place\n        \n        Keeping collections creates any missing tabs and merges names that already exist. Favorites come along; settings and hotkeys stay yours.\n      \n      \n        Put sounds in\n        \n        \n        Choose the main list to leave everything unsorted, or one collection for the whole pack.\n      \n      \n      \n        \n          Import\n          Cancel",
+      "✕",
+      "Import",
+      "Cancel",
+      "🕘\n        \n          Restore backups\n          Automatic safety copies from before a restore.\n        \n        ✕\n      \n      \n      \n      \n      \n        📂 Open backups folder\n        \n        Every profile restore keeps a full copy of the library and the audio it replaces. Restoring a backup replaces the current library again, and writes another safety copy first.",
+      "✕",
+      "📂 Open backups folder",
+      "♻️\n        \n          Restore profile\n          This replaces the current library and settings.\n        \n        ✕\n      \n      \n      \n      \n      \n      \n        \n          Replace with this profile\n          Cancel",
+      "✕",
+      "Replace with this profile",
+      "Cancel",
+      "●\n        \n          Record a sound\n          Capture an input or this computer's audio.\n        \n        ✕\n      \n      \n      \n        Audio source\n        \n        \n          Refresh devices\n        \n        \n      \n      \n        Channel\n        \n          Both channels\n          Left channel only\n          Right channel only\n        \n        Use Left or Right when one cable carries two separate feeds. Mono sources fall back to Both.\n      \n      \n      \n        ● Start recording\n        \n        Input covers microphones, line-in and virtual sinks. To record what the computer plays, pick the “Monitor of …” input of your sink.",
+      "✕",
+      "Refresh devices",
+      "● Start recording",
+      "Add sounds\n            Choose where it comes from.\n          \n          ✕\n        \n        \n        \n          📁\n          From filePick one or more audio files from your computer.\n          ›\n        \n        \n          🔗\n          From linkDownload a track from YouTube or another supported site.\n          ›\n        \n        \n          📦\n          Import libraryBring in sounds and collections from a .sbpack file.\n          ›\n        \n        \n          ●\n          Record a soundCapture an input or this computer's audio.\n          ›\n        \n        You can also drag audio files onto the window.",
+      "0 selected\n      ☆ Favorite\n      \n        Move to collection…\n      \n      📦 Export selected\n      Delete\n      \n      Cancel",
+      "0:00\n      \n      Stop"
+    ],
+    "deckMatches": 0
+  }
+]
