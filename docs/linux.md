@@ -1,8 +1,9 @@
 # Sidetone on Linux
 
 Sidetone runs on Linux from source or from the AppImage. Everything that works on Windows
-works here too, except the in-app updater and Chromium's "System audio" capture. Both have
-a Linux replacement; see below.
+works here too, except the in-app updater, Chromium's "System audio" capture and a tested
+Stream Dock. The first two have a Linux replacement; see below. The deck page ships, but no
+deck was tested on Linux.
 
 Tested on Debian 12 (bookworm), Ubuntu 24.04 and Arch Linux: the build and the unit
 tests on Xvfb/X11, then the real app with a null sink, a tray host and, on Ubuntu, a
@@ -10,9 +11,9 @@ headless Weston session. The measurements are in [Tested behaviour](#tested-beha
 
 ## Install the system packages
 
-Sidetone itself needs no extra libraries beyond what Electron wants. The link importer
-needs `ffmpeg`, text to speech needs `espeak-ng`, and the tray needs an appindicator
-library on most desktops.
+Sidetone itself needs no extra libraries beyond what Electron wants. The deck page uses
+`libusb-1.0-0`, which most desktops already have. The link importer needs `ffmpeg`, text
+to speech needs `espeak-ng`, and the tray needs an appindicator library on most desktops.
 
 Debian 12 / Ubuntu 24.04:
 
@@ -134,6 +135,7 @@ Chromium captures the computer's own output only on Windows. That is why the
 | Microphone passthrough and ducking | yes |
 | Global hotkeys | yes on X11; see the Wayland note |
 | Tray icon, close to tray, start at login | yes, with an appindicator host |
+| Deck page (Ajazz Stream Dock AKP03E) | page included; needs `libusb-1.0-0`; no deck tested |
 | Recording (mic, line-in, monitor source) | yes |
 | Recording "System audio" as on Windows | no, use a monitor source |
 | Link import (yt-dlp + ffmpeg) | yes, `yt-dlp_linux` and the system `ffmpeg` |
@@ -243,8 +245,9 @@ need the hotkeys; the pads and the rest of the app work on Wayland.
 
 ### Deck
 
-The deck page has no Linux test yet. The Linux port changed only the **Sounds**, **Audio
-routing** and **Settings** pages.
+The Deck page ships in the Linux build from 1.0.8. It needs `libusb-1.0-0`, which most
+desktops already have; without it the page says **No deck**. No deck was tested on Linux,
+so the key, side-key and encoder mapping is unconfirmed there.
 
 ![Three pads and a playing pad on Ubuntu 24.04](linux-screenshots/linux-ubuntu-soundboard.png)
 ![The same three pads on Arch Linux](linux-screenshots/linux-arch-soundboard.png)

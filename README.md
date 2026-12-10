@@ -23,6 +23,9 @@ version 3. The Windows installer is not signed with a commercial certificate.
   downloading its own audio, so the sound comes from the matching public track. No Spotify
   account is needed.
 - **Global hotkeys** — trigger pads and stop everything while another app is focused.
+- **Stream Dock** — a **Deck** page for the Ajazz Stream Dock AKP03E (tested on Windows):
+  six screen keys, three side keys and three encoder presses, each with one sound. Hold a
+  key to repeat it, and press again to stop. The deck stays off until you turn it on.
 - **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
   sounds through one input.
 - **Recording** — capture a microphone, the cable or Windows system audio, including one
