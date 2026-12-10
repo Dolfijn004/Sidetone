@@ -4,7 +4,9 @@ Sidetone runs on Linux from source or from the AppImage. Everything that works o
 works here too, except the in-app updater and Chromium's "System audio" capture. Both have
 a Linux replacement; see below.
 
-Tested on Debian 12 (bookworm), Ubuntu 24.04 and Arch Linux with Xvfb and X11.
+Tested on Debian 12 (bookworm), Ubuntu 24.04 and Arch Linux: the build and the unit
+tests on Xvfb/X11, then the real app with a null sink, a tray host and, on Ubuntu, a
+headless Weston session. The measurements are in [Tested behaviour](#tested-behaviour).
 
 ## Install the system packages
 
@@ -152,6 +154,135 @@ Chromium captures the computer's own output only on Windows. That is why the
   the package the panel says so and the line cannot be generated.
 - **Updates.** The updater replaces the NSIS installer only. The panel shows that in-app
   updates are unavailable.
+
+## Tested behaviour
+
+This part is not a build check: the app ran with a real X server, a PulseAudio null sink,
+a tray host and a debug port, and the tests captured the sink monitor to measure what came
+out. Tones are 2 s sine waves at -6.0 dBFS; the 12 s track is 550 Hz.
+
+### Start up
+
+| Run | Distro | Window | Pads | Hotkeys registered |
+| --- | --- | --- | --- | --- |
+| Source (`npm run build`, `electron .`) | Ubuntu 24.04 | `Sidetone` 1200x820, title `Sidetone` | 3 | 4 of 4 |
+| Source | Arch Linux | `Sidetone` 1200x820 | 3 | 4 of 4 |
+| AppImage, FUSE mount | Ubuntu 24.04 | `Sidetone` 1200x820 | 3 | 4 of 4 |
+| AppImage, `APPIMAGE_EXTRACT_AND_RUN=1` | Ubuntu 24.04 | `Sidetone` 1200x820 | 3 | 4 of 4 |
+| AppImage, FUSE mount | Arch Linux | `Sidetone` 1200x820 | 3 | 4 of 4 |
+| AppImage, `APPIMAGE_EXTRACT_AND_RUN=1` | Arch Linux | `Sidetone` 1200x820 | 3 | 4 of 4 |
+
+No run logged a crash. `window.api.getHotkeyFailures()` returned `[]` on every X11 run,
+and the app log showed `[audio] virtual sink Soundboard is present` and `[tray] ready`.
+
+### Soundboard
+
+Each row is one recorded capture of `Soundboard.monitor`, played through the pads of the
+running app (real mouse clicks, not a library call).
+
+| Test | Ubuntu 24.04 | Arch Linux |
+| --- | --- | --- |
+| One pad, 440 Hz, volume 100% | 2.00 s of signal, peak -4.9 dBFS, 440 Hz level 0.57 | 2.00 s, -4.9 dBFS, 0.57 |
+| One pad, 880 Hz, volume 50% | 2.00 s, peak -10.9 dBFS, 880 Hz level 0.29 | 2.00 s, -10.9 dBFS, 0.29 |
+| Two pads at once (440 + 880) | 2.17 s, peak -1.4 dBFS, levels 0.52 and 0.26 | 2.41 s, -1.9 dBFS, levels 0.34 and 0.24 |
+| 12 s track, stopped after 2.5 s | 2.62 s of signal, 550 Hz level 0.55 | 2.66 s, 0.55 |
+
+The 50% pad is exactly 6.0 dB below the 100% pad, and the 12 s track stops when **Stop
+all** is pressed instead of running to the end. Two pads together show both frequencies in
+one capture. A -6.0 dBFS file arrives at -4.9 dBFS, because the Web Audio path and the
+limiter add about 1 dB; every run reproduces that same number.
+
+The AppImage gives the same result: 2.00 s and -4.9 dBFS for one pad, both frequencies for
+two pads, on Ubuntu (mount and extract) and on Arch (mount and extract).
+
+### Spotify link import
+
+A real link, `https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT`, pasted into the
+**Import from link** panel of the running app:
+
+| Step | Ubuntu 24.04 | Arch Linux |
+| --- | --- | --- |
+| Panel reads the link | `Never Gonna Give You Up`, `Rick Astley · 3:34`, 1 track | same |
+| **Find matches** | `Found a match for 1 of 1 track`, 5 YouTube results | same |
+
+No Spotify client is needed. The importer reads the public Spotify page and then searches
+YouTube with yt-dlp, so the test machine had no Spotify installed. As a control the
+test placed a fake `spotify` program first in `PATH`: after a full preview and search it had
+been called 0 times.
+
+### Hotkeys and tray
+
+| Test | Result |
+| --- | --- |
+| `Control+1` while another window has focus | pad 440 plays: 2.00 s, 0.57 at 440 Hz, on Ubuntu and Arch |
+| Tray item on the session bus | `Id=chrome_status_icon_1`, `Status=Active`, title empty in the bus answer |
+
+`stalonetray` was the tray host and a small StatusNotifierWatcher owned
+`org.kde.StatusNotifierWatcher`; the app registered its icon by itself and the hotkey fired
+while `stalonetray` held the keyboard focus, so the shortcut is global and not tied to the
+window.
+
+### Wayland
+
+Ubuntu 24.04 under a headless Weston 13 (`--backend=headless-backend.so`), app started
+with `--ozone-platform=wayland`:
+
+| Test | Result |
+| --- | --- |
+| Window | renders, 3 pads, `Sidetone` title |
+| Pad audio | 2.07 s, -4.9 dBFS, 440 Hz; two pads give both tones |
+| 12 s track stopped | 2.94 s |
+| Global hotkeys | **not available**: all four accelerators failed to register |
+
+The app reports this itself: the window shows `hotkeys unavailable. Stop everything
+(Control+Alt+Escape), Tone 440 (Control+1), …`. Global hotkeys need X11 key grabs, and
+Electron 33 has no Wayland global-shortcut path. Run the session through XWayland when you
+need the hotkeys; the pads and the rest of the app work on Wayland.
+
+### Deck
+
+This branch has no deck page and no Ajazz/Mirabox code, so there was nothing to test. The
+**Sounds**, **Audio routing** and **Settings** pages are the whole window. The deck work
+lives in other branches and was not touched.
+
+![Three pads and a playing pad on Ubuntu 24.04](linux-screenshots/linux-ubuntu-soundboard.png)
+![The same three pads on Arch Linux](linux-screenshots/linux-arch-soundboard.png)
+![A Spotify link read in the panel on Ubuntu 24.04](linux-screenshots/linux-ubuntu-spotify.png)
+![Five YouTube matches for the Spotify track on Ubuntu 24.04](linux-screenshots/linux-ubuntu-spotify-matches.png)
+![Five YouTube matches for the Spotify track on Arch Linux](linux-screenshots/linux-arch-spotify-matches.png)
+![The app under Wayland with the hotkey warning at the bottom](linux-screenshots/linux-ubuntu-wayland.png)
+
+### Test harness
+
+The scripts are in `tests/containers`:
+
+```bash
+docker build -f tests/containers/Dockerfile.ubuntu -t sbl-ubuntu tests/containers
+docker build -f tests/containers/Dockerfile.arch   -t sbl-arch   tests/containers
+
+docker run --rm -e DISTRO=ubuntu -e TARGET=source -e PHASE=full \
+  -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
+  bash /src/tests/containers/linux-functional.sh
+
+docker run --rm --privileged --device /dev/fuse -e DISTRO=ubuntu \
+  -e TARGET=appimage -e FUSE_MODE=mount -e APPIMAGE=/out/Sidetone-1.0.6.AppImage \
+  -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
+  bash /src/tests/containers/linux-functional.sh
+
+docker run --rm -e DISTRO=ubuntu -e TARGET=source -e PHASE=wayland \
+  -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
+  bash /src/tests/containers/linux-wayland.sh
+```
+
+`linux-functional.sh` starts Xvfb, PulseAudio with a `Soundboard` null sink, seeds three
+tones and a library, starts a tray host and a StatusNotifierWatcher, launches the app with
+`--remote-debugging-port`, and runs `functional-test.mjs`. That script clicks the pads and
+the link panel through the DevTools protocol, records the sink monitor with `parecord`, and
+measures length, peak, RMS and the level at 440, 550 and 880 Hz with
+`audio-fixture.py`. Every run writes the captures and a `-results.json` to `out/`.
+
+What the harness does not cover: a real GNOME or KDE session, a physical microphone, a
+real deck, and the Windows build.
 
 ## AppImage
 

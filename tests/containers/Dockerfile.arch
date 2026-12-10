@@ -6,6 +6,7 @@ RUN pacman -Syu --noconfirm --needed \
       libxcomposite libxdamage libxfixes libxrandr pango cairo libxkbcommon \
       libayatana-appindicator ttf-dejavu xorg-server-xvfb xorg-xwininfo imagemagick \
       pulseaudio espeak-ng ffmpeg nodejs npm git curl unzip shadow fuse2 \
+      python python-dbus python-gobject xdotool dbus stalonetray weston \
     && useradd -m tester \
     && pacman -Scc --noconfirm
 WORKDIR /work
