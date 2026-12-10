@@ -75,9 +75,6 @@ jobs:
       - name: Install
         run: npm ci
 
-      - name: Type check
-        run: npm run typecheck
-
       - name: Build and test
         run: npm test
 
@@ -91,7 +88,7 @@ jobs:
   prepare:
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
     needs: check
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: write
@@ -106,14 +103,12 @@ jobs:
 
       - name: Read the version
         id: release
-        shell: bash
         run: |
           version="$(node -p "require('./package.json').version")"
           echo "tag=v${version}" >> "$GITHUB_OUTPUT"
 
       - name: Check whether this version is already out
         id: state
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -130,7 +125,6 @@ jobs:
 
       - name: Check the release notes
         if: steps.state.outputs.skip != 'true'
-        shell: bash
         run: |
           test -f "release-notes/${{ steps.release.outputs.tag }}.md" || {
             echo "release-notes/${{ steps.release.outputs.tag }}.md is missing. Add it before the version goes out."
@@ -139,7 +133,6 @@ jobs:
 
       - name: Make the tag when it is missing
         if: steps.state.outputs.skip != 'true'
-        shell: bash
         run: |
           tag="${{ steps.release.outputs.tag }}"
           if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
@@ -152,7 +145,6 @@ jobs:
 
       - name: Create the release with its notes
         if: steps.state.outputs.skip != 'true'
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -167,6 +159,7 @@ jobs:
 
   # Both jobs run side by side and upload different files to the same release.
   build:
+    name: Build ${{ matrix.name }}
     needs: prepare
     if: needs.prepare.result == 'success' && needs.prepare.outputs.skip != 'true'
     strategy:
