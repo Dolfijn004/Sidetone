@@ -53,8 +53,18 @@ Some antivirus tools may also ask once because the app is unsigned. Allow it. Th
 
 ## Linux
 
-Linux gets a self-contained AppImage. Get `Sidetone-<version>.AppImage` from the
-[releases page](https://github.com/Dolfijn004/Sidetone/releases), then:
+Linux comes as a package for your distro, or as one self-contained AppImage. Take a file
+from the [releases page](https://github.com/Dolfijn004/Sidetone/releases):
+
+```bash
+sudo apt install ./Sidetone-<version>.deb            # Debian 12, Ubuntu 24.04+
+sudo dnf install ./Sidetone-<version>.rpm            # Fedora, openSUSE
+sudo pacman -U ./Sidetone-<version>-1-x86_64.pkg.tar.zst   # Arch Linux
+```
+
+The package brings the tray library, `ffmpeg` and `espeak-ng` with it, adds a menu entry
+and puts the app in `/opt`. Updates arrive through the same package manager; the settings
+panel names the command. Prefer one file? Use the AppImage:
 
 ```bash
 chmod +x Sidetone-<version>.AppImage
@@ -62,15 +72,17 @@ chmod +x Sidetone-<version>.AppImage
 ```
 
 Ubuntu 24.04 needs `libfuse2t64` and `fuse` for that; without FUSE use
-`APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-<version>.AppImage`. To build the AppImage,
-or run the app from source (Node.js 20 or newer):
+`APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-<version>.AppImage`. The AppImage updates itself
+from the release page. To build the packages or run the app from source (Node.js 20 or
+newer):
 
 ```bash
 sudo apt install ffmpeg espeak-ng libayatana-appindicator3-1   # Debian/Ubuntu
 sudo pacman -S ffmpeg espeak-ng libayatana-appindicator        # Arch
 npm install
 npm start          # run from source
-npm run dist:linux # build release/Sidetone-<version>.AppImage
+npm run dist:linux # build the AppImage, the deb and the rpm
+npm run package:arch # build the Arch package (on Arch, or through Docker)
 ```
 
 Sounds play on the standard output. For Discord you need a virtual sink, the Linux version

@@ -7,10 +7,59 @@ import {
   autostartEntry,
   autostartFile,
   espeakRate,
+  installKind,
+  isNewerVersion,
+  packageUpdateCommand,
   parseEspeakVoices,
+  releaseAssetFor,
   setLinuxAutostart,
   ytDlpTarget,
 } from '../dist/electron/linux.js';
+
+const RELEASE_FILES = [
+  'Sidetone-1.0.9.AppImage',
+  'Sidetone-1.0.9.deb',
+  'Sidetone-1.0.9.rpm',
+  'Sidetone-1.0.9-1-x86_64.pkg.tar.zst',
+  'latest-linux.yml',
+  'Sidetone-Setup-1.0.9.exe',
+  'latest.yml',
+];
+
+test('the AppImage and the install marker say how the app got here', () => {
+  assert.equal(installKind({ APPIMAGE: '/home/x/Sidetone-1.0.8.AppImage' }, ''), 'appimage');
+  assert.equal(installKind({}, 'deb'), 'deb');
+  assert.equal(installKind({}, ' rpm\n'), 'rpm');
+  assert.equal(installKind({}, 'pacman'), 'pacman');
+  assert.equal(installKind({}, ''), 'source');
+  assert.equal(installKind({}, 'something else'), 'source');
+});
+
+test('each package kind gets the command of its own package manager', () => {
+  assert.equal(packageUpdateCommand('deb'), 'sudo apt install --only-upgrade sidetone');
+  assert.match(packageUpdateCommand('rpm'), /dnf upgrade/);
+  assert.match(packageUpdateCommand('pacman'), /pacman -Syu sidetone/);
+  assert.equal(packageUpdateCommand('source'), '');
+});
+
+test('the release file for this copy is picked from the list', () => {
+  assert.equal(releaseAssetFor('deb', RELEASE_FILES), 'Sidetone-1.0.9.deb');
+  assert.equal(releaseAssetFor('rpm', RELEASE_FILES), 'Sidetone-1.0.9.rpm');
+  assert.equal(releaseAssetFor('pacman', RELEASE_FILES), 'Sidetone-1.0.9-1-x86_64.pkg.tar.zst');
+  assert.equal(releaseAssetFor('appimage', RELEASE_FILES), 'Sidetone-1.0.9.AppImage');
+  assert.equal(releaseAssetFor('source', RELEASE_FILES), '');
+  assert.equal(releaseAssetFor('deb', []), '');
+});
+
+test('versions compare as numbers, not as text', () => {
+  assert.equal(isNewerVersion('1.0.8', '1.0.9'), true);
+  assert.equal(isNewerVersion('1.0.8', '1.0.10'), true);
+  assert.equal(isNewerVersion('1.0.8', '1.1'), true);
+  assert.equal(isNewerVersion('1.0.8', '1.0.8'), false);
+  assert.equal(isNewerVersion('1.0.8', '1.0.7'), false);
+  assert.equal(isNewerVersion('1.0.8', 'v1.0.9'), true);
+  assert.equal(isNewerVersion('2.0', '1.9.9'), false);
+});
 
 test('the yt-dlp download matches the platform', () => {
   const target = ytDlpTarget();
