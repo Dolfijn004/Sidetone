@@ -24,7 +24,7 @@ for _ in $(seq 1 90); do
 done
 sleep 6
 
-node /src/tests/containers/functional-test.mjs --port=9222 --out=/out \
+node /src/tests/containers/drive-app.mjs --port=9222 --out=/out \
   --prefix="${PREFIX:-wayland}" --phase="${PHASE:-wayland}" 2>&1
 
 echo "=== app stdout/stderr (tail)"

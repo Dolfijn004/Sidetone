@@ -276,7 +276,7 @@ docker run --rm -e DISTRO=ubuntu -e TARGET=source -e PHASE=wayland \
 
 `linux-functional.sh` starts Xvfb, PulseAudio with a `Soundboard` null sink, seeds three
 tones and a library, starts a tray host and a StatusNotifierWatcher, launches the app with
-`--remote-debugging-port`, and runs `functional-test.mjs`. That script clicks the pads and
+`--remote-debugging-port`, and runs `drive-app.mjs`. That script clicks the pads and
 the link panel through the DevTools protocol, records the sink monitor with `parecord`, and
 measures length, peak, RMS and the level at 440, 550 and 880 Hz with
 `audio-fixture.py`. Every run writes the captures and a `-results.json` to `out/`.

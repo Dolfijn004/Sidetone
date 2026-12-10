@@ -46,7 +46,7 @@ done
 echo "=== debug port: $(curl -sf http://127.0.0.1:9222/json/list | head -c 120)"
 sleep 6
 
-node /src/tests/containers/functional-test.mjs --port=9222 --out=/out \
+node /src/tests/containers/drive-app.mjs --port=9222 --out=/out \
   --prefix="${PREFIX:-session}" --phase="${PHASE:-full}" 2>&1
 
 echo "=== windows"
