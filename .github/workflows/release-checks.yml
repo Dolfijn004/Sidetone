@@ -3,6 +3,7 @@ name: Release checks
 # Checks every change. A push to main, or a v* tag, also publishes a release,
 # but only when the version in package.json is new. Nothing is uploaded by hand.
 # One release holds both installers: the Windows Setup exe and the Linux AppImage.
+# A pull request also builds the AppImage, so a Linux break shows before the merge.
 
 on:
   push:
@@ -53,6 +54,37 @@ jobs:
       - name: Release checks
         if: startsWith(github.ref, 'refs/tags/v')
         run: npm run release:check
+
+  # Runs next to the Windows check on every pull request. The AppImage build is
+  # the part that would otherwise fail for the first time in the release run.
+  linux:
+    name: Linux build
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Build and test
+        run: npm test
+
+      - name: Build the AppImage
+        run: |
+          npm run dist:linux
+          ls -l release/*.AppImage
 
   # Reads the version, makes the tag, and creates the release with its notes.
   # The two build jobs below add their own files to that release.
