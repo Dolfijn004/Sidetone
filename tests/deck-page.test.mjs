@@ -1,0 +1,42 @@
+// The Deck page has to be in the app that is built, not only in the source:
+// the sidebar item, the view behind it, and the code that fills the view.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const read = (name) => readFileSync(new URL(`../dist/renderer/${name}`, import.meta.url), 'utf8');
+
+test('the built sidebar carries a Deck item between Sounds and Audio routing', () => {
+  const html = read('index.html');
+  const sounds = html.indexOf('id="navSounds"');
+  const deck = html.indexOf('id="navDeck"');
+  const routing = html.indexOf('id="navRouting"');
+  assert.ok(sounds > 0, 'Sounds is there');
+  assert.ok(deck > sounds && deck < routing, 'Deck sits right after Sounds');
+  assert.match(html, /<small class="navSub" id="deckNavState">/, 'the item shows its state');
+});
+
+test('the built app has the deck view the item opens', () => {
+  const html = read('index.html');
+  assert.match(html, /<section class="view deckView" id="deckView" hidden>/);
+  assert.match(html, /<div class="deckPage" id="deckPage"><\/div>/, 'the page has a mount point');
+  assert.match(html, /id="deckPillText"/, 'the header shows the deck state');
+  assert.doesNotMatch(html, /id="deckCard"/, 'the old Settings card is gone');
+});
+
+test('the window switches to the deck view and fills it', () => {
+  const renderer = read('renderer.js');
+  assert.ok(renderer.includes("'deckPage'"), 'the page is mounted on its own element');
+  assert.ok(renderer.includes("'navDeck'"), 'the sidebar item is wired');
+  assert.ok(renderer.includes("setView('deck')"), 'clicking the item opens the view');
+});
+
+test('the deck page lets every control carry a sound', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes('Screen keys'), 'the six screen keys are listed');
+  assert.ok(deck.includes('Side keys'), 'the three side keys are listed');
+  assert.ok(deck.includes('Encoders'), 'the three encoder presses are listed');
+  assert.ok(deck.includes('setDeckControl'), 'a picker writes the assignment');
+  assert.ok(deck.includes('Remove this assignment'), 'a row can be cleared');
+  assert.ok(deck.includes('EMPTY'), 'a key picture is drawn by the app itself');
+});
