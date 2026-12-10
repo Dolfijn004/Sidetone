@@ -10,6 +10,15 @@
  * the three encoder presses. A control with no sound keeps its normal job.
  */
 import { DeckHolds } from './deck-hold.js';
+import {
+  controlId,
+  DECK_LAYOUT,
+  ENCODER_ICONS,
+  pickerSelector,
+  SIDE_ICONS,
+  tileLabel,
+  type DeckTile,
+} from './deck-layout.js';
 import type { DeckAction, DeckSnapshot, Sound } from './types.js';
 
 const KEY_SIZE = 64;
@@ -20,12 +29,7 @@ const OFF = '#0d0f14';
 
 type ControlKind = 'key' | 'side' | 'encoder';
 
-const SIDE_LABELS = ['Side key ↑', 'Side key ⌂', 'Side key ↓'];
-const SIDE_ICONS = ['↑', '⌂', '↓'];
 const SIDE_JOBS = ['points at the previous slot', 'stops every sound', 'points at the next slot'];
-
-const ENCODER_LABELS = ['Encoder 1 press', 'Encoder 2 press', 'Encoder 3 press'];
-const ENCODER_ICONS = ['①', '②', '③'];
 const ENCODER_JOBS = ['mutes the sounds volume', 'plays the pointed slot', 'mutes the master volume'];
 
 const ENCODER_TWIST =
@@ -280,10 +284,13 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     pick.value = chosen;
   }
 
+  function soundIdFor(kind: ControlKind, index: number): string {
+    const list = kind === 'key' ? snapshot.slots : kind === 'side' ? snapshot.side : snapshot.encoders;
+    return list[index] ?? '';
+  }
+
   function currentId(row: Row): string {
-    const list =
-      row.kind === 'key' ? snapshot.slots : row.kind === 'side' ? snapshot.side : snapshot.encoders;
-    return list[row.index] ?? '';
+    return soundIdFor(row.kind, row.index);
   }
 
   function buildRow(kind: ControlKind, index: number): Row {
@@ -302,8 +309,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
     const copy = element('div', 'deckSlotCopy');
     const title = element('span', 'deckSlotTitle');
-    const label =
-      kind === 'key' ? `Key ${index + 1}` : kind === 'side' ? SIDE_LABELS[index] : ENCODER_LABELS[index];
+    const label = tileLabel(kind, index);
     title.append(element('strong', '', label));
     let badge: HTMLElement | null = null;
     if (kind === 'key') {
@@ -314,6 +320,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
     const pick = element('select', 'deckSlotPick');
     pick.setAttribute('aria-label', `Sound for ${label.toLowerCase()}`);
+    // The drawing finds this picker by the same name the deck uses.
+    pick.dataset.control = controlId(kind, index);
 
     let job: HTMLElement | null = null;
     if (kind !== 'key') {
@@ -344,6 +352,134 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     });
 
     return { kind, index, row, preview, pick, clear, badge, job };
+  }
+
+  // ---------------------------------------------------------------- drawing
+  // The deck as it lies in front of the user: side keys on the left, six keys in
+  // two rows of three, the encoders under them. A tile is the same control as a
+  // row in the list below, so a click always opens that row's picker.
+  const mapCard = element('section', 'card deckMapCard');
+  const mapHead = element('div', 'cardHead');
+  const mapTitle = element('div', 'cardTitle');
+  mapTitle.append(element('h3', '', 'The deck in front of you'));
+  mapHead.append(mapTitle, element('span', 'hint', 'click a key to pick its sound'));
+  const map = element('div', 'deckMap');
+  const sideCol = element('div', 'deckMapSide');
+  const mainCol = element('div', 'deckMapMain');
+  const keyGrid = element('div', 'deckMapKeys');
+  const encoderRow = element('div', 'deckMapEncoders');
+  mainCol.append(keyGrid, encoderRow);
+  map.append(sideCol, mainCol);
+  mapCard.append(mapHead, map);
+  root.append(mapCard);
+
+  type TileView = {
+    tile: DeckTile;
+    node: HTMLElement;
+    img: HTMLImageElement | null;
+    name: HTMLElement;
+    clear: HTMLElement;
+  };
+  const tileViews: TileView[] = [];
+  const tilePaint = new Map<string, { sig: string; data: string }>();
+
+  function pickerFor(tile: DeckTile): HTMLSelectElement | null {
+    return root.querySelector<HTMLSelectElement>(pickerSelector(tile));
+  }
+
+  function openPicker(tile: DeckTile): void {
+    const pick = pickerFor(tile);
+    if (!pick) return;
+    pick.focus();
+    const show = (pick as HTMLSelectElement & { showPicker?: () => void }).showPicker;
+    if (typeof show === 'function') {
+      try {
+        show.call(pick);
+        return;
+      } catch {
+        /* an engine without it falls through to a plain click */
+      }
+    }
+    pick.click();
+  }
+
+  function clearControl(tile: DeckTile): void {
+    void window.api.setDeckControl(tile.kind, tile.index, '').then(applyState);
+  }
+
+  function buildTile(tile: DeckTile): TileView {
+    const node = element('div', `deckTile deckTile-${tile.kind}`);
+    node.dataset.control = tile.control;
+    node.setAttribute('role', 'button');
+    node.tabIndex = 0;
+    node.title = `${tile.label}: click to pick a sound, right-click to clear it`;
+
+    let img: HTMLImageElement | null = null;
+    if (tile.kind === 'key') {
+      img = element('img', 'deckTileImg');
+      img.alt = '';
+      img.width = KEY_SIZE;
+      img.height = KEY_SIZE;
+      node.append(img);
+    } else {
+      const icons = tile.kind === 'side' ? SIDE_ICONS : ENCODER_ICONS;
+      node.append(element('span', 'deckTileIcon', icons[tile.index]));
+    }
+    const name = element('span', 'deckTileName', 'Empty');
+    const clear = element('span', 'deckTileClear', '✕');
+    clear.setAttribute('role', 'button');
+    clear.setAttribute('aria-label', `Clear ${tile.label}`);
+    node.append(name, clear);
+
+    node.addEventListener('click', (event) => {
+      if (event.target === clear) {
+        clearControl(tile);
+        return;
+      }
+      openPicker(tile);
+    });
+    node.addEventListener('contextmenu', (event) => {
+      event.preventDefault();
+      clearControl(tile);
+    });
+    node.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      openPicker(tile);
+    });
+
+    const target = tile.kind === 'side' ? sideCol : tile.kind === 'encoder' ? encoderRow : keyGrid;
+    target.append(node);
+    return { tile, node, img, name, clear };
+  }
+
+  for (const tile of DECK_LAYOUT) tileViews.push(buildTile(tile));
+
+  function tileImage(key: string, sound: Sound | null, playing: boolean): string {
+    const sig = sound
+      ? `${sound.id}|${sound.name}|${sound.emoji}|${sound.color ?? ''}|${playing}`
+      : `empty|${playing}`;
+    const held = tilePaint.get(key);
+    if (held && held.sig === sig) return held.data;
+    const data = drawKey(sound, playing, false, false);
+    tilePaint.set(key, { sig, data });
+    return data;
+  }
+
+  function paintTiles(): void {
+    for (const view of tileViews) {
+      const sound = soundFor(soundIdFor(view.tile.kind, view.tile.index));
+      const playing = sound ? ctx.isPlaying(sound.id) : false;
+      view.node.classList.toggle('deckTilePlaying', playing);
+      view.node.classList.toggle('deckTileEmpty', !sound);
+      view.node.classList.toggle('deckTileOff', !snapshot.enabled);
+      view.name.textContent = sound ? sound.name : 'Empty';
+      view.clear.hidden = !sound;
+      if (view.img) {
+        const data = tileImage(view.tile.control, sound, playing);
+        if (data && view.img.getAttribute('src') !== data) view.img.setAttribute('src', data);
+      }
+    }
   }
 
   root.append(statusCard);
@@ -441,6 +577,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       }
       if (rebuild || row.pick.value !== (sound ? id : '')) fillOptions(row.pick, sound ? id : '');
     }
+    paintTiles();
   }
 
   function sync(): void {
@@ -461,6 +598,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       images.push({ slot, data });
     }
     if (images.length && snapshot.status === 'connected') void window.api.setDeckImages(images);
+    paintTiles();
   }
 
   function applyState(next: DeckSnapshot): void {
