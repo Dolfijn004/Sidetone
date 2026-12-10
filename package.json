@@ -67,6 +67,7 @@
       "owner": "Dolfijn004",
       "repo": "Sidetone"
     },
+    "npmRebuild": false,
     "asarUnpack": [
       "**/node_modules/node-hid/**"
     ]
