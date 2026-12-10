@@ -303,21 +303,13 @@ export type DeckStatus = 'off' | 'busy' | 'missing' | 'unsupported' | 'connected
 export type DeckModelCard = {
   id: string;
   name: string;
-  family: string;
-  protocol: 'streamdock' | 'elgato' | 'elgato-mini' | 'elgato-original';
   keys: number;
   displays: number;
   side: number;
   encoders: number;
   cols: number;
   rows: number;
-  image: {
-    width: number;
-    height: number;
-    rotation: 0 | 90 | 180 | 270;
-    quality: number;
-    format: 'jpeg' | 'bmp';
-  };
+  image: { width: number; rotation: 0 | 90 | 180 | 270; format: 'jpeg' | 'bmp' };
 };
 
 export type DeckSnapshot = {

@@ -7,8 +7,8 @@
  * for the Ajazz, half a turn for the MK.2); the picture on this page stays
  * upright.
  *
- * The page follows the model the app found: six screen keys, three side keys
- * and three encoders on the Ajazz, fifteen screen keys on an Elgato MK.2. A
+ * The page follows the model the app found: the Ajazz has six screen keys,
+ * three side keys and three encoders, an Elgato MK.2 fifteen screen keys. A
  * control with no sound keeps its normal job.
  */
 import { DeckHolds } from './deck-hold.js';
@@ -43,15 +43,13 @@ const ENCODER_TWIST =
 const DEFAULT_MODEL: DeckModelCard = {
   id: 'ajazz-akp03e',
   name: 'Ajazz Stream Dock AKP03E',
-  family: 'streamdock',
-  protocol: 'streamdock',
   keys: 9,
   displays: 6,
   side: 3,
   encoders: 3,
   cols: 3,
   rows: 2,
-  image: { width: 64, height: 64, rotation: 90, quality: 88, format: 'jpeg' },
+  image: { width: 64, rotation: 90, format: 'jpeg' },
 };
 
 export type DeckContext = {

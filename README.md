@@ -131,11 +131,10 @@ When a new deck speaks a protocol Sidetone already knows, adding it is one entry
   family: 'streamdock',         // which wire format it speaks
   keys: 15, displays: 15, side: 0, encoders: 0,
   cols: 5, rows: 3,
-  image: { width: 112, height: 112, rotation: 180, quality: 88 },
+  image: { width: 112, rotation: 180 },
   control: { usagePage: 0xffa0, usage: 1 },
   tested: false,
   source: 'where the ids and the picture size come from',
-  note: 'anything a user should know',
 }
 ```
 

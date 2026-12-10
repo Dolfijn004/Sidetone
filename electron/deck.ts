@@ -6,11 +6,9 @@
  * so Sidetone checks for it first and steps back instead of fighting over the
  * device.
  *
- * A deck is looked up by its USB vendor and product id in `deck-protocol.ts`.
- * Two families are supported: the Ajazz AKP03E (report "CRT" packets) and the
- * Elgato 15-key family, MK.2 included (report 0x02 with 72x72 JPEGs). A deck
- * from a known vendor with an unknown id is reported by name and id, never
- * dropped in silence.
+ * A deck is looked up by its USB ids in `deck-families.ts`, which also says
+ * which protocol family speaks to it. A deck from a known vendor that is not
+ * driven is reported by name and id, never dropped in silence.
  *
  * `report()` builds the text behind the "Copy deck report" button: what HID
  * devices were seen, which model was chosen, and the first raw reports.
@@ -31,7 +29,6 @@ import {
 } from './deck-actions.js';
 import {
   brightnessWrites,
-  clearWrites,
   commitWrites,
   DECK_VENDORS,
   decodeReports,
@@ -43,7 +40,6 @@ import {
   initWrites,
   modelInfo,
   resetWrites,
-  SLOT_COUNT,
   type DeckModel,
   type DeckModelInfo,
   type DeckWrite,
@@ -445,8 +441,6 @@ export function createDeck(options: DeckOptions): DeckController {
       const fromDeck = readFeature(identity.serial, 'serial');
       if (fromDeck) serial = fromDeck;
     }
-    // Streamdock decks blank every key at connect; Elgato shows its logo.
-    if (familyOf(candidate.model).protocol === 'streamdock') writeAll(clearWrites(candidate.model));
     shown.clear();
     status = 'connected';
     message = `${candidate.model.name} is ready.`;
@@ -536,7 +530,7 @@ export function createDeck(options: DeckOptions): DeckController {
 
   function pushImage(slot: number, data: string): void {
     if (status !== 'connected' || !device || !model) return;
-    if (!Number.isInteger(slot) || slot < 0 || slot >= Math.min(SLOT_COUNT, model.displays)) return;
+    if (!Number.isInteger(slot) || slot < 0 || slot >= model.displays) return;
     if (shown.get(slot) === data) return;
 
     const comma = data.indexOf(',');

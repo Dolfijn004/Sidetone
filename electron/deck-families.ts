@@ -7,9 +7,8 @@
  * `DECK_MODELS`; adding a protocol is one entry in `DECK_FAMILIES` plus its
  * encode/decode code in `deck-protocol.ts`.
  *
- * Sources are named per family and per model. Only the Ajazz AKP03E was tried
- * on hardware here (`tested: true`); every other entry rests on the vendor's
- * own documentation or on an open-source driver named in `source`.
+ * Only the Ajazz AKP03E was tried on hardware (`tested: true`); the rest rest
+ * on the vendor documentation or open-source driver named in `source`.
  */
 
 /** The wire format a family speaks. */
@@ -17,7 +16,7 @@ export type DeckProtocol = 'streamdock' | 'elgato' | 'elgato-mini' | 'elgato-ori
 
 export type DeckImageFormat = 'jpeg' | 'bmp';
 
-/** How a family sets brightness, shows its logo and reads its identity. */
+/** How a family sets brightness or shows its logo. */
 export type DeckFeature =
   | { kind: 'crt' }
   | { kind: 'feature'; reportId: number; command: number; size: number }
@@ -35,8 +34,6 @@ export type DeckFamily = {
   firmware: { reportId: number; offset: number; size: number } | null;
   serial: { reportId: number; offset: number; size: number } | null;
   input: 'streamdock-ack' | 'elgato-keys' | 'elgato-mini-keys' | 'elgato-original-keys';
-  /** The 2017 deck numbers its keys mirrored inside each row. */
-  mirrorKeys: boolean;
   source: string;
 };
 
@@ -57,7 +54,6 @@ export const DECK_FAMILIES: DeckFamily[] = [
     firmware: null,
     serial: null,
     input: 'streamdock-ack',
-    mirrorKeys: false,
     source: `${MIRABOX_SDK} ${OPEN_SOURCE_DECKS} The AKP03E layout was measured on this computer.`,
   },
   {
@@ -71,7 +67,6 @@ export const DECK_FAMILIES: DeckFamily[] = [
     firmware: { reportId: 0x05, offset: 6, size: 32 },
     serial: { reportId: 0x06, offset: 2, size: 32 },
     input: 'elgato-keys',
-    mirrorKeys: false,
     source: `${ELGATO_HID} ${ELGATO_PY}`,
   },
   {
@@ -85,7 +80,6 @@ export const DECK_FAMILIES: DeckFamily[] = [
     firmware: { reportId: 0xa1, offset: 5, size: 32 },
     serial: { reportId: 0x03, offset: 5, size: 32 },
     input: 'elgato-mini-keys',
-    mirrorKeys: false,
     source: `${ELGATO_HID} (Stream Deck Mini, legacy protocol) ${ELGATO_PY}`,
   },
   {
@@ -99,18 +93,15 @@ export const DECK_FAMILIES: DeckFamily[] = [
     firmware: { reportId: 0x04, offset: 5, size: 17 },
     serial: { reportId: 0x03, offset: 5, size: 17 },
     input: 'elgato-original-keys',
-    mirrorKeys: true,
     source: `${ELGATO_PY} (StreamDeckOriginal.py)`,
   },
 ];
 
-/** The picture a model accepts on a key. */
+/** The square picture a model accepts on a key. */
 export type DeckImage = {
   width: number;
-  height: number;
   /** Turn the upright picture needs before it goes out, in degrees clockwise. */
   rotation: 0 | 90 | 180 | 270;
-  quality: number;
 };
 
 /** One model: USB ids, geometry and the family that speaks to it. */
@@ -137,7 +128,6 @@ export type DeckModel = {
   /** True only when this model was tried on the real device. */
   tested: boolean;
   source: string;
-  note: string;
 };
 
 const AJAZZ_SOURCE = 'Measured on the AKP03E in this app (serial C771C7782A27).';
@@ -157,11 +147,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 3,
     cols: 3,
     rows: 2,
-    image: { width: 64, height: 64, rotation: 90, quality: 88 },
+    image: { width: 64, rotation: 90 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: true,
     source: AJAZZ_SOURCE,
-    note: 'The deck this app was built for.',
   },
   {
     id: 'ajazz-akp03',
@@ -175,11 +164,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 3,
     cols: 3,
     rows: 2,
-    image: { width: 60, height: 60, rotation: 0, quality: 88 },
+    image: { width: 60, rotation: 0 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'Same shape as the AKP03E, with a smaller picture.',
   },
   {
     id: 'ajazz-akp03r',
@@ -193,11 +181,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 3,
     cols: 3,
     rows: 2,
-    image: { width: 64, height: 64, rotation: 90, quality: 88 },
+    image: { width: 64, rotation: 90 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'Revision 2 of the AKP03 with a 64 pixel picture.',
   },
   {
     id: 'ajazz-akp153e-2',
@@ -211,11 +198,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 95, height: 95, rotation: 90, quality: 88 },
+    image: { width: 95, rotation: 90 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: OPEN_SOURCE_DECKS,
-    note: 'Fifteen keys, 95 pixel pictures; a different board from the rev. 1.',
   },
   {
     id: 'ajazz-akp153r-2',
@@ -229,11 +215,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 112, height: 112, rotation: 90, quality: 88 },
+    image: { width: 112, rotation: 90 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: OPEN_SOURCE_DECKS,
-    note: 'Fifteen keys with a 112 pixel picture.',
   },
 
   // -------------------------------------------------------------- Mirabox
@@ -249,12 +234,11 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 100, height: 100, rotation: 180, quality: 88 },
+    image: { width: 100, rotation: 180 },
     packetSize: 512,
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'The first 293 board: 512-byte packets and a 100 pixel picture.',
   },
   {
     id: 'mirabox-293v3',
@@ -268,11 +252,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 112, height: 112, rotation: 180, quality: 88 },
+    image: { width: 112, rotation: 180 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'The V3 board, with 1024-byte packets.',
   },
   {
     id: 'mirabox-293v3-en',
@@ -286,11 +269,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 112, height: 112, rotation: 180, quality: 88 },
+    image: { width: 112, rotation: 180 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'The English retail box of the 293 V3.',
   },
   {
     id: 'mirabox-293v25',
@@ -304,11 +286,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 112, height: 112, rotation: 180, quality: 88 },
+    image: { width: 112, rotation: 180 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'The V2.5 board of the 293.',
   },
   {
     id: 'mirabox-293sv3',
@@ -322,11 +303,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 112, height: 112, rotation: 180, quality: 88 },
+    image: { width: 112, rotation: 180 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'The 293S refresh on the V3 board.',
   },
   {
     id: 'mirabox-k1-pro',
@@ -340,11 +320,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 2,
-    image: { width: 64, height: 64, rotation: 0, quality: 88 },
+    image: { width: 64, rotation: 0 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'Six keys in two rows of three.',
   },
   {
     id: 'mirabox-k1-pro-eu',
@@ -358,11 +337,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 2,
-    image: { width: 64, height: 64, rotation: 0, quality: 88 },
+    image: { width: 64, rotation: 0 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'The EU retail box of the K1 Pro.',
   },
   {
     id: 'mirabox-k1-pro-2',
@@ -376,11 +354,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 2,
-    image: { width: 64, height: 64, rotation: 0, quality: 88 },
+    image: { width: 64, rotation: 0 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: MIRABOX_MODEL_SOURCE,
-    note: 'The same K1 Pro under a second USB id.',
   },
 
   // ---------------------------------------------------------------- others
@@ -396,11 +373,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 112, height: 112, rotation: 180, quality: 88 },
+    image: { width: 112, rotation: 180 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: OPEN_SOURCE_DECKS,
-    note: 'A 293 V3 board in a Fifine case.',
   },
   {
     id: 'uphere-293v3',
@@ -414,11 +390,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 112, height: 112, rotation: 180, quality: 88 },
+    image: { width: 112, rotation: 180 },
     control: { usagePage: 0xffa0, usage: 1 },
     tested: false,
     source: OPEN_SOURCE_DECKS,
-    note: 'A 293 V3 board sold by upHere.',
   },
 
   // ---------------------------------------------------------------- Elgato
@@ -434,11 +409,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 72, height: 72, rotation: 180, quality: 88 },
+    image: { width: 72, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'Fifteen keys in five columns; the picture goes out upside down.',
   },
   {
     id: 'elgato-stream-deck-2019',
@@ -452,11 +426,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 72, height: 72, rotation: 180, quality: 88 },
+    image: { width: 72, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'The 2019 15-key board. Many units sold as MK.2 report this id.',
   },
   {
     id: 'elgato-mk2-scissor',
@@ -470,11 +443,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 72, height: 72, rotation: 180, quality: 88 },
+    image: { width: 72, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'The same 15-key deck with scissor switches.',
   },
   {
     id: 'elgato-mk2-module',
@@ -488,11 +460,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 72, height: 72, rotation: 180, quality: 88 },
+    image: { width: 72, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'The removable 15-key module.',
   },
   {
     id: 'elgato-xl',
@@ -506,11 +477,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 8,
     rows: 4,
-    image: { width: 96, height: 96, rotation: 180, quality: 88 },
+    image: { width: 96, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'Thirty-two keys in eight columns.',
   },
   {
     id: 'elgato-xl-2022',
@@ -524,11 +494,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 8,
     rows: 4,
-    image: { width: 96, height: 96, rotation: 180, quality: 88 },
+    image: { width: 96, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'The 2022 board of the XL, same layout.',
   },
   {
     id: 'elgato-module-32',
@@ -542,11 +511,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 8,
     rows: 4,
-    image: { width: 96, height: 96, rotation: 180, quality: 88 },
+    image: { width: 96, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'The removable 32-key module.',
   },
   {
     id: 'elgato-plus',
@@ -560,11 +528,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 4,
     cols: 4,
     rows: 2,
-    image: { width: 120, height: 120, rotation: 0, quality: 88 },
+    image: { width: 120, rotation: 0 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'Eight keys and four dials; the touch strip is not driven yet.',
   },
   {
     id: 'elgato-plus-xl',
@@ -578,11 +545,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 6,
     cols: 9,
     rows: 4,
-    image: { width: 112, height: 112, rotation: 270, quality: 88 },
+    image: { width: 112, rotation: 270 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'Thirty-six keys and six dials; the picture needs a quarter turn the other way.',
   },
   {
     id: 'elgato-neo',
@@ -596,11 +562,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 4,
     rows: 2,
-    image: { width: 96, height: 96, rotation: 180, quality: 88 },
+    image: { width: 96, rotation: 180 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'Eight keys; the two touch sensors are not driven yet.',
   },
   {
     id: 'elgato-pedal',
@@ -614,11 +579,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 1,
-    image: { width: 0, height: 0, rotation: 0, quality: 88 },
+    image: { width: 0, rotation: 0 },
     control: null,
     tested: false,
     source: `${ELGATO_PY} (StreamDeckPedal.py)`,
-    note: 'Three pedals, no screen: each pedal plays its own sound.',
   },
   {
     id: 'elgato-mini',
@@ -632,11 +596,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 2,
-    image: { width: 80, height: 80, rotation: 90, quality: 88 },
+    image: { width: 80, rotation: 90 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'Six keys; this one wants a BMP picture turned a quarter turn.',
   },
   {
     id: 'elgato-mini-2022',
@@ -650,11 +613,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 2,
-    image: { width: 80, height: 80, rotation: 90, quality: 88 },
+    image: { width: 80, rotation: 90 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'Same protocol as the first Mini.',
   },
   {
     id: 'elgato-mini-discord',
@@ -668,11 +630,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 2,
-    image: { width: 80, height: 80, rotation: 90, quality: 88 },
+    image: { width: 80, rotation: 90 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'The Discord edition of the Mini.',
   },
   {
     id: 'elgato-mini-module',
@@ -686,11 +647,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 3,
     rows: 2,
-    image: { width: 80, height: 80, rotation: 90, quality: 88 },
+    image: { width: 80, rotation: 90 },
     control: null,
     tested: false,
     source: ELGATO_HID,
-    note: 'The removable 6-key module.',
   },
   {
     id: 'elgato-original',
@@ -704,11 +664,10 @@ export const DECK_MODELS: DeckModel[] = [
     encoders: 0,
     cols: 5,
     rows: 3,
-    image: { width: 72, height: 72, rotation: 180, quality: 88 },
+    image: { width: 72, rotation: 180 },
     control: null,
     tested: false,
     source: `${ELGATO_PY} (StreamDeckOriginal.py)`,
-    note: 'The first 15-key deck: a BMP picture in two parts.',
   },
 ];
 
@@ -806,8 +765,4 @@ export function findKnownDeck(vendorId: number, productId: number): KnownDeck | 
   return (
     DECK_UNSUPPORTED.find((deck) => deck.vendorId === vendorId && deck.productId === productId) ?? null
   );
-}
-
-export function modelById(id: unknown): DeckModel | null {
-  return DECK_MODELS.find((model) => model.id === id) ?? null;
 }

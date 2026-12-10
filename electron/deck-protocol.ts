@@ -1,27 +1,9 @@
 /**
- * The wire formats of the deck families.
- *
- * Four families are spoken here:
- *
- *   streamdock       Ajazz and Mirabox: report id 0, then a packet padded to the
- *                    model's packet size that starts with 00 "CRT" 00 00 and a
- *                    three letter command. The AKP03E layout was measured on
- *                    this computer; the other models follow the Mirabox SDK.
- *
- *   elgato           Elgato expanded family (MK.2, XL, +, + XL, Neo, Pedal):
- *                    output report 0x02 with command 0x07, an 8-byte header and
- *                    a JPEG in 1024-byte writes. Brightness and reset are
- *                    feature reports; keys arrive in one input report.
- *
- *   elgato-mini      Elgato Mini family: report 0x02 with command 0x01, a
- *                    16-byte header and a BMP in 1024-byte writes. Brightness
- *                    and reset use feature reports 0x05/0x0B.
- *
- *   elgato-original  The 2017 15-key deck: 8191-byte writes, a 16-byte header,
- *                    a BMP in two parts, and key numbers mirrored per row.
- *
- * A model only supplies its USB ids and geometry; the family supplies the wire
- * format. See `deck-families.ts`.
+ * The wire formats of the four deck families:
+ * `streamdock` (Ajazz and Mirabox), `elgato` (MK.2 and newer, JPEG),
+ * `elgato-mini` (BMP, 16-byte header) and `elgato-original` (2017 deck, BMP,
+ * 8191-byte writes, keys mirrored per row). A model supplies its USB ids and
+ * geometry only; the family supplies the wire format. See `deck-families.ts`.
  */
 import {
   DECK_FAMILIES,
@@ -31,7 +13,6 @@ import {
   familyById,
   findDeckModel,
   findKnownDeck,
-  modelById,
   type DeckFamily,
   type DeckImageFormat,
   type DeckModel,
@@ -44,14 +25,11 @@ export {
   DECK_VENDORS,
   findDeckModel,
   findKnownDeck,
-  modelById,
 };
 export type { DeckFamily, DeckImageFormat, DeckModel };
 
 /** Screen keys a state file can hold; the largest model has 36. */
 export const SLOT_COUNT = 36;
-export const SIDE_KEY_COUNT = 3;
-export const ENCODER_COUNT = 6;
 
 export function familyOf(model: DeckModel): DeckFamily {
   const family = familyById(model.family);
@@ -71,23 +49,19 @@ export function imageFormatOf(model: DeckModel): DeckImageFormat {
 export type DeckModelInfo = {
   id: string;
   name: string;
-  family: string;
-  protocol: DeckFamily['protocol'];
   keys: number;
   displays: number;
   side: number;
   encoders: number;
   cols: number;
   rows: number;
-  image: { width: number; height: number; rotation: 0 | 90 | 180 | 270; quality: number; format: DeckImageFormat };
+  image: { width: number; rotation: 0 | 90 | 180 | 270; format: DeckImageFormat };
 };
 
 export function modelInfo(model: DeckModel): DeckModelInfo {
   return {
     id: model.id,
     name: model.name,
-    family: model.family,
-    protocol: familyOf(model).protocol,
     keys: model.keys,
     displays: model.displays,
     side: model.side,
@@ -163,10 +137,9 @@ function crtCommit(model: DeckModel): DeckWrite[] {
   return [output(crtReport(model, [...HEAD, 0x53, 0x54, 0x50]))]; // STP
 }
 
-function crtClear(model: DeckModel, key?: number): DeckWrite[] {
-  const target = typeof key === 'number' ? key + 1 : 0xff;
+function crtClear(model: DeckModel): DeckWrite[] {
   return [
-    output(crtReport(model, [...HEAD, 0x43, 0x4c, 0x45, 0x00, 0x00, 0x00, target])),
+    output(crtReport(model, [...HEAD, 0x43, 0x4c, 0x45, 0x00, 0x00, 0x00, 0xff])),
     ...crtCommit(model),
   ];
 }
@@ -325,15 +298,6 @@ export function imageWrites(model: DeckModel, key: number, payload: Buffer): Dec
 /** Elgato commits on the last chunk; the Ajazz needs an explicit "STP". */
 export function commitWrites(model: DeckModel): DeckWrite[] {
   return familyOf(model).protocol === 'streamdock' ? crtCommit(model) : [];
-}
-
-/** Blanks every key, or one key when `key` is given. */
-export function clearWrites(model: DeckModel, key?: number): DeckWrite[] {
-  const family = familyOf(model);
-  if (family.reset?.kind === 'crt') return crtClear(model, key);
-  // The show-logo feature report clears every key at once; one key at a time
-  // would need a blank picture, which the page paints over anyway.
-  return typeof key === 'number' ? [] : featureWrites(family, 'reset');
 }
 
 /** Where the firmware and the serial number live, when the family has them. */

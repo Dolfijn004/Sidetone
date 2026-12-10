@@ -8,7 +8,6 @@ const {
   DECK_MODELS,
   DECK_UNSUPPORTED,
   brightnessWrites,
-  clearWrites,
   commitWrites,
   decodeDeckReport,
   decodeReports,
@@ -158,12 +157,11 @@ test('a known deck that is not driven yet is named', () => {
   assert.ok(DECK_UNSUPPORTED.length >= 20);
 });
 
-test('the window is told the family and the image format', () => {
+test('the window is told the picture size and the image format', () => {
   const info = modelInfo(mini);
-  assert.equal(info.family, 'elgato-mini');
-  assert.equal(info.protocol, 'elgato-mini');
   assert.equal(info.image.format, 'bmp');
   assert.equal(info.image.width, 80);
+  assert.equal(info.image.rotation, 90);
   assert.equal(modelInfo(mk2).image.format, 'jpeg');
 });
 
@@ -224,16 +222,6 @@ test('a key without a screen is refused', () => {
   assert.throws(() => imageWrites(pedal, 0, Buffer.from([1])), /no screen/);
 });
 
-test('an Ajazz clear blanks one key or the whole panel', () => {
-  const one = outputs(clearWrites(ajazz, 4));
-  assert.equal(text(one[0], 6, 9), 'CLE');
-  assert.equal(one[0][12], 5);
-
-  const all = outputs(clearWrites(ajazz));
-  assert.equal(all[0][12], 0xff);
-  assert.equal(text(all[1], 6, 9), 'STP', 'a clear is committed');
-});
-
 test('the MK.2 opens with a blank key stream and no CRT packet', () => {
   const writes = initWrites(mk2);
   assert.equal(writes.length, 1);
@@ -251,7 +239,6 @@ test('MK.2 brightness and reset are 32-byte feature reports', () => {
   const [reset] = features(resetWrites(mk2));
   assert.deepEqual([...reset.subarray(0, 2)], [0x03, 0x02], 'show logo');
   assert.equal(reset.length, 32);
-  assert.equal(features(clearWrites(mk2)).length, 1, 'clearing the panel shows the logo');
 });
 
 test('an MK.2 key image is report 0x02 0x07 with an 8-byte header', () => {
