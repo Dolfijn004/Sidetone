@@ -4,7 +4,6 @@
 //   check    ask for a check and wait for the answer
 //   download start the download and wait until it is ready
 //   install  install the update (the AppImage replaces itself)
-//   tray     the tray fields the window knows about
 import { connect } from './cdp.mjs';
 
 const step = process.argv[2] ?? 'state';

@@ -33,26 +33,6 @@
       "assets/**/*"
     ],
     "linux": {
-      "target": [
-        {
-          "target": "appimage",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "deb",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "rpm",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
       "icon": "build/icon.png",
       "category": "AudioVideo",
       "executableName": "sidetone",

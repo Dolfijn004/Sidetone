@@ -110,10 +110,10 @@ export type UpdateStatus =
   | 'up-to-date'
   | 'error';
 
-/** Keep in sync with electron/updater.ts. */
 /** Which update path a copy uses: installer, AppImage, a distro package, or none. */
 export type UpdateMode = 'installer' | 'appimage' | 'package' | 'none';
 
+/** Keep in sync with electron/updater.ts. */
 export type UpdateState = {
   status: UpdateStatus;
   currentVersion: string;
@@ -121,14 +121,10 @@ export type UpdateState = {
   progress: number;
   error?: string;
   mode: UpdateMode;
-  /** How a package install got here: deb, rpm or pacman. */
-  packageKind?: 'appimage' | 'deb' | 'rpm' | 'pacman' | 'source';
   /** The command that installs the new version with the package manager. */
   command?: string;
   /** The release file that belongs to this copy. */
   asset?: string;
-  /** Every Linux file in that release. */
-  files?: string[];
   /** The release page, for the button in package mode. */
   releasePage?: string;
 };

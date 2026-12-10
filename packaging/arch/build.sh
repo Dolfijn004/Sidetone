@@ -36,4 +36,4 @@ cd "$work"
 # build user never installs anything. The depends list still reaches pacman.
 makepkg -f --nodeps --noconfirm
 cp ./*.pkg.tar.zst "$root/release/"
-echo "=== release/$(basename ./*.pkg.tar.zst)"
+ls -lh "$root/release/"*.pkg.tar.zst

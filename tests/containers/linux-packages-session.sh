@@ -8,7 +8,8 @@ OUT="/out/${DISTRO}-${CASE}"
 RESULT="${OUT}.jsonl"
 : > "$RESULT"
 
-note() { echo "$*" | tee -a "$OUT.log"; }
+# The root script already copies this output into $OUT.log.
+note() { echo "$*"; }
 
 python3 /src/tests/containers/sni-watcher.py > /tmp/sni.log 2>&1 &
 sleep 1
@@ -88,14 +89,14 @@ if [ "$CASE" = appimage-update ]; then
 fi
 
 note "=== app log: updater, tray, login"
-grep -hE '\[(updater|tray|login|fuse)\]' /tmp/sbdata/sidetone.log /home/tester/.config/Sidetone/sidetone.log 2>/dev/null | tail -20 | tee -a "$OUT.log"
+grep -hE '\[(updater|tray|login|fuse)\]' /tmp/sbdata/sidetone.log /home/tester/.config/Sidetone/sidetone.log 2>/dev/null | tail -20
 note "=== app output (tail)"
-tail -8 /tmp/app.log | tee -a "$OUT.log"
+tail -8 /tmp/app.log
 cp /tmp/app.log "${OUT}-app.log" 2>/dev/null || true
 cp /tmp/http.log "${OUT}-http.log" 2>/dev/null || true
 cp /tmp/stalonetray.log "${OUT}-tray.log" 2>/dev/null || true
 note "=== tray watcher"
-cat /tmp/sni.log | head -5 | tee -a "$OUT.log"
+head -5 /tmp/sni.log
 
 if kill -0 "$APP" 2>/dev/null; then
   note "=== app still running"

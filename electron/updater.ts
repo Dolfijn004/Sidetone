@@ -1,13 +1,7 @@
 import { app, BrowserWindow, clipboard, ipcMain, shell } from 'electron';
 import { autoUpdater, type Logger, type ProgressInfo, type UpdateInfo } from 'electron-updater';
 import * as fs from 'node:fs';
-import {
-  installKind,
-  isNewerVersion,
-  packageUpdateCommand,
-  releaseAssetFor,
-  type InstallKind,
-} from './linux.js';
+import { installKind, isNewerVersion, packageUpdateCommand, releaseAssetFor } from './linux.js';
 
 export type UpdateMode = 'installer' | 'appimage' | 'package' | 'none';
 
@@ -27,14 +21,10 @@ export type UpdateState = {
   error?: string;
   /** Which update path this copy uses. */
   mode: UpdateMode;
-  /** How a package install got here: deb, rpm or pacman. */
-  packageKind?: InstallKind;
   /** The command that installs the new version with the package manager. */
   command?: string;
   /** The release file that belongs to this copy. */
   asset?: string;
-  /** Every Linux file in that release, so the panel can name them. */
-  files?: string[];
   /** The release page, for the button in package mode. */
   releasePage?: string;
 };
@@ -85,7 +75,6 @@ export function createUpdater(options: UpdaterOptions) {
     currentVersion: app.getVersion(),
     progress: 0,
     mode,
-    ...(mode === 'package' ? { packageKind: installKind(process.env, readInstallMarker()) } : {}),
   };
 
   function broadcast(): void {
@@ -222,7 +211,6 @@ export function createUpdater(options: UpdaterOptions) {
         error: undefined,
         command: packageUpdateCommand(kind),
         asset: releaseAssetFor(kind, files),
-        files,
         releasePage: String(release.html_url ?? ''),
       });
     } catch (error) {

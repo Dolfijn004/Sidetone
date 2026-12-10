@@ -27,3 +27,12 @@ cp release/*.AppImage release/*.deb release/*.rpm release/latest-linux.yml /out/
 rm -rf /out/linux-unpacked
 cp -a release/linux-unpacked /out/linux-unpacked
 cd /out && sha256sum ./*.AppImage ./*.deb ./*.rpm && du -sh /out/linux-unpacked
+
+echo "=== 1.0.9 AppImage for the update test"
+cd /work
+npx electron-builder --linux appimage --publish never -c.extraMetadata.version=1.0.9 \
+  || { echo "FEED-BUILD-FAILED"; exit 13; }
+rm -rf /out/update-feed
+mkdir -p /out/update-feed
+cp release/Sidetone-1.0.9.AppImage release/latest-linux.yml /out/update-feed/ || exit 14
+ls -l /out/update-feed
