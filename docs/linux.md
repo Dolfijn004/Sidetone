@@ -154,6 +154,8 @@ Chromium captures the computer's own output only on Windows. That is why the
   the package the panel says so and the line cannot be generated.
 - **Updates.** The updater replaces the NSIS installer only. The panel shows that in-app
   updates are unavailable.
+- **Start at login.** The entry in `~/.config/autostart` points at the AppImage or source
+  path. If you move that file, tick the setting off and on again.
 
 ## Tested behaviour
 
@@ -241,9 +243,8 @@ need the hotkeys; the pads and the rest of the app work on Wayland.
 
 ### Deck
 
-This branch has no deck page and no Ajazz/Mirabox code, so there was nothing to test. The
-**Sounds**, **Audio routing** and **Settings** pages are the whole window. The deck work
-lives in other branches and was not touched.
+The deck page has no Linux test yet. The Linux port changed only the **Sounds**, **Audio
+routing** and **Settings** pages.
 
 ![Three pads and a playing pad on Ubuntu 24.04](linux-screenshots/linux-ubuntu-soundboard.png)
 ![The same three pads on Arch Linux](linux-screenshots/linux-arch-soundboard.png)
@@ -265,7 +266,7 @@ docker run --rm -e DISTRO=ubuntu -e TARGET=source -e PHASE=full \
   bash /src/tests/containers/linux-functional.sh
 
 docker run --rm --privileged --device /dev/fuse -e DISTRO=ubuntu \
-  -e TARGET=appimage -e FUSE_MODE=mount -e APPIMAGE=/out/Sidetone-1.0.6.AppImage \
+  -e TARGET=appimage -e FUSE_MODE=mount -e APPIMAGE=/out/Sidetone-<version>.AppImage \
   -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
   bash /src/tests/containers/linux-functional.sh
 
@@ -294,8 +295,8 @@ file carries Electron, so the target machine needs no Node.js. It is the same ve
 name as the Windows installer.
 
 ```bash
-chmod +x Sidetone-1.0.6.AppImage
-./Sidetone-1.0.6.AppImage
+chmod +x Sidetone-<version>.AppImage
+./Sidetone-<version>.AppImage
 ```
 
 **FUSE is required.** The AppImage mounts itself with FUSE, and the package has a different
@@ -314,7 +315,7 @@ Without FUSE the AppImage stops before the window opens. The fallback unpacks it
 temporary folder instead, needs no package and starts slower:
 
 ```bash
-APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-1.0.6.AppImage
+APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-<version>.AppImage
 ```
 
 When FUSE is missing, the app shows a banner with the package names above as soon as it
@@ -376,7 +377,7 @@ docker build -t sbl-ubuntu -f tests/containers/Dockerfile.ubuntu tests/container
 docker run --rm -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
   bash /src/tests/containers/build-appimage.sh
 docker run --rm -e DISTRO=ubuntu -v "$PWD":/src:ro -v "$PWD/out":/out sbl-ubuntu \
-  bash /src/tests/containers/test-appimage.sh /out/Sidetone-1.0.5.AppImage
+  bash /src/tests/containers/test-appimage.sh /out/Sidetone-<version>.AppImage
 ```
 
 The screenshots below are from those runs:

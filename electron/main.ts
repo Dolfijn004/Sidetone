@@ -28,7 +28,7 @@ import {
   type PackManifest,
   type PackSound,
 } from './library-pack.js';
-import { espeakRate, isWindows, parseEspeakVoices, ytDlpTarget } from './linux.js';
+import { espeakRate, isWindows, parseEspeakVoices, setLinuxAutostart, ytDlpTarget } from './linux.js';
 import {
   mergeSpotifyMeta,
   parseSpotifyEmbedPage,
@@ -338,6 +338,16 @@ function showWindow(): void {
 /** Keep the OS startup entry in step with the opt-in setting. */
 function applyLoginItem(): void {
   if (isolatedProfile) return;
+  if (!isWindows) {
+    // Electron has no Linux login item, so the app writes the XDG autostart entry.
+    // The AppImage runs from a temporary mount, so point at the AppImage file.
+    const exec = process.env.APPIMAGE || process.execPath;
+    const args = process.env.APPIMAGE || app.isPackaged ? [] : [app.getAppPath()];
+    void setLinuxAutostart(library.settings.openAtLogin, exec, args).catch((err) => {
+      log(`[login] could not update the startup entry: ${(err as Error).message}`);
+    });
+    return;
+  }
   try {
     app.setLoginItemSettings({
       openAtLogin: library.settings.openAtLogin,
@@ -345,8 +355,7 @@ function applyLoginItem(): void {
       args: app.isPackaged ? [] : [app.getAppPath()],
       // Pin the registry value name instead of relying on the AUMID default,
       // so the uninstaller knows exactly which Run value to delete.
-      // Linux writes a .desktop file in ~/.config/autostart and takes no name.
-      ...(isWindows ? { name: APP_ID } : {}),
+      name: APP_ID,
     });
   } catch (err) {
     log(`[login] could not update the startup entry: ${(err as Error).message}`);

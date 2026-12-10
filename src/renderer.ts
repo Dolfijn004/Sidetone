@@ -271,7 +271,7 @@ function renderUpdateState(next: UpdateState): void {
   if (next.status === 'unavailable')
     message = isWindows
       ? 'Updates are available in the installed app.'
-      : 'In-app updates replace the Windows installer only. Update a Linux build from source.';
+      : 'In-app updates replace the Windows installer only. On Linux, download the new AppImage from the release page.';
   else if (next.status === 'checking') message = 'Checking for updates…';
   else if (next.status === 'available') message = `Version ${next.availableVersion ?? 'new'} is available.`;
   else if (next.status === 'downloading') message = `Downloading ${next.progress}%…`;

@@ -1,2 +1,5 @@
 # The container scripts run inside Linux, where a CRLF line ending breaks bash.
 *.sh text eol=lf
+
+# Docker reads a Dockerfile line by line, so a CRLF line ending breaks a continuation.
+Dockerfile* text eol=lf
