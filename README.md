@@ -66,8 +66,8 @@ sudo zypper install ./Sidetone-<version>.rpm               # openSUSE
 sudo pacman -U ./sidetone-<version>-1-x86_64.pkg.tar.zst   # Arch Linux
 ```
 
-The package brings the tray library, `ffmpeg`, `espeak-ng` and `libusb-1.0-0` with it,
-adds a menu entry and puts the app in `/opt/sidetone`. Updates arrive through the same
+The packages bring the tray library, `ffmpeg`, `espeak-ng` and the `libusb` runtime with
+them, add a menu entry and put the app in `/opt/sidetone`. Updates arrive through the same
 package manager; the settings panel names the command. Prefer one file? Use the AppImage:
 
 ```bash
@@ -227,6 +227,8 @@ library, so reinstalling later picks it up again.
 - **Link import fails** — the first MP3/WAV import downloads yt-dlp and ffmpeg (about
   105 MB) and needs internet access; antivirus or a locked-down network can block it.
   **Update yt-dlp** in the link panel refreshes the downloader.
+- **The AppImage stops with a sandbox error** — start it with
+  `./Sidetone-<version>.AppImage --no-sandbox`. A distro package does not need this flag.
 
 ## Build from source
 
