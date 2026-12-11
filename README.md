@@ -67,8 +67,8 @@ sudo pacman -U ./sidetone-<version>-1-x86_64.pkg.tar.zst   # Arch Linux
 ```
 
 The package brings the tray library, `ffmpeg`, `espeak-ng` and `libusb-1.0-0` with it,
-adds a menu entry and puts the app in `/opt`. Updates arrive through the same package
-manager; the settings panel names the command. Prefer one file? Use the AppImage:
+adds a menu entry and puts the app in `/opt/sidetone`. Updates arrive through the same
+package manager; the settings panel names the command. Prefer one file? Use the AppImage:
 
 ```bash
 chmod +x Sidetone-<version>.AppImage

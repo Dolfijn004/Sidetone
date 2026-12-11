@@ -22,6 +22,9 @@ package() {
   rm -f "$pkgdir/opt/sidetone/sidetone.png"
   rm -f "$pkgdir/opt/sidetone/Sidetone-"*.tar.gz
 
+  # Chromium refuses to start when its sandbox helper is not setuid root.
+  chmod 4755 "$pkgdir/opt/sidetone/chrome-sandbox"
+
   install -d "$pkgdir/usr/bin"
   ln -s /opt/sidetone/sidetone "$pkgdir/usr/bin/sidetone"
 

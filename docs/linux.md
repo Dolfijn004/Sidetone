@@ -64,10 +64,9 @@ Every release carries three Linux packages and the AppImage, all built from one 
 | `sidetone-<version>-1-x86_64.pkg.tar.zst` | Arch Linux | `sudo pacman -U ./sidetone-<version>-1-x86_64.pkg.tar.zst` |
 | `Sidetone-<version>.AppImage` | one file, no install | see [AppImage](#appimage) |
 
-The package installs itself under `/opt` and adds a menu entry, an icon and a `sidetone`
-command. The package manager also installs what the app uses: the appindicator library for
-the tray, `ffmpeg` for link import and `espeak-ng` for text to speech. On Arch the package
-ships in `/opt/sidetone`; the deb and rpm use `/opt/Sidetone`.
+The package installs itself in `/opt/sidetone` and adds a menu entry, an icon and a
+`sidetone` command. The package manager also installs what the app uses: the appindicator
+library for the tray, `ffmpeg` for link import and `espeak-ng` for text to speech.
 
 **FUSE is not a dependency of these packages.** A package runs from disk, so nothing
 mounts and FUSE is never needed. Only the AppImage mounts itself, and the banner it shows

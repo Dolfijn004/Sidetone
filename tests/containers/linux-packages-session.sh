@@ -51,7 +51,7 @@ note "=== feed: $code"
 if [ "$CASE" = appimage-update ]; then
   RUN=(/home/tester/Apps/Sidetone-1.0.8.AppImage)
 else
-  # The deb and the rpm install under /opt/Sidetone, pacman under /opt/sidetone.
+  # All three packages install under /opt/sidetone.
   BIN=$(ls /opt/*/sidetone 2>/dev/null | head -1)
   RUN=("${BIN:-/usr/bin/sidetone}")
 fi

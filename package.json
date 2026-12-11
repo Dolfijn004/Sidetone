@@ -16,8 +16,9 @@
     "icon": "node scripts/make-icon.mjs",
     "license:check": "node scripts/check-gpl.mjs",
     "release:check": "node scripts/check-gpl.mjs --strict",
+    "check:linux-paths": "node scripts/check-linux-paths.mjs",
     "dist": "node scripts/build-local.mjs",
-    "dist:linux": "npm run build && electron-builder --linux appimage deb rpm --publish never",
+    "dist:linux": "npm run build && electron-builder --linux appimage deb rpm --publish never --config.productName=sidetone",
     "dist:linux:dir": "npm run build && electron-builder --linux dir --publish never",
     "package:arch": "bash packaging/arch/build.sh",
     "dist:release": "npm run release:check && npm run build && electron-builder --win nsis --publish never"

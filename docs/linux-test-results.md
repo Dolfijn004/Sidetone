@@ -1,5 +1,8 @@
 # Linux package test results
 
+These runs used the 1.0.8 packages. The deb and rpm installed in `/opt/Sidetone` then;
+the next release uses `/opt/sidetone` for all three formats.
+
 Four files come from one commit of `feat/linux-packages`:
 
 | File | Size |
