@@ -51,7 +51,7 @@ sudo apt install ./Sidetone-<version>.deb
 sudo dnf install ./Sidetone-<version>.rpm
 
 # Arch Linux
-sudo pacman -U ./Sidetone-<version>-1-x86_64.pkg.tar.zst
+sudo pacman -U ./sidetone-<version>-1-x86_64.pkg.tar.zst
 
 # AppImage: one file, no install
 chmod +x Sidetone-<version>.AppImage
@@ -104,7 +104,7 @@ and confirm it lands on the heading. A heading with a code word in it, like
   `electron/`, leave it out.
 - Every command must exist in this repository. `npm run dist:linux` exists;
   `npm run build:linux` does not.
-- Check the version before you write it. It is `1.0.8` in `package.json` today.
+- Check the version before you write it. Read it from `package.json`.
   Write `<version>` in commands, not a number that goes stale.
 - Check every path you name: `docs/linux.md`, `docs/linux-test-results.md`,
   `release-notes/v<version>.md`, `~/.config/Sidetone`.

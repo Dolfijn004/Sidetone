@@ -61,7 +61,7 @@ Every release carries three Linux packages and the AppImage, all built from one 
 | --- | --- | --- |
 | `Sidetone-<version>.deb` | Debian 12, Ubuntu 24.04 and newer | `sudo apt install ./Sidetone-<version>.deb` |
 | `Sidetone-<version>.rpm` | Fedora, openSUSE | `sudo dnf install ./Sidetone-<version>.rpm` |
-| `Sidetone-<version>-1-x86_64.pkg.tar.zst` | Arch Linux | `sudo pacman -U ./Sidetone-<version>-1-x86_64.pkg.tar.zst` |
+| `sidetone-<version>-1-x86_64.pkg.tar.zst` | Arch Linux | `sudo pacman -U ./sidetone-<version>-1-x86_64.pkg.tar.zst` |
 | `Sidetone-<version>.AppImage` | one file, no install | see [AppImage](#appimage) |
 
 The package installs itself under `/opt` and adds a menu entry, an icon and a `sidetone`
@@ -107,7 +107,7 @@ docker run --rm -v "$PWD:/src" -v "$PWD/release:/out" \
 
 `packaging/arch/build.sh` packs `release/linux-unpacked`, fills the version and the two
 checksums into `packaging/arch/PKGBUILD.in`, and runs `makepkg`. The result is
-`release/Sidetone-<version>-1-x86_64.pkg.tar.zst`. Nothing in the recipe needs the network:
+`release/sidetone-<version>-1-x86_64.pkg.tar.zst`. Nothing in the recipe needs the network:
 the archive is the app that electron-builder already built, so all four files come from one
 commit.
 

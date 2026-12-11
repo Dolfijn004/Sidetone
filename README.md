@@ -6,9 +6,10 @@ hotkeys stay where they are; only the name, the window and the installer file ch
 A soundboard for playing clips into Discord, games or voice chat, with global hotkeys,
 per-sound routing and microphone passthrough.
 
-**Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Arch and derivatives) from
-source or as an AppImage. Sidetone is free software under the GNU General Public License,
-version 3. The Windows installer is not signed with a commercial certificate.
+**Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Fedora/openSUSE, Arch and
+derivatives) as a distro package, an AppImage or from source. Sidetone is free software
+under the GNU General Public License, version 3. The Windows installer is not signed with
+a commercial certificate.
 
 ## Features
 
@@ -23,9 +24,10 @@ version 3. The Windows installer is not signed with a commercial certificate.
   downloading its own audio, so the sound comes from the matching public track. No Spotify
   account is needed.
 - **Global hotkeys** — trigger pads and stop everything while another app is focused.
-- **Stream Dock** — a **Deck** page for the Ajazz Stream Dock AKP03E (tested on Windows):
-  six screen keys, three side keys and three encoder presses, each with one sound. Hold a
-  key to repeat it, and press again to stop. The deck stays off until you turn it on.
+- **Stream Deck and Stream Dock** — a **Deck** page for 31 models from Ajazz/Mirabox and
+  Elgato, including the Ajazz AKP03E (the only model tried on a real deck). Screen keys,
+  side keys and encoder presses each take one sound. Hold a key to repeat it, and press
+  again to stop. The deck stays off until you turn it on.
 - **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
   sounds through one input.
 - **Recording** — capture a microphone, the cable or Windows system audio, including one
@@ -37,7 +39,8 @@ version 3. The Windows installer is not signed with a commercial certificate.
 - **Profiles and backups** — save sounds, settings and hotkeys to a `.sbprofile`, or restore
   a profile or an automatic pre-restore backup after a conflict check.
 - **Desktop behavior** — close to tray, Start with Windows (start at login on Linux), and
-  in-app updates from 1.0.1 onward. Updates are Windows-only.
+  in-app updates from 1.0.1 onward. The installer and the AppImage update themselves; a
+  distro package names the command for its package manager.
 
 ## Install
 
@@ -57,24 +60,25 @@ Linux comes as a package for your distro, or as one self-contained AppImage. Tak
 from the [releases page](https://github.com/Dolfijn004/Sidetone/releases):
 
 ```bash
-sudo apt install ./Sidetone-<version>.deb            # Debian 12, Ubuntu 24.04+
-sudo dnf install ./Sidetone-<version>.rpm            # Fedora, openSUSE
-sudo pacman -U ./Sidetone-<version>-1-x86_64.pkg.tar.zst   # Arch Linux
+sudo apt install ./Sidetone-<version>.deb                  # Debian 12, Ubuntu 24.04+
+sudo dnf install ./Sidetone-<version>.rpm                  # Fedora
+sudo zypper install ./Sidetone-<version>.rpm               # openSUSE
+sudo pacman -U ./sidetone-<version>-1-x86_64.pkg.tar.zst   # Arch Linux
 ```
 
-The package brings the tray library, `ffmpeg` and `espeak-ng` with it, adds a menu entry
-and puts the app in `/opt`. Updates arrive through the same package manager; the settings
-panel names the command. Prefer one file? Use the AppImage:
+The package brings the tray library, `ffmpeg`, `espeak-ng` and `libusb-1.0-0` with it,
+adds a menu entry and puts the app in `/opt`. Updates arrive through the same package
+manager; the settings panel names the command. Prefer one file? Use the AppImage:
 
 ```bash
 chmod +x Sidetone-<version>.AppImage
 ./Sidetone-<version>.AppImage
 ```
 
-Ubuntu 24.04 needs `libfuse2t64` and `fuse` for that; without FUSE use
-`APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-<version>.AppImage`. The AppImage updates itself
-from the release page. To build the packages or run the app from source (Node.js 20 or
-newer):
+FUSE is only needed for the AppImage: `libfuse2t64` and `fuse` on Ubuntu 24.04, `fuse` on
+Debian 12, `fuse2` on Arch. Without FUSE, start it with
+`APPIMAGE_EXTRACT_AND_RUN=1 ./Sidetone-<version>.AppImage`. The AppImage updates itself.
+To build the packages or run the app from source (Node.js 20 or newer):
 
 ```bash
 sudo apt install ffmpeg espeak-ng libayatana-appindicator3-1   # Debian/Ubuntu
@@ -232,7 +236,7 @@ You need Node.js 20 or newer and Git.
 2. `npm start` — build and open the app.
 3. `npm test` — build and run the unit tests.
 4. `npm run dist` — write `Sidetone-Setup-<version>-local.exe` to `release/`. This step is
-   Windows-only; `docs/linux.md` shows the Linux build and the AppImage.
+   Windows-only; `docs/linux.md` shows the Linux packages and the AppImage.
 
 `npm run dist` makes a local installer. It needs no tag and no clean tree. It runs
 `npm run license:check` first, so the license and notice text must be in place. The file

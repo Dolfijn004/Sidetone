@@ -13,7 +13,7 @@ matching source. Run these steps in order.
 | `npm run dist:release` | Release installer. Runs `release:check`. |
 | `npm run dist:linux` | The AppImage, the `.deb` and the `.rpm` in `release/`. |
 | `npm run dist:linux:dir` | Only `release/linux-unpacked`, the input for the Arch package. |
-| `npm run package:arch` | The Arch package, `release/Sidetone-<version>-1-x86_64.pkg.tar.zst`. Needs Arch and `base-devel`. |
+| `npm run package:arch` | The Arch package, `release/sidetone-<version>-1-x86_64.pkg.tar.zst`. Needs Arch and `base-devel`. |
 
 The Linux files need `rpm`, `fakeroot`, `binutils` and `xz-utils` on the build host (`sudo
 apt install rpm fakeroot binutils xz-utils`). `ar` from `binutils` is missing from a lean
