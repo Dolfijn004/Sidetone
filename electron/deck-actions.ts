@@ -2,9 +2,10 @@
  * What a press on the deck does. Kept apart from the hardware and from
  * Electron, so both can be tested on their own.
  *
- * Every control can carry a sound: the six screen keys, the three side keys and
- * the three encoder presses. A control with no sound keeps its normal job
- * (pointing at a slot, stopping everything, the volume).
+ * Every control can carry a sound: a screen key, a side key and an encoder
+ * press. A control with no sound keeps its normal job (pointing at a slot,
+ * stopping everything, the volume). A 15-key deck has no side keys and no
+ * encoders, so its keys only ever play the sound on them.
  *
  * A press and a release are separate actions: the window needs the release to
  * stop repeating while a control stays down.
@@ -22,6 +23,17 @@ export type DeckAction =
   | { type: 'volume'; target: DeckVolumeTarget; delta: number }
   | { type: 'mute'; target: DeckVolumeTarget }
   | { type: 'select'; slot: number };
+
+/** How many controls of each kind the connected model has. */
+export type DeckCounts = {
+  /** Screen keys that take a sound, and the slots that next to each other. */
+  keys: number;
+  side: number;
+  encoders: number;
+};
+
+/** The Ajazz layout, for a state file that was written before a model was known. */
+export const DEFAULT_COUNTS: DeckCounts = { keys: 6, side: 3, encoders: 3 };
 
 export type DeckState = {
   version: number;
@@ -136,12 +148,13 @@ export function slotSound(state: DeckState, slot: number): string {
   return controlSound(state, 'key', slot);
 }
 
-function wrapSlot(slot: number): number {
-  return ((slot % SLOT_COUNT) + SLOT_COUNT) % SLOT_COUNT;
+function wrapSlot(slot: number, count = DEFAULT_COUNTS.keys): number {
+  const size = Math.max(1, count);
+  return ((slot % size) + size) % size;
 }
 
-export function nextSlot(slot: number, delta: number): number {
-  return wrapSlot(slot + delta);
+export function nextSlot(slot: number, delta: number, count = DEFAULT_COUNTS.keys): number {
+  return wrapSlot(slot + delta, count);
 }
 
 /** A stable name for one control, so a release finds its own hold again. */
@@ -163,28 +176,43 @@ export function controlName(kind: DeckControlKind, index: number): string {
  *   encoder 3 twist  master volume
  *   encoder 3 press  its sound, or mute the master volume
  *
+ * A 15-key deck has only screen keys, so each of its keys plays its own sound
+ * and does nothing else when it has none.
+ *
  * A control with a sound sends a press and a release; the window repeats the
  * sound while the control stays down and stops it on the next press.
  */
-export function actionForInput(input: DeckInput, state: DeckState): DeckAction | null {
+export function actionForInput(
+  input: DeckInput,
+  state: DeckState,
+  counts: DeckCounts = DEFAULT_COUNTS,
+): DeckAction | null {
   if (input.type === 'key') {
-    const isScreenKey = input.index < SLOT_COUNT;
+    const isScreenKey = input.index < counts.keys;
     const kind: DeckControlKind = isScreenKey ? 'key' : 'side';
-    const index = isScreenKey ? input.index : input.index - SLOT_COUNT;
+    const index = isScreenKey ? input.index : input.index - counts.keys;
     const soundId = controlSound(state, kind, index);
     if (!input.down) {
       return soundId ? { type: 'release', control: controlName(kind, index) } : null;
     }
     if (soundId) return { type: 'press', control: controlName(kind, index), soundId };
-    if (input.index === 6) return { type: 'select', slot: nextSlot(state.selected, -1) };
-    if (input.index === 7) return { type: 'stopAll' };
-    if (input.index === 8) return { type: 'select', slot: nextSlot(state.selected, 1) };
+    // The side keys only exist on the 9-control deck; their fallback jobs are
+    // numbered from the first side key.
+    if (counts.side > 0 && input.index === counts.keys) {
+      return { type: 'select', slot: nextSlot(state.selected, -1, counts.keys) };
+    }
+    if (counts.side > 0 && input.index === counts.keys + 1) return { type: 'stopAll' };
+    if (counts.side > 0 && input.index === counts.keys + 2) {
+      return { type: 'select', slot: nextSlot(state.selected, 1, counts.keys) };
+    }
     return null;
   }
 
   if (input.type === 'encoderTwist') {
     if (input.index === 0) return { type: 'volume', target: 'sounds', delta: input.delta };
-    if (input.index === 1) return { type: 'select', slot: nextSlot(state.selected, input.delta) };
+    if (input.index === 1) {
+      return { type: 'select', slot: nextSlot(state.selected, input.delta, counts.keys) };
+    }
     if (input.index === 2) return { type: 'volume', target: 'master', delta: input.delta };
     return null;
   }
@@ -192,7 +220,9 @@ export function actionForInput(input: DeckInput, state: DeckState): DeckAction |
   // The middle encoder falls back to the slot it points at.
   const fallback = input.index === 1 ? slotSound(state, state.selected) : '';
   const soundId = controlSound(state, 'encoder', input.index) || fallback;
-  if (!input.down) return soundId ? { type: 'release', control: controlName('encoder', input.index) } : null;
+  if (!input.down) {
+    return soundId ? { type: 'release', control: controlName('encoder', input.index) } : null;
+  }
   if (soundId) return { type: 'press', control: controlName('encoder', input.index), soundId };
   if (input.index === 0) return { type: 'mute', target: 'sounds' };
   if (input.index === 2) return { type: 'mute', target: 'master' };

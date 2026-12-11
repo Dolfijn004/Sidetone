@@ -30,14 +30,14 @@ test('a new deck starts with every control free and the deck switched off', () =
   const state = defaultDeckState();
   assert.equal(state.enabled, false);
   assert.equal(state.version, DECK_STATE_VERSION);
-  assert.deepEqual(state.slots, ['', '', '', '', '', '']);
+  assert.deepEqual(state.slots, Array.from({ length: 36 }, () => ''), 'room for a 36-key deck');
   assert.deepEqual(state.side, ['', '', '']);
   assert.deepEqual(state.encoders, ['', '', '']);
   assert.equal(state.selected, 0);
   assert.equal(state.repeatMs, DECK_REPEAT_MS, 'a held key repeats every 150 ms by default');
 });
 
-test('a broken file still gives six keys, three side keys and three encoders', () => {
+test('a broken file still gives every key, three side keys and three encoders', () => {
   const state = normalizeDeckState({
     enabled: 'yes',
     slots: ['a', 7, null, 'b'],
@@ -46,16 +46,16 @@ test('a broken file still gives six keys, three side keys and three encoders', (
     selected: 99,
   });
   assert.equal(state.enabled, false, 'only a real true switches the deck on');
-  assert.deepEqual(state.slots, ['a', '', '', 'b', '', '']);
+  assert.deepEqual(state.slots, ['a', '', '', 'b', ...Array.from({ length: 32 }, () => '')]);
   assert.deepEqual(state.side, ['s1', '', '']);
   assert.deepEqual(state.encoders, ['e1', '', '']);
-  assert.equal(state.selected, 5, 'clamped');
+  assert.equal(state.selected, 35, 'clamped to the last slot');
 
   const short = normalizeDeckState({ slots: ['a', 'b'] });
-  assert.equal(short.slots.length, 6);
+  assert.equal(short.slots.length, 36);
   assert.equal(short.side.length, 3);
   assert.equal(short.encoders.length, 3);
-  assert.equal(normalizeDeckState(null).slots.length, 6);
+  assert.equal(normalizeDeckState(null).slots.length, 36);
 });
 
 test('the repeat tempo from deck.json is kept between 80 and 1000 ms', () => {
@@ -132,7 +132,7 @@ test('a control can be cleared again', () => {
 
 test('an unknown control or index changes nothing', () => {
   const state = defaultDeckState();
-  assert.equal(setControlSound(state, 'key', 6, 'x'), state);
+  assert.equal(setControlSound(state, 'key', 36, 'x'), state);
   assert.equal(setControlSound(state, 'key', -1, 'x'), state);
   assert.equal(setControlSound(state, 'encoder', 3, 'x'), state);
   assert.equal(controlSound(state, 'side', 3), '');
@@ -218,7 +218,7 @@ test('assignments for every control are written to deck.json and read back', () 
 
   const second = createDeck(options);
   const snapshot = second.snapshot();
-  assert.deepEqual(snapshot.slots, ['sound-1', '', '', 'sound-4', '', '']);
+  assert.deepEqual(snapshot.slots, ['sound-1', '', '', 'sound-4', ...Array.from({ length: 32 }, () => '')]);
   assert.deepEqual(snapshot.side, ['', 'stop-jingle', '']);
   assert.deepEqual(snapshot.encoders, ['', '', 'volume-blip']);
   assert.equal(snapshot.selected, 2);
@@ -250,7 +250,7 @@ test('a missing deck.json is not an error', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-deck-'));
   const state = readDeckState(deckStatePath(root));
   assert.equal(state.enabled, false);
-  assert.equal(state.slots.length, 6);
+  assert.equal(state.slots.length, 36);
   assert.equal(state.side.length, 3);
   fs.rmSync(root, { recursive: true, force: true });
 });

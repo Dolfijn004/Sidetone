@@ -297,13 +297,28 @@ export function defaultSettings(): Settings {
 }
 
 /** How the deck connection stands; keep in sync with electron/deck.ts. */
-export type DeckStatus = 'off' | 'busy' | 'missing' | 'connected' | 'error';
+export type DeckStatus = 'off' | 'busy' | 'missing' | 'unsupported' | 'connected' | 'error';
+
+/** The model the app drives, as the page needs it: key count, grid and picture. */
+export type DeckModelCard = {
+  id: string;
+  name: string;
+  keys: number;
+  displays: number;
+  side: number;
+  encoders: number;
+  cols: number;
+  rows: number;
+  image: { width: number; rotation: 0 | 90 | 180 | 270; format: 'jpeg' | 'bmp' };
+};
 
 export type DeckSnapshot = {
   enabled: boolean;
   status: DeckStatus;
   message: string;
   device: { name: string; serial: string } | null;
+  /** Null until a deck is recognised; the page then draws the Ajazz layout. */
+  model: DeckModelCard | null;
   /** Sound id per screen key, or '' for a free slot. */
   slots: string[];
   /** Sound id per side key, or '' for its normal job. */
@@ -338,6 +353,8 @@ export interface Api {
   ): Promise<DeckSnapshot>;
   selectDeckSlot(slot: number): Promise<DeckSnapshot>;
   setDeckImages(images: { slot: number; data: string }[]): Promise<void>;
+  /** Copies the deck report (HID devices, chosen model, first reports) and returns it. */
+  copyDeckReport(): Promise<string>;
   /** Feeds one deck report, for a live check without a finger. */
   injectDeckReport(bytes: number[]): Promise<boolean>;
   onDeckState(cb: (state: DeckSnapshot) => void): void;

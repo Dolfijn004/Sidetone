@@ -2082,7 +2082,8 @@ function registerIpc(): void {
       status: 'off',
       message: 'The deck is off.',
       device: null,
-      slots: ['', '', '', '', '', ''],
+      model: null,
+      slots: Array.from({ length: 36 }, () => ''),
       side: ['', '', ''],
       encoders: ['', '', ''],
       selected: 0,
@@ -2114,6 +2115,16 @@ function registerIpc(): void {
       return true;
     });
   }
+  // The deck report is the one file a user can send back when a deck is not
+  // recognised: the HID devices, the model that was chosen and the first
+  // reports in hex. It goes to the clipboard, like the app diagnostics.
+  ipcMain.handle('deck:report', () => {
+    if (!deck) return '';
+    const text = deck.report();
+    clipboard.writeText(text);
+    log('[deck] report copied');
+    return text;
+  });
   ipcMain.handle('deck:images', (_event, payload: unknown) => {
     if (!deck || !Array.isArray(payload)) return;
     for (const entry of payload) {
@@ -3048,6 +3059,7 @@ if (!app.requestSingleInstanceLock()) {
     await ensureLinuxSink();
     deck = createDeck({
       userData: app.getPath('userData'),
+      appVersion: app.getVersion(),
       log,
       onState: (snapshot) => win?.webContents.send('deck:state', snapshot),
       onAction: (action) => win?.webContents.send('deck:action', action),

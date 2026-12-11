@@ -1,0 +1,28 @@
+# Sidetone deck access on Linux.
+#
+# node-hid opens the deck through /dev/hidraw*, which root owns by default.
+# Install this file so the user who runs Sidetone can read and write the deck:
+#
+#   sudo cp build/70-sidetone-deck.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+#
+# Then unplug the deck and plug it back in.
+#
+# One rule per vendor. The model table in electron/deck-families.ts decides
+# which product ids are actually driven; a rule for a vendor we do not drive
+# yet only saves an edit when that model is added.
+
+# Ajazz: AKP03E (0300:3002), AKP03, AKP03R, AKP153E/R rev. 2.
+KERNEL=="hidraw*", ATTRS{idVendor}=="0300", MODE="0660", TAG+="uaccess"
+
+# Mirabox: 293, 293 V2.5/V3/S V3, K1 Pro, N4 family.
+KERNEL=="hidraw*", ATTRS{idVendor}=="5500", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="6603", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="5548", MODE="0660", TAG+="uaccess"
+
+# Fifine and upHere: the same 293 V3 board in another case.
+KERNEL=="hidraw*", ATTRS{idVendor}=="3142", MODE="0660", TAG+="uaccess"
+KERNEL=="hidraw*", ATTRS{idVendor}=="1200", MODE="0660", TAG+="uaccess"
+
+# Elgato: MK.2 and its 15-key boards, XL, +, + XL, Neo, Pedal, Mini, 2017.
+KERNEL=="hidraw*", ATTRS{idVendor}=="0fd9", MODE="0660", TAG+="uaccess"
