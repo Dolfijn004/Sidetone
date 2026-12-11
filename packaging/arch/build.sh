@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds Sidetone-<version>-1-x86_64.pkg.tar.zst from release/linux-unpacked.
+# Builds sidetone-<version>-1-x86_64.pkg.tar.zst from release/linux-unpacked.
 #
 # Runs on Arch Linux (makepkg). From another distro, use build-in-container.sh,
 # which copies the tree into archlinux:latest and runs this script there.

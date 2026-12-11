@@ -88,6 +88,9 @@ jobs:
           npm run dist:linux
           ls -l release/*.AppImage release/*.deb release/*.rpm release/latest-linux.yml
 
+      - name: Check the Linux install path
+        run: npm run check:linux-paths
+
   # Reads the version, makes the tag, and creates the release with its notes.
   # The two build jobs below add their own files to that release.
   prepare:
@@ -177,7 +180,7 @@ jobs:
             files: release/Sidetone-Setup-*.exe release/latest.yml
           - os: ubuntu-latest
             name: Linux
-            command: npm run release:check && npm run dist:linux
+            command: npm run release:check && npm run dist:linux && npm run check:linux-paths
             # latest-linux.yml lets the AppImage update itself; the deb and the
             # rpm let the package manager do it.
             files: release/Sidetone-*.AppImage release/Sidetone-*.deb release/Sidetone-*.rpm release/latest-linux.yml
