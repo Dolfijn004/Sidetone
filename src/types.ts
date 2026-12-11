@@ -110,6 +110,9 @@ export type UpdateStatus =
   | 'up-to-date'
   | 'error';
 
+/** Which update path a copy uses: installer, AppImage, a distro package, or none. */
+export type UpdateMode = 'installer' | 'appimage' | 'package' | 'none';
+
 /** Keep in sync with electron/updater.ts. */
 export type UpdateState = {
   status: UpdateStatus;
@@ -117,6 +120,13 @@ export type UpdateState = {
   availableVersion?: string;
   progress: number;
   error?: string;
+  mode: UpdateMode;
+  /** The command that installs the new version with the package manager. */
+  command?: string;
+  /** The release file that belongs to this copy. */
+  asset?: string;
+  /** The release page, for the button in package mode. */
+  releasePage?: string;
 };
 
 /** One audio device as the renderer sees it, for the diagnostics report. */

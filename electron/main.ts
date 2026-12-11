@@ -442,6 +442,9 @@ let fuseReport: { present: boolean; hint: string } | null = null;
 
 async function linuxFuseReport(): Promise<{ present: boolean; hint: string }> {
   if (isWindows) return { present: true, hint: '' };
+  // Only an AppImage mounts a file system. A package or a source run never needs
+  // FUSE, so the banner would be wrong advice there.
+  if (!process.env.APPIMAGE) return { present: true, hint: '' };
   if (fuseReport) return fuseReport;
   const device = await fsp.access('/dev/fuse').then(() => true).catch(() => false);
   const library = await new Promise<boolean>((resolve) => {

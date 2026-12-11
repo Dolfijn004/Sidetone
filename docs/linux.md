@@ -1,13 +1,14 @@
 # Sidetone on Linux
 
-Sidetone runs on Linux from source or from the AppImage. Everything that works on Windows
-works here too, except the in-app updater, Chromium's "System audio" capture and a tested
-Stream Dock. The first two have a Linux replacement; see below. The deck page ships, but no
+Sidetone runs on Linux from a distro package, from the AppImage, or from the source tree.
+Everything that works on Windows works here too, except Chromium's "System audio" capture
+and a tested Stream Dock. The first has a Linux replacement and the deck page ships, but no
 deck was tested on Linux.
 
-Tested on Debian 12 (bookworm), Ubuntu 24.04 and Arch Linux: the build and the unit
-tests on Xvfb/X11, then the real app with a null sink, a tray host and, on Ubuntu, a
-headless Weston session. The measurements are in [Tested behaviour](#tested-behaviour).
+Tested on Debian 12 (bookworm), Ubuntu 24.04, Fedora 41 and Arch Linux: the build and the
+unit tests on Xvfb/X11, then the installed package with a null sink and a tray host. The
+measurements are in [Tested behaviour](#tested-behaviour) and per distro in
+[linux-test-results.md](linux-test-results.md).
 
 ## Install the system packages
 
@@ -52,6 +53,26 @@ unzip -q /tmp/electron.zip -d node_modules/electron/dist
 printf electron > node_modules/electron/path.txt
 ```
 
+## Install a package
+
+Every release carries three Linux packages and the AppImage, all built from one commit:
+
+| File | For | Install |
+| --- | --- | --- |
+| `Sidetone-<version>.deb` | Debian 12, Ubuntu 24.04 and newer | `sudo apt install ./Sidetone-<version>.deb` |
+| `Sidetone-<version>.rpm` | Fedora, openSUSE | `sudo dnf install ./Sidetone-<version>.rpm` |
+| `Sidetone-<version>-1-x86_64.pkg.tar.zst` | Arch Linux | `sudo pacman -U ./Sidetone-<version>-1-x86_64.pkg.tar.zst` |
+| `Sidetone-<version>.AppImage` | one file, no install | see [AppImage](#appimage) |
+
+The package installs itself under `/opt` and adds a menu entry, an icon and a `sidetone`
+command. The package manager also installs what the app uses: the appindicator library for
+the tray, `ffmpeg` for link import and `espeak-ng` for text to speech. On Arch the package
+ships in `/opt/sidetone`; the deb and rpm use `/opt/Sidetone`.
+
+**FUSE is not a dependency of these packages.** A package runs from disk, so nothing
+mounts and FUSE is never needed. Only the AppImage mounts itself, and the banner it shows
+names the FUSE package for your distro.
+
 ## Build and run
 
 ```bash
@@ -60,6 +81,51 @@ npm start          # build and open the app
 npm test           # build and run the unit tests
 npm run typecheck  # types only
 ```
+
+## Build the packages
+
+The same commit makes all four files. Tools: Node.js 20 or newer, and on the build host
+`rpm`, `fakeroot` and `binutils` (for `ar`) plus `xz-utils` for the deb and the rpm
+(`sudo apt install rpm fakeroot binutils xz-utils`, or `sudo dnf install rpm-build binutils
+xz`). `package.json` also needs `homepage`, `deb.maintainer` and `rpm.maintainer`: without
+them electron-builder stops at the deb or the rpm, and the deb maintainer does not count for
+the rpm. Arch's `makepkg` only exists on Arch, so that step runs in an
+`archlinux` container.
+
+```bash
+npm run dist:linux        # release/: AppImage, .deb and .rpm
+npm run dist:linux:dir    # release/linux-unpacked only, the input for the Arch package
+npm run package:arch      # Arch package, on Arch with base-devel
+```
+
+Without Arch at hand, the container does the same thing:
+
+```bash
+docker run --rm -v "$PWD:/src" -v "$PWD/release:/out" \
+  archlinux:latest bash /src/packaging/arch/build-in-container.sh
+```
+
+`packaging/arch/build.sh` packs `release/linux-unpacked`, fills the version and the two
+checksums into `packaging/arch/PKGBUILD.in`, and runs `makepkg`. The result is
+`release/Sidetone-<version>-1-x86_64.pkg.tar.zst`. Nothing in the recipe needs the network:
+the archive is the app that electron-builder already built, so all four files come from one
+commit.
+
+The release workflow builds the packages on every pull request and adds them to the release
+when the version is new (`.github/workflows/release-checks.yml`).
+
+## What is in the package
+
+| Part | Where it comes from | Why |
+| --- | --- | --- |
+| Electron, Chromium, the app, the deck driver | inside the package | already in every build |
+| Tray library | package dependency | Electron loads the system appindicator at runtime. One copy per distro is smaller and safer than a bundled copy. `libayatana-appindicator3-1` on Debian and Ubuntu, `libayatana-appindicator` on Arch, `libayatana-appindicator-gtk3` on Fedora, `libayatana-appindicator3-1` on openSUSE |
+| `ffmpeg` | package dependency | a static build adds about 80 MB to every file and its GPL needs a license and source offer in the release (`RELEASING.md`). Every distro ships `ffmpeg`; Fedora names it `ffmpeg-free` |
+| `espeak-ng` and its voices | package dependency | the voices are a data folder plus shared libraries. A copy taken from the build host breaks on another glibc |
+| `yt-dlp` | the app downloads it on first use | it is a per-platform binary that changes often; this is already the rule for Windows |
+
+The deb and the rpm name FUSE-free dependencies on purpose: only the AppImage mounts a
+file system.
 
 The library lives in `~/.config/Sidetone` (`library.json`, `sounds/`, `covers/`,
 `sidetone.log`). Set `SIDETONE_USER_DATA=/tmp/sb-test` to use a throwaway folder, which
@@ -140,9 +206,11 @@ Chromium captures the computer's own output only on Windows. That is why the
 | Recording "System audio" as on Windows | no, use a monitor source |
 | Link import (yt-dlp + ffmpeg) | yes, `yt-dlp_linux` and the system `ffmpeg` |
 | Text to speech | yes, through `espeak-ng` |
-| In-app updates | no; update from source or from your distro |
+| In-app updates | the AppImage replaces itself; a package names the new file and the command |
+| `.deb` for Debian and Ubuntu | yes, `npm run dist:linux` |
+| `.rpm` for Fedora and openSUSE | yes, `npm run dist:linux` |
+| Arch package (`.pkg.tar.zst`) | yes, `npm run package:arch` |
 | AppImage | yes, `npm run dist:linux` |
-| `.deb`, `.rpm`, a package-manager install | not built yet |
 
 ## Known limits
 
@@ -154,8 +222,8 @@ Chromium captures the computer's own output only on Windows. That is why the
   the **Show window** hotkey or a restart.
 - **Text to speech** uses the voices of `espeak-ng`, not the system speech service. Without
   the package the panel says so and the line cannot be generated.
-- **Updates.** The updater replaces the NSIS installer only. The panel shows that in-app
-  updates are unavailable.
+- **Updates.** The AppImage replaces its own file; a package install hands the command to
+  the package manager. A source run says so in the panel. See [Updates](#updates).
 - **Start at login.** The entry in `~/.config/autostart` points at the AppImage or source
   path. If you move that file, tick the setting off and on again.
 
@@ -293,9 +361,9 @@ real deck, and the Windows build.
 
 ## AppImage
 
-`npm run dist:linux` builds `release/Sidetone-<version>.AppImage` with electron-builder. The
-file carries Electron, so the target machine needs no Node.js. It is the same version and
-name as the Windows installer.
+`npm run dist:linux` builds `release/Sidetone-<version>.AppImage` next to the deb and the
+rpm. The file carries Electron, so the target machine needs no Node.js. It is the same
+version and name as the Windows installer.
 
 ```bash
 chmod +x Sidetone-<version>.AppImage
@@ -325,8 +393,35 @@ When FUSE is missing, the app shows a banner with the package names above as soo
 runs, and writes `[fuse] libfuse.so.2 or /dev/fuse is missing` to `sidetone.log`.
 
 The app writes to `~/.config/Sidetone` and creates the `Soundboard` sink on start, exactly
-like the source build. There is no `.deb`, no `.rpm` and no AppImage desktop integration:
-the file is meant to run from wherever you put it.
+like the source build. The AppImage has no desktop integration of its own: the file is
+meant to run from wherever you put it. Use a package if you want a menu entry.
+
+## Updates
+
+How an update arrives depends on how this copy was installed:
+
+| Copy | What the panel does |
+| --- | --- |
+| Windows installer | downloads and replaces itself; this did not change |
+| AppImage | downloads the new AppImage, checks it, and swaps it in when you quit |
+| `.deb`, `.rpm`, pacman | names the new release file and gives the command, for example `sudo apt install --only-upgrade sidetone` |
+| source run | says that this copy comes from the checkout |
+
+The app knows its own kind from `APPIMAGE` or from `/usr/share/sidetone/installed-by`,
+which the packages write. The panel never writes into `/opt`; the package manager owns
+those files.
+
+The AppImage downloads `latest-linux.yml` from the release and compares the SHA-512 in it
+with the new file before replacing anything, so a half download never overwrites a working
+app. The old file is kept as `<name>.old` until the new one starts.
+
+A package install only reads the version in the release and the list of files. It never
+downloads or installs anything itself, because `apt`, `dnf` and `pacman` are the only ones
+allowed to change `/opt`.
+
+For a test or a local mirror, `SIDETONE_UPDATE_URL` points the AppImage at another folder
+with the release files and `latest-linux.yml`; `SIDETONE_UPDATE_FEED` points a package
+install at another release JSON.
 
 ## Container test
 

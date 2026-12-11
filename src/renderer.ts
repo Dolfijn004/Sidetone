@@ -277,9 +277,13 @@ function renderUpdateState(next: UpdateState): void {
   if (next.status === 'unavailable')
     message = isWindows
       ? 'Updates are available in the installed app.'
-      : 'In-app updates replace the Windows installer only. On Linux, download the new AppImage from the release page.';
+      : 'This copy runs from the source tree. Update the checkout instead.';
   else if (next.status === 'checking') message = 'Checking for updates…';
-  else if (next.status === 'available') message = `Version ${next.availableVersion ?? 'new'} is available.`;
+  else if (next.status === 'available')
+    message =
+      next.mode === 'package'
+        ? `Version ${next.availableVersion ?? 'new'} is out${next.asset ? ` as ${next.asset}` : ''}. Install it with: ${next.command ?? 'your package manager'}`
+        : `Version ${next.availableVersion ?? 'new'} is available.`;
   else if (next.status === 'downloading') message = `Downloading ${next.progress}%…`;
   else if (next.status === 'ready') message = `Version ${next.availableVersion ?? 'new'} is ready. Restart to install.`;
   else if (next.status === 'up-to-date') message = "You're up to date.";
@@ -295,7 +299,7 @@ function renderUpdateState(next: UpdateState): void {
   updateProgressEl.value = next.progress;
 
   if (next.status === 'available') {
-    updateActionBtn.textContent = 'Download update';
+    updateActionBtn.textContent = next.mode === 'package' ? 'Copy command and open release' : 'Download update';
     updateActionBtn.disabled = false;
   } else if (next.status === 'ready') {
     updateActionBtn.textContent = 'Restart and install';

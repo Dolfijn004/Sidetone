@@ -11,6 +11,15 @@ matching source. Run these steps in order.
 | `npm run release:check` | Adds the clean tree, tag, origin and release note checks. |
 | `npm run dist` | Local installer, `Sidetone-Setup-<version>-local.exe`. Runs `license:check`. No tag is needed. |
 | `npm run dist:release` | Release installer. Runs `release:check`. |
+| `npm run dist:linux` | The AppImage, the `.deb` and the `.rpm` in `release/`. |
+| `npm run dist:linux:dir` | Only `release/linux-unpacked`, the input for the Arch package. |
+| `npm run package:arch` | The Arch package, `release/Sidetone-<version>-1-x86_64.pkg.tar.zst`. Needs Arch and `base-devel`. |
+
+The Linux files need `rpm`, `fakeroot`, `binutils` and `xz-utils` on the build host (`sudo
+apt install rpm fakeroot binutils xz-utils`). `ar` from `binutils` is missing from a lean
+container, and fpm stops without it. The Arch package builds in a container when the host is not Arch:
+`docker run --rm -v "$PWD:/src" -v "$PWD/release:/out" archlinux:latest bash
+/src/packaging/arch/build-in-container.sh`.
 
 ## Before the tag
 

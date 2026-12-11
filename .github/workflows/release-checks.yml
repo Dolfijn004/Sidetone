@@ -78,10 +78,15 @@ jobs:
       - name: Build and test
         run: npm test
 
-      - name: Build the AppImage
+      - name: Tools for the deb and the rpm
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot binutils xz-utils
+
+      - name: Build the AppImage, the deb and the rpm
         run: |
           npm run dist:linux
-          ls -l release/*.AppImage
+          ls -l release/*.AppImage release/*.deb release/*.rpm release/latest-linux.yml
 
   # Reads the version, makes the tag, and creates the release with its notes.
   # The two build jobs below add their own files to that release.
@@ -173,10 +178,16 @@ jobs:
           - os: ubuntu-latest
             name: Linux
             command: npm run release:check && npm run dist:linux
-            # In-app updates stay Windows-only, so latest-linux.yml is not uploaded.
-            files: release/Sidetone-*.AppImage
+            # latest-linux.yml lets the AppImage update itself; the deb and the
+            # rpm let the package manager do it.
+            files: release/Sidetone-*.AppImage release/Sidetone-*.deb release/Sidetone-*.rpm release/latest-linux.yml
+          - os: ubuntu-latest
+            name: Arch
+            # makepkg refuses to run as root, so the recipe builds in a container.
+            command: npm run release:check && npm run dist:linux:dir && docker run --rm -v "$PWD:/src" -v "$PWD/release:/out" archlinux:latest bash /src/packaging/arch/build-in-container.sh
+            files: release/*.pkg.tar.zst
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -193,6 +204,12 @@ jobs:
 
       - name: Install
         run: npm ci
+
+      - name: Tools for the deb and the rpm
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm fakeroot binutils xz-utils
 
       - name: Build the ${{ matrix.name }} installer
         shell: bash

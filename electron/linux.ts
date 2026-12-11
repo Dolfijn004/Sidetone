@@ -94,3 +94,66 @@ export async function setLinuxAutostart(
   await fsp.mkdir(path.dirname(file), { recursive: true });
   await fsp.writeFile(file, autostartEntry(exec, args), 'utf8');
 }
+
+// ------------------------------------------------------------------ packages
+
+export type InstallKind = 'appimage' | 'deb' | 'rpm' | 'pacman' | 'source';
+
+/**
+ * How this copy of the app got on the machine. The AppImage says so itself with
+ * `APPIMAGE`; a package leaves a marker file that its install script writes (see
+ * packaging/), because dpkg, rpm and pacman leave nothing the app can read.
+ */
+export function installKind(env: Record<string, string | undefined>, marker: string): InstallKind {
+  if ((env.APPIMAGE ?? '').trim()) return 'appimage';
+  const kind = marker.trim().toLowerCase();
+  if (kind === 'deb' || kind === 'rpm' || kind === 'pacman') return kind;
+  return 'source';
+}
+
+/** The command that installs the next version with the package manager. */
+export function packageUpdateCommand(kind: InstallKind): string {
+  switch (kind) {
+    case 'deb':
+      return 'sudo apt install --only-upgrade sidetone';
+    case 'rpm':
+      return 'sudo dnf upgrade --refresh sidetone';
+    case 'pacman':
+      return 'sudo pacman -Syu sidetone';
+    default:
+      return '';
+  }
+}
+
+/** The released file that belongs to this kind of install. */
+export function releaseAssetFor(kind: InstallKind, files: string[]): string {
+  const suffix =
+    kind === 'deb'
+      ? '.deb'
+      : kind === 'rpm'
+        ? '.rpm'
+        : kind === 'pacman'
+          ? '.pkg.tar.zst'
+          : kind === 'appimage'
+            ? '.AppImage'
+            : '';
+  return suffix ? (files.find((name) => name.endsWith(suffix)) ?? '') : '';
+}
+
+/** True when `next` is a later version than `current`. Compares numbers, not text. */
+export function isNewerVersion(current: string, next: string): boolean {
+  const parts = (value: string): number[] =>
+    value
+      .trim()
+      .replace(/^v/i, '')
+      .split('.')
+      .map((part) => Number.parseInt(part, 10));
+  const left = parts(current);
+  const right = parts(next);
+  for (let index = 0; index < Math.max(left.length, right.length); index += 1) {
+    const a = Number.isFinite(left[index]) ? left[index] : 0;
+    const b = Number.isFinite(right[index]) ? right[index] : 0;
+    if (a !== b) return b > a;
+  }
+  return false;
+}
