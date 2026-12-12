@@ -33,3 +33,15 @@ sets `globalThis.document` and `globalThis.window` and does
 `await import('../dist/renderer/deck.js')` with a compact DOM stub (canvas `getContext`
 returns null). Check the row count and the option count per row in one assertion before
 and after the fix.
+
+## The same checks on Linux from a PC without Docker
+
+2026-12-12, deck slot fix (`fix/deck-slot-choices`). This PC has no Docker and no WSL; the
+Ubuntu 24.04 container ran on the VPS over SSH (`/tmp/sidetone-linux`, image from
+`tests/containers/Dockerfile.ubuntu`). Three traps: 1) `node --test tests` fails on Node 22
+with `Cannot find module '/src/tests'`; use `node --test tests/*.test.mjs`. 2) `npm ci`
+stops at `Class extends value undefined` when a Node 22 tarball is unpacked over the
+image's Node 20 install; remove `/usr/local/lib/node_modules` and
+`/usr/local/bin/node`, `npm` and `npx` first. 3) On Node 20 the three tests that
+`await import('../dist/renderer/*.js')` fail without ESM detection; they pass on Node 22.
+Run the renderer probes with `Xvfb :99` and `electron --no-sandbox --disable-gpu`.
