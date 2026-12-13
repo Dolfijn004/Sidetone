@@ -69,6 +69,17 @@ sleep 6
 note "=== windows"
 xwininfo -root -tree 2>/dev/null | grep -iE 'sidetone|soundboard' | head -3 || note "(no window matched)"
 
+# The entry fields were checked at install time. With the window up, the class it
+# carries must match the entry, or the desktop cannot link the two.
+if [ "$CASE" != appimage-update ]; then
+  if bash /src/tests/containers/window-class-check.sh \
+    /usr/share/applications/sidetone.desktop 2>&1 | tee -a "$OUT.log"; then
+    echo '{"step":"window-class","ok":true}' >> "$RESULT"
+  else
+    echo '{"step":"window-class","ok":false}' >> "$RESULT"
+  fi
+fi
+
 node /src/tests/containers/package-check.mjs version 9222 2>&1 | tee -a "$RESULT"
 node /src/tests/containers/package-check.mjs check 9222 2>&1 | tee -a "$RESULT"
 

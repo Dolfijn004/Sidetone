@@ -29,6 +29,9 @@ if (step === 'verify') {
       problems.push(`the app reports ${app.label || 'no version'}, not ${version}`);
     }
   }
+  const wm = rows.find((row) => row.step === 'window-class');
+  if (!wm) problems.push('the window class check did not run');
+  else if (!wm.ok) problems.push('the window class does not match StartupWMClass in the entry');
   if (problems.length) {
     for (const problem of problems) console.log(`FAIL ${problem}`);
     process.exit(1);
