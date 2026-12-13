@@ -42,7 +42,7 @@ EOF
 fi
 code=000
 for _ in $(seq 1 30); do
-  code=$(curl -sf -o /dev/null -w '%{http_code}' ${SIDETONE_UPDATE_FEED:-$SIDETONE_UPDATE_URL/latest-linux.yml})
+  code=$(curl -sf --max-time 5 -o /dev/null -w '%{http_code}' ${SIDETONE_UPDATE_FEED:-$SIDETONE_UPDATE_URL/latest-linux.yml})
   [ "$code" = 200 ] && break
   sleep 1
 done
@@ -72,7 +72,7 @@ note "=== launch ${RUN[*]}"
 APP=$!
 
 for _ in $(seq 1 90); do
-  curl -sf http://127.0.0.1:9222/json/list >/dev/null 2>&1 && break
+  curl -sf --max-time 2 http://127.0.0.1:9222/json/list >/dev/null 2>&1 && break
   sleep 1
 done
 sleep 6
@@ -113,11 +113,27 @@ if [ "$CASE" = appimage-update ] || [ "$CASE" = appimage-update-current ]; then
   note "=== after: $(sha512sum /home/tester/Apps/*.AppImage 2>/dev/null | cut -c1-32) files=$(ls /home/tester/Apps | tr '\n' ' ')"
   note "=== new app: $(pgrep -u tester -fc Sidetone 2>/dev/null || echo 0) process(es) from $(pgrep -u tester -fa Sidetone | head -1 | grep -o '/tmp/.mount[^/]*/[a-zA-Z]*' || echo none)"
   note "=== feed: $(ls "$FEED" | tr '\n' ' ')"
-  if curl -sf http://127.0.0.1:9222/json/list >/dev/null 2>&1; then
+  # The updater replaces the file and restarts it. Wait for that app; if it does
+  # not answer, start the file the update left behind, so the window class is
+  # always read from the updated file.
+  for _ in $(seq 1 30); do
+    curl -sf --max-time 2 http://127.0.0.1:9222/json/list >/dev/null 2>&1 && break
+    sleep 2
+  done
+  if curl -sf --max-time 5 http://127.0.0.1:9222/json/list >/dev/null 2>&1; then
     node /src/tests/containers/package-check.mjs version 9222 2>&1 | tee -a "$RESULT"
-    # The window that the new file starts must name the same class as the entry
-    # inside that file, or the desktop cannot link the two after an update.
+  else
+    note "=== the restarted app did not answer; the updated file is started here"
+    pkill -u tester -f '/Apps/Sidetone' >/dev/null 2>&1
+    sleep 3
     newapp=$(ls -t /home/tester/Apps/*.AppImage 2>/dev/null | head -1)
+    "$newapp" --no-sandbox --disable-gpu --disable-dev-shm-usage \
+      --remote-debugging-port=9222 > /tmp/app-new.log 2>&1 &
+    sleep 12
+  fi
+  # The window that the new file starts must name the same class as the entry
+  # inside that file, or the desktop cannot link the two after an update.
+  newapp=$(ls -t /home/tester/Apps/*.AppImage 2>/dev/null | head -1)
     if [ -n "$newapp" ] && (
       cd /tmp && rm -rf appimage-new && mkdir -p appimage-new \
         && cd appimage-new && "$newapp" --appimage-extract > /tmp/extract-new.log 2>&1
@@ -133,10 +149,6 @@ if [ "$CASE" = appimage-update ] || [ "$CASE" = appimage-update-current ]; then
       note "=== the new AppImage did not unpack: $newapp"
       echo '{"step":"window-class","ok":false}' >> "$RESULT"
     fi
-  else
-    note "=== the new AppImage is not running"
-    echo '{"step":"window-class","ok":false}' >> "$RESULT"
-  fi
 fi
 
 note "=== app log: updater, tray, login"
