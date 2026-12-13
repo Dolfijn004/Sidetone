@@ -4,9 +4,11 @@
 #   CASE=deb    DISTRO=ubuntu FILE=/out/Sidetone-1.0.8.deb  bash linux-packages.sh
 #   CASE=rpm    DISTRO=fedora FILE=/out/Sidetone-1.0.8.rpm  bash linux-packages.sh
 #   CASE=pacman DISTRO=arch   FILE=/out/sidetone-1.0.8-1-x86_64.pkg.tar.zst bash linux-packages.sh
+#   CASE=appimage DISTRO=ubuntu FILE=/out/Sidetone-1.0.8.AppImage bash linux-packages.sh
 #   CASE=appimage-update DISTRO=ubuntu FILE=/out/Sidetone-1.0.8.AppImage \
 #     FEED=/out/update-feed bash linux-packages.sh
-# The AppImage case needs --device /dev/fuse --cap-add SYS_ADMIN.
+# The appimage case unpacks the file, so it needs no FUSE. The appimage-update
+# case does need --device /dev/fuse --cap-add SYS_ADMIN.
 set -uo pipefail
 CASE=${CASE:?CASE is required}
 DISTRO=${DISTRO:-unknown}
@@ -42,7 +44,7 @@ case "$CASE" in
     ;;
 esac 2>&1 | tee -a "${OUT}.log"
 
-if [ "$CASE" != appimage-update ]; then
+if [ "$CASE" = deb ] || [ "$CASE" = rpm ] || [ "$CASE" = pacman ]; then
   {
     echo "=== installed-by marker: $(cat /usr/share/sidetone/installed-by 2>/dev/null || echo MISSING)"
     echo "=== command: $(command -v sidetone || echo MISSING)"

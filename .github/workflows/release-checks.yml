@@ -250,7 +250,7 @@ jobs:
 
       # The AppImage carries its own entry and icon links; unpack it and compare
       # them with the docs. The deb and the rpm are read from the installed
-      # package a few steps below.
+      # package a few steps below, and the AppImage is started there too.
       - name: Check the AppImage menu entry and icons
         if: matrix.name == 'Linux'
         shell: bash
@@ -266,10 +266,16 @@ jobs:
           mkdir -p tests-out
           case "${{ matrix.name }}" in
             Linux)
-              ls -l "release/Sidetone-${version}.deb" "release/Sidetone-${version}.rpm" || exit 1
+              ls -l "release/Sidetone-${version}.deb" "release/Sidetone-${version}.rpm" \
+                "release/Sidetone-${version}.AppImage" || exit 1
               docker build -f tests/containers/Dockerfile.ubuntu -t sb-ubuntu tests/containers
               docker run --rm "${mount[@]}" -e CASE=deb -e DISTRO=ubuntu \
                 -e "FILE=/pkg/Sidetone-${version}.deb" \
+                sb-ubuntu bash /src/tests/containers/linux-packages.sh
+              # The AppImage is the file a user starts from the desktop, so it is
+              # started here too and its window class is checked.
+              docker run --rm "${mount[@]}" -e CASE=appimage -e DISTRO=ubuntu \
+                -e "FILE=/pkg/Sidetone-${version}.AppImage" \
                 sb-ubuntu bash /src/tests/containers/linux-packages.sh
               docker build -f tests/containers/Dockerfile.fedora -t sb-fedora tests/containers
               docker run --rm "${mount[@]}" -e CASE=rpm -e DISTRO=fedora \

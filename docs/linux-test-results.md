@@ -132,9 +132,11 @@ and Wayland could not match it to `sidetone.desktop`.
 The menu entry side is checked on every release now: the release checks read `Name`,
 `Categories` and `StartupWMClass` from the table above, compare them with the entry in the
 deb, the rpm, the pacman package and the AppImage, and check the AppImage icon links.
-`WM_CLASS` is checked on every release too: the Linux install test reads it from the running
-window under Xvfb and compares the class string with `StartupWMClass`. Only the real window
-link is left to measure: the window that the menu starts, on X11 and on Wayland.
+`WM_CLASS` is checked on every release too: the Linux install test starts the deb, the rpm,
+the pacman package and the AppImage under Xvfb, reads `WM_CLASS` from the running window and
+compares the class string with `StartupWMClass` in the entry that the same file carries. Only
+the real window link is left to measure: the window that the menu starts, on X11 and on
+Wayland.
 
 ## AppImage entry
 

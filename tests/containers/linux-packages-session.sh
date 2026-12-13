@@ -50,6 +50,13 @@ note "=== feed: $code"
 
 if [ "$CASE" = appimage-update ]; then
   RUN=(/home/tester/Apps/Sidetone-1.0.8.AppImage)
+elif [ "$CASE" = appimage ]; then
+  # Run the file itself, unpacked: the container has no FUSE, and this is the
+  # runtime a user gets. The unpacked copy also holds the entry it carries.
+  mkdir -p /tmp/appimage
+  ( cd /tmp/appimage && /home/tester/Apps/Sidetone.AppImage --appimage-extract > extract.log 2>&1 )
+  note "=== appimage entry: $(ls /tmp/appimage/squashfs-root/sidetone.desktop 2>/dev/null || echo MISSING)"
+  RUN=(/home/tester/Apps/Sidetone.AppImage --appimage-extract-and-run)
 else
   # All three packages install under /opt/sidetone.
   BIN=$(ls /opt/*/sidetone 2>/dev/null | head -1)
@@ -69,11 +76,16 @@ sleep 6
 note "=== windows"
 xwininfo -root -tree 2>/dev/null | grep -iE 'sidetone|soundboard' | head -3 || note "(no window matched)"
 
-# The entry fields were checked at install time. With the window up, the class it
-# carries must match the entry, or the desktop cannot link the two.
+# The entry fields were checked at install time, and the AppImage carries its
+# own. With the window up, the class it carries must match that entry, or the
+# desktop cannot link the two.
 if [ "$CASE" != appimage-update ]; then
-  if bash /src/tests/containers/window-class-check.sh \
-    /usr/share/applications/sidetone.desktop 2>&1 | tee -a "$OUT.log"; then
+  if [ "$CASE" = appimage ]; then
+    ENTRY=/tmp/appimage/squashfs-root/sidetone.desktop
+  else
+    ENTRY=/usr/share/applications/sidetone.desktop
+  fi
+  if bash /src/tests/containers/window-class-check.sh "$ENTRY" 2>&1 | tee -a "$OUT.log"; then
     echo '{"step":"window-class","ok":true}' >> "$RESULT"
   else
     echo '{"step":"window-class","ok":false}' >> "$RESULT"
