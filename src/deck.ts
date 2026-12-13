@@ -694,7 +694,10 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
         const data = keyImage(sound, sound ? ctx.isPlaying(sound.id) : false, selected, 0, active);
         if (data && row.preview.getAttribute('src') !== data) row.preview.setAttribute('src', data);
       }
-      if (rebuild || row.pick.value !== (sound ? id : '')) fillOptions(row.pick, sound ? id : '');
+      // A row built after a model change has no list yet, even when it has no sound.
+      if (rebuild || !row.pick.options.length || row.pick.value !== (sound ? id : '')) {
+        fillOptions(row.pick, sound ? id : '');
+      }
     }
     paintTiles();
   }

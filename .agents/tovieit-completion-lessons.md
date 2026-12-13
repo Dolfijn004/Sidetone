@@ -17,3 +17,31 @@ reaches pacman at install time.
 
 Check the host for `rpm fakeroot binutils xz-utils` and the metadata for `homepage`,
 `deb.maintainer` and `rpm.maintainer` before the first build, not after the third error.
+
+## A renderer list that is partly empty: look in a real DOM first
+
+2026-12-12, deck slot menus (`fix/deck-slot-choices`). A tester saw a sound menu only
+on six keys and an empty one above. The rows came from the detected model (correct), but
+`renderRows` in `src/deck.ts` filled a picker only when the library changed or the slot's
+own sound was missing from it, so every row built after a model change and every free
+slot stayed empty. The six that worked were the rows that already had a sound.
+
+`npm test` runs on Linux CI without a display, so an Electron test cannot live in
+`tests/`. What worked: a small probe page in the system temp folder in a hidden
+`BrowserWindow` (electron from `node_modules`) to see the bug, then a `node:test` that
+sets `globalThis.document` and `globalThis.window` and does
+`await import('../dist/renderer/deck.js')` with a compact DOM stub (canvas `getContext`
+returns null). Check the row count and the option count per row in one assertion before
+and after the fix.
+
+## The same checks on Linux from a PC without Docker
+
+2026-12-12, deck slot fix (`fix/deck-slot-choices`). This PC has no Docker and no WSL; the
+Ubuntu 24.04 container ran on the VPS over SSH (`/tmp/sidetone-linux`, image from
+`tests/containers/Dockerfile.ubuntu`). Three traps: 1) `node --test tests` fails on Node 22
+with `Cannot find module '/src/tests'`; use `node --test tests/*.test.mjs`. 2) `npm ci`
+stops at `Class extends value undefined` when a Node 22 tarball is unpacked over the
+image's Node 20 install; remove `/usr/local/lib/node_modules` and
+`/usr/local/bin/node`, `npm` and `npx` first. 3) On Node 20 the three tests that
+`await import('../dist/renderer/*.js')` fail without ESM detection; they pass on Node 22.
+Run the renderer probes with `Xvfb :99` and `electron --no-sandbox --disable-gpu`.
