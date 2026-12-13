@@ -47,6 +47,13 @@ if [ "$CASE" != appimage-update ]; then
     echo "=== installed-by marker: $(cat /usr/share/sidetone/installed-by 2>/dev/null || echo MISSING)"
     echo "=== command: $(command -v sidetone || echo MISSING)"
     echo "=== desktop entry: $(ls /usr/share/applications/sidetone.desktop 2>/dev/null || echo MISSING)"
+    entry=/usr/share/applications/sidetone.desktop
+    if [ -f "$entry" ]; then
+      # The fields a launcher needs, and the icon the entry names.
+      grep -E '^(Exec|Icon|Categories|NoDisplay|Hidden)=' "$entry" | tee -a "${OUT}.log"
+      icon=$(sed -n 's/^Icon=//p' "$entry")
+      echo "=== icon file: $(ls /usr/share/icons/hicolor/*/apps/$icon.* 2>/dev/null || echo MISSING)" | tee -a "${OUT}.log"
+    fi
     echo "=== icon: $(ls /usr/share/icons/hicolor/512x512/apps/sidetone.png 2>/dev/null || echo MISSING)"
     echo "=== files in /opt: $(find /opt -maxdepth 1 -mindepth 1 -printf '%f ' 2>/dev/null)"
     echo "=== size on disk: $(du -sh /opt/* 2>/dev/null | tr '\n' ' ')"

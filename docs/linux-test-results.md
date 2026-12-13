@@ -84,6 +84,46 @@ a visible tray icon.
 | Tray | `[tray] ready`, `REGISTER item=:1.6`, icon window in stalonetray |
 | Update | mode `package`, `sudo pacman -Syu sidetone`, file `Sidetone-1.0.9-1-x86_64.pkg.tar.zst` |
 
+## Launcher entry, all three packages
+
+Each package installs `/usr/share/applications/sidetone.desktop` and puts the icon that the
+entry names in `/usr/share/icons/hicolor/512x512/apps/`. The test reads the entry back from
+the installed package, runs `desktop-file-validate` on it, and starts the app two ways: with
+the `Exec` line itself and with `gtk-launch sidetone`, which is what a menu does.
+
+The `deb` and the `rpm` get their entry from `package.json` (`linux.desktop.entry`); the
+Arch recipe writes its own. electron-builder always writes `Comment` from
+`linux.description` and `Categories` from `linux.category`, so an entry that names those two
+loses them.
+
+| Check | Ubuntu 24.04, deb | Fedora 41, rpm | Arch, pacman |
+| --- | --- | --- | --- |
+| `Name` | `Sidetone` | same | same |
+| `Exec` | `/opt/sidetone/sidetone` | same | same |
+| `Icon` | `sidetone`, 512×512 PNG present | same | same |
+| `Categories` | `AudioVideo;Audio;` | same | same |
+| `desktop-file-validate` | OK | OK | OK |
+| Start with `Exec` | window `Sidetone` 1200×820 | same | same |
+| `gtk-launch sidetone` | window `Sidetone` 1200×820 | same | no window in this run |
+| `WM_CLASS` | `"sidetone", "Sidetone"` | same | same |
+| Sandbox helper | `-rwsr-xr-x` | same | same |
+
+The `WM_CLASS` matches `StartupWMClass=Sidetone`, so the desktop links the window to the
+entry. The setuid bit on `chrome-sandbox` comes from the install script; without it a start
+from the menu stops with `The SUID sandbox helper binary was found, but is not configured
+correctly`, which the earlier test runs hid by starting the app with `--no-sandbox`.
+
+The container needs `--privileged` for this check: without it the kernel refuses the
+sandbox namespaces (`Failed to move to new namespace: ... Operation not permitted`) and the
+app stops on any start, menu or not.
+
+## AppImage entry
+
+The AppImage carries `sidetone.desktop` in its root, with `Exec=AppRun --no-sandbox %U`,
+`Icon=sidetone` and `Categories=AudioVideo;Audio;`. `sidetone.png` and `.DirIcon` are
+symlinks to `usr/share/icons/hicolor/512x512/apps/sidetone.png`, so a tool that copies the
+entry and the icon (`AppImageLauncher`, `appimaged`) has both.
+
 ## AppImage update, Ubuntu 24.04
 
 | Step | Result |
@@ -97,6 +137,8 @@ a visible tray icon.
 ## Not tested
 
 - A real desktop session: GNOME, KDE, XFCE and Wayland. Every run used Xvfb.
+- A real desktop menu and its launcher: GNOME, KDE, Walker or Rofi. The entry itself was
+  read and started with `gtk-launch`, which reads the same file.
 - openSUSE: the rpm installed on Fedora only.
 - A visible tray icon on Debian (no `stalonetray` in its archive) and on a
   desktop that has no appindicator host.

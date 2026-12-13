@@ -68,6 +68,14 @@ The package installs itself in `/opt/sidetone` and adds a menu entry, an icon an
 `sidetone` command. The package manager also installs what the app uses: the appindicator
 library for the tray, `ffmpeg` for link import and `espeak-ng` for text to speech.
 
+### Start it from a launcher
+
+The package writes `/usr/share/applications/sidetone.desktop` and
+`/usr/share/icons/hicolor/512x512/apps/sidetone.png`, so Sidetone shows up in GNOME, KDE,
+Walker, Rofi, dmenu and any other launcher that reads the XDG menu. The entry starts
+`/opt/sidetone/sidetone`, the same program as the `sidetone` command. Nothing else is
+needed, and no launcher has to be told about it.
+
 **FUSE is not a dependency of these packages.** A package runs from disk, so nothing
 mounts and FUSE is never needed. Only the AppImage mounts itself, and the banner it shows
 names the FUSE package for your distro.
@@ -393,8 +401,13 @@ When FUSE is missing, the app shows a banner with the package names above as soo
 runs, and writes `[fuse] libfuse.so.2 or /dev/fuse is missing` to `sidetone.log`.
 
 The app writes to `~/.config/Sidetone` and creates the `Soundboard` sink on start, exactly
-like the source build. The AppImage has no desktop integration of its own: the file is
-meant to run from wherever you put it. Use a package if you want a menu entry.
+like the source build.
+
+The AppImage carries a `sidetone.desktop` and a `sidetone.png` of its own. A tool that
+integrates AppImages (`AppImageLauncher`, `appimaged`, or a desktop that does it itself)
+takes those and adds the entry to the menu. Without such a tool the file stays a file: no
+entry appears, and you start it with `./Sidetone-<version>.AppImage` or the path you chose.
+Install a package if you want a menu entry without an extra tool.
 
 ## Updates
 

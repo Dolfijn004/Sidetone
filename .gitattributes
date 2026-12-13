@@ -3,3 +3,6 @@
 
 # Docker reads a Dockerfile line by line, so a CRLF line ending breaks a continuation.
 Dockerfile* text eol=lf
+
+# makepkg sources the PKGBUILD, so a CRLF line ending stops the Arch build.
+PKGBUILD* text eol=lf

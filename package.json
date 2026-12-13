@@ -35,15 +35,13 @@
     ],
     "linux": {
       "icon": "build/icon.png",
-      "category": "AudioVideo",
+      "category": "AudioVideo;Audio",
       "executableName": "sidetone",
       "synopsis": "Soundboard with per-app audio routing and global hotkeys",
       "description": "Sidetone plays sounds to a virtual sink so Discord and games hear them, with per-pad routing, a microphone passthrough, text to speech and global hotkeys.",
       "desktop": {
         "entry": {
           "Name": "Sidetone",
-          "Comment": "Soundboard with per-app audio routing",
-          "Categories": "AudioVideo;Audio;",
           "Keywords": "soundboard;audio;hotkeys;microphone;",
           "StartupWMClass": "Sidetone"
         }
