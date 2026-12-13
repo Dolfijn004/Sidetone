@@ -17,8 +17,9 @@ stalonetray --geometry 1x1+0+0 --icon-size 24 > /tmp/stalonetray.log 2>&1 &
 sleep 1
 note "=== tray host: $(xwininfo -root -tree 2>/dev/null | grep -ci stalonetray) window(s), $(grep -c REGISTER /tmp/sni.log 2>/dev/null || echo 0) item(s) registered"
 
-# The feed: the real 1.0.9 folder for the AppImage, a release JSON for a package.
-if [ "$CASE" = appimage-update ]; then
+# The feed: a folder with the new AppImage for the update cases, a release JSON
+# for a package.
+if [ "$CASE" = appimage-update ] || [ "$CASE" = appimage-update-current ]; then
   ( cd "$FEED" && python3 -m http.server 8099 --bind 127.0.0.1 ) > /tmp/http.log 2>&1 &
   export SIDETONE_UPDATE_URL=http://127.0.0.1:8099
 else
@@ -50,6 +51,9 @@ note "=== feed: $code"
 
 if [ "$CASE" = appimage-update ]; then
   RUN=(/home/tester/Apps/Sidetone-1.0.8.AppImage)
+elif [ "$CASE" = appimage-update-current ]; then
+  # The previous release, downloaded by the job; the feed holds the new build.
+  RUN=(/home/tester/Apps/Sidetone-prev.AppImage)
 elif [ "$CASE" = appimage ]; then
   # Run the file itself, unpacked: the container has no FUSE, and this is the
   # runtime a user gets. The unpacked copy also holds the entry it carries.
@@ -79,7 +83,7 @@ xwininfo -root -tree 2>/dev/null | grep -iE 'sidetone|soundboard' | head -3 || n
 # The entry fields were checked at install time, and the AppImage carries its
 # own. With the window up, the class it carries must match that entry, or the
 # desktop cannot link the two.
-if [ "$CASE" != appimage-update ]; then
+if [ "$CASE" != appimage-update ] && [ "$CASE" != appimage-update-current ]; then
   if [ "$CASE" = appimage ]; then
     ENTRY=/tmp/appimage/squashfs-root/sidetone.desktop
   else
@@ -95,15 +99,20 @@ fi
 node /src/tests/containers/package-check.mjs version 9222 2>&1 | tee -a "$RESULT"
 node /src/tests/containers/package-check.mjs check 9222 2>&1 | tee -a "$RESULT"
 
-if [ "$CASE" = appimage-update ]; then
-  note "=== before: version file $(sha512sum /home/tester/Apps/Sidetone-1.0.8.AppImage | cut -c1-32)"
+if [ "$CASE" = appimage-update ] || [ "$CASE" = appimage-update-current ]; then
+  if [ "$CASE" = appimage-update-current ]; then
+    running_app=/home/tester/Apps/Sidetone-prev.AppImage
+  else
+    running_app=/home/tester/Apps/Sidetone-1.0.8.AppImage
+  fi
+  note "=== before: version file $(sha512sum "$running_app" | cut -c1-32)"
   node /src/tests/containers/package-check.mjs download 9222 2>&1 | tee -a "$RESULT"
-  note "=== downloaded: $(sha512sum /home/tester/Apps/Sidetone-1.0.8.AppImage | cut -c1-32) files=$(ls /home/tester/Apps | tr '\n' ' ')"
+  note "=== downloaded: $(sha512sum "$running_app" | cut -c1-32) files=$(ls /home/tester/Apps | tr '\n' ' ')"
   node /src/tests/containers/package-check.mjs install 9222 2>&1 | tee -a "$RESULT"
   sleep 25
   note "=== after: $(sha512sum /home/tester/Apps/*.AppImage 2>/dev/null | cut -c1-32) files=$(ls /home/tester/Apps | tr '\n' ' ')"
   note "=== new app: $(pgrep -u tester -fc Sidetone 2>/dev/null || echo 0) process(es) from $(pgrep -u tester -fa Sidetone | head -1 | grep -o '/tmp/.mount[^/]*/[a-zA-Z]*' || echo none)"
-  note "=== feed: $(sha512sum "$FEED/Sidetone-1.0.9.AppImage" | cut -c1-32)"
+  note "=== feed: $(ls "$FEED" | tr '\n' ' ')"
   if curl -sf http://127.0.0.1:9222/json/list >/dev/null 2>&1; then
     node /src/tests/containers/package-check.mjs version 9222 2>&1 | tee -a "$RESULT"
     # The window that the new file starts must name the same class as the entry

@@ -135,8 +135,9 @@ deb, the rpm, the pacman package and the AppImage, and check the AppImage icon l
 `WM_CLASS` is checked on every release too: the Linux install test starts the deb, the rpm,
 the pacman package and the AppImage under Xvfb, reads `WM_CLASS` from the running window and
 compares the class string with `StartupWMClass` in the entry that the same file carries. The
-AppImage is asked once more after its in-app update, so the file a user ends up with is
-checked as well. Only the real window link is left to measure: the window that the menu
+AppImage is asked once more after its in-app update: the job downloads the AppImage of the
+last release, starts it, points its feed at the new build, and checks the window class of the
+file the update leaves behind. Only the real window link is left to measure: the window that the menu
 starts, on X11 and on Wayland.
 
 ## AppImage entry

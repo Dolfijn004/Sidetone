@@ -260,6 +260,9 @@ jobs:
       - name: Install and start the packages
         if: matrix.name != 'Windows'
         shell: bash
+        env:
+          # The update check downloads the AppImage of the last release.
+          GH_TOKEN: ${{ github.token }}
         run: |
           version="$(node -p "require('./package.json').version")"
           mount=(-v "$PWD:/src:ro" -v "$PWD/release:/pkg:ro" -v "$PWD/tests-out:/out")
@@ -281,6 +284,24 @@ jobs:
               docker run --rm "${mount[@]}" -e CASE=rpm -e DISTRO=fedora \
                 -e "FILE=/pkg/Sidetone-${version}.rpm" \
                 sb-fedora bash /src/tests/containers/linux-packages.sh
+              # The last release updates itself to this build from a local feed;
+              # the window class of the file it leaves behind is checked too.
+              tag="v${version}"
+              prev_tag="$(gh release list --limit 5 --json tagName --jq '.[].tagName' \
+                | grep -vx "$tag" | head -1 || true)"
+              if [ -n "$prev_tag" ]; then
+                mkdir -p tests-out/prev tests-out/update-feed
+                gh release download "$prev_tag" --pattern '*.AppImage' --dir tests-out/prev
+                cp "release/Sidetone-${version}.AppImage" release/latest-linux.yml tests-out/update-feed/
+                docker run --rm --device /dev/fuse --cap-add SYS_ADMIN "${mount[@]}" \
+                  -e CASE=appimage-update-current -e DISTRO=ubuntu \
+                  -e "PREV=/out/prev/$(ls tests-out/prev | head -1)" \
+                  -e "FILE=/pkg/Sidetone-${version}.AppImage" \
+                  -e FEED=/out/update-feed \
+                  sb-ubuntu bash /src/tests/containers/linux-packages.sh
+              else
+                echo "=== no earlier release, so the update check is skipped"
+              fi
               ;;
             Arch)
               ls -l "release/sidetone-${version}-1-x86_64.pkg.tar.zst" || exit 1

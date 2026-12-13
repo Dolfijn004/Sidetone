@@ -23,4 +23,9 @@ if [ "${CASE:-}" = appimage ]; then
   chmod +x /home/tester/Apps/Sidetone.AppImage
 fi
 
+if [ "${CASE:-}" = appimage-update-current ]; then
+  cp "$PREV" /home/tester/Apps/Sidetone-prev.AppImage
+  chmod +x /home/tester/Apps/Sidetone-prev.AppImage
+fi
+
 exec dbus-run-session -- bash /src/tests/containers/linux-packages-session.sh

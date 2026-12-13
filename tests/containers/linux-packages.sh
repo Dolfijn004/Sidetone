@@ -7,14 +7,17 @@
 #   CASE=appimage DISTRO=ubuntu FILE=/out/Sidetone-1.0.8.AppImage bash linux-packages.sh
 #   CASE=appimage-update DISTRO=ubuntu FILE=/out/Sidetone-1.0.8.AppImage \
 #     FEED=/out/update-feed bash linux-packages.sh
-# The appimage case unpacks the file, so it needs no FUSE. The appimage-update
-# case does need --device /dev/fuse --cap-add SYS_ADMIN.
+#   CASE=appimage-update-current DISTRO=ubuntu PREV=/out/prev/Sidetone-1.0.14.AppImage \
+#     FILE=/out/Sidetone-1.0.15.AppImage FEED=/out/update-feed bash linux-packages.sh
+# The appimage case unpacks the file, so it needs no FUSE. Both update cases do
+# need --device /dev/fuse --cap-add SYS_ADMIN: the updater replaces the file.
 set -uo pipefail
 CASE=${CASE:?CASE is required}
 DISTRO=${DISTRO:-unknown}
 FILE=${FILE:?FILE is required}
 export CASE DISTRO FILE
 export FEED=${FEED:-}
+export PREV=${PREV:-}
 OUT="/out/${DISTRO}-${CASE}"
 FAILED=0
 fail() { echo "=== FAIL: $*" | tee -a "${OUT}.log"; FAILED=1; }
@@ -37,7 +40,7 @@ case "$CASE" in
     pacman -Syu --noconfirm --needed >/dev/null 2>&1
     pacman -U --noconfirm "$FILE" 2>&1 | tail -25
     ;;
-  appimage-update)
+  appimage-update | appimage-update-current)
     (ldconfig -p | grep -q libfuse.so.2) \
       || DEBIAN_FRONTEND=noninteractive apt-get install -y libfuse2t64 fuse >/dev/null 2>&1
     echo "=== fuse: $(ldconfig -p | grep -c libfuse.so.2) libfuse, $(command -v fusermount || echo no-fusermount)"
@@ -119,9 +122,9 @@ pkill -9 -u tester >/dev/null 2>&1
 cat "${OUT}.log"
 
 # The installed package must answer, name itself Sidetone and report the built version.
-# The AppImage update case ends on the new 1.0.9 build, so its version differs from the
-# built file; it still has to pass the start and window class checks.
-if [ "$CASE" = appimage-update ]; then
+# The update cases end on the build from the feed, not the built file, so the version
+# cannot be compared. They still have to pass the start and window class checks.
+if [ "$CASE" = appimage-update ] || [ "$CASE" = appimage-update-current ]; then
   if ! node /src/tests/containers/package-check.mjs verify "${OUT}.jsonl" '' linux 2>&1 | tee -a "${OUT}.log"; then
     fail "the updated AppImage did not pass its start and window class checks"
   fi

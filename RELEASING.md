@@ -76,7 +76,9 @@ its package. On Windows, the build installs the Setup exe with `/S` on the clean
 and starts the app. A missing command, desktop entry, icon, window or wrong version
 turns the job red, and the file is not added to the release. The Linux check also reads
 `WM_CLASS` of the running window and compares it with `StartupWMClass` in the entry of the
-installed package, and of the AppImage, before and after its in-app update.
+installed package, and of the AppImage, before and after its in-app update. For the update,
+the job downloads the AppImage of the last release, starts it, and points its feed at the new
+build, so the class is read from the window of the updated file.
 
 A pull request runs the same Windows check on the local Setup exe. The package
 containers run only on the release path and in a manual run.
