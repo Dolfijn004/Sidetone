@@ -1,6 +1,7 @@
 {
   "name": "sidetone",
   "productName": "Sidetone",
+  "desktopName": "sidetone.desktop",
   "version": "1.0.12",
   "private": true,
   "license": "GPL-3.0-only",
@@ -37,13 +38,13 @@
       "icon": "build/icon.png",
       "category": "AudioVideo;Audio",
       "executableName": "sidetone",
+      "syncDesktopName": true,
       "synopsis": "Soundboard with per-app audio routing and global hotkeys",
       "description": "Sidetone plays sounds to a virtual sink so Discord and games hear them, with per-pad routing, a microphone passthrough, text to speech and global hotkeys.",
       "desktop": {
         "entry": {
           "Name": "Sidetone",
-          "Keywords": "soundboard;audio;hotkeys;microphone;",
-          "StartupWMClass": "Sidetone"
+          "Keywords": "soundboard;audio;hotkeys;microphone;"
         }
       },
       "artifactName": "Sidetone-${version}.${ext}"

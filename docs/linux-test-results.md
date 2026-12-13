@@ -120,6 +120,15 @@ The container needs `--privileged` for this check: without it the kernel refuses
 sandbox namespaces (`Failed to move to new namespace: ... Operation not permitted`) and the
 app stops on any start, menu or not.
 
+## Window association after 1.0.12
+
+`package.json` now sets `desktopName` to `sidetone.desktop` and turns on
+`linux.syncDesktopName`. Electron then uses `app_id=sidetone`, and electron-builder writes
+`StartupWMClass=sidetone` in all three entries. 1.0.12 had `StartupWMClass=Sidetone` and
+`app_id=Sidetone`; X11 linked the window because the class matched, and Wayland could not
+match it to `sidetone.desktop`. The next Linux run must measure `WM_CLASS` again and check the
+window from the menu on both X11 and Wayland.
+
 ## AppImage entry
 
 The AppImage carries `sidetone.desktop` in its root, with `Exec=AppRun --no-sandbox %U`,
