@@ -67,6 +67,11 @@ container, and fpm stops without it. The Arch package builds in a container when
 `.github/workflows/release-checks.yml` runs on every pull request and on every push to
 `main`. It installs, type checks, builds, tests, and runs `npm run license:check`.
 
+Before a file goes to a release, the Linux build installs and starts the `.deb` in an
+Ubuntu container and the `.rpm` in a Fedora container. The Arch build does the same with
+its package. A missing command, desktop entry, icon, window or wrong version turns the
+job red, and the file is not added to the release.
+
 A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tree, a
 missing tag on `origin`, or notes without the source line turns red.
 

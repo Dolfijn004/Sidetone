@@ -218,6 +218,43 @@ jobs:
         shell: bash
         run: ${{ matrix.command }}
 
+      # The release is held back until each package installs and starts.
+      - name: Install and start the packages
+        if: matrix.name != 'Windows'
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          mount=(-v "$PWD:/src:ro" -v "$PWD/release:/pkg:ro" -v "$PWD/tests-out:/out")
+          mkdir -p tests-out
+          case "${{ matrix.name }}" in
+            Linux)
+              ls -l "release/Sidetone-${version}.deb" "release/Sidetone-${version}.rpm" || exit 1
+              docker build -f tests/containers/Dockerfile.ubuntu -t sb-ubuntu tests/containers
+              docker run --rm "${mount[@]}" -e CASE=deb -e DISTRO=ubuntu \
+                -e "FILE=/pkg/Sidetone-${version}.deb" \
+                sb-ubuntu bash /src/tests/containers/linux-packages.sh
+              docker build -f tests/containers/Dockerfile.fedora -t sb-fedora tests/containers
+              docker run --rm "${mount[@]}" -e CASE=rpm -e DISTRO=fedora \
+                -e "FILE=/pkg/Sidetone-${version}.rpm" \
+                sb-fedora bash /src/tests/containers/linux-packages.sh
+              ;;
+            Arch)
+              ls -l "release/sidetone-${version}-1-x86_64.pkg.tar.zst" || exit 1
+              docker build -f tests/containers/Dockerfile.arch -t sb-arch tests/containers
+              docker run --rm "${mount[@]}" -e CASE=pacman -e DISTRO=arch \
+                -e "FILE=/pkg/sidetone-${version}-1-x86_64.pkg.tar.zst" \
+                sb-arch bash /src/tests/containers/linux-packages.sh
+              ;;
+          esac
+
+      - name: Keep the package test logs
+        if: failure() && matrix.name != 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: package-test-${{ matrix.name }}
+          path: tests-out/
+          if-no-files-found: ignore
+
       - name: Upload the ${{ matrix.name }} installer
         shell: bash
         env:
