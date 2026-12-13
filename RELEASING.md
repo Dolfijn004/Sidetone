@@ -24,7 +24,7 @@ container, and fpm stops without it. The Arch package builds in a container when
 ## Before the tag
 
 1. Finish the code. `npm run typecheck` and `npm test` must pass.
-2. Raise `version` in `package.json`.
+2. Raise `version` in `package.json` and in the two `version` fields of `package-lock.json`.
 3. Write `release-notes/v<version>.md`. It must include this line, with the real tag:
 
    ```
@@ -36,11 +36,12 @@ container, and fpm stops without it. The Arch package builds in a container when
 
 ## Merge and publish
 
-6. Merge the pull request. A push to `main` runs the **publish** job. It reads the version
+6. Merge the pull request. A push to `main` runs the **prepare** job. It reads the version
    in `package.json`. When that version has no release yet, it makes the tag `v<version>`
-   on the merged commit, builds the installer and publishes the release. When the version
-   is already out, the job stops and says so. Bump the version in every pull request that
-   changes the app.
+   on the merged commit and creates the release with the notes. Then the three **Build**
+   jobs (`Windows`, `Linux`, `Arch`) build the files and run their install tests, and each
+   one uploads its files to the release. When the version is already out, `prepare` stops
+   and says so. Bump the version in every pull request that changes the app.
 7. You can still tag by hand:
 
    ```
@@ -55,10 +56,12 @@ container, and fpm stops without it. The Arch package builds in a container when
 
 ## Publish
 
-9. Wait for the **publish** job to finish. It builds the installer and puts
-   `Sidetone-Setup-<version>.exe`, `latest.yml` and the notes on the release.
-10. Open the public release page. Check that both files are there, that the notes show the
-    source link, and that the tag page
+9. Wait for the **Build** jobs to finish. They upload `Sidetone-Setup-<version>.exe`,
+   `latest.yml`, `Sidetone-<version>.deb`, `Sidetone-<version>.rpm`,
+   `Sidetone-<version>.AppImage`, `latest-linux.yml` and
+   `sidetone-<version>-1-x86_64.pkg.tar.zst` to the release.
+10. Open the public release page. Check that all seven files are there, that the notes show
+    the source link, and that the tag page
     `https://github.com/Dolfijn004/Sidetone/tree/v<version>` gives the code that made
     this build.
 
@@ -79,10 +82,10 @@ containers run only on the release path and in a manual run.
 A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tree, a
 missing tag on `origin`, or notes without the source line turns red.
 
-The **publish** job runs on a push to `main` and on a `v*` tag. It makes the tag when it
-is missing, builds the installer and uploads `Sidetone-Setup-<version>.exe`, `latest.yml`
-and the notes to the release. It uses the workflow's own token, so you do not need a
-secret. Do not upload the files by hand.
+The **prepare** job runs on a push to `main` and on a `v*` tag. It makes the tag when it
+is missing and creates the release with the notes. The three **Build** jobs then upload
+their files. They use the workflow's own token, so you do not need a secret. Do not upload
+the files by hand.
 
 ## Try the release build without publishing
 

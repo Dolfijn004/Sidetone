@@ -118,8 +118,9 @@ checksums into `packaging/arch/PKGBUILD.in`, and runs `makepkg`. The result is
 the archive is the app that electron-builder already built, so all four files come from one
 commit.
 
-The release workflow builds the packages on every pull request and adds them to the release
-when the version is new (`.github/workflows/release-checks.yml`).
+A push to `main` with a new version, and a `v*` tag, build the packages and add them to the
+release. A pull request runs the Windows check only. A manual run builds every file and
+uploads nothing; `RELEASING.md` has the steps (`.github/workflows/release-checks.yml`).
 
 ## What is in the package
 
@@ -481,7 +482,8 @@ container:
 
 The runs without `/dev/fuse` used `APPIMAGE_EXTRACT_AND_RUN=1` and logged
 `[fuse] libfuse.so.2 or /dev/fuse is missing`; the banner with the package names appeared
-in the window.
+in the window. The `29 pass` numbers are from the 1.0.8 runs; the test suite has grown
+since then, so a new run reports more tests.
 
 ```bash
 docker build -t sbl-ubuntu -f tests/containers/Dockerfile.ubuntu tests/containers

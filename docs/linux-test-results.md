@@ -1,7 +1,7 @@
 # Linux package test results
 
-These runs used the 1.0.8 packages. The deb and rpm installed in `/opt/Sidetone` then;
-the next release uses `/opt/sidetone` for all three formats.
+These runs used the 1.0.8 packages. The deb and rpm installed in `/opt/Sidetone` then; from
+1.0.11 all three formats install in `/opt/sidetone`.
 
 Four files come from one commit of `feat/linux-packages`:
 
@@ -85,6 +85,9 @@ a visible tray icon.
 | Update | mode `package`, `sudo pacman -Syu sidetone`, file `Sidetone-1.0.9-1-x86_64.pkg.tar.zst` |
 
 ## Launcher entry, all three packages
+
+Measured on the branch that fixed the entry, before 1.0.12 shipped. These numbers are not
+from the 1.0.8 run above.
 
 Each package installs `/usr/share/applications/sidetone.desktop` and puts the icon that the
 entry names in `/usr/share/icons/hicolor/512x512/apps/`. The test reads the entry back from

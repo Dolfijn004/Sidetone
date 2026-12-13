@@ -18,7 +18,7 @@ If the form is not open to you, send a private message to Dolfijn004 on GitHub.
 Please include:
 
 - the Sidetone version (Settings → About),
-- your Windows version,
+- your Windows or Linux version (on Linux, the package type: deb, rpm, AppImage or pacman),
 - what happens, and the steps that make it happen,
 - any file or link that helps.
 

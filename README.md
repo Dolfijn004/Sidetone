@@ -90,7 +90,7 @@ sudo pacman -S ffmpeg espeak-ng libayatana-appindicator        # Arch
 npm install
 npm start          # run from source
 npm run dist:linux # build the AppImage, the deb and the rpm
-npm run package:arch # build the Arch package (on Arch, or through Docker)
+npm run package:arch # build the Arch package (needs Arch and base-devel)
 ```
 
 Sounds play on the standard output. For Discord you need a virtual sink, the Linux version
