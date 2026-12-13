@@ -38,4 +38,6 @@ if [ "$klass" = "$want" ]; then
   exit 0
 fi
 echo "FAIL the window class is \"$klass\"; the entry says StartupWMClass=$want"
+# Also as an annotation: the log is long, and the class is what a fix needs.
+echo "::error title=Window class::WM_CLASS is \"$instance\" \"$klass\"; StartupWMClass=$want"
 exit 1
