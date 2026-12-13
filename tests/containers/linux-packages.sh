@@ -94,8 +94,12 @@ mkdir -p /home/tester/Apps
 chown tester /home/tester/Apps
 
 export DISPLAY=:99
-su - tester -c "CASE='$CASE' DISTRO='$DISTRO' FILE='$FILE' FEED='$FEED' \
-  bash /src/tests/containers/linux-packages-user.sh" 2>&1 | tee -a "${OUT}.log"
+# The session writes to its own log, not through a pipe: a server or app that is
+# still alive would hold the pipe open, and tee would never return.
+timeout 900 su - tester -c "CASE='$CASE' DISTRO='$DISTRO' FILE='$FILE' FEED='$FEED' \
+  bash /src/tests/containers/linux-packages-user.sh" >> "${OUT}.log" 2>&1
+pkill -9 -u tester >/dev/null 2>&1
+cat "${OUT}.log"
 
 # The installed package must answer, name itself Sidetone and report the built version.
 # The AppImage update case ends on the new build, so it keeps its own checks.

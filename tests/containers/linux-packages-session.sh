@@ -19,7 +19,7 @@ note "=== tray host: $(xwininfo -root -tree 2>/dev/null | grep -ci stalonetray) 
 
 # The feed: the real 1.0.9 folder for the AppImage, a release JSON for a package.
 if [ "$CASE" = appimage-update ]; then
-  ( cd "$FEED" && python3 -m http.server 8099 --bind 127.0.0.1 > /tmp/http.log 2>&1 ) &
+  ( cd "$FEED" && python3 -m http.server 8099 --bind 127.0.0.1 ) > /tmp/http.log 2>&1 &
   export SIDETONE_UPDATE_URL=http://127.0.0.1:8099
 else
   mkdir -p /tmp/feed
@@ -36,7 +36,7 @@ else
   ]
 }
 EOF
-  ( cd /tmp/feed && python3 -m http.server 8099 --bind 127.0.0.1 > /tmp/http.log 2>&1 ) &
+  ( cd /tmp/feed && python3 -m http.server 8099 --bind 127.0.0.1 ) > /tmp/http.log 2>&1 &
   export SIDETONE_UPDATE_FEED=http://127.0.0.1:8099/latest.json
 fi
 code=000
