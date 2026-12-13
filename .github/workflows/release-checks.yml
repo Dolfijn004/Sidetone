@@ -2,6 +2,7 @@ name: Release checks
 
 # Checks every change. A push to main, or a v* tag, also publishes a release,
 # but only when the version in package.json is new. Nothing is uploaded by hand.
+# A manual run does the same build and install tests, but publishes nothing.
 # One release holds both installers: the Windows Setup exe and the Linux AppImage.
 # A pull request also builds the AppImage, so a Linux break shows before the merge.
 
@@ -11,6 +12,7 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+  # A manual run builds and tests every file, but makes no tag and no release.
   workflow_dispatch:
 
 # A second push to the same branch waits for the first run to finish. Then it
@@ -94,7 +96,8 @@ jobs:
   # Reads the version, makes the tag, and creates the release with its notes.
   # The two build jobs below add their own files to that release.
   prepare:
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+    # A manual run builds and tests the files, but makes no tag and no release.
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -120,6 +123,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Manual run: build and test only. No tag and no release."
+            exit 0
+          fi
           tag="${{ steps.release.outputs.tag }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
           if printf '%s\n' "$assets" | grep -qx 'latest.yml' \
@@ -140,7 +148,7 @@ jobs:
           }
 
       - name: Make the tag when it is missing
-        if: steps.state.outputs.skip != 'true'
+        if: steps.state.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
         run: |
           tag="${{ steps.release.outputs.tag }}"
           if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
@@ -152,7 +160,7 @@ jobs:
           fi
 
       - name: Create the release with its notes
-        if: steps.state.outputs.skip != 'true'
+        if: steps.state.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -191,6 +199,9 @@ jobs:
             files: release/*.pkg.tar.zst
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # A manual run tests the release build without a tag on HEAD.
+      RELEASE_CHECK_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
     permissions:
       contents: write
     steps:
@@ -247,15 +258,63 @@ jobs:
               ;;
           esac
 
-      - name: Keep the package test logs
-        if: failure() && matrix.name != 'Windows'
+      # A clean install on a clean runner: no app before, no window during the install.
+      - name: Install and start the app on Windows
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force tests-out | Out-Null
+          $version = (node -p "require('./package.json').version").Trim()
+          $setup = Get-ChildItem 'release/Sidetone-Setup-*.exe' | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $setup) { Write-Host '=== FAIL no Setup exe in release/'; exit 1 }
+          $installed = Join-Path $env:LOCALAPPDATA 'Programs\Sidetone'
+          if (Test-Path $installed) { Write-Host "=== FAIL already installed: $installed"; exit 1 }
+
+          Write-Host "=== install $setup"
+          $installer = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { Write-Host "=== FAIL installer exit $($installer.ExitCode)"; exit 1 }
+
+          $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
+            'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
+            Get-ItemProperty -ErrorAction SilentlyContinue |
+            Where-Object { $_.DisplayName -like 'Sidetone*' -and $_.UninstallString } | Select-Object -First 1
+          if (-not $entry) { Write-Host '=== FAIL no uninstall entry after the install'; exit 1 }
+          $dir = Split-Path ($entry.UninstallString -replace '"', '')
+          $exe = Join-Path $dir 'Sidetone.exe'
+          if (-not (Test-Path $exe)) { Write-Host "=== FAIL no app in $dir"; exit 1 }
+          Write-Host "=== installed $exe"
+
+          Get-Process Sidetone -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep -Seconds 2
+          $app = Start-Process -FilePath $exe -ArgumentList '--remote-debugging-port=9222' -PassThru
+          Write-Host "=== start $exe (pid $($app.Id))"
+          $ready = $false
+          for ($i = 0; $i -lt 45; $i++) {
+            try {
+              Invoke-RestMethod 'http://127.0.0.1:9222/json/list' -TimeoutSec 2 | Out-Null
+              $ready = $true
+              break
+            } catch { Start-Sleep -Seconds 2 }
+          }
+          if (-not $ready) { Write-Host '=== FAIL the app did not open its debug port'; exit 1 }
+          Start-Sleep -Seconds 6
+
+          node tests/containers/package-check.mjs version 9222 | Set-Content 'tests-out/win-run.jsonl' -Encoding utf8NoBOM
+          node tests/containers/package-check.mjs verify 'tests-out/win-run.jsonl' $version
+          if ($LASTEXITCODE -ne 0) { Write-Host '=== FAIL the app did not pass its start check'; exit 1 }
+          Write-Host '=== done'
+
+      - name: Keep the test logs
+        if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: package-test-${{ matrix.name }}
+          name: test-logs-${{ matrix.name }}
           path: tests-out/
           if-no-files-found: ignore
 
       - name: Upload the ${{ matrix.name }} installer
+        if: github.event_name != 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
