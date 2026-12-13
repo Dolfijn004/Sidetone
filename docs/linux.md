@@ -133,7 +133,7 @@ also stops the app from touching your real "start at login" entry.
 ## Sound and the virtual cable
 
 Sounds play on the standard output by default. For Discord or a game you need a virtual
-sink, which is the Linux version of VB-Cable. The app makes one at start when it is missing:
+sink, which is the Linux version of VB-CABLE. The app makes one at start when it is missing:
 
 ```bash
 pactl load-module module-null-sink sink_name=Soundboard \

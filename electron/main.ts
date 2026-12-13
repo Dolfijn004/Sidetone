@@ -403,7 +403,7 @@ function updateTrayMenu(): void {
 
 /**
  * On Linux the virtual cable is a PulseAudio/PipeWire sink. Create the same
- * `Soundboard` sink that VB-Cable provides on Windows, so "Use cable" works on
+ * `Soundboard` sink that VB-CABLE provides on Windows, so "Use cable" works on
  * a fresh machine. Best effort: without pactl the app still runs.
  */
 async function ensureLinuxSink(): Promise<string> {
