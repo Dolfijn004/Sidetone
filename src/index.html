@@ -169,13 +169,22 @@
                   <div class="cardHead">
                     <div class="cardTitle">
                       <span class="cardIcon" aria-hidden="true">↗</span>
-                      <h3>First time with a cable?</h3>
+                      <h3 id="cableHelpTitle">First time with a cable?</h3>
                     </div>
                   </div>
                   <div class="helpSteps">
                     <span id="cableStep1">1. Install VB-CABLE and reboot if it asks.</span>
                     <span id="cableStep2">2. Pick your cable as the Sidetone output.</span>
                     <span id="cableStep3">3. Set Discord's mic to CABLE Output.</span>
+                  </div>
+                  <div class="helpAction">
+                    <button id="btnCableInstall" class="btn ghost small" hidden>Install VB-CABLE</button>
+                    <span id="cableInstallState" class="hint" role="status" aria-live="polite" hidden></span>
+                  </div>
+                  <div class="hint" id="cableCredit" hidden>
+                    VB-CABLE is made by VB-Audio:
+                    <button id="btnCableSite" class="linkBtn" type="button">www.vb-cable.com</button>.
+                    It is donationware; donations are welcome.
                   </div>
                 </section>
               </div>

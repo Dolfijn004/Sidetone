@@ -58,6 +58,7 @@ import {
 } from './profile-pack.js';
 import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js';
 import { createDeck, type DeckController, type DeckSnapshot } from './deck.js';
+import { installVbCable } from './vb-cable.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -405,8 +406,8 @@ function updateTrayMenu(): void {
  * `Soundboard` sink that VB-Cable provides on Windows, so "Use cable" works on
  * a fresh machine. Best effort: without pactl the app still runs.
  */
-async function ensureLinuxSink(): Promise<void> {
-  if (isWindows) return;
+async function ensureLinuxSink(): Promise<string> {
+  if (isWindows) return '';
   const run = (args: string[]): Promise<string> =>
     new Promise((resolve, reject) => {
       const child = execFile('pactl', args, { timeout: 10000 }, (error, stdout, stderr) => {
@@ -419,7 +420,7 @@ async function ensureLinuxSink(): Promise<void> {
     const sinks = await run(['list', 'short', 'sinks']);
     if (/^\d+\tSoundboard\t/m.test(sinks)) {
       log('[audio] virtual sink Soundboard is present');
-      return;
+      return '';
     }
     await run([
       'load-module',
@@ -428,8 +429,11 @@ async function ensureLinuxSink(): Promise<void> {
       'sink_properties=device.description=Soundboard',
     ]);
     log('[audio] created the virtual sink Soundboard');
+    return '';
   } catch (err) {
-    log(`[audio] could not create the virtual sink Soundboard: ${(err as Error).message}`);
+    const message = (err as Error).message;
+    log(`[audio] could not create the virtual sink Soundboard: ${message}`);
+    return message;
   }
 }
 
@@ -2138,6 +2142,35 @@ function registerIpc(): void {
   });
   ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
   ipcMain.handle('env:fuse', () => linuxFuseReport());
+
+  // VB-CABLE is the one driver the app needs on Windows. Only the user starts it,
+  // and the vendor's own signed setup does the install. See electron/vb-cable.ts.
+  let cableInstallBusy = false;
+  ipcMain.handle('cable:install', async (event) => {
+    if (!isWindows) {
+      return { ok: false, message: 'VB-CABLE is for Windows. On Linux Sidetone makes its own sink.' };
+    }
+    if (cableInstallBusy) return { ok: false, message: 'VB-CABLE is already being installed.' };
+    cableInstallBusy = true;
+    log('[cable] install requested');
+    try {
+      return await installVbCable(path.join(app.getPath('userData'), 'vb-cable'), (state) => {
+        log(`[cable] ${state.status}: ${state.message}`);
+        if (!event.sender.isDestroyed()) event.sender.send('cable:state', state);
+      });
+    } finally {
+      cableInstallBusy = false;
+    }
+  });
+
+  // On Linux the cable is a sink the app makes itself, so the same button retries
+  // that instead of installing a driver.
+  ipcMain.handle('cable:createSink', async () => {
+    if (isWindows) return { ok: false, message: 'This button makes the Linux sink. Windows uses VB-CABLE.' };
+    const error = await ensureLinuxSink();
+    if (!error) return { ok: true, message: 'The Soundboard sink is ready.' };
+    return { ok: false, message: `The Soundboard sink could not be created: ${error.slice(0, 200)}` };
+  });
   ipcMain.handle('library:refresh', async () => {
     const added = await scanSoundsFolder();
     return { added, missing: missingSoundIds() };
@@ -2839,6 +2872,11 @@ function registerIpc(): void {
   // The GPL lets users find the source from the program, so Settings has a link.
   ipcMain.handle('app:openSource', async () => {
     await shell.openExternal('https://github.com/Dolfijn004/soundboard');
+  });
+
+  // The VB-CABLE licence asks the app to name the vendor's page.
+  ipcMain.handle('app:openCableSite', async () => {
+    await shell.openExternal('https://vb-cable.com/');
   });
 
   ipcMain.handle('tts:voices', async (_event, force?: unknown) => {

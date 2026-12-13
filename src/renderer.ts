@@ -27,6 +27,8 @@ import type {
 
 const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
 const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower|soundboard/i;
+/** Narrower than CABLE_RE: only a real cable hides the install button. */
+const CABLE_PRESENT_RE = /vb-?audio|vb-?cable|voicemeeter/i;
 const isWindows = window.api.platform === 'win32';
 const TTS_LINUX_HINT =
   'Sidetone uses espeak-ng on Linux. Install it with sudo apt install espeak-ng (Debian/Ubuntu) or sudo pacman -S espeak-ng (Arch).';
@@ -253,7 +255,18 @@ const cableCheckBoardEl = $<HTMLElement>('cableCheckBoard');
 const cableCheckMicEl = $<HTMLElement>('cableCheckMic');
 const cableCheckBoardMarkEl = $<HTMLElement>('cableCheckBoardMark');
 const cableCheckMicMarkEl = $<HTMLElement>('cableCheckMicMark');
+const cableHelpTitleEl = $<HTMLElement>('cableHelpTitle');
+const cableStep1El = $<HTMLElement>('cableStep1');
+const cableStep2El = $<HTMLElement>('cableStep2');
+const cableStep3El = $<HTMLElement>('cableStep3');
+const cableInstallBtn = $<HTMLButtonElement>('btnCableInstall');
+const cableInstallStateEl = $<HTMLElement>('cableInstallState');
+const cableCreditEl = $<HTMLElement>('cableCredit');
+const cableSiteBtn = $<HTMLButtonElement>('btnCableSite');
 const micTransportCheck = $<HTMLInputElement>('chkMicTransport');
+
+let cableInstallBusy = false;
+let cableInstallDone = false;
 const transportMicStateEl = $<HTMLElement>('transportMicState');
 const soundsVolumeEl = $<HTMLInputElement>('soundsVolume');
 const soundsVolumeOut = $<HTMLOutputElement>('outSounds');
@@ -643,6 +656,25 @@ function adoptResolvedDevices(): void {
   if (changed) save();
 }
 
+/**
+ * Windows gives a freshly installed cable a new id and, after the restart that
+ * finishes the driver, a new name: "Speakers (VB-Audio Virtual Cable)" becomes
+ * "CABLE Input (VB-Audio Virtual Cable)". When the saved soundboard device is
+ * gone but it was a cable, keep the soundboard on the cable instead of falling
+ * back to the system default.
+ */
+function recoverCableOutput(): void {
+  if (!isWindows || boardSel.value) return;
+  if (!CABLE_PRESENT_RE.test(state.lib.settings.boardDeviceLabel ?? '')) return;
+  const cable = cableOutput();
+  if (!cable) return;
+  state.lib.settings.boardDeviceId = cable.deviceId;
+  state.lib.settings.boardDeviceLabel = cable.label;
+  boardSel.value = cable.deviceId;
+  save();
+  toast(`Sidetone output → ${cable.label}`);
+}
+
 function fillSelect(select: HTMLSelectElement, kind: MediaDeviceKind, id: string, label: string): void {
   const devices = state.devices.filter(
     (device) =>
@@ -662,6 +694,126 @@ function fillSelect(select: HTMLSelectElement, kind: MediaDeviceKind, id: string
   select.value = resolveId(kind, id, label);
 }
 
+function findCable(devices: MediaDeviceInfo[]): MediaDeviceInfo | undefined {
+  return devices.find(
+    (device) => device.kind === 'audiooutput' && device.deviceId && CABLE_RE.test(device.label),
+  );
+}
+
+function cableOutput(): MediaDeviceInfo | undefined {
+  return findCable(state.devices);
+}
+
+function selectCable(cable: MediaDeviceInfo): void {
+  state.lib.settings.boardDeviceId = cable.deviceId;
+  state.lib.settings.boardDeviceLabel = cable.label;
+  boardSel.value = cable.deviceId;
+  save();
+  void applyRouting(true);
+}
+
+/**
+ * Chromium lists a new PulseAudio sink a moment after pactl makes it, so the
+ * list right after the call can still be empty. Poll the device list, then
+ * refresh the panel once when the sink shows up.
+ */
+async function refreshUntilCable(): Promise<MediaDeviceInfo | undefined> {
+  const deadline = Date.now() + 3000;
+  for (;;) {
+    const cable = findCable(await navigator.mediaDevices.enumerateDevices());
+    if (cable) {
+      await refreshDevices();
+      return cableOutput() ?? cable;
+    }
+    if (Date.now() >= deadline) return undefined;
+    await new Promise((resolve) => setTimeout(resolve, 300));
+  }
+}
+
+/**
+ * The install button shows while no cable is present. After a Windows run it
+ * stays away for this session: the vendor's setup removes a cable it finds, so a
+ * second press would undo the first.
+ */
+function updateCableCard(): void {
+  const settings = state.lib.settings;
+  const outputs = state.devices.filter((device) => device.kind === 'audiooutput');
+  // Chromium can list the outputs without names while the page starts. Only
+  // then, use the saved names: a cable that was removed must not keep the
+  // install button hidden for good.
+  const named = outputs.map((device) => device.label).filter(Boolean);
+  const labels = named.length ? named : [settings.boardDeviceLabel, settings.monitorDeviceLabel];
+  const present = labels.some((label) => (isWindows ? CABLE_PRESENT_RE : /soundboard/i).test(label));
+  const onCable = present && CABLE_RE.test(boardSel.selectedOptions[0]?.text ?? '');
+  const micName = isWindows ? 'CABLE Output' : 'Monitor of Soundboard';
+
+  // Once the cable is there, the card moves on to the steps that are left.
+  cableHelpTitleEl.textContent = present ? 'Cable ready' : 'First time with a cable?';
+  if (present) {
+    cableStep1El.textContent = onCable
+      ? '1. Sounds go to your cable.'
+      : '1. Press Use cable to pick your cable.';
+    cableStep2El.textContent = `2. Set Discord's mic to ${micName}.`;
+    cableStep3El.textContent = '3. Play a sound to test.';
+  } else {
+    cableStep1El.textContent = isWindows
+      ? '1. Install VB-CABLE and reboot if it asks.'
+      : '1. Press Create audio sink.';
+    cableStep2El.textContent = '2. Pick your cable as the Sidetone output.';
+    cableStep3El.textContent = `3. Set Discord's mic to ${micName}.`;
+  }
+
+  const show = !present && !cableInstallDone;
+  cableInstallBtn.hidden = !show;
+  cableInstallBtn.textContent = isWindows ? 'Install VB-CABLE' : 'Create audio sink';
+  // The vendor's licence asks for these two lines, including after the install.
+  cableCreditEl.hidden = !isWindows;
+  cableInstallBtn.disabled = cableInstallBusy;
+}
+
+async function installCable(): Promise<void> {
+  if (cableInstallBusy) return;
+  cableInstallBusy = true;
+  cableInstallStateEl.hidden = false;
+  cableInstallStateEl.textContent = isWindows ? 'Downloading VB-CABLE…' : 'Creating the Soundboard sink…';
+  updateCableCard();
+  try {
+    if (!isWindows) {
+      const made = await window.api.createCableSink();
+      cableInstallStateEl.textContent = made.message;
+      if (!made.ok) return;
+      const sink = await refreshUntilCable();
+      if (sink) {
+        selectCable(sink);
+        cableInstallStateEl.textContent = 'The Soundboard sink is ready and selected.';
+      } else {
+        // Chromium keeps an old device list if PulseAudio restarted under it.
+        cableInstallStateEl.textContent = 'The Soundboard sink is ready. Restart Sidetone if it does not appear.';
+      }
+      return;
+    }
+    const result = await window.api.installVbCable();
+    if (!result.ok) {
+      cableInstallStateEl.textContent = result.message;
+      return;
+    }
+    cableInstallDone = true;
+    await refreshDevices();
+    const cable = cableOutput();
+    if (!cable) {
+      cableInstallStateEl.textContent = 'Restart Windows to finish the VB-CABLE install.';
+      return;
+    }
+    selectCable(cable);
+    cableInstallStateEl.textContent = "VB-CABLE is installed and selected. Set Discord's mic to CABLE Output.";
+  } catch (err) {
+    cableInstallStateEl.textContent = (err as Error).message;
+  } finally {
+    cableInstallBusy = false;
+    updateCableCard();
+  }
+}
+
 async function refreshDevices(): Promise<void> {
   try {
     state.devices = await navigator.mediaDevices.enumerateDevices();
@@ -674,6 +826,7 @@ async function refreshDevices(): Promise<void> {
   fillSelect(monitorSel, 'audiooutput', settings.monitorDeviceId, settings.monitorDeviceLabel);
   fillSelect(micSel, 'audioinput', settings.micDeviceId, settings.micDeviceLabel);
   adoptResolvedDevices();
+  recoverCableOutput();
   if (!recordPanelEl.hidden) fillRecordSources();
   await engine.applySinks(effectiveSettings());
   updateRouteSummary();
@@ -713,6 +866,8 @@ function updateRouteSummary(): void {
   cableCheckMicEl.textContent = settings.micPassthrough
     ? 'Mic passthrough → on'
     : 'Mic stays on your own microphone only';
+
+  updateCableCard();
 
   settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
 }
@@ -2797,25 +2952,21 @@ function bindEvents(): void {
   window.addEventListener('beforeunload', flushOnUnload);
   window.api.onStopAll(() => void engine.stopAll());
   $<HTMLButtonElement>('btnCable').addEventListener('click', () => {
-    const cable = state.devices.find(
-      (device) => device.kind === 'audiooutput' && device.deviceId && CABLE_RE.test(device.label),
-    );
+    const cable = cableOutput();
     if (!cable) {
       toast(
         isWindows
-          ? 'No virtual cable output found. Install VB-CABLE (or VoiceMeeter) and restart the app.'
+          ? 'No virtual cable output found. Press Install VB-CABLE in this panel.'
           : 'No virtual sink found. Create one with pactl load-module module-null-sink sink_name=Soundboard, then press Refresh.',
         true,
       );
       return;
     }
-    state.lib.settings.boardDeviceId = cable.deviceId;
-    state.lib.settings.boardDeviceLabel = cable.label;
-    boardSel.value = cable.deviceId;
-    save();
-    void applyRouting(true);
+    selectCable(cable);
     toast(`Sidetone output → ${cable.label}`);
   });
+  cableInstallBtn.addEventListener('click', () => void installCable());
+  cableSiteBtn.addEventListener('click', () => void window.api.openCableSite());
 
   $<HTMLButtonElement>('btnMicPerm').addEventListener('click', () => void grantAccess());
   $<HTMLButtonElement>('btnFolder').addEventListener('click', () => void window.api.openSoundsFolder());
@@ -2887,12 +3038,6 @@ function bindEvents(): void {
     // The cable steps name Windows tools; Linux has the same thing as a sink.
     $<HTMLElement>('platformName').textContent = 'Linux';
     $<HTMLElement>('platformLine').textContent = 'Linux';
-    const steps: [string, string][] = [
-      ['cableStep1', '1. Create a sink: pactl load-module module-null-sink sink_name=Soundboard'],
-      ['cableStep2', '2. Pick Soundboard as the soundboard output.'],
-      ['cableStep3', "3. Set Discord's mic to Monitor of Soundboard."],
-    ];
-    for (const [id, text] of steps) $<HTMLElement>(id).textContent = text;
     $<HTMLElement>('cableCheckDiscord').textContent = "Check in Discord: set its input to Monitor of Soundboard.";
     $<HTMLElement>('cableCheckHint').textContent =
       'A null sink is where sounds go in; Discord listens to its monitor.';
@@ -5023,6 +5168,12 @@ async function boot(): Promise<void> {
 
   window.api.onLinkStatus((message) => {
     linkStatusEl.textContent = message;
+  });
+
+  window.api.onCableState((next) => {
+    if (!cableInstallBusy) return;
+    cableInstallStateEl.hidden = false;
+    cableInstallStateEl.textContent = next.message;
   });
 
   window.api.onFolderImport((sound) => {

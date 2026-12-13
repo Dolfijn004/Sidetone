@@ -90,8 +90,9 @@ npm run package:arch # build the Arch package (on Arch, or through Docker)
 ```
 
 Sounds play on the standard output. For Discord you need a virtual sink, the Linux version
-of VB-Cable. The app creates one called `Soundboard` at start when it is missing; the
-command below is the manual version:
+of VB-Cable. The app creates one called `Soundboard` at start when it is missing. If it is
+not there, press **Create audio sink** in **Audio routing**. The command below is the
+manual version:
 
 ```bash
 pactl load-module module-null-sink sink_name=Soundboard \
@@ -169,12 +170,14 @@ fixture to `tests/deck-protocol.test.mjs` so the layout is checked without hardw
 Out of the box sounds play on your normal speakers. To send them to other people you need
 a virtual audio cable:
 
-1. Install **VB-CABLE** (free) from <https://vb-audio.com/Cable/> and reboot if it asks.
-2. Open Sidetone → **Audio routing**.
-3. Set **Sidetone output** to `CABLE Input (VB-Audio Virtual Cable)`. The **Use cable**
+1. Press **Install VB-CABLE** in **Audio routing**. Sidetone downloads VB-Audio's own
+   package, checks it, and runs VB-Audio's setup. Windows asks for permission once.
+   Restart when it says so. You can also install it yourself from
+   <https://vb-cable.com/>.
+2. Set **Sidetone output** to `CABLE Input (VB-Audio Virtual Cable)`. The **Use cable**
    button picks it for you.
-4. Leave **Local output** on your headphones or speakers so you still hear the sounds.
-5. In Discord (or the game), set the **input / microphone device** to
+3. Leave **Local output** on your headphones or speakers so you still hear the sounds.
+4. In Discord (or the game), set the **input / microphone device** to
    `CABLE Output (VB-Audio Virtual Cable)`.
 
 Your normal microphone is a separate device. To talk and play sounds through the same
@@ -184,6 +187,8 @@ input.
 
 If Discord's noise suppression (Krisp) cuts sounds off, turn it off in
 Discord → Voice & Video.
+
+VB-CABLE is made by VB-Audio: <https://vb-cable.com/>. It is donationware; donations are welcome.
 
 ## Quick start
 

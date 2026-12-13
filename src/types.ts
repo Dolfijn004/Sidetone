@@ -129,6 +129,8 @@ export type UpdateState = {
   releasePage?: string;
 };
 
+export type CableInstallResult = { ok: boolean; message: string };
+
 /** One audio device as the renderer sees it, for the diagnostics report. */
 export type DiagnosticsDevice = { kind: string; label: string; deviceId: string };
 
@@ -408,6 +410,14 @@ export interface Api {
   openLogFolder(): Promise<void>;
   /** Opens the public source repository in the default browser. */
   openSource(): Promise<void>;
+  /** Downloads and runs VB-Audio's own VB-CABLE setup. Windows only. */
+  installVbCable(): Promise<CableInstallResult>;
+  /** Makes the Soundboard sink again. Linux only. */
+  createCableSink(): Promise<CableInstallResult>;
+  /** Opens the VB-CABLE page, which the vendor's licence asks the app to name. */
+  openCableSite(): Promise<void>;
+  /** The progress line, e.g. "Windows asks for permission…". */
+  onCableState(cb: (state: { message: string }) => void): void;
   getUpdateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<void>;
   downloadUpdate(): Promise<void>;
