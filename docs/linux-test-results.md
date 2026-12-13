@@ -87,8 +87,7 @@ a visible tray icon.
 ## Launcher entry, all three packages
 
 Measured on the branch that fixed the entry, before 1.0.12 shipped. These numbers are not
-from the 1.0.8 run above. One row is not from that run: `StartupWMClass` held
-`Sidetone` then, and holds `sidetone` from 1.0.13 on. The check reads that row here.
+from the 1.0.8 run above. The check reads the `StartupWMClass` row from this table.
 
 Each package installs `/usr/share/applications/sidetone.desktop` and puts the icon that the
 entry names in `/usr/share/icons/hicolor/512x512/apps/`. The test reads the entry back from
@@ -106,7 +105,7 @@ loses them.
 | `Exec` | `/opt/sidetone/sidetone` | same | same |
 | `Icon` | `sidetone`, 512×512 PNG present | same | same |
 | `Categories` | `AudioVideo;Audio;` | same | same |
-| `StartupWMClass` | `sidetone` | same | same |
+| `StartupWMClass` | `Sidetone` | same | same |
 | `desktop-file-validate` | OK | OK | OK |
 | Start with `Exec` | window `Sidetone` 1200×820 | same | same |
 | `gtk-launch sidetone` | window `Sidetone` 1200×820 | same | no window in this run |
@@ -124,11 +123,11 @@ app stops on any start, menu or not.
 
 ## Window association after 1.0.12
 
-`package.json` now sets `desktopName` to `sidetone.desktop` and turns on
-`linux.syncDesktopName`. Electron then uses `app_id=sidetone`, and electron-builder writes
-`StartupWMClass=sidetone` in all three entries. 1.0.12 had `StartupWMClass=Sidetone` and
-`app_id=Sidetone`; X11 linked the window because the class matched, and Wayland could not
-match it to `sidetone.desktop`.
+`package.json` sets `desktopName` to `sidetone.desktop` and turns on
+`linux.syncDesktopName`. Electron then uses `app_id=sidetone` on Wayland. On X11 the window
+class stays `Sidetone`, the app name, so all three entries keep `StartupWMClass=Sidetone` and
+`package.json` names it so the generated entry cannot drift. 1.0.12 had `app_id=Sidetone`,
+and Wayland could not match it to `sidetone.desktop`.
 
 The menu entry side is checked on every release now: the release checks read `Name`,
 `Categories` and `StartupWMClass` from the table above, compare them with the entry in the

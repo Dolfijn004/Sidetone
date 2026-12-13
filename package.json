@@ -44,7 +44,8 @@
       "desktop": {
         "entry": {
           "Name": "Sidetone",
-          "Keywords": "soundboard;audio;hotkeys;microphone;"
+          "Keywords": "soundboard;audio;hotkeys;microphone;",
+          "StartupWMClass": "Sidetone"
         }
       },
       "artifactName": "Sidetone-${version}.${ext}"

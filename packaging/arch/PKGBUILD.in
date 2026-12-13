@@ -42,7 +42,7 @@ Icon=sidetone
 Terminal=false
 Categories=AudioVideo;Audio;
 Keywords=soundboard;audio;hotkeys;microphone;
-StartupWMClass=sidetone
+StartupWMClass=Sidetone
 EOF
 
   # The app reads this to know which package manager installs its updates.
