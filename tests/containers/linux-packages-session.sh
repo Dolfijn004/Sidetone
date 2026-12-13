@@ -106,8 +106,27 @@ if [ "$CASE" = appimage-update ]; then
   note "=== feed: $(sha512sum "$FEED/Sidetone-1.0.9.AppImage" | cut -c1-32)"
   if curl -sf http://127.0.0.1:9222/json/list >/dev/null 2>&1; then
     node /src/tests/containers/package-check.mjs version 9222 2>&1 | tee -a "$RESULT"
+    # The window that the new file starts must name the same class as the entry
+    # inside that file, or the desktop cannot link the two after an update.
+    newapp=$(ls -t /home/tester/Apps/*.AppImage 2>/dev/null | head -1)
+    if [ -n "$newapp" ] && (
+      cd /tmp && rm -rf appimage-new && mkdir -p appimage-new \
+        && cd appimage-new && "$newapp" --appimage-extract > /tmp/extract-new.log 2>&1
+    ); then
+      note "=== new appimage: $newapp"
+      if bash /src/tests/containers/window-class-check.sh \
+        /tmp/appimage-new/squashfs-root/sidetone.desktop 2>&1 | tee -a "$OUT.log"; then
+        echo '{"step":"window-class","ok":true}' >> "$RESULT"
+      else
+        echo '{"step":"window-class","ok":false}' >> "$RESULT"
+      fi
+    else
+      note "=== the new AppImage did not unpack: $newapp"
+      echo '{"step":"window-class","ok":false}' >> "$RESULT"
+    fi
   else
     note "=== the new AppImage is not running"
+    echo '{"step":"window-class","ok":false}' >> "$RESULT"
   fi
 fi
 

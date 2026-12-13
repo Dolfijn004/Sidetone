@@ -119,8 +119,13 @@ pkill -9 -u tester >/dev/null 2>&1
 cat "${OUT}.log"
 
 # The installed package must answer, name itself Sidetone and report the built version.
-# The AppImage update case ends on the new build, so it keeps its own checks.
-if [ "$CASE" != appimage-update ]; then
+# The AppImage update case ends on the new 1.0.9 build, so its version differs from the
+# built file; it still has to pass the start and window class checks.
+if [ "$CASE" = appimage-update ]; then
+  if ! node /src/tests/containers/package-check.mjs verify "${OUT}.jsonl" '' linux 2>&1 | tee -a "${OUT}.log"; then
+    fail "the updated AppImage did not pass its start and window class checks"
+  fi
+else
   VERSION=$(basename "$FILE" | sed -nE 's/.*[Ss]idetone-([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -1)
   if ! node /src/tests/containers/package-check.mjs verify "${OUT}.jsonl" "$VERSION" linux 2>&1 | tee -a "${OUT}.log"; then
     fail "the installed app did not pass its start and window class checks"
