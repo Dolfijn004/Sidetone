@@ -27,8 +27,11 @@ if (step === 'verify') {
   if (!app) problems.push('the app did not answer on the debug port');
   else {
     if (app.title !== 'Sidetone') problems.push(`the window title is ${app.title || 'empty'}`);
-    if (version && !String(app.label ?? '').includes(version)) {
-      problems.push(`the app reports ${app.label || 'no version'}, not ${version}`);
+    // Read the version from the app itself. The page shows it too, but the label
+    // starts as a placeholder and can lag behind the first update state.
+    const reported = String(app.panel?.currentVersion ?? '').trim();
+    if (version && reported !== version) {
+      problems.push(`the app reports ${reported || 'no version'}, not ${version}`);
     }
   }
   if (wantClass) {
@@ -40,7 +43,7 @@ if (step === 'verify') {
     for (const problem of problems) console.log(`FAIL ${problem}`);
     process.exit(1);
   }
-  console.log(`PASS the app answered as ${app.label}`);
+  console.log(`PASS the app answered as ${app.panel?.currentVersion ?? app.label}`);
   process.exit(0);
 }
 
