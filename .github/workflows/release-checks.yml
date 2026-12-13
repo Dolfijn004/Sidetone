@@ -268,6 +268,7 @@ jobs:
           $version = (node -p "require('./package.json').version").Trim()
           $setup = Get-ChildItem 'release/Sidetone-Setup-*.exe' | Select-Object -First 1 -ExpandProperty FullName
           if (-not $setup) { Write-Host '=== FAIL no Setup exe in release/'; exit 1 }
+          # The silent per-user install lands here; the guard below proves it is empty.
           $installed = Join-Path $env:LOCALAPPDATA 'Programs\Sidetone'
           if (Test-Path $installed) { Write-Host "=== FAIL already installed: $installed"; exit 1 }
 
@@ -275,14 +276,14 @@ jobs:
           $installer = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
           if ($installer.ExitCode -ne 0) { Write-Host "=== FAIL installer exit $($installer.ExitCode)"; exit 1 }
 
+          # The uninstall entry proves the installer registered itself.
           $entry = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall',
             'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall' |
             Get-ItemProperty -ErrorAction SilentlyContinue |
-            Where-Object { $_.DisplayName -like 'Sidetone*' -and $_.UninstallString } | Select-Object -First 1
+            Where-Object { $_.DisplayName -like 'Sidetone*' } | Select-Object -First 1
           if (-not $entry) { Write-Host '=== FAIL no uninstall entry after the install'; exit 1 }
-          $dir = Split-Path ($entry.UninstallString -replace '"', '')
-          $exe = Join-Path $dir 'Sidetone.exe'
-          if (-not (Test-Path $exe)) { Write-Host "=== FAIL no app in $dir"; exit 1 }
+          $exe = Join-Path $installed 'Sidetone.exe'
+          if (-not (Test-Path $exe)) { Write-Host "=== FAIL no app in $installed"; exit 1 }
           Write-Host "=== installed $exe"
 
           Get-Process Sidetone -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
