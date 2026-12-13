@@ -66,7 +66,7 @@ if [ "$CASE" != appimage-update ]; then
   [ -n "$(command -v sidetone)" ] || fail "the sidetone command is missing"
   ls /usr/share/icons/hicolor/*/apps/sidetone.png >/dev/null 2>&1 \
     || fail "the icon is missing"
-  # Name and Categories must match the table in docs/linux-test-results.md.
+  # Name, Categories and StartupWMClass must match the table in docs/linux-test-results.md.
   if [ -f /usr/share/applications/sidetone.desktop ]; then
     if ! bash /src/tests/containers/desktop-entry-check.sh \
       /usr/share/applications/sidetone.desktop 2>&1 | tee -a "${OUT}.log"; then

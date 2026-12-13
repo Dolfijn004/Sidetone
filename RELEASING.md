@@ -80,8 +80,8 @@ A pull request runs the same Windows check on the local Setup exe. The package
 containers run only on the release path and in a manual run.
 
 The installed deb, the installed rpm and the AppImage are read and compared with
-`docs/linux-test-results.md`. `tests/containers/desktop-entry-check.sh` compares `Name` and
-`Categories`. `tests/containers/appimage-check.sh` unpacks the AppImage and also checks
+`docs/linux-test-results.md`. `tests/containers/desktop-entry-check.sh` compares `Name`, `Categories`,
+and `StartupWMClass`. `tests/containers/appimage-check.sh` unpacks the AppImage and also checks
 that `.DirIcon` and `sidetone.png` link to the icon file. Both print what they read, and a
 difference turns the build red before the file goes to the release.
 

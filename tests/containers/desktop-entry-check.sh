@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Compares the Name and Categories of a desktop entry with the table in
-# docs/linux-test-results.md ("Launcher entry, all three packages").
+# Compares the Name, Categories and StartupWMClass of a desktop entry with the
+# table in docs/linux-test-results.md ("Launcher entry, all three packages").
 # Usage: bash desktop-entry-check.sh <sidetone.desktop> [docs/linux-test-results.md]
 #
 # The expected values come from the doc, not from this file. A doc edit changes
@@ -23,7 +23,7 @@ entry_value() {
   ' "$FILE"
 }
 
-# The table row reads: | `Name` | `Sidetone` | same | same |
+# A table row reads: | `Name` | `Sidetone` | same | same |
 doc_value() {
   awk -F'|' -v key="$1" '
     {
@@ -38,22 +38,27 @@ doc_value() {
 
 want_name=$(doc_value Name)
 want_categories=$(doc_value Categories)
-if [ -z "$want_name" ] || [ -z "$want_categories" ]; then
-  echo "FAIL cannot read Name and Categories from the table in $DOC"
+want_wmclass=$(doc_value StartupWMClass)
+if [ -z "$want_name" ] || [ -z "$want_categories" ] || [ -z "$want_wmclass" ]; then
+  echo "FAIL cannot read Name, Categories and StartupWMClass from the table in $DOC"
   exit 1
 fi
 
 name=$(entry_value Name)
 categories=$(entry_value Categories)
-echo "=== expected: Name=$want_name Categories=$want_categories (from $DOC)"
+wmclass=$(entry_value StartupWMClass)
+echo "=== expected: Name=$want_name Categories=$want_categories StartupWMClass=$want_wmclass (from $DOC)"
 echo "=== desktop entry: $FILE"
 echo "=== Name=$name"
 echo "=== Categories=$categories"
+echo "=== StartupWMClass=$wmclass"
 
-if [ "$name" = "$want_name" ] && [ "$categories" = "$want_categories" ]; then
-  echo "PASS the entry reads Name=$want_name and Categories=$want_categories"
+if [ "$name" = "$want_name" ] && [ "$categories" = "$want_categories" ] \
+  && [ "$wmclass" = "$want_wmclass" ]; then
+  echo "PASS the entry reads Name=$want_name, Categories=$want_categories and StartupWMClass=$want_wmclass"
   exit 0
 fi
 [ "$name" = "$want_name" ] || echo "FAIL Name is '$name', the docs say '$want_name'"
 [ "$categories" = "$want_categories" ] || echo "FAIL Categories is '$categories', the docs say '$want_categories'"
+[ "$wmclass" = "$want_wmclass" ] || echo "FAIL StartupWMClass is '$wmclass', the docs say '$want_wmclass'"
 exit 1

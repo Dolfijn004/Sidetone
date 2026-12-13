@@ -87,7 +87,8 @@ a visible tray icon.
 ## Launcher entry, all three packages
 
 Measured on the branch that fixed the entry, before 1.0.12 shipped. These numbers are not
-from the 1.0.8 run above.
+from the 1.0.8 run above. One row is not from that run: `StartupWMClass` held
+`Sidetone` then, and holds `sidetone` from 1.0.13 on. The check reads that row here.
 
 Each package installs `/usr/share/applications/sidetone.desktop` and puts the icon that the
 entry names in `/usr/share/icons/hicolor/512x512/apps/`. The test reads the entry back from
@@ -105,13 +106,14 @@ loses them.
 | `Exec` | `/opt/sidetone/sidetone` | same | same |
 | `Icon` | `sidetone`, 512×512 PNG present | same | same |
 | `Categories` | `AudioVideo;Audio;` | same | same |
+| `StartupWMClass` | `sidetone` | same | same |
 | `desktop-file-validate` | OK | OK | OK |
 | Start with `Exec` | window `Sidetone` 1200×820 | same | same |
 | `gtk-launch sidetone` | window `Sidetone` 1200×820 | same | no window in this run |
 | `WM_CLASS` | `"sidetone", "Sidetone"` | same | same |
 | Sandbox helper | `-rwsr-xr-x` | same | same |
 
-The `WM_CLASS` matches `StartupWMClass=Sidetone`, so the desktop links the window to the
+In that run the `WM_CLASS` matched `StartupWMClass=Sidetone`, so the desktop linked the
 entry. The setuid bit on `chrome-sandbox` comes from the install script; without it a start
 from the menu stops with `The SUID sandbox helper binary was found, but is not configured
 correctly`, which the earlier test runs hid by starting the app with `--no-sandbox`.
