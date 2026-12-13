@@ -24,6 +24,7 @@ if [ "${CASE:-}" = appimage ]; then
 fi
 
 if [ "${CASE:-}" = appimage-update-current ]; then
+  [ -n "${PREV:-}" ] || { echo '=== FAIL PREV is missing'; exit 1; }
   cp "$PREV" /home/tester/Apps/Sidetone-prev.AppImage
   chmod +x /home/tester/Apps/Sidetone-prev.AppImage
 fi

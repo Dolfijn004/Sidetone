@@ -116,7 +116,7 @@ chown tester /home/tester/Apps
 export DISPLAY=:99
 # The session writes to its own log, not through a pipe: a server or app that is
 # still alive would hold the pipe open, and tee would never return.
-timeout 900 su - tester -c "CASE='$CASE' DISTRO='$DISTRO' FILE='$FILE' FEED='$FEED' \
+timeout 900 su - tester -c "CASE='$CASE' DISTRO='$DISTRO' FILE='$FILE' FEED='$FEED' PREV='$PREV' \
   bash /src/tests/containers/linux-packages-user.sh" >> "${OUT}.log" 2>&1
 pkill -9 -u tester >/dev/null 2>&1
 cat "${OUT}.log"
