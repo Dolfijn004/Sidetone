@@ -73,6 +73,9 @@ its package. On Windows, the build installs the Setup exe with `/S` on the clean
 and starts the app. A missing command, desktop entry, icon, window or wrong version
 turns the job red, and the file is not added to the release.
 
+A pull request runs the same Windows check on the local Setup exe. The package
+containers run only on the release path and in a manual run.
+
 A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tree, a
 missing tag on `origin`, or notes without the source line turns red.
 
