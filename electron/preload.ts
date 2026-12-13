@@ -66,6 +66,12 @@ const api = {
   copyDiagnostics: (devices: unknown) => ipcRenderer.invoke('diag:copy', devices),
   openLogFolder: () => ipcRenderer.invoke('diag:openLog'),
   openSource: () => ipcRenderer.invoke('app:openSource'),
+  installVbCable: () => ipcRenderer.invoke('cable:install'),
+  createCableSink: () => ipcRenderer.invoke('cable:createSink'),
+  openCableSite: () => ipcRenderer.invoke('app:openCableSite'),
+  onCableState: (cb: (state: unknown) => void) => {
+    ipcRenderer.on('cable:state', (_event, state: unknown) => cb(state));
+  },
   getUpdateState: () => ipcRenderer.invoke('updates:getState'),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   downloadUpdate: () => ipcRenderer.invoke('updates:download'),

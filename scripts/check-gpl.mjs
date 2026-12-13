@@ -3,6 +3,8 @@
 //
 // License checks always run. --strict also requires a clean tree, the version
 // tag on HEAD, that tag on origin, and release notes with the source link.
+// RELEASE_CHECK_DRY_RUN=1 drops the two tag checks, for a build that is tested
+// but not published. The clean tree and the notes checks still apply.
 // Run with: npm run license:check   (license only)
 //           npm run release:check  (strict, used by npm run dist)
 import { execFileSync } from 'node:child_process';
@@ -15,6 +17,7 @@ const SOURCE_URL = 'https://github.com/Dolfijn004/Sidetone';
 const SOURCE_SLUG = 'Dolfijn004/Sidetone';
 const LICENSE_ID = 'GPL-3.0-only';
 const strict = process.argv.includes('--strict');
+const dryRun = process.env.RELEASE_CHECK_DRY_RUN === '1';
 const GPL_URL = 'https://www.gnu.org/licenses/gpl-3.0.txt';
 
 const rows = [];
@@ -51,7 +54,8 @@ try {
 const tag = `v${pkg.version}`;
 const notesPath = `release-notes/${tag}.md`;
 
-console.log(`GPLv3 release check for ${tag}${strict ? ' (strict)' : ' (license only)'}`);
+const mode = strict ? (dryRun ? ' (strict, dry run: the tag is not checked)' : ' (strict)') : ' (license only)';
+console.log(`GPLv3 release check for ${tag}${mode}`);
 
 // 1. The license terms.
 check(
@@ -112,19 +116,23 @@ if (strict) {
     'Commit all changes first, so the tag and the installer come from the same code.',
   );
 
-  const head = tryGit('rev-parse', 'HEAD');
-  const tagCommit = tryGit('rev-list', '-n', '1', tag);
-  check(
-    tagCommit !== '' && tagCommit === head,
-    `${tag} is on HEAD`,
-    `Run: git tag ${tag}   (then push it)`,
-  );
+  if (dryRun) {
+    rows.push({ ok: true, label: `dry run: ${tag} is not required on HEAD or on origin` });
+  } else {
+    const head = tryGit('rev-parse', 'HEAD');
+    const tagCommit = tryGit('rev-list', '-n', '1', tag);
+    check(
+      tagCommit !== '' && tagCommit === head,
+      `${tag} is on HEAD`,
+      `Run: git tag ${tag}   (then push it)`,
+    );
 
-  check(
-    tryGit('ls-remote', '--tags', 'origin', `refs/tags/${tag}`) !== '',
-    `${tag} is on origin`,
-    `Run: git push origin ${tag}`,
-  );
+    check(
+      tryGit('ls-remote', '--tags', 'origin', `refs/tags/${tag}`) !== '',
+      `${tag} is on origin`,
+      `Run: git push origin ${tag}`,
+    );
+  }
 
   check(
     tryGit('remote', 'get-url', 'origin').includes(SOURCE_SLUG),

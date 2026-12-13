@@ -67,6 +67,15 @@ container, and fpm stops without it. The Arch package builds in a container when
 `.github/workflows/release-checks.yml` runs on every pull request and on every push to
 `main`. It installs, type checks, builds, tests, and runs `npm run license:check`.
 
+Before a file goes to a release, the Linux build installs and starts the `.deb` in an
+Ubuntu container and the `.rpm` in a Fedora container. The Arch build does the same with
+its package. On Windows, the build installs the Setup exe with `/S` on the clean runner
+and starts the app. A missing command, desktop entry, icon, window or wrong version
+turns the job red, and the file is not added to the release.
+
+A pull request runs the same Windows check on the local Setup exe. The package
+containers run only on the release path and in a manual run.
+
 A push of a `v*` tag also runs `npm run release:check`. So a tag with a dirty tree, a
 missing tag on `origin`, or notes without the source line turns red.
 
@@ -74,6 +83,16 @@ The **publish** job runs on a push to `main` and on a `v*` tag. It makes the tag
 is missing, builds the installer and uploads `Sidetone-Setup-<version>.exe`, `latest.yml`
 and the notes to the release. It uses the workflow's own token, so you do not need a
 secret. Do not upload the files by hand.
+
+## Try the release build without publishing
+
+1. Open the repository, then **Actions** → **Release checks** → **Run workflow**.
+2. Choose `main` and start the run. A manual run makes no tag and no release.
+3. The Windows, Linux and Arch builds run, and each install test runs too. The
+   **Upload …** steps are skipped, so nothing reaches a release.
+4. The dry run also passes when the version tag is missing or not on the newest
+   commit, because the build is not published. The clean tree and the release
+   notes checks still apply.
 
 ## Rules
 

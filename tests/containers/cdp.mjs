@@ -226,5 +226,5 @@ export async function connect(port, { timeout = 60000 } = {}) {
     return file;
   }
 
-  return { evaluate, waitFor, click, screenshot, command: client.command, close: () => client.socket.end() };
+  return { evaluate, waitFor, click, screenshot, close: () => client.socket.end() };
 }

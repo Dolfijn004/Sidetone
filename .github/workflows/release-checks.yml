@@ -2,6 +2,7 @@ name: Release checks
 
 # Checks every change. A push to main, or a v* tag, also publishes a release,
 # but only when the version in package.json is new. Nothing is uploaded by hand.
+# A manual run does the same build and install tests, but publishes nothing.
 # One release holds both installers: the Windows Setup exe and the Linux AppImage.
 # A pull request also builds the AppImage, so a Linux break shows before the merge.
 
@@ -11,6 +12,7 @@ on:
     tags: ['v*']
   pull_request:
     branches: [main]
+  # A manual run builds and tests every file, but makes no tag and no release.
   workflow_dispatch:
 
 # A second push to the same branch waits for the first run to finish. Then it
@@ -50,6 +52,25 @@ jobs:
 
       - name: License and notice text
         run: npm run license:check
+
+      # The local build makes the same Setup exe; its name ends in -local.
+      - name: Build the Setup exe
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: npm run dist
+
+      - name: Install and start the app on Windows
+        if: github.event_name == 'pull_request'
+        shell: pwsh
+        run: pwsh tests/containers/windows-install-test.ps1
+
+      - name: Keep the test logs
+        if: failure() && github.event_name == 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-pull-request
+          path: tests-out/
+          if-no-files-found: ignore
 
       - name: Release checks
         if: startsWith(github.ref, 'refs/tags/v')
@@ -94,7 +115,8 @@ jobs:
   # Reads the version, makes the tag, and creates the release with its notes.
   # The two build jobs below add their own files to that release.
   prepare:
-    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main'
+    # A manual run builds and tests the files, but makes no tag and no release.
+    if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -120,6 +142,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "Manual run: build and test only. No tag and no release."
+            exit 0
+          fi
           tag="${{ steps.release.outputs.tag }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
           if printf '%s\n' "$assets" | grep -qx 'latest.yml' \
@@ -140,7 +167,7 @@ jobs:
           }
 
       - name: Make the tag when it is missing
-        if: steps.state.outputs.skip != 'true'
+        if: steps.state.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
         run: |
           tag="${{ steps.release.outputs.tag }}"
           if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
@@ -152,7 +179,7 @@ jobs:
           fi
 
       - name: Create the release with its notes
-        if: steps.state.outputs.skip != 'true'
+        if: steps.state.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -191,6 +218,9 @@ jobs:
             files: release/*.pkg.tar.zst
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    env:
+      # A manual run tests the release build without a tag on HEAD.
+      RELEASE_CHECK_DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && '1' || '' }}
     permissions:
       contents: write
     steps:
@@ -218,7 +248,51 @@ jobs:
         shell: bash
         run: ${{ matrix.command }}
 
+      # The release is held back until each package installs and starts.
+      - name: Install and start the packages
+        if: matrix.name != 'Windows'
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          mount=(-v "$PWD:/src:ro" -v "$PWD/release:/pkg:ro" -v "$PWD/tests-out:/out")
+          mkdir -p tests-out
+          case "${{ matrix.name }}" in
+            Linux)
+              ls -l "release/Sidetone-${version}.deb" "release/Sidetone-${version}.rpm" || exit 1
+              docker build -f tests/containers/Dockerfile.ubuntu -t sb-ubuntu tests/containers
+              docker run --rm "${mount[@]}" -e CASE=deb -e DISTRO=ubuntu \
+                -e "FILE=/pkg/Sidetone-${version}.deb" \
+                sb-ubuntu bash /src/tests/containers/linux-packages.sh
+              docker build -f tests/containers/Dockerfile.fedora -t sb-fedora tests/containers
+              docker run --rm "${mount[@]}" -e CASE=rpm -e DISTRO=fedora \
+                -e "FILE=/pkg/Sidetone-${version}.rpm" \
+                sb-fedora bash /src/tests/containers/linux-packages.sh
+              ;;
+            Arch)
+              ls -l "release/sidetone-${version}-1-x86_64.pkg.tar.zst" || exit 1
+              docker build -f tests/containers/Dockerfile.arch -t sb-arch tests/containers
+              docker run --rm "${mount[@]}" -e CASE=pacman -e DISTRO=arch \
+                -e "FILE=/pkg/sidetone-${version}-1-x86_64.pkg.tar.zst" \
+                sb-arch bash /src/tests/containers/linux-packages.sh
+              ;;
+          esac
+
+      # The same script the pull request check runs: a clean install on a clean runner.
+      - name: Install and start the app on Windows
+        if: matrix.name == 'Windows'
+        shell: pwsh
+        run: pwsh tests/containers/windows-install-test.ps1
+
+      - name: Keep the test logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-logs-${{ matrix.name }}
+          path: tests-out/
+          if-no-files-found: ignore
+
       - name: Upload the ${{ matrix.name }} installer
+        if: github.event_name != 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}

@@ -1,14 +1,41 @@
 // Reads the update panel of the running app and drives the update steps.
 // Usage: node package-check.mjs <step> [port]
 //   state    the update state as it is
+//   verify   read a finished run from a file: verify out.jsonl <version>
 //   check    ask for a check and wait for the answer
 //   download start the download and wait until it is ready
 //   install  install the update (the AppImage replaces itself)
+import { readFileSync } from 'node:fs';
 import { connect } from './cdp.mjs';
 
 const step = process.argv[2] ?? 'state';
 const port = Number(process.argv[3] ?? 9222);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The release check runs this on the file the steps above wrote. No app is needed.
+if (step === 'verify') {
+  const file = process.argv[3];
+  const version = process.argv[4] ?? '';
+  const rows = readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+  const app = rows.find((row) => row.step === 'version');
+  const problems = [];
+  if (!app) problems.push('the app did not answer on the debug port');
+  else {
+    if (app.title !== 'Sidetone') problems.push(`the window title is ${app.title || 'empty'}`);
+    if (version && !String(app.label ?? '').includes(version)) {
+      problems.push(`the app reports ${app.label || 'no version'}, not ${version}`);
+    }
+  }
+  if (problems.length) {
+    for (const problem of problems) console.log(`FAIL ${problem}`);
+    process.exit(1);
+  }
+  console.log(`PASS the app answered as ${app.label}`);
+  process.exit(0);
+}
 
 const cdp = await connect(port, { timeout: 120000 });
 

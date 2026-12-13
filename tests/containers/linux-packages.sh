@@ -3,7 +3,7 @@
 # Usage:
 #   CASE=deb    DISTRO=ubuntu FILE=/out/Sidetone-1.0.8.deb  bash linux-packages.sh
 #   CASE=rpm    DISTRO=fedora FILE=/out/Sidetone-1.0.8.rpm  bash linux-packages.sh
-#   CASE=pacman DISTRO=arch   FILE=/out/Sidetone-1.0.8-1-x86_64.pkg.tar.zst bash linux-packages.sh
+#   CASE=pacman DISTRO=arch   FILE=/out/sidetone-1.0.8-1-x86_64.pkg.tar.zst bash linux-packages.sh
 #   CASE=appimage-update DISTRO=ubuntu FILE=/out/Sidetone-1.0.8.AppImage \
 #     FEED=/out/update-feed bash linux-packages.sh
 # The AppImage case needs --device /dev/fuse --cap-add SYS_ADMIN.
@@ -14,6 +14,8 @@ FILE=${FILE:?FILE is required}
 export CASE DISTRO FILE
 export FEED=${FEED:-}
 OUT="/out/${DISTRO}-${CASE}"
+FAILED=0
+fail() { echo "=== FAIL: $*" | tee -a "${OUT}.log"; FAILED=1; }
 mkdir -p /out /tmp/sbdata
 chmod -R a+rwX /out /tmp/sbdata
 
@@ -61,6 +63,10 @@ if [ "$CASE" != appimage-update ]; then
     rpm) { echo "=== requires:"; rpm -qR sidetone | grep -vE '^(rpmlib|/bin/sh)' | tr '\n' ' '; echo; } | tee -a "${OUT}.log" ;;
     pacman) { echo "=== depends:"; pacman -Qi sidetone | grep -i '^Depends on'; } | tee -a "${OUT}.log" ;;
   esac
+  [ -n "$(command -v sidetone)" ] || fail "the sidetone command is missing"
+  [ -f /usr/share/applications/sidetone.desktop ] || fail "the desktop entry is missing"
+  ls /usr/share/icons/hicolor/*/apps/sidetone.png >/dev/null 2>&1 \
+    || fail "the icon is missing"
 fi
 
 # The checks need a few tools; the leaner images do not always carry them.
@@ -95,8 +101,22 @@ mkdir -p /home/tester/Apps
 chown tester /home/tester/Apps
 
 export DISPLAY=:99
-su - tester -c "CASE='$CASE' DISTRO='$DISTRO' FILE='$FILE' FEED='$FEED' \
-  bash /src/tests/containers/linux-packages-user.sh" 2>&1 | tee -a "${OUT}.log"
+# The session writes to its own log, not through a pipe: a server or app that is
+# still alive would hold the pipe open, and tee would never return.
+timeout 900 su - tester -c "CASE='$CASE' DISTRO='$DISTRO' FILE='$FILE' FEED='$FEED' \
+  bash /src/tests/containers/linux-packages-user.sh" >> "${OUT}.log" 2>&1
+pkill -9 -u tester >/dev/null 2>&1
+cat "${OUT}.log"
+
+# The installed package must answer, name itself Sidetone and report the built version.
+# The AppImage update case ends on the new build, so it keeps its own checks.
+if [ "$CASE" != appimage-update ]; then
+  VERSION=$(basename "$FILE" | sed -nE 's/.*[Ss]idetone-([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -1)
+  if ! node /src/tests/containers/package-check.mjs verify "${OUT}.jsonl" "$VERSION" 2>&1 | tee -a "${OUT}.log"; then
+    fail "the installed app did not pass its start check"
+  fi
+fi
 
 pkill -9 -u tester >/dev/null 2>&1
 echo "=== done"
+exit "$FAILED"
