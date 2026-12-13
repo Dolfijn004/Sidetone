@@ -3,8 +3,9 @@
 # StartupWMClass in the installed menu entry. Runs under Xvfb, so X11 only.
 # Usage: bash window-class-check.sh <sidetone.desktop> [window title]
 #
-# A desktop links a running window to its menu entry through this class. The
-# entry is checked at install time; this checks the other side, the window.
+# A desktop links a running window to its menu entry through the class, the
+# second string of WM_CLASS. The entry is checked at install time; this checks
+# the other side, the window.
 set -uo pipefail
 ENTRY=${1:?a desktop entry file is required}
 TITLE=${2:-Sidetone}
@@ -31,10 +32,10 @@ echo "=== window $id ($TITLE)"
 echo "=== WM_CLASS: \"$instance\" \"$klass\""
 echo "=== StartupWMClass=$want in $ENTRY"
 
-# Most desktops compare the class, the second string; some use the instance.
-if [ "$instance" = "$want" ] || [ "$klass" = "$want" ]; then
+# A desktop compares StartupWMClass with the class, not the instance name.
+if [ "$klass" = "$want" ]; then
   echo "PASS the window class matches StartupWMClass=$want"
   exit 0
 fi
-echo "FAIL WM_CLASS is \"$instance\", \"$klass\"; the entry says StartupWMClass=$want"
+echo "FAIL the window class is \"$klass\"; the entry says StartupWMClass=$want"
 exit 1

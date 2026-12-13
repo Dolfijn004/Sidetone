@@ -132,9 +132,10 @@ match it to `sidetone.desktop`.
 
 The menu entry side is checked on every release now: the release checks read `Name`,
 `Categories` and `StartupWMClass` from the table above, compare them with the entry in the
-deb, the rpm, the pacman package and the AppImage, and check the AppImage icon links. Only
-the window side is still to measure: `WM_CLASS` after this change, and the window that the
-menu starts, on X11 and on Wayland.
+deb, the rpm, the pacman package and the AppImage, and check the AppImage icon links.
+`WM_CLASS` is checked on every release too: the Linux install test reads it from the running
+window under Xvfb and compares the class string with `StartupWMClass`. Only the real window
+link is left to measure: the window that the menu starts, on X11 and on Wayland.
 
 ## AppImage entry
 
