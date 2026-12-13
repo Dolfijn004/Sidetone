@@ -128,8 +128,13 @@ app stops on any start, menu or not.
 `linux.syncDesktopName`. Electron then uses `app_id=sidetone`, and electron-builder writes
 `StartupWMClass=sidetone` in all three entries. 1.0.12 had `StartupWMClass=Sidetone` and
 `app_id=Sidetone`; X11 linked the window because the class matched, and Wayland could not
-match it to `sidetone.desktop`. The next Linux run must measure `WM_CLASS` again and check the
-window from the menu on both X11 and Wayland.
+match it to `sidetone.desktop`.
+
+The menu entry side is checked on every release now: the release checks read `Name`,
+`Categories` and `StartupWMClass` from the table above, compare them with the entry in the
+deb, the rpm, the pacman package and the AppImage, and check the AppImage icon links. Only
+the window side is still to measure: `WM_CLASS` after this change, and the window that the
+menu starts, on X11 and on Wayland.
 
 ## AppImage entry
 
