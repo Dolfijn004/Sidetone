@@ -1,7 +1,7 @@
 // Reads the update panel of the running app and drives the update steps.
 // Usage: node package-check.mjs <step> [port]
 //   state    the update state as it is
-//   verify   read a finished run from a file: verify out.jsonl <version>
+//   verify   read a finished run from a file: verify out.jsonl <version> [linux]
 //   check    ask for a check and wait for the answer
 //   download start the download and wait until it is ready
 //   install  install the update (the AppImage replaces itself)
@@ -16,6 +16,8 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 if (step === 'verify') {
   const file = process.argv[3];
   const version = process.argv[4] ?? '';
+  // Only the Linux install test has an X11 window to read a class from.
+  const wantClass = process.argv[5] === 'linux';
   const rows = readFileSync(file, 'utf8')
     .split(/\r?\n/)
     .filter(Boolean)
@@ -29,9 +31,11 @@ if (step === 'verify') {
       problems.push(`the app reports ${app.label || 'no version'}, not ${version}`);
     }
   }
-  const wm = rows.find((row) => row.step === 'window-class');
-  if (!wm) problems.push('the window class check did not run');
-  else if (!wm.ok) problems.push('the window class does not match StartupWMClass in the entry');
+  if (wantClass) {
+    const wm = rows.find((row) => row.step === 'window-class');
+    if (!wm) problems.push('the window class check did not run');
+    else if (!wm.ok) problems.push('the window class does not match StartupWMClass in the entry');
+  }
   if (problems.length) {
     for (const problem of problems) console.log(`FAIL ${problem}`);
     process.exit(1);

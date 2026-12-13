@@ -120,7 +120,7 @@ cat "${OUT}.log"
 # The AppImage update case ends on the new build, so it keeps its own checks.
 if [ "$CASE" != appimage-update ]; then
   VERSION=$(basename "$FILE" | sed -nE 's/.*[Ss]idetone-([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' | head -1)
-  if ! node /src/tests/containers/package-check.mjs verify "${OUT}.jsonl" "$VERSION" 2>&1 | tee -a "${OUT}.log"; then
+  if ! node /src/tests/containers/package-check.mjs verify "${OUT}.jsonl" "$VERSION" linux 2>&1 | tee -a "${OUT}.log"; then
     fail "the installed app did not pass its start and window class checks"
   fi
 fi
