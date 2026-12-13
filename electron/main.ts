@@ -2154,10 +2154,14 @@ function registerIpc(): void {
     cableInstallBusy = true;
     log('[cable] install requested');
     try {
-      return await installVbCable(path.join(app.getPath('userData'), 'vb-cable'), (state) => {
-        log(`[cable] ${state.status}: ${state.message}`);
+      const result = await installVbCable(path.join(app.getPath('userData'), 'vb-cable'), (state) => {
+        // The result line below carries the failure message, so log each message once.
+        if (state.status !== 'error') log(`[cable] ${state.status}: ${state.message}`);
         if (!event.sender.isDestroyed()) event.sender.send('cable:state', state);
       });
+      // Every run ends here, so the log always says how it ended, not just that it started.
+      log(result.ok ? '[cable] setup finished' : `[cable] stopped: ${result.message}`);
+      return result;
     } finally {
       cableInstallBusy = false;
     }
