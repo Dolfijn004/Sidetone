@@ -10,7 +10,8 @@
 #   CASE=appimage-update-current DISTRO=ubuntu PREV=/out/prev/Sidetone-1.0.14.AppImage \
 #     FILE=/out/Sidetone-1.0.15.AppImage FEED=/out/update-feed bash linux-packages.sh
 # The appimage case unpacks the file, so it needs no FUSE. Both update cases do
-# need --device /dev/fuse --cap-add SYS_ADMIN: the updater replaces the file.
+# need a FUSE mount, because the updater replaces the file that is running;
+# --device /dev/fuse --cap-add SYS_ADMIN alone can be refused, so use --privileged.
 set -uo pipefail
 CASE=${CASE:?CASE is required}
 DISTRO=${DISTRO:-unknown}

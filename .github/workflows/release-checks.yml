@@ -293,7 +293,10 @@ jobs:
                 mkdir -p tests-out/prev tests-out/update-feed
                 gh release download "$prev_tag" --pattern '*.AppImage' --dir tests-out/prev
                 cp "release/Sidetone-${version}.AppImage" release/latest-linux.yml tests-out/update-feed/
-                docker run --rm --device /dev/fuse --cap-add SYS_ADMIN "${mount[@]}" \
+                # The updater replaces the AppImage that is running, so the file
+                # needs a real FUSE mount; the device and the capability alone
+                # were refused by the runner.
+                docker run --rm --privileged "${mount[@]}" \
                   -e CASE=appimage-update-current -e DISTRO=ubuntu \
                   -e "PREV=/out/prev/$(ls tests-out/prev | head -1)" \
                   -e "FILE=/pkg/Sidetone-${version}.AppImage" \

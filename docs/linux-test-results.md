@@ -136,8 +136,9 @@ deb, the rpm, the pacman package and the AppImage, and check the AppImage icon l
 the pacman package and the AppImage under Xvfb, reads `WM_CLASS` from the running window and
 compares the class string with `StartupWMClass` in the entry that the same file carries. The
 AppImage is asked once more after its in-app update: the job downloads the AppImage of the
-last release, starts it, points its feed at the new build, and checks the window class of the
-file the update leaves behind. Only the real window link is left to measure: the window that the menu
+last release, starts it in a privileged container (the update needs a real FUSE mount),
+points its feed at the new build, and checks the window class of the file the update leaves
+behind. Only the real window link is left to measure: the window that the menu
 starts, on X11 and on Wayland.
 
 ## AppImage entry
