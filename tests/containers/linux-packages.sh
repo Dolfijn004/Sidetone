@@ -67,6 +67,13 @@ if [ "$CASE" != appimage-update ]; then
   [ -f /usr/share/applications/sidetone.desktop ] || fail "the desktop entry is missing"
   ls /usr/share/icons/hicolor/*/apps/sidetone.png >/dev/null 2>&1 \
     || fail "the icon is missing"
+  # Name and Categories must match the table in docs/linux-test-results.md.
+  if [ -f /usr/share/applications/sidetone.desktop ]; then
+    if ! bash /src/tests/containers/desktop-entry-check.sh \
+      /usr/share/applications/sidetone.desktop 2>&1 | tee -a "${OUT}.log"; then
+      fail "the desktop entry does not match the docs"
+    fi
+  fi
 fi
 
 # The checks need a few tools; the leaner images do not always carry them.

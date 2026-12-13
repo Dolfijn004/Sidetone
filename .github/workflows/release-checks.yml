@@ -248,6 +248,16 @@ jobs:
         shell: bash
         run: ${{ matrix.command }}
 
+      # The AppImage carries its own entry and icon links; unpack it and compare
+      # them with the docs. The deb and the rpm are read from the installed
+      # package a few steps below.
+      - name: Check the AppImage menu entry and icons
+        if: matrix.name == 'Linux'
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          bash tests/containers/appimage-check.sh "release/Sidetone-${version}.AppImage"
+
       # The release is held back until each package installs and starts.
       - name: Install and start the packages
         if: matrix.name != 'Windows'
