@@ -64,7 +64,6 @@ if [ "$CASE" != appimage-update ]; then
     pacman) { echo "=== depends:"; pacman -Qi sidetone | grep -i '^Depends on'; } | tee -a "${OUT}.log" ;;
   esac
   [ -n "$(command -v sidetone)" ] || fail "the sidetone command is missing"
-  [ -f /usr/share/applications/sidetone.desktop ] || fail "the desktop entry is missing"
   ls /usr/share/icons/hicolor/*/apps/sidetone.png >/dev/null 2>&1 \
     || fail "the icon is missing"
   # Name and Categories must match the table in docs/linux-test-results.md.
@@ -73,6 +72,8 @@ if [ "$CASE" != appimage-update ]; then
       /usr/share/applications/sidetone.desktop 2>&1 | tee -a "${OUT}.log"; then
       fail "the desktop entry does not match the docs"
     fi
+  else
+    fail "the desktop entry is missing"
   fi
 fi
 

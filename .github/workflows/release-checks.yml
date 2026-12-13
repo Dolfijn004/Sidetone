@@ -254,9 +254,7 @@ jobs:
       - name: Check the AppImage menu entry and icons
         if: matrix.name == 'Linux'
         shell: bash
-        run: |
-          version="$(node -p "require('./package.json').version")"
-          bash tests/containers/appimage-check.sh "release/Sidetone-${version}.AppImage"
+        run: bash tests/containers/appimage-check.sh release/Sidetone-*.AppImage
 
       # The release is held back until each package installs and starts.
       - name: Install and start the packages
