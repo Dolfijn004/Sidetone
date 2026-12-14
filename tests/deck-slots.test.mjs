@@ -17,7 +17,7 @@ function makeElement(tag) {
     style: {},
     attributes: {},
     children: [],
-    classList: { toggle() {} },
+    classList: { add() {}, remove() {}, toggle() {} },
     setAttribute(name, value) {
       element.attributes[name] = String(value);
     },
@@ -62,6 +62,8 @@ globalThis.window = {
   setInterval: (callback, ms) => setInterval(callback, ms),
   clearInterval: (timer) => clearInterval(timer),
   setTimeout: (callback, ms) => setTimeout(callback, ms),
+  clearTimeout: (timer) => clearTimeout(timer),
+  addEventListener() {},
 };
 
 const { mountDeck } = await import('../dist/renderer/deck.js');

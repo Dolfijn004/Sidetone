@@ -205,6 +205,31 @@ pages and folders, and travels with a profile.
 
 ![The find field in the key menu, with one sound left](docs/deck/deck-menu-search.jpg)
 
+#### Undo
+
+Deleting a page, deleting a folder, clearing a key, renaming a page and bringing the
+Stream Dock board over can all be undone. Sidetone keeps the last ten of those, newest
+first.
+
+There are two ways to reach it. After one of those actions a line appears at the bottom
+of the window, for example `Page 'Taunts' deleted`, with an **Undo** button. The line
+goes away by itself after about eight seconds. **Ctrl+Z** undoes the last one at any
+time, and **Ctrl+Shift+Z** puts it back. Escape closes the line and undoes nothing.
+
+The line sits at the bottom of the window and the page makes room for it, so it never
+covers a key.
+
+The list lives in memory beside `deck.json` and is not written into it. It therefore
+does not survive a restart. The file is never left half written: an undo writes the
+whole earlier board in one go, the same way any other save does.
+
+A normal pick of a sound or a folder is not an undo step. Only the five actions above
+are. `deck.json` keeps its version and the profile format does not change.
+
+![The line after deleting a page](docs/deck/deck-undo-line.jpg)
+
+![The same line after the undo, with Redo](docs/deck/deck-undo-done.jpg)
+
 ### Add a deck model
 
 When a new deck speaks a protocol Sidetone already knows, adding it is one entry in

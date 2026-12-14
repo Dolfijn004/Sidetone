@@ -2115,6 +2115,9 @@ function registerIpc(): void {
       encoders: ['', '', ''],
       selected: 0,
       repeatMs: 150,
+      undo: null,
+      redo: null,
+      last: null,
     };
   ipcMain.handle('deck:get', () => deckSnapshot());
   ipcMain.handle('deck:setEnabled', (_event, enabled: unknown) => {
@@ -2128,6 +2131,11 @@ function registerIpc(): void {
     const soundId = typeof value.soundId === 'string' ? value.soundId : '';
     return deck.setControl(value.kind, Number(value.index), soundId);
   });
+  // Undo and redo of the changes a user regrets: a deleted page or folder, a
+  // cleared key, a renamed page, a board brought over. The list lives in the
+  // main process, so the window only asks for the board it gets back.
+  ipcMain.handle('deck:undo', () => (deck ? deck.undo() : deckSnapshot()));
+  ipcMain.handle('deck:redo', () => (deck ? deck.redo() : deckSnapshot()));
   ipcMain.handle('deck:select', (_event, slot: unknown) => {
     if (!deck) return deckSnapshot();
     return deck.selectSlot(Number(slot));

@@ -95,3 +95,251 @@ test('the page can bring the Stream Dock board over', () => {
   assert.ok(deck.includes('importStreamDockBoard'), 'and it asks the main process');
   assert.ok(deck.includes('No file on this PC'), 'a missing clip is named, not hidden');
 });
+
+// ---------------------------------------------------------------- undo line
+// The line at the bottom of the window is built by the page, so these tests
+// mount the page on a small fake DOM and drive it the way a user does.
+
+/** Just enough DOM for the Deck page: elements, a class list and a key listener. */
+function makeElement(tag) {
+  const classes = new Set();
+  const element = {
+    tagName: tag.toUpperCase(),
+    className: '',
+    hidden: false,
+    disabled: false,
+    value: '',
+    text: '',
+    dataset: {},
+    style: {},
+    attributes: {},
+    children: [],
+    classList: {
+      add(name) {
+        classes.add(name);
+      },
+      remove(name) {
+        classes.delete(name);
+      },
+      toggle(name, on) {
+        if (on === undefined ? !classes.has(name) : on) classes.add(name);
+        else classes.delete(name);
+      },
+      contains(name) {
+        return classes.has(name);
+      },
+    },
+    setAttribute(name, value) {
+      element.attributes[name] = String(value);
+    },
+    getAttribute(name) {
+      return element.attributes[name] ?? null;
+    },
+    addEventListener() {},
+    append(...items) {
+      element.children.push(...items);
+    },
+    focus() {},
+    click() {},
+    getContext() {
+      return null;
+    },
+    get options() {
+      return element.children.filter((child) => child.tagName === 'OPTION');
+    },
+  };
+  Object.defineProperty(element, 'textContent', {
+    get: () => element.text,
+    set(value) {
+      element.text = String(value);
+      element.children.length = 0;
+    },
+  });
+  return element;
+}
+
+const timers = [];
+const keys = [];
+const calls = { undo: 0, redo: 0 };
+
+globalThis.document = { createElement: makeElement, getElementById: () => null };
+globalThis.window = {
+  api: {
+    // The board below is handed back once it exists; the page reads it at mount.
+    getDeck: async () => BOARD,
+    setDeckEnabled: async () => null,
+    setDeckControl: async () => null,
+    selectDeckSlot: async () => null,
+    setDeckPage: async () => null,
+    setDeckFolder: async () => null,
+    setDeckImages: async () => {},
+    copyDeckReport: async () => '',
+    importStreamDockBoard: async () => ({ ok: true, sounds: 0, pages: 0, missing: [] }),
+    undoDeck: async () => {
+      calls.undo += 1;
+      return BOARD;
+    },
+    redoDeck: async () => {
+      calls.redo += 1;
+      return BOARD;
+    },
+    onDeckState: () => {},
+    onDeckAction: () => {},
+  },
+  addEventListener(type, handler) {
+    if (type === 'keydown') keys.push(handler);
+  },
+  setInterval: (callback, ms) => setInterval(callback, ms),
+  clearInterval: (timer) => clearInterval(timer),
+  setTimeout: (callback, ms) => {
+    timers.push({ callback, ms });
+    return timers.length;
+  },
+  clearTimeout: () => {},
+};
+
+const { mountDeck } = await import('../dist/renderer/deck.js');
+
+const BOARD = {
+  enabled: true,
+  status: 'connected',
+  message: 'ready',
+  device: { name: 'Elgato Stream Deck Mini', serial: 'C771C7782A27' },
+  model: {
+    id: 'elgato-mini',
+    name: 'Elgato Stream Deck Mini',
+    keys: 6,
+    displays: 6,
+    side: 0,
+    encoders: 0,
+    cols: 3,
+    rows: 2,
+    image: { width: 80, rotation: 0, format: 'jpeg' },
+  },
+  pages: [{ name: 'Main', keys: ['s1', 's2', '', '', '', ''] }],
+  page: 0,
+  folders: [],
+  openFolder: '',
+  slots: ['s1', 's2', '', '', '', ''],
+  soundKeys: 6,
+  nav: [],
+  side: [],
+  encoders: [],
+  selected: 0,
+  repeatMs: 150,
+  undo: null,
+  redo: null,
+  last: null,
+};
+
+const SOUNDS = [
+  { id: 's1', name: 'Air horn', emoji: '📣', color: '#7c5cff' },
+  { id: 's2', name: 'Bruh', emoji: '😐', color: '#7c5cff' },
+];
+
+/** Mounts the page and hands it one board. */
+function open(last) {
+  // Only the page mounted last answers a key, as in the app.
+  keys.length = 0;
+  const root = makeElement('div');
+  root.className = 'deckPage';
+  const panel = mountDeck(root, {
+    sounds: () => SOUNDS,
+    isPlaying: () => false,
+    repeat: () => {},
+    stop: () => {},
+    stopAll: () => {},
+    volume: () => 1,
+    setVolume: () => {},
+    toast: () => {},
+  });
+  panel.applyState({ ...BOARD, last });
+  return { root, panel };
+}
+
+/** The undo line of a mounted page. */
+function bar(root) {
+  const found = [];
+  const walk = (element) => {
+    if (element.className === 'deckUndoBar') found.push(element);
+    for (const child of element.children) walk(child);
+  };
+  walk(root);
+  return found[0];
+}
+
+function press(event) {
+  for (const handler of keys) handler({ preventDefault() {}, ...event });
+}
+
+test('the built page carries the undo line and its styles', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes('deckUndoBar'), 'the line is built');
+  assert.ok(deck.includes('deckUndoText'), 'it has one line of text');
+  assert.ok(deck.includes('deckUndoClose'), 'it can be closed');
+  assert.ok(deck.includes('deckUndoOpen'), 'the page makes room for it');
+  assert.ok(deck.includes('undoDeck'), 'it asks the main process for an undo');
+  assert.ok(deck.includes('redoDeck'), 'and for a redo');
+  const css = read('styles.css');
+  assert.ok(css.includes('.deckUndoBar'), 'the line has its own styles');
+  assert.ok(css.includes('.deckPage.deckUndoOpen'), 'the page keeps the line off the keys');
+});
+
+test('a change shows the line with Undo', () => {
+  const { root } = open({ label: "Page 'Taunts' deleted", kind: 'change', seq: 1 });
+  const line = bar(root);
+  assert.ok(line, 'the line is on the page');
+  assert.equal(line.hidden, false, 'it is visible');
+  const text = line.children.find((child) => child.className === 'deckUndoText');
+  assert.equal(text.textContent, "Page 'Taunts' deleted · Undo");
+  const [undoGo, redoGo] = line.children.filter((child) => child.className.includes('deckUndoGo'));
+  assert.equal(undoGo.hidden, false, 'Undo is offered');
+  assert.equal(redoGo.hidden, true, 'Redo is not');
+  assert.ok(root.classList.contains('deckUndoOpen'), 'the page made room for the line');
+});
+
+test('an undo shows the line with Redo', () => {
+  const { root, panel } = open({ label: "Page 'Taunts' deleted", kind: 'change', seq: 1 });
+  panel.applyState({ ...BOARD, last: { label: "Page 'Taunts' deleted", kind: 'undo', seq: 2 } });
+  const line = bar(root);
+  const text = line.children.find((child) => child.className === 'deckUndoText');
+  assert.ok(text.textContent.startsWith('Undone:'), `the line says what came back: ${text.textContent}`);
+  const [undoGo, redoGo] = line.children.filter((child) => child.className.includes('deckUndoGo'));
+  assert.equal(undoGo.hidden, true, 'Undo is not offered twice');
+  assert.equal(redoGo.hidden, false, 'Redo is offered');
+});
+
+test('the line goes away by itself after eight seconds', () => {
+  const { root } = open({ label: "Page 'Taunts' deleted", kind: 'change', seq: 1 });
+  const line = bar(root);
+  const hide = timers.filter((timer) => timer.ms === 8000).pop();
+  assert.ok(hide, 'the page set a timer for the line');
+  hide.callback();
+  assert.equal(line.hidden, true, 'the line is gone');
+  assert.equal(root.classList.contains('deckUndoOpen'), false, 'and the page has its room back');
+});
+
+test('Escape closes the line without undoing', () => {
+  const { root } = open({ label: "Page 'Taunts' deleted", kind: 'change', seq: 1 });
+  const before = calls.undo;
+  press({ key: 'Escape' });
+  assert.equal(bar(root).hidden, true, 'the line is gone');
+  assert.equal(calls.undo, before, 'nothing was undone');
+});
+
+test('Ctrl+Z asks for an undo and Ctrl+Shift+Z for a redo', () => {
+  open({ label: "Page 'Taunts' deleted", kind: 'change', seq: 1 });
+  const undoBefore = calls.undo;
+  const redoBefore = calls.redo;
+  press({ key: 'z', ctrlKey: true });
+  assert.equal(calls.undo, undoBefore + 1, 'Ctrl+Z undoes');
+  press({ key: 'z', ctrlKey: true, shiftKey: true });
+  assert.equal(calls.redo, redoBefore + 1, 'Ctrl+Shift+Z redoes');
+});
+
+test('Ctrl+Z inside a name field is left to the field', () => {
+  open({ label: "Page 'Taunts' deleted", kind: 'change', seq: 1 });
+  const before = calls.undo;
+  press({ key: 'z', ctrlKey: true, target: { tagName: 'INPUT' } });
+  assert.equal(calls.undo, before, 'the field keeps its own undo');
+});

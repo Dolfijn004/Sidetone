@@ -28,3 +28,22 @@ was written.
 
 Ran in this wave: 14 subagents and the lead's own file, 15 files in total. With the five
 subagents of the previous wave on this topic, 19 subagents ran for Sidetone's deck work.
+
+## Undo round, waves 1 and 2
+
+Five subagents for the undo work on `feat/deck-undo`, in two waves, because the account
+allows ten at once across all chats and the work split into five parts. Wave 1 started
+23:32:58; wave 2 started about 23:36:05, right after the lead's integration typechecked.
+The end of a row is the moment its file was written. Times are the local clock on this
+PC, 2026-12-14.
+
+| # | Subagent | Question | Result in one line | Start | End | Overlapped |
+|---|----------|----------|--------------------|-------|-----|------------|
+| 1 | history-module | The undo list as a pure module: what does it keep, and how do undo and redo walk it? | `electron/deck-history.ts` with ten entries, a redo list and a `last` event, plus 9 tests. | 23:32:58 | 23:33:20 | yes: with 2 and 3 |
+| 2 | undo-styles | What does the line look like, and how does the page make room for it? | Seven rules and a keyframe in `src/styles.css`, with 52px of page padding while the line shows. | 23:32:58 | 23:35:11 | yes: with 1 and 3 |
+| 3 | undo-docs | How is undo explained to a user in the README? | A `#### Undo` subsection: the five actions, ten kept, the line, Ctrl+Z, Escape, no restart. | 23:32:58 | 23:33:22 | yes: with 1 and 2 |
+| 4 | undo-controller-tests | Does the controller put the board back for each of the five actions, in order, and stop at ten? | `tests/deck-undo.test.mjs`, 10 tests against the real `createDeck` and a temp profile. | 23:36:05 | 23:36:57 | yes: with 5 |
+| 5 | undo-page-tests | Does the page show the line, hide it, and leave Ctrl+Z in a name field alone? | 7 tests in `tests/deck-page.test.mjs`, with a fake DOM and a recorded 8000 ms timer. | 23:36:05 | 23:37:04 | yes: with 4 |
+
+The lead did the rest itself: the controller and IPC wiring, the page line and keys, the
+two screenshots, and the checks.
