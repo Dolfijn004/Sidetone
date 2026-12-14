@@ -3354,3 +3354,113 @@ input[type="range"]::-webkit-slider-thumb {
 .deckPageName:focus {
   border-color: var(--accent);
 }
+
+/* ----------------------------------------------------- deck navigation bar */
+
+.deckNavCard {
+  gap: 8px;
+}
+
+.deckNavRow {
+  gap: 8px;
+}
+
+.deckNavBtn {
+  min-width: 104px;
+}
+
+.deckTileNav {
+  border-color: rgba(124, 92, 255, 0.45);
+  background: linear-gradient(180deg, rgba(124, 92, 255, 0.26), #0d0f14);
+}
+
+.deckTileNav .deckTileName {
+  color: var(--text);
+}
+
+.deckTileNavIcon {
+  color: #cfc6ff;
+  font-size: 15px;
+}
+
+.deckTileNavBusy {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.28);
+}
+
+/* --------------------------------------------------------- deck folders */
+
+.deckFoldersCard {
+  gap: 8px;
+}
+
+.deckFolders {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.deckFolder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.deckFolderOpen {
+  border-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.1);
+}
+
+.deckFolderCopy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.deckFolderName {
+  width: 100%;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  outline: none;
+}
+
+.deckFolderName:hover,
+.deckFolderName:focus {
+  border-color: var(--line);
+  background: var(--surface);
+}
+
+.deckFolderDelete:hover:not(:disabled) {
+  border-color: rgba(255, 107, 129, 0.45);
+  color: #ffb3bd;
+}
+
+.deckTileFolder {
+  border-color: rgba(251, 191, 36, 0.45);
+}
+
+.deckTileFolderOpen {
+  border-color: #fbbf24;
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.28);
+}
+
+.deckTileFolderIcon {
+  display: block;
+  padding: 12px 0 4px;
+  font-size: 26px;
+}
+
+.deckSlotFolder .deckSlotTitle strong {
+  color: #fbbf24;
+}

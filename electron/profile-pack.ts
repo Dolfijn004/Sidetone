@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { normalizeDeckProfile, type DeckProfile } from './deck-actions.js';
 import { createZip, MAX_PACK_BYTES, readZip, type PackSound } from './library-pack.js';
 
 /**
@@ -28,6 +29,8 @@ export type ProfileManifest = {
   settings: Record<string, unknown>;
   collections: string[];
   sounds: ProfileSound[];
+  /** The pages and folders of the deck, so a board travels with the profile. */
+  deck?: DeckProfile | null;
 };
 
 export type ParsedProfile = {
@@ -212,6 +215,7 @@ function readManifest(raw: unknown): ProfileManifest {
     settings,
     collections,
     sounds,
+    deck: normalizeDeckProfile(value.deck),
   };
 }
 

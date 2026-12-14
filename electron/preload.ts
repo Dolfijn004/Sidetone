@@ -12,6 +12,7 @@ const api = {
     ipcRenderer.invoke('deck:setControl', { kind, index, soundId }),
   selectDeckSlot: (slot: number) => ipcRenderer.invoke('deck:select', slot),
   setDeckPage: (payload: unknown) => ipcRenderer.invoke('deck:page', payload),
+  setDeckFolder: (payload: unknown) => ipcRenderer.invoke('deck:folder', payload),
   importStreamDockBoard: () => ipcRenderer.invoke('deck:import'),
   setDeckImages: (images: { slot: number; data: string }[]) => ipcRenderer.invoke('deck:images', images),
   copyDeckReport: () => ipcRenderer.invoke('deck:report'),

@@ -57,7 +57,14 @@ import {
   type ProfileSound,
 } from './profile-pack.js';
 import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js';
-import { createDeck, type DeckController, type DeckPageChange, type DeckSnapshot } from './deck.js';
+import {
+  createDeck,
+  type DeckController,
+  type DeckFolderChange,
+  type DeckPageChange,
+  type DeckSnapshot,
+} from './deck.js';
+import { navPlan } from './deck-nav.js';
 import { readStreamDockBoard } from './deck-import.js';
 import { installVbCable } from './vb-cable.js';
 
@@ -1882,6 +1889,9 @@ async function bundleCurrentProfile(): Promise<ProfileBundle> {
       settings: library.settings as unknown as Record<string, unknown>,
       collections: [...library.scenes],
       sounds,
+      // The pages and folders of the deck travel with the profile, so a board
+      // comes back on another PC with the same keys, names and folders.
+      deck: deck?.profile() ?? null,
     },
     audio,
     missing,
@@ -2096,7 +2106,11 @@ function registerIpc(): void {
       model: null,
       pages: [{ name: 'Page 1', keys: Array.from({ length: 36 }, () => '') }],
       page: 0,
+      folders: [],
+      openFolder: '',
       slots: Array.from({ length: 36 }, () => ''),
+      soundKeys: navPlan({ displays: 6, side: 3 }).soundKeys,
+      nav: navPlan({ displays: 6, side: 3 }).keys,
       side: ['', '', ''],
       encoders: ['', '', ''],
       selected: 0,
@@ -2122,20 +2136,56 @@ function registerIpc(): void {
   // one or renames the one it shows. The deck itself turns them from its side keys.
   ipcMain.handle('deck:page', (_event, payload: unknown) => {
     if (!deck) return deckSnapshot();
-    const value = (payload ?? {}) as { type?: unknown; index?: unknown; delta?: unknown; name?: unknown };
+    const value = (payload ?? {}) as {
+      type?: unknown;
+      index?: unknown;
+      delta?: unknown;
+      name?: unknown;
+      job?: unknown;
+    };
     const type = value.type;
-    if (type !== 'select' && type !== 'turn' && type !== 'add' && type !== 'remove' && type !== 'rename') {
+    if (
+      type !== 'select' &&
+      type !== 'turn' &&
+      type !== 'add' &&
+      type !== 'remove' &&
+      type !== 'rename' &&
+      type !== 'nav'
+    ) {
       return deckSnapshot();
     }
     const change: DeckPageChange =
-      type === 'turn'
-        ? { type, delta: Number(value.delta ?? 1) }
-        : type === 'rename'
-          ? { type, index: Number(value.index), name: String(value.name ?? '') }
-          : type === 'select' || type === 'remove'
-            ? { type, index: Number(value.index) }
-            : { type };
+      type === 'nav'
+        ? { type, job: value.job === 'prev' || value.job === 'next' ? value.job : 'back' }
+        : type === 'turn'
+          ? { type, delta: Number(value.delta ?? 1) }
+          : type === 'rename'
+            ? { type, index: Number(value.index), name: String(value.name ?? '') }
+            : type === 'select' || type === 'remove'
+              ? { type, index: Number(value.index) }
+              : { type };
     return deck.changePage(change);
+  });
+  // Folders: make one, give it a name, put it on a key, open it, or delete it.
+  // A deleted folder leaves its sounds in the library, where a key can hold them.
+  ipcMain.handle('deck:folder', (_event, payload: unknown) => {
+    if (!deck) return deckSnapshot();
+    const value = (payload ?? {}) as { type?: unknown; id?: unknown; name?: unknown; slot?: unknown };
+    const type = value.type;
+    if (type !== 'add' && type !== 'rename' && type !== 'remove' && type !== 'open' && type !== 'close' && type !== 'place') {
+      return deckSnapshot();
+    }
+    const change: DeckFolderChange =
+      type === 'add'
+        ? { type, name: String(value.name ?? ''), slot: Number(value.slot) }
+        : type === 'rename'
+          ? { type, id: String(value.id ?? ''), name: String(value.name ?? '') }
+          : type === 'place'
+            ? { type, id: String(value.id ?? ''), slot: Number(value.slot) }
+            : type === 'close'
+              ? { type }
+              : { type, id: String(value.id ?? '') };
+    return deck.changeFolder(change);
   });
   // Bringing the soundboard of the Stream Dock app over: its clips, the names it
   // showed, and the pages its keys were on. The vendor folder is only read.
@@ -2727,6 +2777,7 @@ function registerIpc(): void {
 
     applyLoginItem();
     updateTrayMenu();
+    if (parsed.manifest.deck) deck?.setProfile(parsed.manifest.deck);
 
     // Files from the replaced library would otherwise be picked up again by the
     // startup folder scan. Put them with the safety copy instead of deleting them.

@@ -10,6 +10,7 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const {
+  DECK_STATE_VERSION,
   MAX_PAGES,
   actionForInput,
   addPage,
@@ -46,7 +47,7 @@ test('a key on page two does not touch the key on page one', () => {
   assert.equal(slotSound(state, 0), 'first', 'going back shows the old page again');
 });
 
-test('the side keys turn the pages and go round at both ends', () => {
+test('the side keys are the page bar and go round at both ends', () => {
   let state = defaultDeckState();
   state = addPage(state);
   state = addPage(state);
@@ -58,8 +59,8 @@ test('the side keys turn the pages and go round at both ends', () => {
 
   const next = { type: 'key', index: 8, down: true };
   const back = { type: 'key', index: 6, down: true };
-  assert.deepEqual(actionForInput(next, state), { type: 'page', delta: 1 });
-  assert.deepEqual(actionForInput(back, state), { type: 'page', delta: -1 });
+  assert.deepEqual(actionForInput(next, state), { type: 'nav', job: 'next' });
+  assert.deepEqual(actionForInput(back, state), { type: 'nav', job: 'prev' });
 
   assert.equal(turnPage(state, 1).page, 0, 'after the last page comes the first');
   assert.equal(turnPage(state, -1).page, 1, 'before the first page comes the last');
@@ -131,7 +132,8 @@ test('pages survive a restart and the deck keeps its page', () => {
   first.shutdown();
 
   const onDisk = JSON.parse(fs.readFileSync(deckStatePath(root), 'utf8'));
-  assert.equal(onDisk.version, 4);
+  assert.equal(onDisk.version, DECK_STATE_VERSION);
+  assert.deepEqual(onDisk.folders, [], 'a board without folders keeps an empty list');
   assert.equal(onDisk.pages.length, 2);
   assert.equal(onDisk.pages[1].name, 'ENCOUNTER');
   assert.equal(onDisk.page, 1);

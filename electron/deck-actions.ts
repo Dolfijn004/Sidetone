@@ -8,12 +8,18 @@
  * encoders, so its keys only ever play the sound on them.
  *
  * The screen keys sit on pages, the way the vendor app had them: each page has
- * its own name and its own set of keys. The two side keys turn the page back and
- * forward, and the middle side key stops every sound (STOP SFX).
+ * its own name and its own set of keys. A few keys of every page are the
+ * navigation bar (see `deck-nav.ts`): the page before, the page after and back.
+ * The bar sits in the same place on every page, so a user always finds it.
+ *
+ * A key can also hold a folder. Pressing it opens the folder, so its sounds
+ * take the place of the page for a while; back closes it again. A folder holds
+ * sounds and never another folder.
  *
  * A press and a release are separate actions: the window needs the release to
  * stop repeating while a control stays down.
  */
+import { navPlan, type DeckNavJob } from './deck-nav.js';
 import { SLOT_COUNT, type DeckInput } from './deck-protocol.js';
 
 export type DeckVolumeTarget = 'sounds' | 'master';
@@ -25,13 +31,15 @@ export type DeckAction =
   | { type: 'release'; control: string }
   | { type: 'stopAll' }
   | { type: 'page'; delta: number }
+  | { type: 'nav'; job: DeckNavJob }
+  | { type: 'folder'; folder: string }
   | { type: 'volume'; target: DeckVolumeTarget; delta: number }
   | { type: 'mute'; target: DeckVolumeTarget }
   | { type: 'select'; slot: number };
 
 /** How many controls of each kind the connected model has. */
 export type DeckCounts = {
-  /** Screen keys that take a sound, and the slots that next to each other. */
+  /** Screen keys: the keys that show a picture, navigation bar included. */
   keys: number;
   side: number;
   encoders: number;
@@ -44,8 +52,17 @@ export const DEFAULT_COUNTS: DeckCounts = { keys: 6, side: 3, encoders: 3 };
 export type DeckPage = {
   /** Shown on the Deck page and in the deck report. Never empty. */
   name: string;
-  /** Sound id per screen key, or `''` for a free key. Always SLOT_COUNT long. */
+  /** A sound id, a `folder:<id>` reference, or `''` for a free key. Always SLOT_COUNT long. */
   keys: string[];
+};
+
+/** One folder of sounds. A folder holds sounds, never another folder. */
+export type DeckFolder = {
+  id: string;
+  /** Shown on the deck and on the Deck page. Never empty. */
+  name: string;
+  /** Sound id per key of the folder, or `''`. Always SLOT_COUNT long. */
+  sounds: string[];
 };
 
 export type DeckState = {
@@ -56,6 +73,10 @@ export type DeckState = {
   pages: DeckPage[];
   /** The page that is on the deck right now. */
   page: number;
+  /** Every folder of the board, in the order the user made them. */
+  folders: DeckFolder[];
+  /** The folder that is open on the deck, or `''` for the page itself. */
+  openFolder: string;
   /** Sound id per side key (up, home, down), or `''` for its normal job. */
   side: string[];
   /** Sound id per encoder press, or `''` for its normal job. */
@@ -66,7 +87,15 @@ export type DeckState = {
   repeatMs: number;
 };
 
-export const DECK_STATE_VERSION = 4;
+/** What a profile keeps of the board: its pages, its folders and where it was. */
+export type DeckProfile = {
+  page: number;
+  pages: DeckPage[];
+  folders: DeckFolder[];
+  openFolder: string;
+};
+
+export const DECK_STATE_VERSION = 5;
 export const SIDE_COUNT = 3;
 export const ENCODER_COUNT = 3;
 export const DECK_REPEAT_MS = 150;
@@ -74,8 +103,14 @@ export const MIN_REPEAT_MS = 80;
 export const MAX_REPEAT_MS = 1000;
 /** A board with more pages than this is not a board any more. */
 export const MAX_PAGES = 32;
+/** A board with more folders than this is a list, not a board. */
+export const MAX_FOLDERS = 64;
 /** The longest page name a key can show without cutting it. */
 export const MAX_PAGE_NAME = 40;
+/** The longest folder name that still fits a key. */
+export const MAX_FOLDER_NAME = 24;
+/** A key that holds a folder keeps this in front of the folder's id. */
+export const FOLDER_PREFIX = 'folder:';
 
 const CONTROL_COUNT: Record<DeckControlKind, number> = {
   key: SLOT_COUNT,
@@ -90,6 +125,11 @@ function blanks(count: number): string[] {
 /** `Page 1`, `Page 2`, … for a page that has no name yet. */
 export function defaultPageName(index: number): string {
   return `Page ${index + 1}`;
+}
+
+/** `Folder 1`, `Folder 2`, … for a folder that has no name yet. */
+export function defaultFolderName(index: number): string {
+  return `Folder ${index + 1}`;
 }
 
 /** A repeat tempo from the file or from the page, kept in a usable range. */
@@ -111,6 +151,11 @@ export function cleanPageName(value: unknown, fallback: string): string {
   return name || fallback;
 }
 
+export function cleanFolderName(value: unknown, fallback: string): string {
+  const name = typeof value === 'string' ? value.trim().slice(0, MAX_FOLDER_NAME) : '';
+  return name || fallback;
+}
+
 /** One page from a file or from the page: a name and its keys, never short. */
 export function normalizePage(value: unknown, index: number): DeckPage {
   const page = (value ?? {}) as Partial<DeckPage>;
@@ -120,12 +165,35 @@ export function normalizePage(value: unknown, index: number): DeckPage {
   };
 }
 
+/** One folder from a file or from the page: an id, a name and its sounds. */
+export function normalizeFolder(value: unknown, index: number, used: Set<string>): DeckFolder {
+  const folder = (value ?? {}) as Partial<DeckFolder>;
+  let id = typeof folder.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(folder.id) ? folder.id : '';
+  if (!id || used.has(id)) id = `folder-${index + 1}`;
+  for (let suffix = 2; used.has(id); suffix += 1) id = `folder-${index + 1}-${suffix}`;
+  used.add(id);
+  return {
+    id,
+    name: cleanFolderName(folder.name, defaultFolderName(index)),
+    // A folder holds sounds: a folder reference inside one is dropped.
+    sounds: readList(folder.sounds, SLOT_COUNT).map((entry) => (folderIdOf(entry) ? '' : entry)),
+  };
+}
+
+export function normalizeFolders(value: unknown): DeckFolder[] {
+  const raw = Array.isArray(value) ? value.slice(0, MAX_FOLDERS) : [];
+  const used = new Set<string>();
+  return raw.map((entry, index) => normalizeFolder(entry, index, used));
+}
+
 export function defaultDeckState(): DeckState {
   return {
     version: DECK_STATE_VERSION,
     enabled: false,
     pages: [normalizePage({}, 0)],
     page: 0,
+    folders: [],
+    openFolder: '',
     side: blanks(SIDE_COUNT),
     encoders: blanks(ENCODER_COUNT),
     selected: 0,
@@ -135,8 +203,8 @@ export function defaultDeckState(): DeckState {
 
 /**
  * Never trusts the file: a broken, older or hand-edited deck.json still gives
- * every control and at least one page. A version 3 file kept its keys in
- * `slots`; those become the keys of the first page.
+ * every control, at least one page and only folders that exist. A version 3
+ * file kept its keys in `slots`; those become the keys of the first page.
  */
 export function normalizeDeckState(input: unknown): DeckState {
   const value = (input ?? {}) as Partial<DeckState> & { slots?: unknown };
@@ -144,12 +212,16 @@ export function normalizeDeckState(input: unknown): DeckState {
   const raw = Array.isArray(value.pages) ? value.pages.slice(0, MAX_PAGES) : [];
   const pages = raw.map((page, index) => normalizePage(page, index));
   if (!pages.length) pages.push(normalizePage({ keys: value.slots }, 0));
+  const folders = normalizeFolders(value.folders);
+  const open = typeof value.openFolder === 'string' ? value.openFolder : '';
   const page = Math.trunc(Number(value.page));
   return {
     version: DECK_STATE_VERSION,
     enabled: value.enabled === true,
     pages,
     page: Number.isFinite(page) ? Math.min(pages.length - 1, Math.max(0, page)) : 0,
+    folders,
+    openFolder: folders.some((folder) => folder.id === open) ? open : '',
     side: readList(value.side, SIDE_COUNT),
     encoders: readList(value.encoders, ENCODER_COUNT),
     selected: Number.isFinite(selected) ? Math.min(SLOT_COUNT - 1, Math.max(0, selected)) : 0,
@@ -175,16 +247,136 @@ export function pageKeys(state: DeckState): string[] {
   return currentPage(state).keys;
 }
 
+// ------------------------------------------------------------------- folders
+
+/** The reference a key keeps to a folder, or `''`. */
+export function folderRef(id: string): string {
+  return id ? `${FOLDER_PREFIX}${id}` : '';
+}
+
+/** The folder id inside a key's value, or `''` when it holds a sound. */
+export function folderIdOf(value: unknown): string {
+  if (typeof value !== 'string' || !value.startsWith(FOLDER_PREFIX)) return '';
+  const id = value.slice(FOLDER_PREFIX.length);
+  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
+}
+
+export function isFolderRef(value: unknown): boolean {
+  return Boolean(folderIdOf(value));
+}
+
+export function folderById(state: DeckState, id: string): DeckFolder | null {
+  if (!id) return null;
+  return state.folders.find((folder) => folder.id === id) ?? null;
+}
+
+/** The folder that is open on the deck, or null when a page is shown. */
+export function openFolderOf(state: DeckState): DeckFolder | null {
+  return folderById(state, state.openFolder);
+}
+
+/**
+ * The keys the deck shows right now: the sounds of the open folder, or the keys
+ * of the page. Both are SLOT_COUNT long, so a slot number never moves.
+ */
+export function visibleKeys(state: DeckState): string[] {
+  const folder = openFolderOf(state);
+  if (!folder) return pageKeys(state);
+  return Array.from({ length: SLOT_COUNT }, (_, index) => folder.sounds[index] ?? '');
+}
+
+/** What one key of the deck holds right now: a sound, a folder, or nothing. */
+export function keyValue(state: DeckState, index: number): string {
+  if (!Number.isInteger(index) || index < 0 || index >= SLOT_COUNT) return '';
+  return visibleKeys(state)[index] ?? '';
+}
+
+/** A new folder at the end of the list, with room for a sound on every key. */
+export function addFolder(state: DeckState, name = ''): DeckState {
+  if (state.folders.length >= MAX_FOLDERS) return state;
+  const used = new Set(state.folders.map((folder) => folder.id));
+  const folder = normalizeFolder({ name }, state.folders.length, used);
+  return { ...state, folders: [...state.folders, folder] };
+}
+
+export function renameFolder(state: DeckState, id: string, name: string): DeckState {
+  const folder = folderById(state, id);
+  if (!folder) return state;
+  const next = cleanFolderName(name, folder.name);
+  if (next === folder.name) return state;
+  return {
+    ...state,
+    folders: state.folders.map((entry) => (entry.id === id ? { ...entry, name: next } : entry)),
+  };
+}
+
+/**
+ * A folder goes away; its sounds stay in the library. Every key that pointed at
+ * it becomes free again, so the same sound can be placed somewhere else.
+ */
+export function removeFolder(state: DeckState, id: string): DeckState {
+  if (!folderById(state, id)) return state;
+  const pages = state.pages.map((page) => ({
+    ...page,
+    keys: page.keys.map((key) => (folderIdOf(key) === id ? '' : key)),
+  }));
+  return {
+    ...state,
+    folders: state.folders.filter((folder) => folder.id !== id),
+    pages,
+    openFolder: state.openFolder === id ? '' : state.openFolder,
+  };
+}
+
+/** Opens a folder, so its sounds take the place of the page until back. */
+export function openFolder(state: DeckState, id: string): DeckState {
+  if (!folderById(state, id) || state.openFolder === id) return state;
+  return { ...state, openFolder: id };
+}
+
+/** Back to the page the folder was opened from. */
+export function closeFolder(state: DeckState): DeckState {
+  if (!state.openFolder) return state;
+  return { ...state, openFolder: '' };
+}
+
+/** Puts a folder on one key of the page, so the deck can open it. */
+export function placeFolder(state: DeckState, id: string, slot: number): DeckState {
+  if (!folderById(state, id)) return state;
+  if (!Number.isInteger(slot) || slot < 0 || slot >= SLOT_COUNT) return state;
+  const pages = [...state.pages];
+  const keys = [...pages[state.page].keys];
+  keys[slot] = folderRef(id);
+  pages[state.page] = { ...pages[state.page], keys };
+  return { ...state, pages };
+}
+
+/** The first key of the page with nothing on it, or -1 when the page is full. */
+export function firstFreeKey(state: DeckState, limit = SLOT_COUNT): number {
+  const keys = pageKeys(state);
+  const end = Math.min(SLOT_COUNT, Math.max(0, limit));
+  for (let index = 0; index < end; index += 1) {
+    if (!keys[index]) return index;
+  }
+  return -1;
+}
+
+// ------------------------------------------------------------------ controls
+
 export function controlSound(state: DeckState, kind: DeckControlKind, index: number): string {
   if (!isControlKind(kind)) return '';
   if (!Number.isInteger(index) || index < 0 || index >= CONTROL_COUNT[kind]) return '';
-  if (kind === 'key') return pageKeys(state)[index] ?? '';
+  if (kind === 'key') {
+    const value = keyValue(state, index);
+    return folderIdOf(value) ? '' : value;
+  }
   return state[kind === 'side' ? 'side' : 'encoders'][index] ?? '';
 }
 
 /**
  * One control's sound, as a new state. An unknown control changes nothing.
- * A screen key writes to the page that is on the deck, not to some other page.
+ * A screen key writes to what the deck shows: the open folder, or the page that
+ * is on the deck. A folder reference only lands on a page key.
  */
 export function setControlSound(
   state: DeckState,
@@ -195,13 +387,29 @@ export function setControlSound(
   if (!isControlKind(kind)) return state;
   if (!Number.isInteger(index) || index < 0 || index >= CONTROL_COUNT[kind]) return state;
   const id = typeof soundId === 'string' ? soundId.trim() : '';
+  const folderId = folderIdOf(id);
+  if (folderId && !folderById(state, folderId)) return state;
   if (kind === 'key') {
+    const open = openFolderOf(state);
+    if (open) {
+      // A folder holds sounds and never another folder.
+      if (folderId) return state;
+      const sounds = [...open.sounds];
+      sounds[index] = id;
+      return {
+        ...state,
+        folders: state.folders.map((folder) =>
+          folder.id === open.id ? { ...folder, sounds } : folder,
+        ),
+      };
+    }
     const pages = [...state.pages];
     const keys = [...pages[state.page].keys];
     keys[index] = id;
     pages[state.page] = { ...pages[state.page], keys };
     return { ...state, pages };
   }
+  if (folderId) return state;
   const field = kind === 'side' ? 'side' : 'encoders';
   const list = [...state[field]];
   list[index] = id;
@@ -209,7 +417,8 @@ export function setControlSound(
 }
 
 export function slotSound(state: DeckState, slot: number): string {
-  return controlSound(state, 'key', slot);
+  const value = keyValue(state, slot);
+  return folderIdOf(value) ? '' : value;
 }
 
 function wrapSlot(slot: number, count = DEFAULT_COUNTS.keys): number {
@@ -221,6 +430,8 @@ export function nextSlot(slot: number, delta: number, count = DEFAULT_COUNTS.key
   return wrapSlot(slot + delta, count);
 }
 
+// --------------------------------------------------------------------- pages
+
 /** A page index that exists, whatever was asked for. */
 export function pageIndex(state: DeckState, index: number): number {
   const asked = Math.trunc(Number(index));
@@ -230,7 +441,8 @@ export function pageIndex(state: DeckState, index: number): number {
 
 export function selectPage(state: DeckState, index: number): DeckState {
   const next = pageIndex(state, index);
-  return next === state.page ? state : { ...state, page: next };
+  if (next === state.page && !state.openFolder) return state;
+  return { ...state, page: next, openFolder: '' };
 }
 
 /**
@@ -243,7 +455,14 @@ export function turnPage(state: DeckState, delta: number): DeckState {
   const count = state.pages.length;
   if (count < 2) return state;
   const next = (((state.page + step) % count) + count) % count;
-  return next === state.page ? state : { ...state, page: next };
+  if (next === state.page) return state;
+  return { ...state, page: next, openFolder: '' };
+}
+
+/** Every page turn also leaves a folder: a page is never shown behind one. */
+export function goFirstPage(state: DeckState): DeckState {
+  if (state.page === 0 && !state.openFolder) return state;
+  return { ...state, page: 0, openFolder: '' };
 }
 
 export function renamePage(state: DeckState, index: number, name: string): DeckState {
@@ -261,7 +480,7 @@ export function addPage(state: DeckState, name = ''): DeckState {
   const pages = [...state.pages];
   const at = state.page + 1;
   pages.splice(at, 0, normalizePage({ name }, at));
-  return { ...state, pages, page: at };
+  return { ...state, pages, page: at, openFolder: '' };
 }
 
 /** A page goes away; the board always keeps one. */
@@ -269,7 +488,31 @@ export function removePage(state: DeckState, index: number): DeckState {
   if (state.pages.length < 2) return state;
   const at = pageIndex(state, index);
   const pages = state.pages.filter((_, position) => position !== at);
-  return { ...state, pages, page: Math.min(at, pages.length - 1) };
+  return { ...state, pages, page: Math.min(at, pages.length - 1), openFolder: '' };
+}
+
+// -------------------------------------------------------------- navigation
+
+export type NavOutcome = {
+  state: DeckState;
+  /** Back on the first page has nothing left to go back to: it stops all. */
+  stopAll: boolean;
+};
+
+/**
+ * One press of the navigation bar.
+ *
+ * Back leaves the folder first, then goes to the first page, and stops every
+ * sound when there is nothing left. The page keys close a folder too, so a
+ * deck whose bar only has two keys can still leave a folder.
+ */
+export function navigate(state: DeckState, job: DeckNavJob): NavOutcome {
+  const asked: DeckNavJob = job === 'prev' || job === 'next' ? job : 'back';
+  if (state.openFolder) return { state: closeFolder(state), stopAll: false };
+  if (asked === 'next') return { state: turnPage(state, 1), stopAll: false };
+  if (asked === 'prev') return { state: turnPage(state, -1), stopAll: false };
+  if (state.page > 0) return { state: goFirstPage(state), stopAll: false };
+  return { state, stopAll: true };
 }
 
 /** A stable name for one control, so a release finds its own hold again. */
@@ -280,11 +523,10 @@ export function controlName(kind: DeckControlKind, index: number): string {
 /**
  * The layout, in one place:
  *
- *   screen key 1-6   play the sound on that key of the visible page, and stop
- *                    it on the next press
- *   side key ↑       its sound, or the page before this one
- *   side key home    its sound, or stop every sound (STOP SFX)
- *   side key ↓       its sound, or the page after this one
+ *   navigation bar  the page before, back, the page after (see `deck-nav.ts`)
+ *   screen key      the sound on that key of the visible page or folder, and
+ *                   stop it on the next press; a folder opens
+ *   side key        its sound, or its job from the bar
  *   encoder 1 twist  sounds volume
  *   encoder 1 press  its sound, or mute the sounds volume
  *   encoder 2 twist  point at the next or previous slot
@@ -292,8 +534,8 @@ export function controlName(kind: DeckControlKind, index: number): string {
  *   encoder 3 twist  master volume
  *   encoder 3 press  its sound, or mute the master volume
  *
- * A 15-key deck has only screen keys, so each of its keys plays its own sound
- * and does nothing else when it has none.
+ * A 15-key deck has only screen keys, so each key outside the bar plays its own
+ * sound and does nothing else when it has none.
  *
  * A control with a sound sends a press and a release; the window repeats the
  * sound while the control stays down and stops it on the next press.
@@ -303,40 +545,85 @@ export function actionForInput(
   state: DeckState,
   counts: DeckCounts = DEFAULT_COUNTS,
 ): DeckAction | null {
+  const screens = Math.max(0, Math.trunc(counts.keys));
+  const plan = navPlan({ displays: screens, side: counts.side });
+
   if (input.type === 'key') {
-    const isScreenKey = input.index < counts.keys;
-    const kind: DeckControlKind = isScreenKey ? 'key' : 'side';
-    const index = isScreenKey ? input.index : input.index - counts.keys;
-    const soundId = controlSound(state, kind, index);
-    if (!input.down) {
-      return soundId ? { type: 'release', control: controlName(kind, index) } : null;
+    if (input.index < screens) {
+      const nav = plan.keys.find((key) => key.kind === 'key' && key.index === input.index);
+      if (nav) return input.down ? { type: 'nav', job: nav.job } : null;
+      const value = keyValue(state, input.index);
+      const folder = folderIdOf(value);
+      if (folder) return input.down && folderById(state, folder) ? { type: 'folder', folder } : null;
+      if (!value) return null;
+      return input.down
+        ? { type: 'press', control: controlName('key', input.index), soundId: value }
+        : { type: 'release', control: controlName('key', input.index) };
     }
-    if (soundId) return { type: 'press', control: controlName(kind, index), soundId };
-    // The side keys only exist on the 9-control deck; their fallback jobs are
-    // numbered from the first side key.
-    if (counts.side > 0 && input.index === counts.keys) return { type: 'page', delta: -1 };
-    if (counts.side > 0 && input.index === counts.keys + 1) return { type: 'stopAll' };
-    if (counts.side > 0 && input.index === counts.keys + 2) return { type: 'page', delta: 1 };
+
+    // Side keys: a sound wins, otherwise the bar has a job for them.
+    const index = input.index - screens;
+    const soundId = controlSound(state, 'side', index);
+    if (soundId) {
+      return input.down
+        ? { type: 'press', control: controlName('side', index), soundId }
+        : { type: 'release', control: controlName('side', index) };
+    }
+    const nav = plan.keys.find((key) => key.kind === 'side' && key.index === index);
+    if (nav) return input.down ? { type: 'nav', job: nav.job } : null;
     return null;
   }
 
   if (input.type === 'encoderTwist') {
     if (input.index === 0) return { type: 'volume', target: 'sounds', delta: input.delta };
     if (input.index === 1) {
-      return { type: 'select', slot: nextSlot(state.selected, input.delta, counts.keys) };
+      return { type: 'select', slot: nextSlot(state.selected, input.delta, plan.soundKeys) };
     }
     if (input.index === 2) return { type: 'volume', target: 'master', delta: input.delta };
     return null;
   }
 
   // The middle encoder falls back to the slot it points at.
-  const fallback = input.index === 1 ? slotSound(state, state.selected) : '';
+  const pointed = input.index === 1 ? keyValue(state, state.selected) : '';
+  const pointedFolder = folderIdOf(pointed);
+  const fallback = pointedFolder ? '' : pointed;
   const soundId = controlSound(state, 'encoder', input.index) || fallback;
   if (!input.down) {
     return soundId ? { type: 'release', control: controlName('encoder', input.index) } : null;
   }
   if (soundId) return { type: 'press', control: controlName('encoder', input.index), soundId };
+  if (pointedFolder && input.index === 1) return { type: 'folder', folder: pointedFolder };
   if (input.index === 0) return { type: 'mute', target: 'sounds' };
   if (input.index === 2) return { type: 'mute', target: 'master' };
   return null;
+}
+
+// ------------------------------------------------------------------ profile
+
+/** What a profile keeps of the board, so pages and folders travel with it. */
+export function deckProfile(state: DeckState): DeckProfile {
+  return {
+    page: state.page,
+    pages: state.pages.map((page) => ({ name: page.name, keys: [...page.keys] })),
+    folders: state.folders.map((folder) => ({
+      id: folder.id,
+      name: folder.name,
+      sounds: [...folder.sounds],
+    })),
+    openFolder: state.openFolder,
+  };
+}
+
+/** A board from a profile file, read as strictly as deck.json itself. */
+export function normalizeDeckProfile(value: unknown): DeckProfile | null {
+  if (!value || typeof value !== 'object') return null;
+  const raw = value as Partial<DeckProfile>;
+  if (!Array.isArray(raw.pages) || !raw.pages.length) return null;
+  const state = normalizeDeckState({
+    pages: raw.pages,
+    folders: raw.folders,
+    openFolder: raw.openFolder,
+    page: raw.page,
+  });
+  return deckProfile(state);
 }

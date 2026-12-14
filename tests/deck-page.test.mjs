@@ -64,7 +64,19 @@ test('the page turns between the pages of the board', () => {
   assert.ok(deck.includes("'turn'"), 'the bar turns the page');
   assert.ok(deck.includes('delta: -1') || deck.includes('delta: 1'), 'it turns both ways');
   assert.ok(deck.includes("'wheel'"), 'a wheel over the names scrolls through the pages');
-  assert.ok(deck.includes('Side key ↑ turns back'), 'it says which side key turns the page');
+  assert.ok(deck.includes('its own navigation keys'), 'it says the deck has its own navigation');
+});
+
+test('the page shows the navigation bar and the folders beside the keys', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes("'Navigation'"), 'the navigation card has a heading');
+  assert.ok(deck.includes('deckNavBtn'), 'the three presses are buttons');
+  assert.ok(deck.includes('setDeckPage({ type: \'nav\''), 'a click sends the same press as the deck');
+  assert.ok(deck.includes("'Folders'"), 'the folders have a card');
+  assert.ok(deck.includes('+ New folder'), 'a folder can be made here');
+  assert.ok(deck.includes("'remove'"), 'a folder can be deleted here');
+  assert.ok(deck.includes('Its sounds stay in the library'), 'and the page says the sounds stay');
+  assert.ok(deck.includes('deckTileNav'), 'the bar is drawn on the deck in front of you');
 });
 
 test('the page can bring the Stream Dock board over', () => {
