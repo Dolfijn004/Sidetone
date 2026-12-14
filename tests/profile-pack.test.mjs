@@ -185,3 +185,33 @@ test('a profile from a newer app version is rejected', () => {
     /newer version/i,
   );
 });
+
+test('the pages and folders of the deck travel with the profile', () => {
+  const deck = {
+    page: 1,
+    pages: [
+      { name: 'MAIN', keys: ['clap', 'folder:folder-1', ''] },
+      { name: 'ENCOUNTER', keys: ['dice'] },
+    ],
+    folders: [{ id: 'folder-1', name: 'Taunts', sounds: ['laugh', 'folder:folder-2', ''] }],
+    openFolder: 'folder-1',
+  };
+  const parsed = parseProfile(createProfile(profileManifest({ deck }), new Map([['airhorn.wav', Buffer.from('x')]])));
+  assert.equal(parsed.manifest.deck.page, 1);
+  assert.deepEqual(parsed.manifest.deck.pages.map((page) => page.name), ['MAIN', 'ENCOUNTER']);
+  assert.equal(parsed.manifest.deck.pages[0].keys[1], 'folder:folder-1');
+  assert.equal(parsed.manifest.deck.folders[0].name, 'Taunts');
+  assert.equal(parsed.manifest.deck.folders[0].sounds[0], 'laugh');
+  assert.equal(parsed.manifest.deck.folders[0].sounds[1], '', 'a folder never holds another folder');
+  assert.equal(parsed.manifest.deck.folders[0].sounds.length, 36, 'room for the largest deck');
+  assert.equal(parsed.manifest.deck.openFolder, 'folder-1');
+});
+
+test('a profile without a board, or with a broken one, still loads', () => {
+  const none = parseProfile(createProfile(profileManifest(), new Map()));
+  assert.equal(none.manifest.deck, null);
+  const broken = parseProfile(
+    createProfile(profileManifest({ deck: { pages: 'nope', folders: [] } }), new Map()),
+  );
+  assert.equal(broken.manifest.deck, null, 'a board that cannot be read is left out, not fatal');
+});

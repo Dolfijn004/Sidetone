@@ -327,9 +327,21 @@ export type DeckModelCard = {
 /** One page of screen keys, with the name the user gave it. */
 export type DeckPageCard = {
   name: string;
-  /** Sound id per screen key, or '' for a free key. */
+  /** Sound id, `folder:<id>`, or '' for a free key. */
   keys: string[];
 };
+
+/** One folder of sounds. A folder holds sounds, never another folder. */
+export type DeckFolderCard = {
+  id: string;
+  name: string;
+  /** Sound id per key of the folder, or ''. */
+  sounds: string[];
+};
+
+/** One fixed navigation key: the page before, back, or the page after. */
+export type DeckNavJob = 'prev' | 'back' | 'next';
+export type DeckNavCard = { job: DeckNavJob; kind: 'key' | 'side'; index: number };
 
 export type DeckSnapshot = {
   enabled: boolean;
@@ -342,8 +354,16 @@ export type DeckSnapshot = {
   pages: DeckPageCard[];
   /** The page that is on the deck right now. */
   page: number;
-  /** Sound id per screen key of that page, or '' for a free slot. */
+  /** Every folder of the board, in the order the user made them. */
+  folders: DeckFolderCard[];
+  /** The folder that is open on the deck, or '' when a page is shown. */
+  openFolder: string;
+  /** Sound id or `folder:<id>` per screen key of what the deck shows. */
   slots: string[];
+  /** Screen keys that show a sound; the others are the navigation bar. */
+  soundKeys: number;
+  /** The navigation bar of the model, in fixed places on every page. */
+  nav: DeckNavCard[];
   /** Sound id per side key, or '' for its normal job. */
   side: string[];
   /** Sound id per encoder press, or '' for its normal job. */
@@ -359,6 +379,8 @@ export type DeckAction =
   | { type: 'release'; control: string }
   | { type: 'stopAll' }
   | { type: 'page'; delta: number }
+  | { type: 'nav'; job: DeckNavJob }
+  | { type: 'folder'; folder: string }
   | { type: 'volume'; target: 'sounds' | 'master'; delta: number }
   | { type: 'mute'; target: 'sounds' | 'master' }
   | { type: 'select'; slot: number };
@@ -393,7 +415,19 @@ export interface Api {
       | { type: 'turn'; delta: number }
       | { type: 'add' }
       | { type: 'remove'; index?: number }
-      | { type: 'rename'; index?: number; name: string },
+      | { type: 'rename'; index?: number; name: string }
+      /** The same press the deck's navigation bar makes. */
+      | { type: 'nav'; job: DeckNavJob },
+  ): Promise<DeckSnapshot>;
+  /** Makes, names, opens, places or deletes a folder of the board. */
+  setDeckFolder(
+    payload:
+      | { type: 'add'; name?: string; slot?: number }
+      | { type: 'rename'; id: string; name: string }
+      | { type: 'remove'; id: string }
+      | { type: 'open'; id: string }
+      | { type: 'close' }
+      | { type: 'place'; id: string; slot: number },
   ): Promise<DeckSnapshot>;
   /** Reads the Stream Dock app's soundboard into this library and the deck pages. */
   importStreamDockBoard(): Promise<DeckImportResult>;

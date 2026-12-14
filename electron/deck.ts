@@ -19,22 +19,37 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   actionForInput,
+  addFolder,
   addPage,
+  closeFolder,
   defaultDeckState,
+  deckProfile,
+  firstFreeKey,
+  folderById,
   isControlKind,
+  navigate,
+  normalizeDeckProfile,
   normalizeDeckState,
   normalizePage,
+  openFolder,
   pageKeys,
+  placeFolder,
+  removeFolder,
   removePage,
+  renameFolder,
   renamePage,
   selectPage,
   setControlSound,
   turnPage,
+  visibleKeys,
   type DeckAction,
   type DeckControlKind,
+  type DeckFolder,
   type DeckPage,
+  type DeckProfile,
   type DeckState,
 } from './deck-actions.js';
+import { navPlan, type DeckNavJob, type DeckNavKey } from './deck-nav.js';
 import {
   brightnessWrites,
   commitWrites,
@@ -67,8 +82,16 @@ export type DeckSnapshot = {
   pages: DeckPage[];
   /** The page that is on the deck right now. */
   page: number;
-  /** Sound id per screen key of that page, or `''` for a free slot. */
+  /** Every folder of the board, in the order the user made them. */
+  folders: DeckFolder[];
+  /** The folder that is open on the deck, or `''` when a page is shown. */
+  openFolder: string;
+  /** Sound id or `folder:<id>` per screen key of what the deck shows. */
   slots: string[];
+  /** Screen keys that show a sound; the other screen keys are the navigation bar. */
+  soundKeys: number;
+  /** The navigation bar of the connected model, in fixed places on every page. */
+  nav: DeckNavKey[];
   /** Sound id per side key, or `''` for its normal job. */
   side: string[];
   /** Sound id per encoder press, or `''` for its normal job. */
@@ -147,7 +170,19 @@ export type DeckPageChange =
   | { type: 'turn'; delta: number }
   | { type: 'add' }
   | { type: 'remove'; index?: number }
-  | { type: 'rename'; index?: number; name: string };
+  | { type: 'rename'; index?: number; name: string }
+  /** One press of the navigation bar, the same as a finger on the deck. */
+  | { type: 'nav'; job: DeckNavJob };
+
+/** What the window can do with the folders of the board. */
+export type DeckFolderChange =
+  | { type: 'add'; name?: string; slot?: number }
+  | { type: 'rename'; id: string; name: string }
+  | { type: 'remove'; id: string }
+  | { type: 'open'; id: string }
+  | { type: 'close' }
+  /** Puts an existing folder on one key of the page that is on the deck. */
+  | { type: 'place'; id: string; slot: number };
 
 export type DeckController = {
   snapshot(): DeckSnapshot;
@@ -157,8 +192,14 @@ export type DeckController = {
   selectSlot(slot: number): DeckSnapshot;
   /** Turns, picks, adds, removes or renames a page of the board. */
   changePage(change: DeckPageChange): DeckSnapshot;
+  /** Makes, names, opens, places or deletes a folder of the board. */
+  changeFolder(change: DeckFolderChange): DeckSnapshot;
   /** Replaces every page at once, after a board was brought over. */
   setPages(pages: DeckPage[]): DeckSnapshot;
+  /** The pages and folders a profile keeps. */
+  profile(): DeckProfile;
+  /** Puts the pages and folders of a profile back, sounds included by id. */
+  setProfile(profile: unknown): DeckSnapshot;
   /**
    * Feeds one report the way the device would. Only a live check needs this:
    * a finger on the deck is not always there, and the report is decoded by the
@@ -277,6 +318,10 @@ export function createDeck(options: DeckOptions): DeckController {
     encoders: model ? model.encoders : 3,
   });
 
+  // The bar never knows a model by name: the counts of the model that is
+  // connected say how many keys it may use and where they sit.
+  const nav = () => navPlan({ displays: counts().keys, side: counts().side });
+
   const snapshot = (): DeckSnapshot => ({
     enabled: state.enabled,
     status,
@@ -285,7 +330,15 @@ export function createDeck(options: DeckOptions): DeckController {
     model: model ? modelInfo(model) : null,
     pages: state.pages.map((page) => ({ name: page.name, keys: [...page.keys] })),
     page: state.page,
-    slots: [...pageKeys(state)],
+    folders: state.folders.map((folder) => ({
+      id: folder.id,
+      name: folder.name,
+      sounds: [...folder.sounds],
+    })),
+    openFolder: state.openFolder,
+    slots: [...visibleKeys(state)],
+    soundKeys: nav().soundKeys,
+    nav: nav().keys.map((key) => ({ ...key })),
     side: [...state.side],
     encoders: [...state.encoders],
     selected: state.selected,
@@ -298,6 +351,19 @@ export function createDeck(options: DeckOptions): DeckController {
 
   function persist(): void {
     writeDeckState(file, state);
+  }
+
+  /**
+   * A change the deck made itself: written at once, every key painted again
+   * (the page or the folder under them changed) and the window told.
+   */
+  function commit(next: DeckState, where: string): void {
+    if (next === state) return;
+    state = next;
+    persist();
+    shown.clear();
+    options.log(`[deck] ${where}`);
+    emit();
   }
 
   function scheduleRetry(): void {
@@ -395,6 +461,19 @@ export function createDeck(options: DeckOptions): DeckController {
         shown.clear();
         options.log(`[deck] page ${state.page + 1}/${state.pages.length}: ${pageKeys(state).length} keys`);
         emit();
+        continue;
+      }
+      if (action.type === 'nav') {
+        const outcome = navigate(state, action.job);
+        if (outcome.state !== state) {
+          commit(outcome.state, `nav ${action.job} -> page ${outcome.state.page + 1}/${outcome.state.pages.length}`);
+        }
+        if (outcome.stopAll) options.onAction({ type: 'stopAll' });
+        continue;
+      }
+      if (action.type === 'folder') {
+        // A folder is opened by the key that holds it; back closes it again.
+        commit(openFolder(state, action.folder), `folder open: ${folderById(state, action.folder)?.name ?? action.folder}`);
         continue;
       }
       if (action.type === 'stopAll') options.log('[deck] stop all');
@@ -708,18 +787,81 @@ export function createDeck(options: DeckOptions): DeckController {
     },
     changePage(change: DeckPageChange): DeckSnapshot {
       const before = state;
-      const kind = (change ?? {}) as Partial<DeckPageChange> & { index?: number };
+      const kind = (change ?? {}) as Partial<DeckPageChange> & { index?: number; job?: unknown };
       if (kind.type === 'select') state = selectPage(state, Number(kind.index ?? 0));
       else if (kind.type === 'turn') state = turnPage(state, Number(kind.delta ?? 1));
       else if (kind.type === 'add') state = addPage(state);
       else if (kind.type === 'remove') state = removePage(state, Number(kind.index ?? state.page));
       else if (kind.type === 'rename') {
         state = renamePage(state, Number(kind.index ?? state.page), String(kind.name ?? ''));
+      } else if (kind.type === 'nav') {
+        // The same press as a finger on the deck: page back, page on, back.
+        const outcome = navigate(state, kind.job as DeckNavJob);
+        if (outcome.stopAll) options.onAction({ type: 'stopAll' });
+        state = outcome.state;
       }
       if (state === before) return snapshot();
       persist();
       shown.clear();
       options.log(`[deck] page ${state.page + 1}/${state.pages.length}: ${state.pages[state.page].name}`);
+      emit();
+      return snapshot();
+    },
+    changeFolder(change: DeckFolderChange): DeckSnapshot {
+      const before = state;
+      const kind = (change ?? {}) as Partial<DeckFolderChange> & { id?: unknown; name?: unknown; slot?: unknown };
+      const id = typeof kind.id === 'string' ? kind.id : '';
+      if (kind.type === 'add') {
+        state = addFolder(state, String(kind.name ?? ''));
+        if (state !== before) {
+          // A new folder takes the first free key of the page, so it can be
+          // opened from the deck straight away. A full page leaves it in the
+          // list, where the picker of any key can still place it.
+          const folder = state.folders[state.folders.length - 1];
+          const wanted = Number(kind.slot);
+          const slot = Number.isInteger(wanted) && wanted >= 0 ? wanted : firstFreeKey(state, nav().soundKeys);
+          if (folder && slot >= 0 && slot < nav().soundKeys) state = placeFolder(state, folder.id, slot);
+        }
+      } else if (kind.type === 'rename') {
+        state = renameFolder(state, id, String(kind.name ?? ''));
+      } else if (kind.type === 'remove') {
+        state = removeFolder(state, id);
+      } else if (kind.type === 'open') {
+        state = openFolder(state, id);
+      } else if (kind.type === 'close') {
+        state = closeFolder(state);
+      } else if (kind.type === 'place') {
+        const slot = Math.trunc(Number(kind.slot));
+        if (Number.isInteger(slot) && slot >= 0 && slot < nav().soundKeys) {
+          state = placeFolder(state, id, slot);
+        }
+      }
+      if (state === before) return snapshot();
+      persist();
+      shown.clear();
+      options.log(
+        `[deck] folder ${state.openFolder ? `open: ${folderById(state, state.openFolder)?.name ?? ''}` : 'closed'}` +
+          ` (${state.folders.length} folders)`,
+      );
+      emit();
+      return snapshot();
+    },
+    profile(): DeckProfile {
+      return deckProfile(state);
+    },
+    setProfile(profile: unknown): DeckSnapshot {
+      const next = normalizeDeckProfile(profile);
+      if (!next) return snapshot();
+      state = normalizeDeckState({
+        ...state,
+        pages: next.pages,
+        page: next.page,
+        folders: next.folders,
+        openFolder: next.openFolder,
+      });
+      persist();
+      shown.clear();
+      options.log(`[deck] profile restored: ${state.pages.length} pages, ${state.folders.length} folders`);
       emit();
       return snapshot();
     },

@@ -16,13 +16,22 @@ import {
   buildDeckLayout,
   controlId,
   ENCODER_ICONS,
+  NAV_ICONS,
+  NAV_LABELS,
   pickerSelector,
   SIDE_ICONS,
   tileLabel,
   type DeckLayoutModel,
   type DeckTile,
 } from './deck-layout.js';
-import type { DeckAction, DeckModelCard, DeckSnapshot, Sound } from './types.js';
+import type {
+  DeckAction,
+  DeckFolderCard,
+  DeckModelCard,
+  DeckNavJob,
+  DeckSnapshot,
+  Sound,
+} from './types.js';
 
 const KEY_SIZE = 64;
 /** Screen keys a state file can hold; the largest model has 36. */
@@ -33,11 +42,19 @@ const OFF = '#0d0f14';
 
 type ControlKind = 'key' | 'side' | 'encoder';
 
-const SIDE_JOBS = ['turns to the page before', 'stops every sound', 'turns to the page after'];
+const SIDE_JOBS = [
+  'turns to the page before',
+  'goes back: out of a folder, to the first page, or stops every sound',
+  'turns to the page after',
+];
 const ENCODER_JOBS = ['mutes the sounds volume', 'plays the pointed slot', 'mutes the master volume'];
 /** The same job on a tile, where there is room for a few words. */
-const SIDE_SHORT = ['‹ page', 'stop all', 'page ›'];
+const SIDE_SHORT = ['‹ page', 'back', 'page ›'];
 const ENCODER_SHORT = ['mute sounds', 'play slot', 'mute master'];
+/** A key that holds a folder keeps this in front of the folder's id. */
+const FOLDER_PREFIX = 'folder:';
+/** The jobs of the navigation bar, in the order the bar shows them. */
+const NAV_JOBS: DeckNavJob[] = ['prev', 'back', 'next'];
 
 const ENCODER_TWIST =
   'Turning encoder 1 sets the sounds volume, encoder 2 picks a slot, and encoder 3 sets the master volume.';
@@ -205,6 +222,58 @@ export function drawKey(
   return scratch?.toDataURL('image/jpeg', 0.88) ?? '';
 }
 
+/** The turn and the clear background every key picture starts with. */
+function beginPlate(size: number, rotation: 0 | 90 | 180 | 270): CanvasRenderingContext2D | null {
+  const ctx = canvasContext(size);
+  if (!ctx) return null;
+  const scale = size / KEY_SIZE;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, size, size);
+  if (rotation === 90) {
+    ctx.translate(size, 0);
+    ctx.rotate(Math.PI / 2);
+  } else if (rotation === 180) {
+    ctx.translate(size, size);
+    ctx.rotate(Math.PI);
+  } else if (rotation === 270) {
+    ctx.translate(0, size);
+    ctx.rotate(-Math.PI / 2);
+  }
+  ctx.scale(scale, scale);
+  return ctx;
+}
+
+/**
+ * A key that is not a sound: a folder, or one key of the navigation bar. The
+ * picture shows the same word on the deck as on this page.
+ */
+export function drawPlate(
+  icon: string,
+  label: string,
+  accent: string,
+  rotation: 0 | 90 | 180 | 270 = 90,
+  size = KEY_SIZE,
+): string {
+  const ctx = beginPlate(size, rotation);
+  if (!ctx) return '';
+  ctx.fillStyle = OFF;
+  ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
+  ctx.globalAlpha = 0.34;
+  ctx.fillStyle = accent;
+  ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
+  ctx.globalAlpha = 1;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = '24px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+  ctx.fillText(icon, KEY_SIZE / 2, 23);
+  ctx.fillStyle = '#ffffff';
+  wrapName(label || 'Folder', ctx, KEY_SIZE - 8).forEach((line, index) => {
+    ctx.font = '600 9px Segoe UI, sans-serif';
+    ctx.fillText(line, KEY_SIZE / 2, 43 + index * 10);
+  });
+  return scratch?.toDataURL('image/jpeg', 0.88) ?? '';
+}
+
 /**
  * The Mini and the 2017 deck want a BMP, not a JPEG. The canvas already holds
  * the turned picture, so this only repacks the pixels: 24-bit, bottom-up, rows
@@ -259,6 +328,21 @@ function keyImage(
   return ctx ? bmpDataUrl(ctx, size) : jpeg;
 }
 
+/** One folder or navigation key in the format the connected model accepts. */
+function plateImage(
+  icon: string,
+  label: string,
+  accent: string,
+  rotation: 0 | 90 | 180 | 270,
+  model: DeckModelCard,
+): string {
+  const size = Math.max(1, model.image.width);
+  const jpeg = drawPlate(icon, label, accent, rotation, size);
+  if (model.image.format !== 'bmp') return jpeg;
+  const ctx = canvasContext(size);
+  return ctx ? bmpDataUrl(ctx, size) : jpeg;
+}
+
 type Row = {
   kind: ControlKind;
   index: number;
@@ -278,7 +362,15 @@ const EMPTY_SNAPSHOT: DeckSnapshot = {
   model: null,
   pages: [{ name: 'Page 1', keys: Array.from({ length: SLOT_CAP }, () => '') }],
   page: 0,
+  folders: [],
+  openFolder: '',
   slots: Array.from({ length: SLOT_CAP }, () => ''),
+  soundKeys: 6,
+  nav: [
+    { job: 'prev', kind: 'side', index: 0 },
+    { job: 'back', kind: 'side', index: 1 },
+    { job: 'next', kind: 'side', index: 2 },
+  ],
   side: ['', '', ''],
   encoders: ['', '', ''],
   selected: 0,
@@ -381,9 +473,24 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     return id ? ctx.sounds().find((sound) => sound.id === id) ?? null : null;
   }
 
-  function fillOptions(pick: HTMLSelectElement, chosen: string): void {
+  /** The folder a key holds, or null when it holds a sound. */
+  function folderOf(value: string): DeckFolderCard | null {
+    if (!value.startsWith(FOLDER_PREFIX)) return null;
+    const id = value.slice(FOLDER_PREFIX.length);
+    return snapshot.folders.find((folder) => folder.id === id) ?? null;
+  }
+
+  /**
+   * The choices of one key: a sound, or a folder. A folder is not offered
+   * inside another folder: folders hold sounds, one level deep.
+   */
+  function fillOptions(pick: HTMLSelectElement, chosen: string, folders = false): void {
     const sounds = ctx.sounds();
-    const empty = element('option', '', sounds.length ? 'No sound' : 'No sounds yet');
+    const empty = element(
+      'option',
+      '',
+      sounds.length || (folders && snapshot.folders.length) ? 'No sound' : 'No sounds yet',
+    );
     empty.value = '';
     pick.textContent = '';
     pick.append(empty);
@@ -391,6 +498,16 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       const option = element('option', '', `${entry.emoji} ${entry.name}`);
       option.value = entry.id;
       pick.append(option);
+    }
+    if (folders && snapshot.folders.length) {
+      const group = element('optgroup');
+      group.label = 'Folders';
+      for (const entry of snapshot.folders) {
+        const option = element('option', '', `📁 ${entry.name}`);
+        option.value = `${FOLDER_PREFIX}${entry.id}`;
+        group.append(option);
+      }
+      pick.append(group);
     }
     pick.value = chosen;
   }
@@ -402,6 +519,20 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   function currentId(row: Row): string {
     return soundIdFor(row.kind, row.index);
+  }
+
+  /** What one control of the drawing holds: a sound id, or a folder reference. */
+  function currentValue(tile: DeckTile): string {
+    return soundIdFor(tile.kind, tile.index);
+  }
+
+  /** One press of the navigation bar, from this page. */
+  function pressNav(job: DeckNavJob): void {
+    void window.api.setDeckPage({ type: 'nav', job }).then(applyState);
+  }
+
+  function changeFolder(payload: Parameters<typeof window.api.setDeckFolder>[0]): void {
+    void window.api.setDeckFolder(payload).then(applyState);
   }
 
   function buildRow(kind: ControlKind, index: number): Row {
@@ -498,9 +629,70 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   const pagesHint = element(
     'p',
     'hint deckKeys',
-    'Side key ↑ turns back and side key ↓ turns on, on the deck itself. A wheel over the names scrolls through the pages.',
+    'A wheel over the names scrolls through the pages. The deck has its own navigation keys, the same on every page.',
   );
   pagesCard.append(pagesHead, pageBar, pageTools, pagesHint);
+
+  // ------------------------------------------------------------ navigation
+  // The bar that is on the deck, in the same places on every page. A click here
+  // does exactly what a finger on the deck does: the same message, the same save.
+  const navCard = element('section', 'card deckNavCard');
+  const navHead = element('div', 'cardHead');
+  const navTitle = element('div', 'cardTitle');
+  navTitle.append(element('h3', '', 'Navigation'));
+  const navWhere = element('span', 'hint', '');
+  navHead.append(navTitle, navWhere);
+  const navRow = element('div', 'row wrapRow deckNavRow');
+  const navButtons = new Map<DeckNavJob, HTMLButtonElement>();
+  for (const job of NAV_JOBS) {
+    const button = element('button', 'btn ghost small deckNavBtn');
+    button.type = 'button';
+    button.dataset.nav = job;
+    button.textContent = `${NAV_ICONS[job]} ${NAV_LABELS[job]}`;
+    button.title =
+      job === 'back'
+        ? 'Back: out of a folder, to the first page, or stop every sound'
+        : job === 'prev'
+          ? 'The page before this one, on the deck too'
+          : 'The page after this one, on the deck too';
+    button.addEventListener('click', () => pressNav(job));
+    button.hidden = true;
+    navButtons.set(job, button);
+    navRow.append(button);
+  }
+  const navHint = element(
+    'p',
+    'hint deckKeys',
+    'Back closes a folder, then goes to the first page; on the first page it stops every sound.',
+  );
+  navCard.append(navHead, navRow, navHint);
+
+  // ---------------------------------------------------------------- folders
+  const foldersCard = element('section', 'card deckFoldersCard');
+  const foldersHead = element('div', 'cardHead');
+  const foldersTitle = element('div', 'cardTitle');
+  foldersTitle.append(element('h3', '', 'Folders'));
+  const foldersCount = element('span', 'hint', '');
+  foldersHead.append(foldersTitle, foldersCount);
+  const foldersList = element('div', 'deckFolders');
+  const folderNameInput = element('input', 'deckPageName');
+  folderNameInput.type = 'text';
+  folderNameInput.maxLength = 24;
+  folderNameInput.placeholder = 'Folder name';
+  folderNameInput.setAttribute('aria-label', 'Name of the new folder');
+  const folderAdd = element('button', 'btn ghost small', '+ New folder');
+  folderAdd.type = 'button';
+  folderAdd.title = 'Make a folder and put it on the first free key of this page';
+  const folderClose = element('button', 'btn ghost small', '⌂ Back to the page');
+  folderClose.type = 'button';
+  const folderTools = element('div', 'row wrapRow');
+  folderTools.append(folderNameInput, folderAdd, folderClose);
+  const foldersHint = element(
+    'p',
+    'hint deckKeys',
+    'A folder holds sounds, one level deep. A key that holds a folder opens it, and back closes it. Deleting a folder keeps its sounds in the library.',
+  );
+  foldersCard.append(foldersHead, foldersList, folderTools, foldersHint);
 
   // ---------------------------------------------------------------- drawing
   // The deck as it lies in front of the user: side keys on the left, the screen
@@ -520,7 +712,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   mainCol.append(keyGrid, encoderRow);
   map.append(sideCol, mainCol);
   mapCard.append(mapHead, map);
-  root.append(pagesCard, mapCard);
+  root.append(pagesCard, navCard, foldersCard, mapCard);
 
   type TileView = {
     tile: DeckTile;
@@ -528,12 +720,20 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     img: HTMLImageElement | null;
     name: HTMLElement;
     clear: HTMLElement;
+    /** Shown instead of the key picture when the key holds a folder. */
+    icon: HTMLElement | null;
   };
   const tileViews: TileView[] = [];
   const tilePaint = new Map<string, { sig: string; data: string }>();
 
   // ------------------------------------------------------------- page state
   let pageSignature = '';
+  let folderSignature = '';
+  /**
+   * Screen keys that carry a sound. The model says how many; the other screen
+   * keys are the navigation bar and never take a sound.
+   */
+  let soundKeysShown = EMPTY_SNAPSHOT.soundKeys;
   /** The chip of the page that is on the deck, so it can be scrolled into view. */
   let onChip: HTMLElement | null = null;
 
@@ -614,7 +814,33 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     void window.api.setDeckControl(tile.kind, tile.index, '').then(applyState);
   }
 
+  /** One key of the navigation bar: a fixed place, a fixed job, no picker. */
+  function buildNavTile(tile: DeckTile): TileView {
+    const job = tile.nav as DeckNavJob;
+    const node = element('div', `deckTile deckTile-${tile.kind} deckTileNav`);
+    node.dataset.control = tile.control;
+    node.dataset.nav = job;
+    node.setAttribute('role', 'button');
+    node.tabIndex = 0;
+    node.title = `Navigation (${tile.label}): the same as that key on the deck`;
+    node.append(element('span', 'deckTileIcon deckTileNavIcon', NAV_ICONS[job]));
+    const name = element('span', 'deckTileName', NAV_LABELS[job]);
+    node.append(name);
+    const go = (): void => pressNav(job);
+    node.addEventListener('click', go);
+    node.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      event.preventDefault();
+      go();
+    });
+
+    const target = tile.kind === 'side' ? sideCol : tile.kind === 'encoder' ? encoderRow : keyGrid;
+    target.append(node);
+    return { tile, node, img: null, name, clear: element('span'), icon: null };
+  }
+
   function buildTile(tile: DeckTile): TileView {
+    if (tile.nav) return buildNavTile(tile);
     const node = element('div', `deckTile deckTile-${tile.kind}`);
     node.dataset.control = tile.control;
     node.setAttribute('role', 'button');
@@ -622,12 +848,15 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     node.title = `${tile.label}: click to pick a sound, right-click to clear it`;
 
     let img: HTMLImageElement | null = null;
+    let icon: HTMLElement | null = null;
     if (tile.kind === 'key') {
       img = element('img', 'deckTileImg');
       img.alt = '';
       img.width = KEY_SIZE;
       img.height = KEY_SIZE;
-      node.append(img);
+      icon = element('span', 'deckTileIcon deckTileFolderIcon', '📁');
+      icon.hidden = true;
+      node.append(img, icon);
     } else {
       const icons = tile.kind === 'side' ? SIDE_ICONS : ENCODER_ICONS;
       node.append(element('span', 'deckTileIcon', icons[tile.index]));
@@ -641,6 +870,12 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     node.addEventListener('click', (event) => {
       if (event.target === clear) {
         clearControl(tile);
+        return;
+      }
+      // A key that holds a folder opens it, like that key does on the deck.
+      const folder = folderOf(currentValue(tile));
+      if (folder) {
+        changeFolder({ type: 'open', id: folder.id });
         return;
       }
       openPicker(tile);
@@ -657,7 +892,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
     const target = tile.kind === 'side' ? sideCol : tile.kind === 'encoder' ? encoderRow : keyGrid;
     target.append(node);
-    return { tile, node, img, name, clear };
+    return { tile, node, img, name, clear, icon };
   }
 
   function tileImage(key: string, sound: Sound | null, playing: boolean): string {
@@ -673,20 +908,34 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   function paintTiles(): void {
     for (const view of tileViews) {
-      const sound = soundFor(soundIdFor(view.tile.kind, view.tile.index));
-      const playing = sound ? ctx.isPlaying(sound.id) : false;
-      view.node.classList.toggle('deckTilePlaying', playing);
-      view.node.classList.toggle('deckTileEmpty', !sound);
       view.node.classList.toggle('deckTileOff', !snapshot.enabled);
+      if (view.tile.nav) {
+        // The bar never changes place: it only says whether back has work to do.
+        view.node.classList.toggle('deckTileNavBusy', view.tile.nav === 'back' && snapshot.openFolder !== '');
+        continue;
+      }
+      const raw = currentValue(view.tile);
+      const folder = folderOf(raw);
+      const sound = folder ? null : soundFor(raw);
+      const playing = sound ? ctx.isPlaying(sound.id) : false;
+      const open = folder ? snapshot.openFolder === folder.id : false;
+      view.node.classList.toggle('deckTilePlaying', playing);
+      view.node.classList.toggle('deckTileEmpty', !sound && !folder);
+      view.node.classList.toggle('deckTileFolder', Boolean(folder));
+      view.node.classList.toggle('deckTileFolderOpen', open);
       // A side key or an encoder with no sound still has a job; the tile says which.
       const short = view.tile.kind === 'side' ? SIDE_SHORT : ENCODER_SHORT;
-      view.name.textContent = sound
-        ? sound.name
-        : view.tile.kind === 'key'
-          ? 'Empty'
-          : short[view.tile.index] ?? 'Empty';
-      view.clear.hidden = !sound;
+      view.name.textContent = folder
+        ? `${open ? '↩ ' : ''}${folder.name}`
+        : sound
+          ? sound.name
+          : view.tile.kind === 'key'
+            ? 'Empty'
+            : short[view.tile.index] ?? 'Empty';
+      view.clear.hidden = !raw;
+      if (view.icon) view.icon.hidden = !folder;
       if (view.img) {
+        view.img.hidden = Boolean(folder);
         const data = tileImage(view.tile.control, sound, playing);
         if (data && view.img.getAttribute('src') !== data) view.img.setAttribute('src', data);
       }
@@ -711,7 +960,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     keyGroup.list.textContent = '';
     sideGroup.list.textContent = '';
     encoderGroup.list.textContent = '';
-    const keyCount = active.displays || active.keys;
+    const keyCount = Math.min(active.displays || active.keys, soundKeysShown);
     for (let slot = 0; slot < keyCount; slot += 1) {
       const row = buildRow('key', slot);
       rows.push(row);
@@ -745,7 +994,9 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     keyGrid.style.gridTemplateColumns = `repeat(${Math.max(1, active.cols)}, var(--deckKey))`;
     sideCol.hidden = active.side === 0;
     encoderRow.hidden = active.encoders === 0;
-    for (const tile of buildDeckLayout(active as DeckLayoutModel)) tileViews.push(buildTile(tile));
+    for (const tile of buildDeckLayout(active as DeckLayoutModel, snapshot.nav)) {
+      tileViews.push(buildTile(tile));
+    }
   }
 
   // ------------------------------------------------------------------ states
@@ -791,45 +1042,139 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   }
 
   function renderRows(): void {
-    const signature = ctx.sounds().map((sound) => `${sound.id}:${sound.name}:${sound.emoji}`).join('|');
+    const signature =
+      ctx.sounds().map((sound) => `${sound.id}:${sound.name}:${sound.emoji}`).join('|') +
+      `#${snapshot.folders.map((folder) => `${folder.id}:${folder.name}`).join('|')}`;
     const rebuild = signature !== optionSignature;
     optionSignature = signature;
 
     for (const row of rows) {
-      const id = currentId(row);
+      const raw = currentId(row);
+      const folder = folderOf(raw);
+      const id = folder ? '' : raw;
       const sound = soundFor(id);
       const selected = row.kind === 'key' && row.index === snapshot.selected;
 
       // Names are prefixed: a bare `empty` or `selected` already means
       // something else in this app's stylesheet.
       row.row.classList.toggle('deckSlotSelected', selected);
-      row.row.classList.toggle('deckSlotFree', !sound);
+      row.row.classList.toggle('deckSlotFree', !sound && !folder);
+      row.row.classList.toggle('deckSlotFolder', Boolean(folder));
       if (row.badge) row.badge.hidden = !selected;
       if (row.job) row.job.hidden = Boolean(sound);
-      row.clear.disabled = !id;
+      row.clear.disabled = !raw;
 
       if (row.preview) {
         const data = keyImage(sound, sound ? ctx.isPlaying(sound.id) : false, selected, 0, active);
         if (data && row.preview.getAttribute('src') !== data) row.preview.setAttribute('src', data);
       }
       // A row built after a model change has no list yet, even when it has no sound.
-      if (rebuild || !row.pick.options.length || row.pick.value !== (sound ? id : '')) {
-        fillOptions(row.pick, sound ? id : '');
+      const chosen = folder ? raw : sound ? id : '';
+      if (rebuild || !row.pick.options.length || row.pick.value !== chosen) {
+        // Inside a folder a key holds a sound only: folders never nest.
+        fillOptions(row.pick, chosen, row.kind === 'key' && !snapshot.openFolder);
       }
     }
     paintTiles();
   }
 
+  /** The bar under the page bar: the same three presses as on the deck. */
+  function renderNav(): void {
+    for (const [job, button] of navButtons) {
+      button.hidden = !snapshot.nav.some((key) => key.job === job);
+    }
+    const bar = snapshot.nav;
+    navWhere.textContent = !bar.length
+      ? 'this deck has no keys to spare'
+      : bar.every((key) => key.kind === 'side')
+        ? 'on the side keys'
+        : `on key${bar.length === 1 ? '' : 's'} ${bar.map((key) => key.index + 1).join(', ')}`;
+    navCard.classList.toggle('deckSlotsOff', !snapshot.enabled);
+  }
+
+  /** Every folder, with its name, its sounds and the key that opens it. */
+  function renderFolders(): void {
+    const open = snapshot.folders.find((folder) => folder.id === snapshot.openFolder) ?? null;
+    const list = snapshot.folders;
+    const signature = `${list
+      .map((folder) => `${folder.id}:${folder.name}:${folder.sounds.filter(Boolean).length}`)
+      .join('|')}#${snapshot.openFolder}`;
+    foldersCount.textContent = list.length
+      ? `${list.length} folder${list.length === 1 ? '' : 's'}${open ? ` · ${open.name} is open` : ''}`
+      : 'no folders yet';
+    folderClose.hidden = !open;
+    foldersCard.classList.toggle('deckSlotsOff', !snapshot.enabled);
+    if (signature === folderSignature) return;
+    folderSignature = signature;
+    foldersList.textContent = '';
+    if (!list.length) {
+      foldersList.append(
+        element('p', 'hint', 'No folders yet. Make one, and it takes the first free key of this page.'),
+      );
+      return;
+    }
+    for (const folder of list) {
+      const row = element('div', `deckFolder${folder.id === snapshot.openFolder ? ' deckFolderOpen' : ''}`);
+      row.dataset.folder = folder.id;
+      const copy = element('div', 'deckFolderCopy');
+      const name = element('input', 'deckFolderName');
+      name.type = 'text';
+      name.value = folder.name;
+      name.maxLength = 24;
+      name.setAttribute('aria-label', `Name of ${folder.name}`);
+      name.addEventListener('change', () => {
+        const next = name.value.trim();
+        if (next && next !== folder.name) changeFolder({ type: 'rename', id: folder.id, name: next });
+      });
+      const count = folder.sounds.filter(Boolean).length;
+      copy.append(
+        name,
+        element(
+          'small',
+          'hint',
+          `${count} sound${count === 1 ? '' : 's'}${folder.id === snapshot.openFolder ? ' · open on the deck' : ''}`,
+        ),
+      );
+      const openBtn = element('button', 'btn ghost small', folder.id === snapshot.openFolder ? '⌂ Back' : '📂 Open');
+      openBtn.type = 'button';
+      openBtn.dataset.folderOpen = folder.id;
+      openBtn.addEventListener('click', () => {
+        if (folder.id === snapshot.openFolder) changeFolder({ type: 'close' });
+        else changeFolder({ type: 'open', id: folder.id });
+      });
+      const del = element('button', 'btn ghost small deckFolderDelete', '✕ Delete');
+      del.type = 'button';
+      del.title = 'Delete the folder; its sounds stay in the library';
+      del.addEventListener('click', () => {
+        changeFolder({ type: 'remove', id: folder.id });
+        ctx.toast(`Folder ${folder.name} deleted. Its sounds stay in the library.`);
+      });
+      row.append(copy, openBtn, del);
+      foldersList.append(row);
+    }
+  }
+
   function sync(): void {
     const images: { slot: number; data: string }[] = [];
     for (let slot = 0; slot < active.displays; slot += 1) {
-      const sound = soundFor(snapshot.slots[slot] ?? '');
+      const raw = snapshot.slots[slot] ?? '';
+      const navJob = snapshot.nav.find((key) => key.kind === 'key' && key.index === slot)?.job ?? null;
+      const folder = navJob ? null : folderOf(raw);
+      const sound = navJob || folder ? null : soundFor(raw);
       const playing = sound ? ctx.isPlaying(sound.id) : false;
-      const data = keyImage(sound, playing, slot === snapshot.selected, active.image.rotation, active);
+      // A navigation key and a folder key have their own picture, the same on
+      // the deck as on this page.
+      const picture = (rotation: 0 | 90 | 180 | 270): string =>
+        navJob
+          ? plateImage(NAV_ICONS[navJob], NAV_LABELS[navJob], '#7c5cff', rotation, active)
+          : folder
+            ? plateImage('📁', folder.name, '#fbbf24', rotation, active)
+            : keyImage(sound, playing, slot === snapshot.selected, rotation, active);
+      const data = picture(active.image.rotation);
       if (!data) continue;
       // The page shows the same picture, playing bar included, but upright.
       const preview = rows.find((row) => row.kind === 'key' && row.index === slot)?.preview;
-      const upright = keyImage(sound, playing, slot === snapshot.selected, 0, active);
+      const upright = picture(0);
       if (preview && upright && preview.getAttribute('src') !== upright) {
         preview.setAttribute('src', upright);
       }
@@ -845,14 +1190,21 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     const wasConnected = snapshot.status === 'connected';
     const nextModel = next.model ?? DEFAULT_MODEL;
     const modelChanged = nextModel.id !== active.id;
+    const nextSoundKeys = Math.max(0, Math.trunc(Number(next.soundKeys ?? nextModel.displays)));
+    const barChanged = nextSoundKeys !== soundKeysShown;
+    soundKeysShown = nextSoundKeys;
     snapshot = {
       ...next,
+      folders: next.folders ?? [],
+      openFolder: next.openFolder ?? '',
+      nav: next.nav ?? [],
+      soundKeys: nextSoundKeys,
       slots: Array.from({ length: SLOT_CAP }, (_, index) => next.slots[index] ?? ''),
       side: Array.from({ length: 3 }, (_, index) => next.side?.[index] ?? ''),
       encoders: Array.from({ length: 3 }, (_, index) => next.encoders?.[index] ?? ''),
     };
     active = nextModel;
-    if (modelChanged) {
+    if (modelChanged || barChanged) {
       shown.clear();
       rebuildRows();
       rebuildTiles();
@@ -861,6 +1213,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     if (!snapshot.enabled) holds.clear();
     renderStatus();
     renderPages();
+    renderNav();
+    renderFolders();
     renderRows();
     sync();
   }
@@ -898,6 +1252,12 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
         renderRows();
         sync();
         return;
+      case 'nav':
+        pressNav(action.job);
+        return;
+      case 'folder':
+        changeFolder({ type: 'open', id: action.folder });
+        return;
       case 'volume':
         setVolume(action.target, ctx.volume(action.target) + action.delta * VOLUME_STEP);
         return;
@@ -919,6 +1279,13 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   pagePrev.addEventListener('click', () => goPage({ type: 'turn', delta: -1 }));
   pageNext.addEventListener('click', () => goPage({ type: 'turn', delta: 1 }));
   pageAdd.addEventListener('click', () => goPage({ type: 'add' }));
+  folderAdd.addEventListener('click', () => {
+    const name = folderNameInput.value.trim();
+    folderNameInput.value = '';
+    changeFolder({ type: 'add', name });
+    ctx.toast(name ? `Folder ${name} made.` : 'Folder made. Give it a name on the Deck page.');
+  });
+  folderClose.addEventListener('click', () => changeFolder({ type: 'close' }));
   pageRemove.addEventListener('click', () => goPage({ type: 'remove', index: pageNow() }));
   pageName.addEventListener('change', () => {
     const name = pageName.value.trim();
@@ -987,12 +1354,16 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   renderStatus();
   renderPages();
+  renderNav();
+  renderFolders();
   renderRows();
 
   return {
     render(): void {
       renderStatus();
       renderPages();
+      renderNav();
+      renderFolders();
       renderRows();
       sync();
     },

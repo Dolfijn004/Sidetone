@@ -29,7 +29,8 @@ a commercial certificate.
 - **Stream Deck and Stream Dock** — a **Deck** page for 31 models from Ajazz/Mirabox and
   Elgato, including the Ajazz AKP03E (the only model tried on a real deck). Screen keys,
   side keys and encoder presses each take one sound. Hold a key to repeat it, and press
-  again to stop. The deck stays off until you turn it on.
+  again to stop. The screen keys sit on pages, with a fixed navigation bar on the deck
+  itself and folders for your own sounds. The deck stays off until you turn it on.
 - **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
   sounds through one input.
 - **Recording** — capture a microphone, the cable or Windows system audio, including one
@@ -137,6 +138,34 @@ Then unplug the deck and plug it back in. If the deck is not recognised, the Dec
 names the USB ids it saw. Press **Copy deck report** there and send that text back: it
 holds the HID devices, the model Sidetone chose, the first reports in hex, the app
 version and the OS.
+
+### Pages, navigation and folders
+
+The screen keys sit on pages, and every page keeps its own name and its own keys in
+`deck.json`. Pages and folders therefore survive a restart, and they travel with a
+profile.
+
+A few keys of every page are the navigation bar, in the same place on every page:
+
+- **Page back** and **Page on** turn to the page before or after, and round at the ends.
+- **Back** closes an open folder, then goes to the first page. On the first page it
+  stops every sound.
+
+A deck with side keys puts the bar on them, so no screen key is spent. A deck with only
+screen keys puts the bar at the end of the last row: three keys from twelve screen keys
+up, two from six, and one from three. A deck with fewer keys keeps them for sounds. The
+bar never covers a key where a sound still needs a place.
+
+A key can hold a folder. Press it to open the folder: its sounds take the place of the
+page, and **Back** closes it again. A folder holds sounds, one level deep. To fill a
+folder, open it on the Deck page and pick a sound for each key, the same way as a page.
+**✕ Delete** removes the folder only: its sounds stay in the library, and you can place
+them again.
+
+The Deck page shows the bar, the folders and the keys the deck shows. A click on a bar
+button or on a folder does exactly what a finger on the deck does.
+
+![Pages, the navigation bar and an open folder on the Deck page](docs/deck/deck-pages-and-folders.png)
 
 ### Add a deck model
 

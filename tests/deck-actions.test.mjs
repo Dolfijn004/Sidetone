@@ -89,11 +89,11 @@ test('a screen key asks for a press and a release', () => {
   assert.equal(actionForInput({ type: 'key', index: 1, down: false }, state), null, 'empty slot release');
 });
 
-test('the side keys turn the page and stop every sound while they carry no sound', () => {
+test('the side keys are the navigation bar while they carry no sound', () => {
   const state = stateWith([], 3);
-  assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), { type: 'page', delta: -1 });
-  assert.deepEqual(actionForInput({ type: 'key', index: 7, down: true }, state), { type: 'stopAll' });
-  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'page', delta: 1 });
+  assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), { type: 'nav', job: 'prev' });
+  assert.deepEqual(actionForInput({ type: 'key', index: 7, down: true }, state), { type: 'nav', job: 'back' });
+  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'nav', job: 'next' });
   assert.equal(actionForInput({ type: 'key', index: 7, down: false }, state), null);
 });
 
@@ -109,7 +109,11 @@ test('a side key or an encoder press with a sound asks for a press and a release
     type: 'release',
     control: 'side-0',
   });
-  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'page', delta: 1 }, 'the other side keys keep their job');
+  assert.deepEqual(
+    actionForInput({ type: 'key', index: 8, down: true }, state),
+    { type: 'nav', job: 'next' },
+    'the other side keys keep their job',
+  );
 
   state = setControlSound(state, 'encoder', 1, 'encoder-sound');
   assert.deepEqual(actionForInput({ type: 'encoderPress', index: 1, down: true }, state), {

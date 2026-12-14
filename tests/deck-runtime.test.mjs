@@ -350,15 +350,26 @@ test('an MK.2 key image is a 72x72 JPEG in 0x02 0x07 writes', () => {
   done();
 });
 
-test('the fifteenth MK.2 key plays its own sound', () => {
+test('an MK.2 key below the navigation bar plays its own sound', () => {
   const { controller, deck, actions, done } = setup({ interfaces: MK2 });
-  controller.setControl('key', 14, 'airhorn');
+  // The last three keys of a 15-key deck are its navigation bar, so the last
+  // key that takes a sound is key 12.
+  controller.setControl('key', 11, 'airhorn');
+  controller.setControl('key', 14, 'under-the-bar');
   controller.setEnabled(true);
+  assert.equal(controller.snapshot().soundKeys, 12);
 
-  deck.send(mk2Report([14]));
-  assert.deepEqual(actions.at(-1), { type: 'press', control: 'key-14', soundId: 'airhorn' });
+  deck.send(mk2Report([11]));
+  assert.deepEqual(actions.at(-1), { type: 'press', control: 'key-11', soundId: 'airhorn' });
   deck.send(mk2Report([]));
-  assert.deepEqual(actions.at(-1), { type: 'release', control: 'key-14' });
+  assert.deepEqual(actions.at(-1), { type: 'release', control: 'key-11' });
+
+  const before = actions.length;
+  deck.send(mk2Report([14]));
+  assert.ok(
+    actions.slice(before).every((action) => action.type !== 'press'),
+    'the bar never plays the value on its key',
+  );
   done();
 });
 
