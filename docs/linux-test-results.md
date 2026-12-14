@@ -138,7 +138,9 @@ compares the class string with `StartupWMClass` in the entry that the same file 
 AppImage is asked once more after its in-app update: the job downloads the AppImage of the
 last release, starts it in a privileged container (the update needs a real FUSE mount),
 points its feed at the new build, and checks the window class of the file the update leaves
-behind. Only the real window link is left to measure: the window that the menu
+behind. The four cases run at the same time, and the run page lists each case with the
+window class it read; a case that fails shows its last lines there. Only the real window
+link is left to measure: the window that the menu
 starts, on X11 and on Wayland.
 
 ## AppImage entry

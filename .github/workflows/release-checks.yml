@@ -256,7 +256,27 @@ jobs:
         shell: bash
         run: bash tests/containers/appimage-check.sh release/Sidetone-*.AppImage
 
-      # The release is held back until each package installs and starts.
+      # One image per distro, built at the same time. The first run of the day
+      # builds them; a warm runner has them already.
+      - name: Build the test images
+        if: matrix.name != 'Windows'
+        shell: bash
+        run: |
+          builds=()
+          if [ "${{ matrix.name }}" = 'Arch' ]; then
+            docker build -f tests/containers/Dockerfile.arch -t sb-arch tests/containers & builds+=("$!")
+          else
+            docker build -f tests/containers/Dockerfile.ubuntu -t sb-ubuntu tests/containers & builds+=("$!")
+            docker build -f tests/containers/Dockerfile.fedora -t sb-fedora tests/containers & builds+=("$!")
+          fi
+          status=0
+          for pid in "${builds[@]}"; do wait "$pid" || status=1; done
+          exit "$status"
+
+      # The release is held back until each package installs and starts. The
+      # cases run at the same time, each in its own container, so the job waits
+      # for the slowest one and not for their sum. A case writes its log to
+      # tests-out/<distro>-<case>.log and its result to results.tsv.
       - name: Install and start the packages
         if: matrix.name != 'Windows'
         shell: bash
@@ -267,23 +287,39 @@ jobs:
           version="$(node -p "require('./package.json').version")"
           mount=(-v "$PWD:/src:ro" -v "$PWD/release:/pkg:ro" -v "$PWD/tests-out:/out")
           mkdir -p tests-out
+          : > tests-out/results.tsv
+          pids=()
+          # run <distro> <case> <image> [docker args...]: start one case.
+          run() {
+            local distro="$1" case="$2" image="$3"
+            shift 3
+            docker run --rm "${mount[@]}" "$@" -e CASE="$case" -e DISTRO="$distro" \
+              "$image" bash /src/tests/containers/linux-packages.sh \
+              > "tests-out/${distro}-${case}.out" 2>&1 &
+            pids+=("${distro}-${case}:$!")
+          }
+          # Wait on the cases in the order they started, and keep each result.
+          finish() {
+            local failed=0 entry
+            for entry in "${pids[@]}"; do
+              if wait "${entry#*:}"; then
+                printf '%s\tPASS\n' "${entry%%:*}" >> tests-out/results.tsv
+              else
+                printf '%s\tFAIL\n' "${entry%%:*}" >> tests-out/results.tsv
+                failed=1
+              fi
+            done
+            return "$failed"
+          }
           case "${{ matrix.name }}" in
             Linux)
               ls -l "release/Sidetone-${version}.deb" "release/Sidetone-${version}.rpm" \
                 "release/Sidetone-${version}.AppImage" || exit 1
-              docker build -f tests/containers/Dockerfile.ubuntu -t sb-ubuntu tests/containers
-              docker run --rm "${mount[@]}" -e CASE=deb -e DISTRO=ubuntu \
-                -e "FILE=/pkg/Sidetone-${version}.deb" \
-                sb-ubuntu bash /src/tests/containers/linux-packages.sh
+              run ubuntu deb sb-ubuntu -e "FILE=/pkg/Sidetone-${version}.deb"
               # The AppImage is the file a user starts from the desktop, so it is
               # started here too and its window class is checked.
-              docker run --rm "${mount[@]}" -e CASE=appimage -e DISTRO=ubuntu \
-                -e "FILE=/pkg/Sidetone-${version}.AppImage" \
-                sb-ubuntu bash /src/tests/containers/linux-packages.sh
-              docker build -f tests/containers/Dockerfile.fedora -t sb-fedora tests/containers
-              docker run --rm "${mount[@]}" -e CASE=rpm -e DISTRO=fedora \
-                -e "FILE=/pkg/Sidetone-${version}.rpm" \
-                sb-fedora bash /src/tests/containers/linux-packages.sh
+              run ubuntu appimage sb-ubuntu -e "FILE=/pkg/Sidetone-${version}.AppImage"
+              run fedora rpm sb-fedora -e "FILE=/pkg/Sidetone-${version}.rpm"
               # The last release updates itself to this build from a local feed;
               # the window class of the file it leaves behind is checked too.
               tag="v${version}"
@@ -296,24 +332,19 @@ jobs:
                 # The updater replaces the AppImage that is running, so the file
                 # needs a real FUSE mount; the device and the capability alone
                 # were refused by the runner.
-                docker run --rm --privileged "${mount[@]}" \
-                  -e CASE=appimage-update-current -e DISTRO=ubuntu \
+                run ubuntu appimage-update-current sb-ubuntu --privileged \
                   -e "PREV=/out/prev/$(ls tests-out/prev | head -1)" \
                   -e "FILE=/pkg/Sidetone-${version}.AppImage" \
-                  -e FEED=/out/update-feed \
-                  sb-ubuntu bash /src/tests/containers/linux-packages.sh
-              else
-                echo "=== no earlier release, so the update check is skipped"
+                  -e FEED=/out/update-feed
               fi
               ;;
             Arch)
               ls -l "release/sidetone-${version}-1-x86_64.pkg.tar.zst" || exit 1
-              docker build -f tests/containers/Dockerfile.arch -t sb-arch tests/containers
-              docker run --rm "${mount[@]}" -e CASE=pacman -e DISTRO=arch \
-                -e "FILE=/pkg/sidetone-${version}-1-x86_64.pkg.tar.zst" \
-                sb-arch bash /src/tests/containers/linux-packages.sh
+              run arch pacman sb-arch \
+                -e "FILE=/pkg/sidetone-${version}-1-x86_64.pkg.tar.zst"
               ;;
           esac
+          finish
 
       # The same script the pull request check runs: a clean install on a clean runner.
       - name: Install and start the app on Windows
@@ -321,12 +352,58 @@ jobs:
         shell: pwsh
         run: pwsh tests/containers/windows-install-test.ps1
 
+      # The run page shows one row per case and the window class it read, so a
+      # reader does not download anything to see what broke. A case that failed
+      # shows its last lines here too.
+      - name: Summarize the install checks
+        if: always() && matrix.name != 'Windows'
+        shell: bash
+        run: |
+          [ -s tests-out/results.tsv ] || exit 0
+          {
+            echo "### ${{ matrix.name }} install checks"
+            echo
+            echo "| Case | Result | Window class |"
+            echo "| --- | --- | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          while IFS=$'\t' read -r name result; do
+            log="tests-out/${name}.log"
+            class="$(sed -n 's/^=== WM_CLASS: //p' "$log" 2>/dev/null | tail -1)"
+            same="$(sed -n 's/^PASS the window class matches //p' "$log" 2>/dev/null | tail -1)"
+            if [ -n "$same" ]; then
+              class="${class} (same as $same)"
+            elif [ -z "$class" ]; then
+              class="not read"
+            fi
+            printf '| `%s` | %s | %s |\n' "$name" "$result" "$class" >> "$GITHUB_STEP_SUMMARY"
+          done < tests-out/results.tsv
+          while IFS=$'\t' read -r name result; do
+            if [ "$result" = PASS ]; then continue; fi
+            log="tests-out/${name}.log"
+            if [ ! -s "$log" ]; then log="tests-out/${name}.out"; fi
+            {
+              echo
+              echo "<details><summary><code>$name</code>, the last lines</summary>"
+              echo
+              echo '```'
+              tail -40 "$log" 2>/dev/null
+              echo '```'
+              echo
+              echo '</details>'
+            } >> "$GITHUB_STEP_SUMMARY"
+          done < tests-out/results.tsv
+
+      # The logs only: tests-out also holds the previous AppImage and the update
+      # feed, which added about 200 MB to every failed run.
       - name: Keep the test logs
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: test-logs-${{ matrix.name }}
-          path: tests-out/
+          path: |
+            tests-out/*.log
+            tests-out/*.out
+            tests-out/*.jsonl
           if-no-files-found: ignore
 
       - name: Upload the ${{ matrix.name }} installer

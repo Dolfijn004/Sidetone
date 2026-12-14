@@ -74,7 +74,10 @@ Before a file goes to a release, the Linux build installs and starts the `.deb` 
 Ubuntu container and the `.rpm` in a Fedora container. The Arch build does the same with
 its package. On Windows, the build installs the Setup exe with `/S` on the clean runner
 and starts the app. A missing command, desktop entry, icon, window or wrong version
-turns the job red, and the file is not added to the release. The Linux check also reads
+turns the job red, and the file is not added to the release. The four Linux cases run at
+the same time, so the job waits for the slowest one. The run page shows one row per case
+with the window class it read, and the last lines of a case that failed. The log artifact
+holds the logs only, so it stays small. The Linux check also reads
 `WM_CLASS` of the running window and compares it with `StartupWMClass` in the entry of the
 installed package, and of the AppImage, before and after its in-app update. For the update,
 the job downloads the AppImage of the last release, starts it, and points its feed at the new
