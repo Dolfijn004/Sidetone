@@ -186,10 +186,13 @@ jobs:
           tag="${{ steps.release.outputs.tag }}"
           notes="release-notes/${tag}.md"
           title="Sidetone ${tag}"
+          # --latest keeps the updater's feed on this release. Without it, a
+          # release made while a draft or a failed run existed can stay without
+          # the latest mark, and then no app finds the new files.
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "$title" --notes-file "$notes"
+            gh release edit "$tag" --title "$title" --notes-file "$notes" --latest
           else
-            gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes"
+            gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes" --latest
           fi
 
   # Both jobs run side by side and upload different files to the same release.
