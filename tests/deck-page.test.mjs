@@ -41,6 +41,16 @@ test('the deck page lets every control carry a sound', () => {
   assert.ok(deck.includes('EMPTY'), 'a key picture is drawn by the app itself');
 });
 
+test('the key menu can be searched, and the card says where the deck is', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes('deckMenuSearch'), 'the menu has a find field');
+  assert.ok(deck.includes('Find an action'), 'and it says what it does');
+  assert.ok(deck.includes('filterMenu'), 'typing narrows the menu');
+  assert.ok(deck.includes('deckPath'), 'the card head says which page and folder the deck shows');
+  assert.ok(deck.includes('deckFit'), 'a deck with too few keys says so');
+  assert.ok(deck.includes('cannot be reached from this deck'), 'in words a user understands');
+});
+
 test('the page can copy a deck report for a deck that does not work', () => {
   const deck = read('deck.js');
   assert.ok(deck.includes('Copy deck report'), 'the button is on the page');

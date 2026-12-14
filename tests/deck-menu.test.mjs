@@ -5,6 +5,7 @@ import test from 'node:test';
 
 import {
   deckMenu,
+  filterMenu,
   folderIdOf,
   folderRef,
   menuItems,
@@ -18,6 +19,35 @@ const sounds = [
   { id: 'sound-1', name: 'Air horn', emoji: '📢' },
   { id: 'sound-2', name: 'Bruh', emoji: '😐' },
 ];
+
+test('the find field keeps only the lines that match', () => {
+  const found = filterMenu(menu(), 'air');
+  assert.equal(found.length, 1, 'one group is left');
+  assert.equal(found[0].id, 'sounds');
+  assert.deepEqual(found[0].items.map((item) => item.label), ['Air horn']);
+});
+
+test('the find field ignores case and finds folders and navigation too', () => {
+  assert.deepEqual(
+    filterMenu(menu(), 'TAUNT')[0].items.map((item) => item.value),
+    ['folder:folder-1'],
+    'a folder name matches',
+  );
+  assert.deepEqual(
+    filterMenu(menu(), 'page')[0].items.map((item) => item.label),
+    ['Page back', 'Page on'],
+    'a navigation job matches, and Back does not',
+  );
+});
+
+test('the find field drops the empty groups and the explainers', () => {
+  const plain = deckMenu({ value: '', sounds: [], folders: [], nav: false });
+  assert.equal(filterMenu(plain, 'taunt').length, 0, 'a disabled line is not a choice');
+  assert.equal(filterMenu(plain, '').length, 3, 'with no text every group stays');
+  assert.equal(filterMenu(menu(), 'zzz').length, 0, 'no match leaves nothing');
+  const all = menu();
+  assert.deepEqual(filterMenu(all, '   '), all, 'spaces are not a search');
+});
 const folders = [{ id: 'folder-1', name: 'Taunts' }];
 
 /** The menu of one key, with the easy parts filled in. */

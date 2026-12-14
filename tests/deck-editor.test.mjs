@@ -233,7 +233,9 @@ test('the built page closes the menu with Escape and a click outside', () => {
 test('the built page walks the menu with the arrow keys and applies with Enter', () => {
   assert.ok(page.includes('stepMenu(menuIndex, menuChoices.length, asked)'), 'the arrows use the menu step');
   assert.match(page, /event\.key === 'Enter'/, 'Enter applies');
-  assert.ok(page.includes('menuButtons.get(menuIndex)?.click()'), 'the marked choice is the one that runs');
+  assert.ok(page.includes('const choice = menuChoices[menuIndex]'), 'the marked choice is the one that runs');
+  assert.ok(page.includes('applyPick(choice)'), 'and it is applied at once');
+  assert.ok(page.includes('search.focus()'), 'the find field keeps the keyboard, so typing works at once');
 });
 
 test('the built page keeps one step back and sends the value the key had before', () => {

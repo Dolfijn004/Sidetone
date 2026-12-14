@@ -30,6 +30,7 @@ import {
 } from './deck-layout.js';
 import {
   deckMenu,
+  filterMenu,
   folderIdOf,
   folderRef,
   menuItems,
@@ -738,11 +739,15 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   const mapHead = element('div', 'cardHead');
   const mapTitle = element('div', 'cardTitle');
   mapTitle.append(element('h3', '', 'The deck in front of you'));
+  // Where the deck is right now, so Back has a visible destination.
+  const mapPath = element('span', 'hint deckPath', '');
   const mapHint = element('span', 'hint', 'click a key to change what it does');
   const mapUndo = element('button', 'btn ghost small deckUndo', '↶ Undo');
   mapUndo.type = 'button';
   mapUndo.hidden = true;
-  mapHead.append(mapTitle, mapHint, mapUndo);
+  const mapTools = element('div', 'row wrapRow deckMapTools');
+  mapTools.append(mapPath, mapHint, mapUndo);
+  mapHead.append(mapTitle, mapTools);
   const map = element('div', 'deckMap');
   const sideCol = element('div', 'deckMapSide');
   const mainCol = element('div', 'deckMapMain');
@@ -750,7 +755,10 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   const encoderRow = element('div', 'deckMapEncoders');
   mainCol.append(keyGrid, encoderRow);
   map.append(sideCol, mainCol);
-  mapCard.append(mapHead, map);
+  // Says so when the connected deck has fewer keys than the page uses.
+  const mapFit = element('p', 'hint deckFit');
+  mapFit.hidden = true;
+  mapCard.append(mapHead, map, mapFit);
   root.append(pagesCard, navCard, foldersCard, mapCard);
 
   type TileView = {
@@ -849,8 +857,12 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   // one step back is always possible.
   let menu: HTMLElement | null = null;
   let menuFor: TileView | null = null;
+  /** The whole menu of this key, before the find field narrows it. */
+  let menuGroups: DeckMenuGroup[] = [];
   let menuChoices: DeckMenuItem[] = [];
   let menuIndex = 0;
+  let menuBody: HTMLElement | null = null;
+  let menuSearch: HTMLInputElement | null = null;
   const menuButtons = new Map<number, HTMLButtonElement>();
   let undo: { kind: ControlKind; index: number; label: string; value: string; page: number } | null =
     null;
@@ -879,12 +891,38 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     return autoJobOf(tile) && !currentValue(tile) ? `${where} · from the bar` : where;
   }
 
+  /** The mark is a colour, so the find field keeps the keyboard for typing. */
   function markItem(): void {
-    for (const [at, node] of menuButtons) node.tabIndex = at === menuIndex ? 0 : -1;
+    for (const [at, node] of menuButtons) {
+      node.tabIndex = at === menuIndex ? 0 : -1;
+      node.classList.toggle('deckMenuItemFocus', at === menuIndex);
+    }
+    menuButtons.get(menuIndex)?.scrollIntoView?.({ block: 'nearest' });
   }
 
-  function focusItem(): void {
-    menuButtons.get(menuIndex)?.focus();
+  /** The lines that match the typed text, in the same groups. */
+  function showChoices(query: string): void {
+    if (!menuBody) return;
+    menuBody.textContent = '';
+    menuButtons.clear();
+    const groups = filterMenu(menuGroups, query);
+    menuChoices = menuItems(groups);
+    for (const group of groups) {
+      const box = element('div', 'deckMenuGroup');
+      box.append(element('span', 'deckMenuTitle', group.title));
+      for (const item of group.items) {
+        const at = item.disabled ? -1 : menuChoices.indexOf(item);
+        const button = menuButton(item, at);
+        if (at >= 0) menuButtons.set(at, button);
+        box.append(button);
+      }
+      menuBody.append(box);
+    }
+    if (!menuChoices.length) {
+      menuBody.append(element('p', 'hint deckMenuNone', 'No action matches that.'));
+    }
+    menuIndex = Math.min(Math.max(0, menuIndex), Math.max(0, menuChoices.length - 1));
+    markItem();
   }
 
   function menuButton(item: DeckMenuItem, at: number): HTMLButtonElement {
@@ -939,24 +977,26 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     panel.setAttribute('aria-label', `What ${tile.label} does`);
     const head = element('div', 'deckMenuHead');
     head.append(element('strong', '', tile.label), element('span', '', menuSub(tile)));
+    // A library of eighty sounds is a wall without this field. Typing narrows the
+    // lines, and the arrow keys and Enter work on what is left.
+    const search = element('input', 'deckMenuSearch');
+    search.type = 'search';
+    search.placeholder = 'Find an action';
+    search.setAttribute('aria-label', 'Find an action');
+    search.addEventListener('input', () => {
+      menuIndex = 0;
+      showChoices(search.value);
+    });
     const body = element('div', 'deckMenuBody');
-    menuButtons.clear();
-    menuChoices = menuItems(groups);
-    for (const group of groups) {
-      const box = element('div', 'deckMenuGroup');
-      box.append(element('span', 'deckMenuTitle', group.title));
-      for (const item of group.items) {
-        const at = item.disabled ? -1 : menuChoices.indexOf(item);
-        const button = menuButton(item, at);
-        if (at >= 0) menuButtons.set(at, button);
-        box.append(button);
-      }
-      body.append(box);
-    }
     const foot = element('div', 'deckMenuFoot');
     foot.append(element('span', '', MENU_FOOT));
-    panel.append(head, body, foot);
+    panel.append(head, search, body, foot);
     document.body.append(panel);
+    menuGroups = groups;
+    menuBody = body;
+    menuSearch = search;
+    menuIndex = Math.max(0, menuItems(groups).findIndex((item) => item.on));
+    showChoices('');
 
     // It opens beside the key and flips when the key sits near the window edge.
     const anchor = view.node.getBoundingClientRect();
@@ -973,7 +1013,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     menuFor = view;
     menuIndex = Math.max(0, menuChoices.findIndex((item) => item.on));
     markItem();
-    focusItem();
+    search.focus();
     view.node.classList.add('deckTileSelected', 'deckTileMenuOpen');
     view.node.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outsideClick, true);
@@ -992,8 +1032,11 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     menu = null;
     const view = menuFor;
     menuFor = null;
+    menuGroups = [];
     menuChoices = [];
     menuButtons.clear();
+    menuBody = null;
+    menuSearch = null;
     if (view) {
       view.node.classList.remove('deckTileSelected', 'deckTileMenuOpen');
       view.node.setAttribute('aria-expanded', 'false');
@@ -1011,24 +1054,32 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     if (!menu) return;
     if (event.key === 'Escape') {
       event.preventDefault();
+      // The typed text goes first, the menu second: one Escape never surprises.
+      if (menuSearch?.value) {
+        menuSearch.value = '';
+        menuIndex = 0;
+        showChoices('');
+        return;
+      }
       const view = menuFor;
       closeMenu();
       view?.node.focus();
       return;
     }
     if (!menu.contains(event.target as Node)) return;
-    if (event.key === 'Enter' || event.key === ' ') {
+    if (event.key === 'Enter') {
       event.preventDefault();
-      menuButtons.get(menuIndex)?.click();
+      const choice = menuChoices[menuIndex];
+      if (choice) applyPick(choice);
       return;
     }
+    // Tab walks the same list as the arrow keys, so the find field keeps focus.
     const asked = event.key === 'Tab' ? (event.shiftKey ? 'ArrowUp' : 'ArrowDown') : event.key;
     const next = stepMenu(menuIndex, menuChoices.length, asked);
     if (next === menuIndex) return;
     event.preventDefault();
     menuIndex = next;
     markItem();
-    focusItem();
   }
 
   /** One pick: saved at once, and one step back stays in the card head. */
@@ -1360,6 +1411,36 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     navCard.classList.toggle('deckSlotsOff', !snapshot.enabled);
   }
 
+  /** Where the deck is: the page, and the folder when one is open. */
+  function renderPath(): void {
+    const page = pages()[pageNow()]?.name ?? '';
+    const folder = snapshot.folders.find((entry) => entry.id === snapshot.openFolder);
+    mapPath.textContent = folder ? `${page} / ${folder.name}` : page;
+    mapPath.title = folder
+      ? `The deck shows folder ${folder.name} of page ${page}. Back leaves the folder.`
+      : `The deck shows page ${page}.`;
+  }
+
+  /** Says so when the page uses keys that this deck cannot show. */
+  function renderFit(): void {
+    const shown = Math.max(0, Math.trunc(active.displays));
+    const folder = snapshot.folders.find((entry) => entry.id === snapshot.openFolder);
+    const keys = folder ? folder.sounds : pages()[pageNow()]?.keys ?? [];
+    let lost = 0;
+    for (let index = shown; index < keys.length; index += 1) if (keys[index]) lost += 1;
+    if (!shown || !lost) {
+      mapFit.hidden = true;
+      return;
+    }
+    const total = keys.filter(Boolean).length;
+    const what = folder ? 'folder' : 'page';
+    mapFit.hidden = false;
+    mapFit.textContent =
+      `This deck has ${shown} keys. This ${what} uses ${total}, so ${lost} key${
+        lost === 1 ? '' : 's'
+      } cannot be reached from this deck. Move ${lost === 1 ? 'it' : 'them'} to a page that fits.`;
+  }
+
   /** Every folder, with its name, its sounds and the key that opens it. */
   function renderFolders(): void {
     const open = snapshot.folders.find((folder) => folder.id === snapshot.openFolder) ?? null;
@@ -1489,6 +1570,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     renderStatus();
     renderPages();
     renderNav();
+    renderPath();
+    renderFit();
     renderFolders();
     renderRows();
     sync();
@@ -1638,6 +1721,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       renderStatus();
       renderPages();
       renderNav();
+      renderPath();
+      renderFit();
       renderFolders();
       renderRows();
       sync();

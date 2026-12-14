@@ -179,6 +179,27 @@ export function deckMenu(input: DeckMenuInput): DeckMenuGroup[] {
   return groups;
 }
 
+/**
+ * The menu with only the lines that match what the user typed.
+ *
+ * A library of eighty sounds turns the menu into a wall, so the page puts a find
+ * field above it. The groups keep their order, an empty group goes away, and the
+ * explainers that only say why a group is empty go away too: they are not choices.
+ * An empty search returns the menu it was given.
+ */
+export function filterMenu(groups: DeckMenuGroup[], query: string): DeckMenuGroup[] {
+  const text = typeof query === 'string' ? query.trim().toLowerCase() : '';
+  if (!text) return groups;
+  const found: DeckMenuGroup[] = [];
+  for (const group of groups) {
+    const items = group.items.filter(
+      (item) => !item.disabled && item.label.toLowerCase().includes(text),
+    );
+    if (items.length) found.push({ ...group, items });
+  }
+  return found;
+}
+
 /** The choices in the order the arrow keys walk through them. */
 export function menuItems(groups: DeckMenuGroup[]): DeckMenuItem[] {
   const items: DeckMenuItem[] = [];
