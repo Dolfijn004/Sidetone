@@ -1,6 +1,12 @@
 // Draws the app icon and writes build/icon.ico (16-256 px), build/icon.png
-// (512 px), the 32 px tray icon and the 128 px header icon.
+// (512 px), the 32 px tray icon, the 128 px header icon and the 256 px window
+// icon that Windows shows in Alt-Tab and the taskbar.
 // Run with: npm run icon
+//
+// The mark is two pads: a violet one behind, a cream one in front, offset on the
+// diagonal. Colours are the app's own tokens from src/styles.css, so the icon and
+// the window agree. Sizes 24 px and under use their own drawing: the rim, the
+// face light and the bottom shade are dropped before they can smear.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,21 +15,21 @@ import * as zlib from 'node:zlib';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = join(root, 'build');
 
-const TOP = [124, 92, 255];
-const BOTTOM = [76, 110, 245];
-const WHITE = [255, 255, 255];
+// src/styles.css: --sidebar, --line, --text, --accent, hover accent, --muted.
+const INK = [16, 19, 27];
+const LINE = [42, 49, 66];
+const CREAM = [233, 237, 246];
+const VIOLET = [111, 75, 240];
+const VIOLET_HI = [128, 96, 255];
+const MUTED = [141, 151, 171];
 
-const FADERS = [
-  { x: 0.3, knob: 0.34 },
-  { x: 0.5, knob: 0.64 },
-  { x: 0.7, knob: 0.47 },
-];
-const TRACK_HALF = 0.028;
-const TRACK_HALF_H = 0.27;
-const KNOB_HALF_W = 0.088;
-const KNOB_HALF_H = 0.046;
+const TILE_HALF = 0.5;
+const TILE_R = 0.235;
+const BACK = { x: 0.605, y: 0.605, half: 0.235, r: 0.09 };
+const FRONT = { x: 0.395, y: 0.395, half: 0.235, r: 0.09 };
+const GAP = 0.022;
 
-function insideRoundRect(x, y, cx, cy, hw, hh, r) {
+function inRoundRect(x, y, cx, cy, hw, hh, r) {
   const dx = Math.abs(x - cx) - (hw - r);
   const dy = Math.abs(y - cy) - (hh - r);
   if (dx <= 0 && dy <= 0) return true;
@@ -32,32 +38,58 @@ function insideRoundRect(x, y, cx, cy, hw, hh, r) {
   return qx * qx + qy * qy <= r * r;
 }
 
-function over(base, color, alpha) {
-  return [
-    color[0] * alpha + base[0] * (1 - alpha),
-    color[1] * alpha + base[1] * (1 - alpha),
-    color[2] * alpha + base[2] * (1 - alpha),
-  ];
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+
+const over = (base, color, a) => [
+  color[0] * a + base[0] * (1 - a),
+  color[1] * a + base[1] * (1 - a),
+  color[2] * a + base[2] * (1 - a),
+];
+
+// Violet light around the back pad, like the logo glow in the app sidebar.
+function addGlow(rgb, x, y) {
+  const d = Math.hypot(x - BACK.x, y - BACK.y) - BACK.half;
+  if (d <= 0 || d >= 0.33) return rgb;
+  return over(rgb, VIOLET_HI, (1 - d / 0.33) ** 2 * 0.24);
 }
 
 /** Colour of one sample point in 0..1 icon space; alpha 0 outside the tile. */
-function sample(x, y) {
-  if (!insideRoundRect(x, y, 0.5, 0.5, 0.47, 0.47, 0.21)) return [0, 0, 0, 0];
-  const t = Math.max(0, Math.min(1, (y - 0.03) / 0.94));
-  const light = 1 + 0.1 * (1 - Math.min(1, Math.hypot(x - 0.2, y - 0.15) / 1.1));
-  let rgb = [
-    Math.min(255, (TOP[0] + (BOTTOM[0] - TOP[0]) * t) * light),
-    Math.min(255, (TOP[1] + (BOTTOM[1] - TOP[1]) * t) * light),
-    Math.min(255, (TOP[2] + (BOTTOM[2] - TOP[2]) * t) * light),
-  ];
-  for (const fader of FADERS) {
-    if (insideRoundRect(x, y, fader.x, 0.5, TRACK_HALF, TRACK_HALF_H, TRACK_HALF)) {
-      rgb = over(rgb, WHITE, 0.4);
-    }
-    if (insideRoundRect(x, y, fader.x, fader.knob, KNOB_HALF_W, KNOB_HALF_H, KNOB_HALF_H)) {
-      rgb = over(rgb, WHITE, 1);
+function sample(x, y, size) {
+  if (!inRoundRect(x, y, 0.5, 0.5, TILE_HALF, TILE_HALF, TILE_R)) return [0, 0, 0, 0];
+  const small = size <= 24;
+  let rgb = INK;
+
+  // A lifted rim on 32 px and up. Under that it would only muddy the edge.
+  if (!small && !inRoundRect(x, y, 0.5, 0.5, 0.47, 0.47, 0.21)) rgb = mix(INK, LINE, 0.5);
+
+  rgb = addGlow(rgb, x, y);
+
+  if (inRoundRect(x, y, BACK.x, BACK.y, BACK.half, BACK.half, BACK.r)) rgb = VIOLET;
+  if (!small && inRoundRect(x, y, BACK.x, BACK.y - 0.012, BACK.half - 0.03, BACK.half - 0.032, 0.075)) {
+    rgb = mix(VIOLET, VIOLET_HI, 0.45);
+  }
+
+  // Ink ring, so the cream pad sits in front and the two never merge.
+  if (inRoundRect(x, y, FRONT.x, FRONT.y, FRONT.half + GAP, FRONT.half + GAP, FRONT.r + 0.025)) rgb = INK;
+  if (inRoundRect(x, y, FRONT.x, FRONT.y, FRONT.half, FRONT.half, FRONT.r)) rgb = CREAM;
+  if (size >= 64 && inRoundRect(x, y, FRONT.x, FRONT.y + 0.02, FRONT.half - 0.02, FRONT.half - 0.06, 0.06)) {
+    rgb = mix(CREAM, MUTED, 0.1);
+  }
+
+  // The sound on the pad. Below 64 px the three bars smear into one dot (the
+  // sidebar and the Alt-Tab tile show this), so those sizes keep the pad plain
+  // and let the two pads carry the mark.
+  if (size >= 64) {
+    const bars = [
+      [-0.07, 0.1],
+      [0, 0.145],
+      [0.07, 0.11],
+    ];
+    for (const [dx, half] of bars) {
+      if (inRoundRect(x, y, FRONT.x + dx, FRONT.y, 0.028, half, 0.028)) rgb = VIOLET;
     }
   }
+
   return [rgb[0], rgb[1], rgb[2], 1];
 }
 
@@ -74,7 +106,7 @@ function render(size) {
       let sumB = 0;
       for (let sy = 0; sy < ss; sy += 1) {
         for (let sx = 0; sx < ss; sx += 1) {
-          const [r, g, b, a] = sample((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size);
+          const [r, g, b, a] = sample((x + (sx + 0.5) / ss) / size, (y + (sy + 0.5) / ss) / size, size);
           sumA += a;
           sumR += r * a;
           sumG += g * a;
@@ -162,11 +194,16 @@ mkdirSync(outDir, { recursive: true });
 
 const sizes = [16, 32, 48, 64, 128, 256];
 const images = sizes.map((size) => ({ size, png: encodePng(size, render(size)) }));
-writeFileSync(join(outDir, 'icon.ico'), encodeIco(images));
+const ico = encodeIco(images);
+writeFileSync(join(outDir, 'icon.ico'), ico);
+// The window icon, so Windows can pick the 16, 32 or 48 px drawing instead of
+// scaling the 256 px one down into a blur.
+writeFileSync(join(root, 'assets', 'app-icon.ico'), ico);
 writeFileSync(join(outDir, 'icon.png'), encodePng(512, render(512)));
 writeFileSync(join(root, 'assets', 'tray.png'), encodePng(32, render(32)));
 writeFileSync(join(root, 'src', 'app-icon.png'), encodePng(128, render(128)));
+writeFileSync(join(root, 'assets', 'app-icon.png'), encodePng(256, render(256)));
 
 console.log(
-  `Wrote build/icon.ico (${sizes.join(', ')} px), build/icon.png (512 px), assets/tray.png (32 px) and src/app-icon.png (128 px).`,
+  `Wrote build/icon.ico (${sizes.join(', ')} px), build/icon.png (512 px), assets/tray.png (32 px), src/app-icon.png (128 px), assets/app-icon.png (256 px) and assets/app-icon.ico.`,
 );

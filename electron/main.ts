@@ -790,6 +790,9 @@ function createWindow(): void {
     backgroundColor: '#0d0f14',
     autoHideMenuBar: true,
     title: 'Sidetone',
+    // Without this, Windows shows the Electron logo in Alt-Tab and on the taskbar.
+    // Windows takes the .ico so it can pick the 32 px drawing; other systems take the PNG.
+    icon: path.join(app.getAppPath(), 'assets', isWindows ? 'app-icon.ico' : 'app-icon.png'),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
