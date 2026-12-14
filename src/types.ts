@@ -324,6 +324,13 @@ export type DeckModelCard = {
   image: { width: number; rotation: 0 | 90 | 180 | 270; format: 'jpeg' | 'bmp' };
 };
 
+/** One page of screen keys, with the name the user gave it. */
+export type DeckPageCard = {
+  name: string;
+  /** Sound id per screen key, or '' for a free key. */
+  keys: string[];
+};
+
 export type DeckSnapshot = {
   enabled: boolean;
   status: DeckStatus;
@@ -331,7 +338,11 @@ export type DeckSnapshot = {
   device: { name: string; serial: string } | null;
   /** Null until a deck is recognised; the page then draws the Ajazz layout. */
   model: DeckModelCard | null;
-  /** Sound id per screen key, or '' for a free slot. */
+  /** Every page of the board, in order. */
+  pages: DeckPageCard[];
+  /** The page that is on the deck right now. */
+  page: number;
+  /** Sound id per screen key of that page, or '' for a free slot. */
   slots: string[];
   /** Sound id per side key, or '' for its normal job. */
   side: string[];
@@ -347,9 +358,20 @@ export type DeckAction =
   | { type: 'press'; control: string; soundId: string }
   | { type: 'release'; control: string }
   | { type: 'stopAll' }
+  | { type: 'page'; delta: number }
   | { type: 'volume'; target: 'sounds' | 'master'; delta: number }
   | { type: 'mute'; target: 'sounds' | 'master' }
   | { type: 'select'; slot: number };
+
+/** What bringing the Stream Dock board over did, for the line on the page. */
+export type DeckImportResult = {
+  ok: boolean;
+  message: string;
+  sounds: number;
+  pages: number;
+  /** The names of the sounds whose file is not on this PC. */
+  missing: string[];
+};
 
 export interface Api {
   platform: string;
@@ -364,6 +386,17 @@ export interface Api {
     soundId: string,
   ): Promise<DeckSnapshot>;
   selectDeckSlot(slot: number): Promise<DeckSnapshot>;
+  /** Turns, picks, adds, removes or renames a page of the board. */
+  setDeckPage(
+    payload:
+      | { type: 'select'; index: number }
+      | { type: 'turn'; delta: number }
+      | { type: 'add' }
+      | { type: 'remove'; index?: number }
+      | { type: 'rename'; index?: number; name: string },
+  ): Promise<DeckSnapshot>;
+  /** Reads the Stream Dock app's soundboard into this library and the deck pages. */
+  importStreamDockBoard(): Promise<DeckImportResult>;
   setDeckImages(images: { slot: number; data: string }[]): Promise<void>;
   /** Copies the deck report (HID devices, chosen model, first reports) and returns it. */
   copyDeckReport(): Promise<string>;
@@ -432,6 +465,8 @@ export interface Api {
   onStopAll(cb: () => void): void;
   onRecordToggle(cb: () => void): void;
   onFolderImport(cb: (sound: Sound) => void): void;
+  /** Every sound a board import added, in one message. */
+  onSoundsImported(cb: (sounds: Sound[]) => void): void;
 }
 
 declare global {

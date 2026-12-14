@@ -54,3 +54,22 @@ test('the page explains the rule for a held control, in Dutch', () => {
   assert.ok(deck.includes('ms opnieuw'), 'it names the tempo from deck.json');
   assert.ok(deck.includes('stopt het geluid'), 'it says the second press stops the sound');
 });
+
+test('the page turns between the pages of the board', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes('deckPageChips'), 'the page names sit in one bar');
+  assert.ok(deck.includes('deckPageChip'), 'one chip per page');
+  assert.ok(deck.includes("+ Add page"), 'a page can be added');
+  assert.ok(deck.includes('Remove page'), 'a page can be removed');
+  assert.ok(deck.includes("'turn'"), 'the bar turns the page');
+  assert.ok(deck.includes('delta: -1') || deck.includes('delta: 1'), 'it turns both ways');
+  assert.ok(deck.includes("'wheel'"), 'a wheel over the names scrolls through the pages');
+  assert.ok(deck.includes('Side key ↑ turns back'), 'it says which side key turns the page');
+});
+
+test('the page can bring the Stream Dock board over', () => {
+  const deck = read('deck.js');
+  assert.ok(deck.includes('Bring over the Stream Dock board'), 'the button is on the page');
+  assert.ok(deck.includes('importStreamDockBoard'), 'and it asks the main process');
+  assert.ok(deck.includes('No file on this PC'), 'a missing clip is named, not hidden');
+});

@@ -11,6 +11,8 @@ const api = {
   setDeckControl: (kind: string, index: number, soundId: string) =>
     ipcRenderer.invoke('deck:setControl', { kind, index, soundId }),
   selectDeckSlot: (slot: number) => ipcRenderer.invoke('deck:select', slot),
+  setDeckPage: (payload: unknown) => ipcRenderer.invoke('deck:page', payload),
+  importStreamDockBoard: () => ipcRenderer.invoke('deck:import'),
   setDeckImages: (images: { slot: number; data: string }[]) => ipcRenderer.invoke('deck:images', images),
   copyDeckReport: () => ipcRenderer.invoke('deck:report'),
   injectDeckReport: (bytes: number[]) => ipcRenderer.invoke('deck:inject', bytes),
@@ -96,6 +98,9 @@ const api = {
   },
   onRecordToggle: (cb: () => void) => {
     ipcRenderer.on('record:toggle', () => cb());
+  },
+  onSoundsImported: (cb: (sounds: unknown) => void) => {
+    ipcRenderer.on('sounds:imported', (_event, sounds: unknown) => cb(sounds));
   },
   onFolderImport: (cb: (sound: unknown) => void) => {
     ipcRenderer.on('sounds:watched', (_event, sound: unknown) => cb(sound));

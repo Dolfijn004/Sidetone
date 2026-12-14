@@ -30,7 +30,10 @@ test('a new deck starts with every control free and the deck switched off', () =
   const state = defaultDeckState();
   assert.equal(state.enabled, false);
   assert.equal(state.version, DECK_STATE_VERSION);
-  assert.deepEqual(state.slots, Array.from({ length: 36 }, () => ''), 'room for a 36-key deck');
+  assert.equal(state.pages.length, 1, 'one empty page to start on');
+  assert.equal(state.pages[0].name, 'Page 1');
+  assert.equal(state.page, 0);
+  assert.deepEqual(state.pages[0].keys, Array.from({ length: 36 }, () => ''), 'room for a 36-key deck');
   assert.deepEqual(state.side, ['', '', '']);
   assert.deepEqual(state.encoders, ['', '', '']);
   assert.equal(state.selected, 0);
@@ -46,16 +49,20 @@ test('a broken file still gives every key, three side keys and three encoders', 
     selected: 99,
   });
   assert.equal(state.enabled, false, 'only a real true switches the deck on');
-  assert.deepEqual(state.slots, ['a', '', '', 'b', ...Array.from({ length: 32 }, () => '')]);
+  assert.deepEqual(
+    state.pages[0].keys,
+    ['a', '', '', 'b', ...Array.from({ length: 32 }, () => '')],
+    'what an older file kept in slots becomes the keys of the first page',
+  );
   assert.deepEqual(state.side, ['s1', '', '']);
   assert.deepEqual(state.encoders, ['e1', '', '']);
   assert.equal(state.selected, 35, 'clamped to the last slot');
 
   const short = normalizeDeckState({ slots: ['a', 'b'] });
-  assert.equal(short.slots.length, 36);
+  assert.equal(short.pages[0].keys.length, 36);
   assert.equal(short.side.length, 3);
   assert.equal(short.encoders.length, 3);
-  assert.equal(normalizeDeckState(null).slots.length, 36);
+  assert.equal(normalizeDeckState(null).pages[0].keys.length, 36);
 });
 
 test('the repeat tempo from deck.json is kept between 80 and 1000 ms', () => {
@@ -82,11 +89,11 @@ test('a screen key asks for a press and a release', () => {
   assert.equal(actionForInput({ type: 'key', index: 1, down: false }, state), null, 'empty slot release');
 });
 
-test('the side keys point and stop while they carry no sound', () => {
+test('the side keys turn the page and stop every sound while they carry no sound', () => {
   const state = stateWith([], 3);
-  assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), { type: 'select', slot: 2 });
+  assert.deepEqual(actionForInput({ type: 'key', index: 6, down: true }, state), { type: 'page', delta: -1 });
   assert.deepEqual(actionForInput({ type: 'key', index: 7, down: true }, state), { type: 'stopAll' });
-  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'select', slot: 4 });
+  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'page', delta: 1 });
   assert.equal(actionForInput({ type: 'key', index: 7, down: false }, state), null);
 });
 
@@ -102,7 +109,7 @@ test('a side key or an encoder press with a sound asks for a press and a release
     type: 'release',
     control: 'side-0',
   });
-  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'select', slot: 1 }, 'the other side keys keep their job');
+  assert.deepEqual(actionForInput({ type: 'key', index: 8, down: true }, state), { type: 'page', delta: 1 }, 'the other side keys keep their job');
 
   state = setControlSound(state, 'encoder', 1, 'encoder-sound');
   assert.deepEqual(actionForInput({ type: 'encoderPress', index: 1, down: true }, state), {
@@ -250,7 +257,7 @@ test('a missing deck.json is not an error', () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-deck-'));
   const state = readDeckState(deckStatePath(root));
   assert.equal(state.enabled, false);
-  assert.equal(state.slots.length, 36);
+  assert.equal(state.pages[0].keys.length, 36);
   assert.equal(state.side.length, 3);
   fs.rmSync(root, { recursive: true, force: true });
 });

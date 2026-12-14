@@ -33,8 +33,11 @@ const OFF = '#0d0f14';
 
 type ControlKind = 'key' | 'side' | 'encoder';
 
-const SIDE_JOBS = ['points at the previous slot', 'stops every sound', 'points at the next slot'];
+const SIDE_JOBS = ['turns to the page before', 'stops every sound', 'turns to the page after'];
 const ENCODER_JOBS = ['mutes the sounds volume', 'plays the pointed slot', 'mutes the master volume'];
+/** The same job on a tile, where there is room for a few words. */
+const SIDE_SHORT = ['‹ page', 'stop all', 'page ›'];
+const ENCODER_SHORT = ['mute sounds', 'play slot', 'mute master'];
 
 const ENCODER_TWIST =
   'Turning encoder 1 sets the sounds volume, encoder 2 picks a slot, and encoder 3 sets the master volume.';
@@ -273,6 +276,8 @@ const EMPTY_SNAPSHOT: DeckSnapshot = {
   message: 'The deck is off.',
   device: null,
   model: null,
+  pages: [{ name: 'Page 1', keys: Array.from({ length: SLOT_CAP }, () => '') }],
+  page: 0,
   slots: Array.from({ length: SLOT_CAP }, () => ''),
   side: ['', '', ''],
   encoders: ['', '', ''],
@@ -335,17 +340,28 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   const actionRow = element('div', 'row wrapRow');
   const tryAgain = element('button', 'btn ghost small', 'Check again');
   tryAgain.hidden = true;
+  // The board a user already had in the Stream Dock app comes over from that
+  // app's own files: its sounds, the names their keys showed, and their pages.
+  const importBtn = element('button', 'btn ghost small', '📥 Bring over the Stream Dock board');
+  importBtn.type = 'button';
+  importBtn.title =
+    'Reads the soundboard in the Stream Dock app on this PC: its sounds, their names and the pages their keys were on. The keys on this deck are replaced by those pages.';
   const reportBtn = element('button', 'btn ghost small', '📋 Copy deck report');
   reportBtn.type = 'button';
   reportBtn.title =
     'Copy the HID devices, the model Sidetone chose, the first reports in hex, the app version and the OS';
-  actionRow.append(tryAgain, reportBtn);
+  actionRow.append(tryAgain, importBtn, reportBtn);
   const reportHint = element(
     'span',
     'hint',
     'A deck that is not recognised is named here. Copy the report and send it back when the deck still does not work.',
   );
-  statusCard.append(statusHead, switchRow, info, actionRow, reportHint);
+  const importHint = element(
+    'span',
+    'hint',
+    'A board brought over from the Stream Dock app replaces the pages of this deck. The sounds stay in your library.',
+  );
+  statusCard.append(statusHead, switchRow, info, actionRow, reportHint, importHint);
 
   /** A card with a title and one list of controls. */
   function group(title: string, hintText: string): { list: HTMLDivElement; section: HTMLElement } {
@@ -449,6 +465,43 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     return { kind, index, row, preview, pick, clear, badge, job };
   }
 
+  // ------------------------------------------------------------------ pages
+  // The screen keys sit on pages, as they did in the vendor app. The two side
+  // keys turn the page on the deck; this bar turns it here, and a wheel over the
+  // names scrolls through them.
+  const pagesCard = element('section', 'card deckPagesCard');
+  const pagesHead = element('div', 'cardHead');
+  const pagesTitle = element('div', 'cardTitle');
+  pagesTitle.append(element('h3', '', 'Pages'));
+  const pagesCount = element('span', 'hint', '');
+  pagesHead.append(pagesTitle, pagesCount);
+  const pageBar = element('div', 'deckPageBar');
+  const pagePrev = element('button', 'btn ghost small deckPageStep', '‹');
+  pagePrev.type = 'button';
+  pagePrev.title = 'The page before this one';
+  const pageNext = element('button', 'btn ghost small deckPageStep', '›');
+  pageNext.type = 'button';
+  pageNext.title = 'The page after this one';
+  const pageChips = element('div', 'deckPageChips');
+  pageBar.append(pagePrev, pageChips, pageNext);
+  const pageName = element('input', 'deckPageName');
+  pageName.type = 'text';
+  pageName.maxLength = 40;
+  pageName.placeholder = 'Page name';
+  pageName.setAttribute('aria-label', 'Name of this page');
+  const pageAdd = element('button', 'btn ghost small', '+ Add page');
+  pageAdd.type = 'button';
+  const pageRemove = element('button', 'btn ghost small', '✕ Remove page');
+  pageRemove.type = 'button';
+  const pageTools = element('div', 'row wrapRow');
+  pageTools.append(pageName, pageAdd, pageRemove);
+  const pagesHint = element(
+    'p',
+    'hint deckKeys',
+    'Side key ↑ turns back and side key ↓ turns on, on the deck itself. A wheel over the names scrolls through the pages.',
+  );
+  pagesCard.append(pagesHead, pageBar, pageTools, pagesHint);
+
   // ---------------------------------------------------------------- drawing
   // The deck as it lies in front of the user: side keys on the left, the screen
   // keys in rows, the encoders under them. A tile is the same control as a row
@@ -467,7 +520,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   mainCol.append(keyGrid, encoderRow);
   map.append(sideCol, mainCol);
   mapCard.append(mapHead, map);
-  root.append(mapCard);
+  root.append(pagesCard, mapCard);
 
   type TileView = {
     tile: DeckTile;
@@ -478,6 +531,64 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   };
   const tileViews: TileView[] = [];
   const tilePaint = new Map<string, { sig: string; data: string }>();
+
+  // ------------------------------------------------------------- page state
+  let pageSignature = '';
+  /** The chip of the page that is on the deck, so it can be scrolled into view. */
+  let onChip: HTMLElement | null = null;
+
+  /** The pages a state file can hold; the deck layer always sends one. */
+  function pages(): { name: string; keys: string[] }[] {
+    const list = snapshot.pages;
+    return list && list.length ? list : EMPTY_SNAPSHOT.pages;
+  }
+
+  function pageNow(): number {
+    const asked = Number(snapshot.page);
+    const index = Number.isFinite(asked) ? asked : 0;
+    return Math.min(pages().length - 1, Math.max(0, index));
+  }
+
+  function goPage(payload: Parameters<typeof window.api.setDeckPage>[0]): void {
+    void window.api.setDeckPage(payload).then(applyState);
+  }
+
+  /** Keeps the chip of the page that is on the deck inside the bar. */
+  function scrollChip(chip: HTMLElement | null): void {
+    chip?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }
+
+  function renderPages(): void {
+    const list = pages();
+    const current = pageNow();
+    const signature = `${list.map((page) => page.name).join('|')}#${current}`;
+    if (signature !== pageSignature) {
+      pageSignature = signature;
+      pageChips.textContent = '';
+      onChip = null;
+      list.forEach((page, index) => {
+        const chip = element('button', `deckPageChip${index === current ? ' deckPageChipOn' : ''}`, page.name);
+        chip.type = 'button';
+        chip.title = `${page.name} · show this page`;
+        chip.dataset.page = String(index);
+        chip.addEventListener('click', () => goPage({ type: 'select', index }));
+        pageChips.append(chip);
+        if (index === current) onChip = chip;
+      });
+      // After the bar is laid out, so a page far to the right is scrolled into view.
+      const chip = onChip;
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => scrollChip(chip));
+      else scrollChip(chip);
+    }
+    const name = list[current]?.name ?? '';
+    if (document.activeElement !== pageName) pageName.value = name;
+    pagesCount.textContent = `Page ${current + 1} of ${list.length}`;
+    const few = list.length < 2;
+    pagePrev.disabled = few;
+    pageNext.disabled = few;
+    pageRemove.disabled = few;
+    pagesCard.classList.toggle('deckSlotsOff', !snapshot.enabled);
+  }
 
   function pickerFor(tile: DeckTile): HTMLSelectElement | null {
     return root.querySelector<HTMLSelectElement>(pickerSelector(tile));
@@ -567,7 +678,13 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       view.node.classList.toggle('deckTilePlaying', playing);
       view.node.classList.toggle('deckTileEmpty', !sound);
       view.node.classList.toggle('deckTileOff', !snapshot.enabled);
-      view.name.textContent = sound ? sound.name : 'Empty';
+      // A side key or an encoder with no sound still has a job; the tile says which.
+      const short = view.tile.kind === 'side' ? SIDE_SHORT : ENCODER_SHORT;
+      view.name.textContent = sound
+        ? sound.name
+        : view.tile.kind === 'key'
+          ? 'Empty'
+          : short[view.tile.index] ?? 'Empty';
       view.clear.hidden = !sound;
       if (view.img) {
         const data = tileImage(view.tile.control, sound, playing);
@@ -612,6 +729,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     }
     keyGroup.section.hidden = keyCount === 0;
     mapCard.hidden = active.displays === 0;
+    pagesCard.hidden = active.displays === 0;
     sideGroup.section.hidden = active.side === 0;
     encoderGroup.section.hidden = active.encoders === 0;
     twistHint.hidden = active.encoders === 0;
@@ -742,6 +860,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     if (!wasConnected && snapshot.status === 'connected') shown.clear();
     if (!snapshot.enabled) holds.clear();
     renderStatus();
+    renderPages();
     renderRows();
     sync();
   }
@@ -797,6 +916,45 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     }
   }
 
+  pagePrev.addEventListener('click', () => goPage({ type: 'turn', delta: -1 }));
+  pageNext.addEventListener('click', () => goPage({ type: 'turn', delta: 1 }));
+  pageAdd.addEventListener('click', () => goPage({ type: 'add' }));
+  pageRemove.addEventListener('click', () => goPage({ type: 'remove', index: pageNow() }));
+  pageName.addEventListener('change', () => {
+    const name = pageName.value.trim();
+    if (name && name !== pages()[pageNow()]?.name) goPage({ type: 'rename', index: pageNow(), name });
+  });
+  pageChips.addEventListener(
+    'wheel',
+    (event) => {
+      if (pages().length < 2) return;
+      event.preventDefault();
+      const delta = event.deltaY > 0 || event.deltaX > 0 ? 1 : -1;
+      goPage({ type: 'turn', delta });
+    },
+    { passive: false },
+  );
+
+  importBtn.addEventListener('click', () => {
+    importBtn.disabled = true;
+    void window.api
+      .importStreamDockBoard()
+      .then((result) => {
+        ctx.toast(result.message, !result.ok);
+        if (result.missing.length) {
+          const names = result.missing.slice(0, 6).join(', ');
+          const more = result.missing.length > 6 ? ` and ${result.missing.length - 6} more` : '';
+          ctx.toast(`No file on this PC for: ${names}${more}. Those keys stay empty.`, true);
+        }
+        return window.api.getDeck();
+      })
+      .then(applyState)
+      .catch((error: Error) => ctx.toast(`The board could not be read: ${error.message}`, true))
+      .finally(() => {
+        importBtn.disabled = false;
+      });
+  });
+
   toggle.addEventListener('change', () => {
     void window.api.setDeckEnabled(toggle.checked).then(applyState);
   });
@@ -828,11 +986,13 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   void window.api.getDeck().then(applyState);
 
   renderStatus();
+  renderPages();
   renderRows();
 
   return {
     render(): void {
       renderStatus();
+      renderPages();
       renderRows();
       sync();
     },

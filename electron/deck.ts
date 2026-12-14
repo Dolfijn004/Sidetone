@@ -19,12 +19,20 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import {
   actionForInput,
+  addPage,
   defaultDeckState,
   isControlKind,
   normalizeDeckState,
+  normalizePage,
+  pageKeys,
+  removePage,
+  renamePage,
+  selectPage,
   setControlSound,
+  turnPage,
   type DeckAction,
   type DeckControlKind,
+  type DeckPage,
   type DeckState,
 } from './deck-actions.js';
 import {
@@ -55,7 +63,11 @@ export type DeckSnapshot = {
   device: { name: string; serial: string } | null;
   /** The model that governs the drawing and the key count; null until one is found. */
   model: DeckModelInfo | null;
-  /** Sound id per screen key, or `''` for a free slot. */
+  /** Every page of the board, in order, with its own six keys. */
+  pages: DeckPage[];
+  /** The page that is on the deck right now. */
+  page: number;
+  /** Sound id per screen key of that page, or `''` for a free slot. */
   slots: string[];
   /** Sound id per side key, or `''` for its normal job. */
   side: string[];
@@ -129,12 +141,24 @@ export type DeckOptions = {
   appVersion?: string;
 };
 
+/** What the window can do with the pages of the board. */
+export type DeckPageChange =
+  | { type: 'select'; index: number }
+  | { type: 'turn'; delta: number }
+  | { type: 'add' }
+  | { type: 'remove'; index?: number }
+  | { type: 'rename'; index?: number; name: string };
+
 export type DeckController = {
   snapshot(): DeckSnapshot;
   setEnabled(enabled: boolean): DeckSnapshot;
   /** Points one key, side key or encoder at a sound, or at nothing. */
   setControl(kind: DeckControlKind, index: number, soundId: string): DeckSnapshot;
   selectSlot(slot: number): DeckSnapshot;
+  /** Turns, picks, adds, removes or renames a page of the board. */
+  changePage(change: DeckPageChange): DeckSnapshot;
+  /** Replaces every page at once, after a board was brought over. */
+  setPages(pages: DeckPage[]): DeckSnapshot;
   /**
    * Feeds one report the way the device would. Only a live check needs this:
    * a finger on the deck is not always there, and the report is decoded by the
@@ -259,7 +283,9 @@ export function createDeck(options: DeckOptions): DeckController {
     message,
     device: model && status === 'connected' ? { name: model.name, serial } : null,
     model: model ? modelInfo(model) : null,
-    slots: [...state.slots],
+    pages: state.pages.map((page) => ({ name: page.name, keys: [...page.keys] })),
+    page: state.page,
+    slots: [...pageKeys(state)],
     side: [...state.side],
     encoders: [...state.encoders],
     selected: state.selected,
@@ -357,6 +383,17 @@ export function createDeck(options: DeckOptions): DeckController {
       if (action.type === 'select') {
         state = { ...state, selected: action.slot };
         persist();
+        emit();
+        continue;
+      }
+      if (action.type === 'page') {
+        const next = turnPage(state, action.delta);
+        if (next === state) continue;
+        state = next;
+        persist();
+        // Every key of the new page needs its own picture again.
+        shown.clear();
+        options.log(`[deck] page ${state.page + 1}/${state.pages.length}: ${pageKeys(state).length} keys`);
         emit();
         continue;
       }
@@ -666,6 +703,31 @@ export function createDeck(options: DeckOptions): DeckController {
       if (next === state.selected) return snapshot();
       state = { ...state, selected: next };
       persist();
+      emit();
+      return snapshot();
+    },
+    changePage(change: DeckPageChange): DeckSnapshot {
+      const before = state;
+      const kind = (change ?? {}) as Partial<DeckPageChange> & { index?: number };
+      if (kind.type === 'select') state = selectPage(state, Number(kind.index ?? 0));
+      else if (kind.type === 'turn') state = turnPage(state, Number(kind.delta ?? 1));
+      else if (kind.type === 'add') state = addPage(state);
+      else if (kind.type === 'remove') state = removePage(state, Number(kind.index ?? state.page));
+      else if (kind.type === 'rename') {
+        state = renamePage(state, Number(kind.index ?? state.page), String(kind.name ?? ''));
+      }
+      if (state === before) return snapshot();
+      persist();
+      shown.clear();
+      options.log(`[deck] page ${state.page + 1}/${state.pages.length}: ${state.pages[state.page].name}`);
+      emit();
+      return snapshot();
+    },
+    setPages(pages: DeckPage[]): DeckSnapshot {
+      const list = Array.isArray(pages) && pages.length ? pages : [normalizePage({}, 0)];
+      state = normalizeDeckState({ ...state, pages: list, page: 0 });
+      persist();
+      shown.clear();
       emit();
       return snapshot();
     },
