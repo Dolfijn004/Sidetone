@@ -13,42 +13,11 @@ FAILED=0
 note() { echo "=== $*"; }
 fail() { echo "FAIL: $*"; FAILED=1; }
 
-# Over SSH the environment has no session; logind knows this user's sessions.
-# The login screen has a session of its own, so only this user's count.
-session=${XDG_SESSION_TYPE:-}
-if [ -z "$session" ] || [ "$session" = tty ]; then
-  for s in $(loginctl list-sessions --no-legend | awk -v u="$UID" '$2 == u { print $1 }'); do
-    type=$(loginctl show-session "$s" -p Type --value 2>/dev/null)
-    if [ -n "$type" ] && [ "$type" != tty ]; then session=$type; fi
-  done
-fi
-# The user manager carries the display of the graphical session. The login
-# screen runs its own X server on :1024, which must never be used here.
+session=${XDG_SESSION_TYPE:-unset}
+# The script needs the display of the session that is on screen.
 if [ -z "${DISPLAY:-}" ]; then
-  DISPLAY=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^DISPLAY=//p')
-fi
-if [ -z "${DISPLAY:-}" ]; then
-  DISPLAY=$(ls /tmp/.X11-unix 2>/dev/null | sed 's/^X/:/' | grep -v '^:1024$' | head -1)
-fi
-export DISPLAY
-# A Wayland session keeps its X cookie in ~/.mutter-Xwaylandauth.*; an X11
-# session uses the GDM one.
-# XWayland keeps its own cookie in the runtime dir; the X11 login cookie does
-# not open it.
-if [ "$session" = wayland ]; then
-  for f in "${XDG_RUNTIME_DIR:-/run/user/$UID}"/.mutter-Xwaylandauth.* \
-           "$HOME"/.mutter-Xwaylandauth.*; do
-    if [ -f "$f" ]; then export XAUTHORITY="$f"; break; fi
-  done
-fi
-if [ -z "${XAUTHORITY:-}" ]; then
-  XAUTHORITY=$(systemctl --user show-environment 2>/dev/null | sed -n 's/^XAUTHORITY=//p')
-fi
-if [ -z "${XAUTHORITY:-}" ]; then
-  for f in "${XDG_RUNTIME_DIR:-/run/user/$UID}"/.mutter-Xwaylandauth.* \
-           "$HOME"/.mutter-Xwaylandauth.* "/run/user/$UID/gdm/Xauthority"; do
-    if [ -f "$f" ]; then export XAUTHORITY="$f"; break; fi
-  done
+  echo "FAIL no DISPLAY: run this inside the desktop session"
+  exit 1
 fi
 note "session type=${session:-unset} display=${DISPLAY:-none} desktop=${XDG_CURRENT_DESKTOP:-unset}"
 note "system $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}"), $(gnome-shell --version 2>/dev/null || echo 'no gnome-shell')"
@@ -109,11 +78,6 @@ instance=$(sed -nE 's/.*"([^"]*)", *"([^"]*)".*/\1/p' <<< "$line")
 klass=$(sed -nE 's/.*"([^"]*)", *"([^"]*)".*/\2/p' <<< "$line")
 echo "=== WM_CLASS: \"$instance\" \"$klass\""
 echo "=== StartupWMClass=$want in $ENTRY"
-if xdotool search --name 'Sidetone' >/dev/null 2>&1; then
-  note "window server: X11"
-else
-  note "window server: Wayland (no X window)"
-fi
 
 # A desktop compares StartupWMClass with the class, not the instance name.
 if [ "$klass" = "$want" ]; then
