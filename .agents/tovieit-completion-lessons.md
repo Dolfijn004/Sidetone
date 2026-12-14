@@ -45,3 +45,17 @@ image's Node 20 install; remove `/usr/local/lib/node_modules` and
 `/usr/local/bin/node`, `npm` and `npx` first. 3) On Node 20 the three tests that
 `await import('../dist/renderer/*.js')` fail without ESM detection; they pass on Node 22.
 Run the renderer probes with `Xvfb :99` and `electron --no-sandbox --disable-gpu`.
+
+## Count subagents against the account limit, not the request
+
+2026-12-14, deck research fleet (`feat/deck-editor-polish`). Twenty subagents were
+asked for on one topic; five ran in the first turn and fifteen more in this one, in
+three waves of five. Waves A and B ran five each. The fifth slot of wave C was refused:
+"this account already has 10 subagents running across its chats, the most allowed. Do
+not retry this spawn." Fourteen ran, and the lead answered question 15 itself.
+
+The cap is account-wide and shared with other chats, and a refused slot cannot be
+retried. Next time: size the fleet to the cap before promising a number, run waves of
+at most five, and write in the plan which slots the lead answers itself. Report "ran"
+as the number of surviving agents, with the refused slot named, never as the requested
+number. Evidence: `workers.md` row 15, PR #14.
