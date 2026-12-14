@@ -5184,6 +5184,19 @@ async function boot(): Promise<void> {
     toast(`Found new sound: ${sound.name}`);
   });
 
+  // A board brought over from the Stream Dock app arrives as one list, so the
+  // window says it once and draws the pads once.
+  window.api.onSoundsImported((sounds) => {
+    const fresh = sounds.filter((sound) => !state.lib.sounds.some((entry) => entry.id === sound.id));
+    if (!fresh.length) return;
+    for (const sound of fresh) {
+      adoptSound(sound);
+      void fillDuration(sound);
+    }
+    renderAll();
+    toast(`Added ${fresh.length} sounds from the Stream Dock board`);
+  });
+
   window.api.onSettingsChanged((settings) => {
     state.lib.settings = { ...defaultSettings(), ...settings };
     refreshControls();

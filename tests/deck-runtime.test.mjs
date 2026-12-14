@@ -213,10 +213,13 @@ test('the Ajazz side keys and encoders ask for the right thing', () => {
   deck.send(report(0x30));
   assert.deepEqual(actions.at(-1), { type: 'stopAll' });
 
-  deck.send(report(0x31));
-  assert.equal(controller.snapshot().selected, 1, 'the down key points at the next slot');
+  // The side keys turn the page, like the vendor app's page key did.
+  controller.changePage({ type: 'add' });
+  assert.equal(controller.snapshot().page, 1, 'a new page opens right away');
   deck.send(report(0x25));
-  assert.equal(controller.snapshot().selected, 0);
+  assert.equal(controller.snapshot().page, 0, 'the up key turns to the page before');
+  deck.send(report(0x31));
+  assert.equal(controller.snapshot().page, 1, 'the down key turns to the page after');
 
   deck.send(report(0x90));
   assert.deepEqual(actions.at(-1), { type: 'volume', target: 'sounds', delta: -1 });
