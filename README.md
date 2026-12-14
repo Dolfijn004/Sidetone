@@ -146,24 +146,26 @@ The screen keys sit on pages, and every page keeps its own name and its own keys
 profile.
 
 The drawing of the deck is the editor. Click a key, right-click it, or press Enter on it,
-and a menu opens beside the key. It lists every action a key can have, in four groups:
+and its palette opens under the key. It lists every action a key can have, in this order:
 
-- **Sounds**: one line per sound in the library.
-- **Folders**: one line per folder.
+- **On this key**: what the key does now.
 - **Navigation**: **Page back**, **Back** and **Page on**.
-- **Empty**: the key does nothing.
+- **Folders**: one line per folder.
+- **Sounds**: one line per sound in the library.
+- **Clear key**: the key does nothing again.
 
 The line of the action the key has now is marked. One pick is saved at once, and the key
-changes with it: a sound key shows the sound, a folder key shows the folder, and a
-navigation key shows its own sign, so you can see at a glance what each key does. A right
-click opens the same menu as a click. Escape or a click outside closes it, and the arrow
-keys and Enter work too. A tap on a touch screen opens the menu as well. The last pick
-can be undone from the head of the card.
+changes with it: a sound key shows the sound in its own colour, a folder key turns amber,
+and a navigation key turns violet, so you can see at a glance what each key does. A right
+click opens the same palette as a click. Escape or a click outside closes it, the arrow
+keys and Enter work too, and a tap on a touch screen opens it as well. The last pick can
+be undone from the line under the deck.
 
-The menu has a find field. Type part of a name and only the matching lines stay; the
-arrow keys and Enter work on what is left. Escape clears the text first, and a second
-Escape closes the menu. This matters as soon as a library has more sounds than fit on
-one screen.
+The palette always shows a find field. Type part of a name and only the matching lines
+stay, in the same order; the arrow keys and Enter work on what is left. Escape clears the
+text first, and a second Escape closes the palette. This matters as soon as a library has
+more sounds than fit on one screen. A key of the navigation bar opens the palette too, but
+it only says which job the bar gave it: the bar owns that place.
 
 The automatic navigation bar sits in the same place on every page:
 
@@ -176,9 +178,9 @@ screen keys puts the bar at the end of the last row: three keys from twelve scre
 up, two from six, and one from three. Below three screen keys there is no automatic bar,
 and those keys stay free for sounds.
 
-The head of the drawing says which page the deck shows, and `Main / Taunts` when a folder
-is open, so Back has a visible destination. When the connected deck has fewer keys than
-the page uses, the card says how many keys cannot be reached from this deck.
+The line above the board says which page the deck shows, and `Main / Taunts` when a
+folder is open, so Back has a visible destination. When the connected deck has fewer keys
+than the page uses, that line says how many keys cannot be reached from this deck.
 
 You can also place a navigation action by hand, on any screen key, for example **Page on**
 on the bottom-right key of an Elgato deck: click that key and pick it under **Navigation**.
@@ -189,21 +191,46 @@ screen keys only **Page on** is automatic; you can place **Page back** and **Bac
 A key can hold a folder. Press it to open the folder: its sounds take the place of the
 page, and **Back** closes it again. A folder holds sounds, one level deep. To fill a
 folder, open it on the Deck page and pick a sound for each key, the same way as a page.
-**✕ Delete** removes the folder only: its sounds stay in the library, and you can place
-them again. Inside a folder the bar is whole again, so **Back** can always close it.
+**✕** on a folder card removes the folder only: its sounds stay in the library, and you
+can place them again. Inside a folder the bar is whole again, so **Back** can close it.
 
 An empty key does nothing and is drawn as empty; you can give it an action later. The
 **Navigation** buttons and the **Open** button beside a folder do exactly what a finger on
 the deck does. Everything on this page is kept in `deck.json` (version 6) beside the
 pages and folders, and travels with a profile.
 
-![Pages, the navigation bar and an open folder on the Deck page](docs/deck/deck-pages-and-folders.png)
+### The Lumen look
 
-![The key menu open on the bottom-right key of an Elgato MK.2 layout](docs/deck/deck-key-menu.png)
+The Deck page is a dark stage with backlit tiles. One page at a time fills the stage: the
+big title, the page tabs and the two arrows above it, the board itself, and one line under
+the board for the connection, the path, the reach and the deck switch. The Navigation and
+Folders trays sit under the stage, so the keys stay the biggest thing on the page.
 
-![The same key after choosing Page on](docs/deck/deck-page-on.png)
+Every deck shape keeps the same parts on the same places:
 
-![The find field in the key menu, with one sound left](docs/deck/deck-menu-search.jpg)
+- **6 keys** (3 x 2): two bar keys, and no **Back**.
+- **15 keys** (5 x 3): three bar keys at the end of the last row.
+- **32 keys** (8 x 4) and the **Plus**: the bar at the end of the last row, and the Plus
+  draws its dials and touch strip too. Sidetone still does not drive those dials.
+- **Ajazz**: three key rows, then the three side keys as one plain row under them with
+  their job beside them, then the three dials.
+
+A page turn slides the board 16 px and fades it over about 190 ms. Nothing else on the
+page moves, a press never waits for it, and with the system set to less motion the slide
+becomes a plain fade.
+
+The colours and the fonts are the app's own, lifted into named tokens at the top of
+`styles.css` (`--deck-stage`, `--deck-tile`, `--deck-nav`, `--deck-folder` and so on), so
+the Deck section cannot drift from the rest of the window. The canvas that draws a real
+deck's keys is unchanged: what the window shows, the hardware shows too.
+
+![The Deck page on an Ajazz AKP03E, with the bar on the side keys](docs/deck/deck-lumen-ajazz.jpg)
+
+![The key palette open with a search typed, on an Elgato MK.2](docs/deck/deck-lumen-menu.jpg)
+
+![Fifteen keys on an Elgato MK.2, the bar at the end of the last row](docs/deck/deck-lumen-15.jpg)
+
+![Six keys on an Elgato Mini, two bar keys and no Back](docs/deck/deck-lumen-6.jpg)
 
 #### Undo
 
@@ -226,9 +253,7 @@ whole earlier board in one go, the same way any other save does.
 A normal pick of a sound or a folder is not an undo step. Only the five actions above
 are. `deck.json` keeps its version and the profile format does not change.
 
-![The line after deleting a page](docs/deck/deck-undo-line.jpg)
-
-![The same line after the undo, with Redo](docs/deck/deck-undo-done.jpg)
+![The line after deleting a page, with Undo](docs/deck/deck-lumen-undo.jpg)
 
 ### Add a deck model
 

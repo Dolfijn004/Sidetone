@@ -16,6 +16,27 @@
   --ok-soft: #14281f;
   --warn: #ffc453;
   --radius: 12px;
+
+  /* Deck: the Lumen stage, its tiles and the key palette. */
+  --deck-nav: #7c5cff;
+  --deck-folder: #fbbf24;
+  --deck-play: #2ee6a8;
+  --deck-mat: #0a0c11;
+  --deck-board: #0b0d12;
+  --deck-board-top: #13161f;
+  --deck-key: #10131a;
+  --deck-key-top: #171b25;
+  --deck-panel: #12151d;
+  --deck-panel-edge: #262c3a;
+  --deck-rim: rgba(255, 255, 255, 0.09);
+  --deck-hairline: rgba(255, 255, 255, 0.2);
+  --deck-ink: #ffffff;
+  --deck-ink-soft: #e9e4ff;
+  --deck-on-folder: #1c1405;
+  --deck-hint: #7d88a0;
+  --deck-focus: #a78bfa;
+  --deck-danger: #ff9a9a;
+  --deck-menu-hover: rgba(111, 75, 240, 0.18);
   font-family: "Segoe UI", Inter, system-ui, -apple-system, sans-serif;
 }
 
@@ -2945,7 +2966,1120 @@ input[type="range"]::-webkit-slider-thumb {
   }
 }
 
-/* ----------------------------------------------------------------- deck card */
+/* --------------------------------------------------------------- deck: Lumen */
+/* A dark stage of backlit tiles. The page name is the title, the pages are tabs,
+   the deck floats in a pool of light, and Navigation and Folders sit under it.
+   Colour carries meaning and nothing else: violet is navigation, amber is a
+   folder, green is playing, a dashed rim is an empty key. */
+
+.deckPage {
+  --deck-key-size: clamp(52px, 5.9vw, 84px);
+  --key: var(--deck-key-size);
+  --gap: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 1080px;
+}
+
+.deckPage.deckUndoOpen {
+  padding-bottom: 52px;
+}
+
+.deckLumen {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text);
+}
+
+/* page bar: the page name set large, the pages as tabs under it */
+
+.deckStageHead {
+  display: flex;
+  align-items: flex-end;
+  gap: 12px;
+  min-width: 0;
+}
+
+.deckStageTitle {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+
+.deckPageTitle {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.7px;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: text;
+}
+
+.deckPageTitle:hover {
+  color: var(--deck-ink);
+}
+
+.deckPageTitle:focus-visible,
+.deckPageName:focus-visible {
+  outline: 2px solid var(--deck-focus);
+  outline-offset: 2px;
+}
+
+.deckPageCount {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.deckPageName {
+  flex: 0 1 300px;
+  min-width: 0;
+  padding: 5px 9px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  outline: none;
+}
+
+.deckPageStep {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.deckPageStep:hover:not(:disabled) {
+  border-color: var(--deck-panel-edge);
+  color: var(--text);
+}
+
+.deckPageStep:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.deckAddPage,
+.deckRemovePage {
+  flex: none;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.deckAddPage:hover,
+.deckRemovePage:hover:not(:disabled) {
+  background: var(--surface);
+  color: var(--text);
+}
+
+.deckRemovePage:hover:not(:disabled) {
+  color: var(--deck-danger);
+}
+
+.deckRemovePage:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.deckPageChips {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 75%, transparent);
+  scrollbar-width: none;
+}
+
+.deckPageChips::-webkit-scrollbar {
+  display: none;
+}
+
+.deckPageChip {
+  flex: none;
+  padding: 7px 12px 8px;
+  margin-bottom: -1px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease, border-color 120ms ease;
+}
+
+.deckPageChip:hover {
+  color: var(--text);
+}
+
+.deckPageChipOn {
+  color: var(--text);
+  border-bottom-color: var(--deck-nav);
+}
+
+/* the stage: a pool of light, the deck floating in it */
+
+.deckStageBody {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 14px 4px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--line) 80%, transparent);
+  border-radius: 24px;
+  background:
+    radial-gradient(58% 64% at 50% 42%, color-mix(in srgb, var(--deck-nav) 24%, transparent), transparent 72%),
+    var(--deck-mat);
+}
+
+.deckStageBody::before {
+  position: absolute;
+  top: -46%;
+  left: 50%;
+  width: 72%;
+  height: 86%;
+  background: radial-gradient(50% 50% at 50% 50%, color-mix(in srgb, var(--deck-focus) 14%, transparent), transparent 70%);
+  content: "";
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+
+.deckStageTop {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.deckPath {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckSpec {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* the board: one lit object, keys are the material */
+
+.deckMap {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-self: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--deck-rim);
+  border-radius: 24px;
+  background: linear-gradient(180deg, var(--deck-board-top) 0%, var(--deck-board) 100%);
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--deck-ink) 8%, transparent),
+    0 30px 60px -30px color-mix(in srgb, var(--deck-mat) 90%, transparent);
+}
+
+.deckMap[data-cols="8"] {
+  --key: 74px;
+  --gap: 8px;
+}
+
+.deckMapOff {
+  opacity: 0.62;
+}
+
+.deckMapKeys {
+  display: grid;
+  grid-template-columns: repeat(var(--cols, 5), var(--key));
+  gap: var(--gap);
+}
+
+.deckMapKeys.deckTurn {
+  animation: deckPageTurn 190ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes deckPageTurn {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.deckMapSide {
+  display: flex;
+  gap: var(--gap);
+}
+
+/* keys: backlit tiles, the sound's own colour is the material */
+
+.deckTile {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: var(--key);
+  height: var(--key);
+  padding: 0;
+  overflow: hidden;
+  isolation: isolate;
+  border: 1px solid var(--deck-rim);
+  border-radius: max(12px, calc(var(--key) * 0.13));
+  background: var(--deck-key);
+  color: var(--deck-ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: transform 90ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 120ms ease, filter 120ms ease;
+}
+
+.deckTile::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(118deg, color-mix(in srgb, var(--deck-ink) 14%, transparent) 0%, transparent 36%);
+  content: "";
+  pointer-events: none;
+}
+
+.deckTile:hover {
+  border-color: var(--deck-hairline);
+  filter: brightness(1.07);
+}
+
+.deckTile:active {
+  transform: translateY(1px) scale(0.975);
+}
+
+.deckTile:focus-visible {
+  outline: 2px solid var(--deck-focus);
+  outline-offset: 2px;
+}
+
+.deckTileEmoji {
+  position: absolute;
+  top: 11%;
+  left: 12%;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  font-size: calc(var(--key) * 0.29);
+  line-height: 1;
+  pointer-events: none;
+}
+
+.deckTileName {
+  position: absolute;
+  right: 9%;
+  bottom: 12%;
+  left: 12%;
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: clamp(9.5px, calc(var(--key) * 0.112), 12px);
+  font-weight: 600;
+  line-height: 1.18;
+  text-overflow: ellipsis;
+  text-shadow: 0 1px 3px color-mix(in srgb, var(--deck-mat) 45%, transparent);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.deckTileSound {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--c, var(--deck-nav)) 64%, var(--deck-board)) 0%,
+    color-mix(in srgb, var(--c, var(--deck-nav)) 40%, var(--deck-mat)) 100%
+  );
+}
+
+.deckTileFolder {
+  border-color: color-mix(in srgb, var(--deck-on-folder) 22%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--deck-folder) 88%, var(--deck-ink)) 0%,
+    var(--deck-folder) 100%
+  );
+  color: var(--deck-on-folder);
+}
+
+.deckTileFolder .deckTileName {
+  color: var(--deck-on-folder);
+  text-shadow: none;
+}
+
+.deckTileFolder .deckTileEmoji,
+.deckTileFolder .deckTileIcon {
+  color: var(--deck-on-folder);
+}
+
+.deckTileFolderOpen {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--deck-on-folder) 30%, transparent);
+}
+
+.deckTileNav {
+  border-color: color-mix(in srgb, var(--deck-ink) 16%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--deck-nav) 92%, var(--deck-ink)) 0%,
+    color-mix(in srgb, var(--deck-nav) 72%, var(--deck-board)) 100%
+  );
+}
+
+.deckTileNav .deckTileName,
+.deckTileNav .deckTileIcon {
+  color: var(--deck-ink);
+}
+
+.deckTileNavBusy {
+  border-color: color-mix(in srgb, var(--deck-on-folder) 22%, transparent);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--deck-folder) 86%, var(--deck-ink)) 0%,
+    var(--deck-folder) 100%
+  );
+}
+
+.deckTileNavBusy .deckTileName,
+.deckTileNavBusy .deckTileEmoji,
+.deckTileNavBusy .deckTileIcon {
+  color: var(--deck-on-folder);
+  text-shadow: none;
+}
+
+.deckTileEmpty {
+  border: 1px dashed var(--deck-hairline);
+  background: color-mix(in srgb, var(--deck-ink) 2%, transparent);
+}
+
+.deckTileEmpty .deckTileEmoji,
+.deckTileEmpty .deckTileIcon {
+  color: color-mix(in srgb, var(--deck-ink) 42%, transparent);
+  font-weight: 300;
+}
+
+.deckTileEmpty .deckTileName {
+  color: var(--muted);
+  font-weight: 500;
+  text-shadow: none;
+}
+
+.deckTilePlaying {
+  border-color: color-mix(in srgb, var(--deck-ink) 50%, transparent);
+}
+
+.deckTilePlaying::before {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 2;
+  height: 3px;
+  background: var(--deck-ink);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--deck-ink) 70%, transparent);
+  content: "";
+  animation: deckLed 1.1s ease-in-out infinite alternate;
+}
+
+@keyframes deckLed {
+  from {
+    opacity: 0.6;
+  }
+
+  to {
+    opacity: 1;
+  }
+}
+
+.deckTilePointed {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--deck-ink) 45%, transparent);
+}
+
+.deckTileMenuOpen {
+  border-color: transparent;
+  box-shadow:
+    0 0 0 2px var(--deck-focus),
+    0 0 28px -2px color-mix(in srgb, var(--deck-nav) 85%, transparent);
+}
+
+.deckTileClear {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  z-index: 3;
+  display: none;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--deck-mat) 60%, transparent);
+  color: var(--deck-ink);
+  font-size: 9px;
+  cursor: pointer;
+}
+
+.deckTile:hover .deckTileClear,
+.deckTile:focus-within .deckTileClear {
+  display: grid;
+}
+
+.deckTileClear:hover {
+  background: var(--danger);
+}
+
+/* plain side keys in a row under the keys, and the dials under them */
+
+.deckTile-side {
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: 30px;
+  border-color: color-mix(in srgb, var(--deck-ink) 16%, transparent);
+  border-radius: 11px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--deck-nav) 88%, var(--deck-ink)) 0%,
+    color-mix(in srgb, var(--deck-nav) 70%, var(--deck-board)) 100%
+  );
+}
+
+.deckTile-side .deckTileIcon {
+  font-size: 14px;
+  line-height: 1;
+}
+
+.deckTile-side .deckTileName {
+  position: static;
+  overflow: hidden;
+  max-width: 100%;
+  font-size: 9.5px;
+  text-align: center;
+  text-overflow: ellipsis;
+  text-shadow: none;
+  white-space: nowrap;
+  -webkit-line-clamp: 1;
+}
+
+.deckTile-side.deckTileFolder .deckTileName,
+.deckTile-side.deckTileNavBusy .deckTileName {
+  color: var(--deck-on-folder);
+}
+
+.deckTile-side.deckTileNav .deckTileIcon,
+.deckTile-side.deckTileNav .deckTileName {
+  color: var(--deck-ink);
+}
+
+.deckTile-side.deckTileEmpty {
+  background: color-mix(in srgb, var(--deck-ink) 2%, transparent);
+}
+
+.deckStrip {
+  display: grid;
+  grid-template-columns: repeat(var(--stripCols, 4), 1fr);
+  gap: 8px;
+  width: 100%;
+  height: 22px;
+  padding: 3px 4px;
+  border: 1px solid var(--deck-panel-edge);
+  border-radius: 7px;
+  background: linear-gradient(180deg, var(--deck-key-top), var(--deck-key));
+}
+
+.deckStripSeg {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: 4px;
+  background: var(--deck-mat);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.deckStripSeg:first-child {
+  color: var(--deck-ink-soft);
+  box-shadow: inset 0 0 10px -2px color-mix(in srgb, var(--deck-nav) 75%, transparent);
+}
+
+.deckMapEncoders {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 10px;
+}
+
+.deckTile-encoder {
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: var(--key);
+  height: auto;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.deckTile-encoder::after {
+  display: none;
+}
+
+.deckTile-encoder .deckTileIcon {
+  display: none;
+}
+
+.deckTileDial {
+  position: relative;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--deck-panel-edge);
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at 35% 28%,
+    color-mix(in srgb, var(--deck-ink) 22%, var(--deck-key)) 0%,
+    var(--deck-key) 58%,
+    var(--deck-mat) 100%
+  );
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--deck-ink) 14%, transparent),
+    0 3px 5px color-mix(in srgb, var(--deck-mat) 55%, transparent);
+}
+
+.deckTileDial::after {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 2px;
+  height: 9px;
+  margin-left: -1px;
+  border-radius: 2px;
+  background: var(--muted);
+  content: "";
+}
+
+.deckTile-encoder .deckTileName {
+  position: static;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 9.5px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-align: center;
+  text-overflow: ellipsis;
+  text-shadow: none;
+  white-space: nowrap;
+  -webkit-line-clamp: 1;
+}
+
+.deckTile-encoder.deckTilePlaying .deckTileDial {
+  box-shadow: 0 0 0 2px var(--deck-play);
+}
+
+.deckTile-encoder.deckTilePlaying::before {
+  display: none;
+}
+
+.deckTile-encoder.deckTilePointed .deckTileDial {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--deck-ink) 45%, transparent);
+}
+
+.deckTile-encoder .deckTileClear {
+  top: 0;
+  right: 0;
+}
+
+/* under the board: connection, note, one step back, power */
+
+.deckStageMeta {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 28px;
+  padding: 0 4px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.deckLive {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+  max-width: 40%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckDot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+}
+
+.deckDot.ok {
+  background: var(--ok);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--ok) 50%, transparent);
+}
+
+.deckNote {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--deck-ink-soft);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckFit {
+  flex: 0 1 auto;
+  overflow: hidden;
+  color: var(--warn);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckUndoBtn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid var(--deck-panel-edge);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.deckUndoBtn:hover {
+  background: var(--surface-2);
+}
+
+.deckPower {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+/* trays: Navigation and Folders side by side under the stage */
+
+.deckTrays {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr);
+  align-items: stretch;
+  gap: 10px;
+}
+
+.deckTray {
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--deck-panel-edge);
+  border-radius: 18px;
+  background: var(--deck-panel);
+}
+
+.deckTrayOff {
+  opacity: 0.62;
+}
+
+.deckTrayHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.deckTrayHead h3 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.deckTrayHead span {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckNavKeys {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.deckNavKey {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 42px;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--deck-nav) 46%, transparent);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--deck-nav) 14%, var(--deck-panel));
+  color: var(--deck-ink-soft);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: transform 80ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+
+.deckNavKey:hover:not(:disabled) {
+  border-color: var(--deck-nav);
+  background: color-mix(in srgb, var(--deck-nav) 26%, var(--deck-panel));
+}
+
+.deckNavKey:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.deckNavKey:focus-visible {
+  outline: 2px solid var(--deck-focus);
+  outline-offset: 2px;
+}
+
+.deckNavKey:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.deckNavGlyph {
+  flex: none;
+  font-size: 14px;
+  line-height: 1;
+}
+
+.deckNavBusy {
+  border-color: var(--deck-folder);
+  background: color-mix(in srgb, var(--deck-folder) 16%, var(--deck-panel));
+  color: color-mix(in srgb, var(--deck-folder) 30%, var(--deck-ink));
+}
+
+.deckNavBusy .deckNavGlyph {
+  color: var(--deck-folder);
+}
+
+.deckTrayNote {
+  margin: 9px 0 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.deckFolders {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.deckFolder {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--deck-key-top);
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.deckFolder:hover {
+  border-color: color-mix(in srgb, var(--deck-folder) 60%, transparent);
+}
+
+.deckFolderOpen {
+  border-color: var(--deck-folder);
+  background: color-mix(in srgb, var(--deck-folder) 11%, var(--deck-panel));
+}
+
+.deckFolderIcon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: color-mix(in srgb, var(--deck-folder) 16%, transparent);
+  color: var(--deck-folder);
+  font-size: 11px;
+}
+
+.deckFolderOpen .deckFolderIcon {
+  background: var(--deck-folder);
+  color: var(--deck-on-folder);
+}
+
+.deckFolderCopy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.deckFolderName {
+  width: 100%;
+  padding: 1px 3px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  outline: none;
+}
+
+.deckFolderName:hover,
+.deckFolderName:focus {
+  border-color: var(--line);
+  background: var(--surface-2);
+}
+
+.deckFolderName:focus-visible {
+  outline: 2px solid var(--deck-focus);
+  outline-offset: 1px;
+}
+
+.deckFolderCount {
+  overflow: hidden;
+  padding-left: 4px;
+  color: var(--muted);
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckFolderBtn {
+  flex: none;
+  padding: 3px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.deckFolderBtn:hover {
+  border-color: color-mix(in srgb, var(--deck-folder) 55%, transparent);
+}
+
+.deckFolderDelete {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 17px;
+  height: 17px;
+  padding: 0;
+  border: 1px solid var(--deck-panel-edge);
+  border-radius: 50%;
+  background: var(--deck-panel);
+  color: var(--muted);
+  font: inherit;
+  font-size: 9px;
+  line-height: 1;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.deckFolder:hover .deckFolderDelete,
+.deckFolder:focus-within .deckFolderDelete {
+  opacity: 1;
+}
+
+.deckFolderDelete:hover {
+  border-color: color-mix(in srgb, var(--deck-danger) 45%, transparent);
+  color: var(--deck-danger);
+}
+
+.deckFolderBack {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--deck-nav) 46%, transparent);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--deck-ink-soft);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.deckFolderBack:hover {
+  border-color: var(--deck-nav);
+  color: var(--text);
+}
+
+.deckFolderNew {
+  flex: none;
+  margin-left: auto;
+  padding: 3px 8px;
+  border: 1px dashed var(--deck-hairline);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.deckFolderNew:hover {
+  border-color: color-mix(in srgb, var(--deck-folder) 55%, transparent);
+  color: var(--text);
+}
+
+/* the stage facts and the rules of the deck */
+
+.deckMetaTools {
+  display: inline-flex;
+  flex: none;
+  gap: 6px;
+}
+
+.deckNotes {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 0 4px;
+}
+
+.deckNotes .deckHint:empty {
+  display: none;
+}
+
+.deckToolBtn {
+  flex: none;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.deckToolBtn:hover:not(:disabled) {
+  background: var(--surface-2);
+}
+
+.deckToolBtn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.deckHint {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--deck-hint);
+  font-size: 10px;
+  line-height: 1.45;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckRule {
+  flex: 1 1 320px;
+}
+
+.deckState {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
 
 .deckState.ok {
   color: var(--ok);
@@ -2955,655 +4089,242 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--danger);
 }
 
-.deckInfo {
-  margin: 0;
-}
-
-.deckSlots {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.deckSlotsOff {
-  opacity: 0.55;
-}
-
-.deckSlot {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--surface-2);
-  cursor: pointer;
-}
-
-.deckSlot:hover {
-  border-color: #39415a;
-}
-
-.deckSlotSelected {
-  border-color: #fbbf24;
-  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.22);
-}
-
-.deckSlotFree .deckSlotTitle strong {
-  color: var(--muted);
-}
-
-.deckSlotImg {
-  width: 48px;
-  height: 48px;
-  flex: none;
-  border-radius: 9px;
-  background: #0d0f14;
-}
-
-.deckSlotCopy {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1;
-  min-width: 0;
-}
-
-.deckSlotTitle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
-.deckSlotTitle strong {
-  color: var(--text);
-  font-size: 11.5px;
-}
-
-.deckSlotTitle em {
-  font-style: normal;
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: #fbbf24;
-}
-
-.deckSlotPick {
-  width: 100%;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  font-size: 11.5px;
-  outline: none;
-}
-
-.deckSlotPick:focus {
-  border-color: var(--accent);
-}
-
-.deckKeys {
-  margin: 0;
-  line-height: 1.45;
-}
-
-/* ------------------------------------------------------------------ deck page */
-
-.deckState {
-  font-size: 11px;
-  color: var(--muted);
-}
-
-.deckPage {
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  max-width: 760px;
-}
-
-.deckPage .card {
-  gap: 10px;
-}
-
-.deckSlotIcon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 40px;
-  height: 40px;
-  flex: none;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 16px;
-}
-
-.deckSlotJob {
-  font-size: 10.5px;
-  color: var(--muted);
-}
-
-.deckSlotClear {
-  width: 26px;
-  height: 26px;
-  flex: none;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--muted);
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.deckSlotClear:hover:not(:disabled) {
-  border-color: rgba(255, 107, 129, 0.45);
-  color: #ffb3bd;
-}
-
-.deckSlotClear:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
-
-.navSub {
-  margin-left: auto;
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-.navItem.active .navSub {
-  color: var(--accent-text);
-}
-
-/* -------------------------------------------------------------- deck drawing */
-
-.deckMapCard {
-  gap: 8px;
-}
-
-.deckMap {
-  --deckKey: clamp(46px, 7.2vw, 86px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
-  padding: 16px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background:
-    radial-gradient(120% 90% at 0% 0%, rgba(124, 92, 255, 0.12), transparent 62%),
-    var(--surface-2);
-}
-
-.deckMapSide {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-around;
-  gap: 10px;
-  align-self: stretch;
-}
-
-.deckMapMain {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-}
-
-.deckMapKeys,
-.deckMapEncoders {
-  display: grid;
-  grid-template-columns: repeat(3, var(--deckKey));
-  gap: 10px;
-}
-
-.deckTile {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  min-width: 0;
-  padding: 0;
-  border: 1px solid var(--line);
-  border-radius: 11px;
-  background: #0d0f14;
-  cursor: pointer;
-  transition: border-color 120ms ease, box-shadow 120ms ease;
-}
-
-.deckTile:hover,
-.deckTile:focus-visible {
-  border-color: #39415a;
-  outline: none;
-}
-
-.deckTile-key {
-  width: var(--deckKey);
-}
-
-.deckTile-side,
-.deckTile-encoder {
-  justify-content: center;
-  flex-direction: row;
-  gap: 5px;
-  padding: 5px 6px;
-}
-
-.deckTile-side {
-  width: calc(var(--deckKey) * 0.8);
-}
-
-.deckTile-encoder {
-  width: var(--deckKey);
-  border-radius: 999px;
-}
-
-.deckTileImg {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 10px;
-}
-
-.deckTileIcon {
-  flex: none;
-  color: var(--muted);
-  font-size: 13px;
-  line-height: 1;
-}
-
-.deckTileName {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--text);
-  font-size: 9px;
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  padding: 0 4px 4px;
-}
-
-.deckTile-side .deckTileName,
-.deckTile-encoder .deckTileName {
-  padding: 0;
-  font-size: 8.5px;
-}
-
-.deckTileEmpty .deckTileName {
-  color: var(--muted);
-  opacity: 0.75;
-}
-
-.deckTileOff {
-  opacity: 0.5;
-}
-
-.deckTilePlaying {
-  border-color: #2ee6a8;
-  box-shadow:
-    0 0 0 2px rgba(46, 230, 168, 0.35),
-    0 0 18px rgba(46, 230, 168, 0.25);
-}
-
-.deckTileClear {
-  position: absolute;
-  top: 2px;
-  right: 2px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 5px;
-  background: rgba(13, 15, 20, 0.82);
-  color: var(--muted);
-  font-size: 9px;
-  opacity: 0;
-  cursor: pointer;
-}
-
-.deckTile:hover .deckTileClear,
-.deckTile:focus-visible .deckTileClear,
-.deckTileClear:focus-visible {
-  opacity: 1;
-}
-
-.deckTileClear:hover {
-  color: var(--danger);
-}
-
-/* ---------------------------------------------------------------- deck pages */
-
-.deckPagesCard {
-  gap: 8px;
-}
-
-.deckPageBar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-.deckPageStep {
-  flex: none;
-  width: 28px;
-  min-width: 28px;
-  padding: 0;
-  font-size: 14px;
-  line-height: 1;
-}
-
-.deckPageChips {
-  display: flex;
-  flex: 1;
-  gap: 6px;
-  min-width: 0;
-  overflow-x: auto;
-  padding: 2px 0;
-  scrollbar-width: thin;
-}
-
-.deckPageChip {
-  flex: none;
-  max-width: 150px;
-  overflow: hidden;
-  padding: 5px 10px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  background: var(--surface-2);
-  color: var(--muted);
-  font-size: 10.5px;
-  font-weight: 600;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.deckPageChip:hover {
-  border-color: #39415a;
-  color: var(--text);
-}
-
-.deckPageChipOn {
-  border-color: var(--accent);
-  background: rgba(124, 92, 255, 0.16);
-  color: var(--text);
-}
-
-.deckPageName {
-  flex: 1;
-  min-width: 140px;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 7px;
-  background: var(--surface);
-  font-size: 11.5px;
-  outline: none;
-}
-
-.deckPageName:focus {
-  border-color: var(--accent);
-}
-
-/* ----------------------------------------------------- deck navigation bar */
-
-.deckNavCard {
-  gap: 8px;
-}
-
-.deckNavRow {
-  gap: 8px;
-}
-
-.deckNavBtn {
-  min-width: 104px;
-}
-
-.deckTileNav {
-  border-color: rgba(124, 92, 255, 0.45);
-  background: linear-gradient(180deg, rgba(124, 92, 255, 0.26), #0d0f14);
-}
-
-.deckTileNav .deckTileName {
-  color: var(--text);
-}
-
-.deckTileNavIcon {
-  color: #cfc6ff;
-  font-size: 15px;
-}
-
-.deckTileNavBusy {
-  border-color: #fbbf24;
-  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.28);
-}
-
-/* --------------------------------------------------------- deck folders */
-
-.deckFoldersCard {
-  gap: 8px;
-}
-
-.deckFolders {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.deckFolder {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--surface-2);
-}
-
-.deckFolderOpen {
-  border-color: #fbbf24;
-  background: rgba(251, 191, 36, 0.1);
-}
-
-.deckFolderCopy {
-  display: flex;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.deckFolderName {
-  width: 100%;
-  padding: 3px 6px;
-  border: 1px solid transparent;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font-size: 12px;
-  font-weight: 600;
-  outline: none;
-}
-
-.deckFolderName:hover,
-.deckFolderName:focus {
-  border-color: var(--line);
-  background: var(--surface);
-}
-
-.deckFolderDelete:hover:not(:disabled) {
-  border-color: rgba(255, 107, 129, 0.45);
-  color: #ffb3bd;
-}
-
-.deckTileFolder {
-  border-color: rgba(251, 191, 36, 0.45);
-}
-
-.deckTileFolderOpen {
-  border-color: #fbbf24;
-  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.28);
-}
-
-.deckTileFolderIcon {
-  display: block;
-  padding: 12px 0 4px;
-  font-size: 26px;
-}
-
-.deckSlotFolder .deckSlotTitle strong {
-  color: #fbbf24;
-}
-
-/* ------------------------------------------------------------- deck key menu */
-
-.deckTileSelected {
-  border-color: var(--accent);
-  box-shadow:
-    0 0 0 2px var(--accent),
-    0 0 22px color-mix(in srgb, var(--accent) 40%, transparent);
-}
-
-.deckTileMenuOpen {
-  border-color: var(--accent-text);
-  box-shadow:
-    0 0 0 3px var(--accent),
-    0 0 28px color-mix(in srgb, var(--accent) 55%, transparent);
-}
-
-.deckTileTag {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  padding: 1px 4px;
-  border-radius: 5px;
-  background: rgba(13, 15, 20, 0.86);
-  color: var(--text);
-  font-size: 8px;
-  font-weight: 700;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 100ms ease;
-}
-
-.deckTile:hover .deckTileTag,
-.deckTile:focus-visible .deckTileTag {
-  opacity: 1;
-}
+/* the palette: the key menu, search first */
 
 .deckMenu {
   position: fixed;
   z-index: 900;
   display: flex;
   flex-direction: column;
-  min-width: 232px;
-  max-width: 320px;
-  max-height: 70vh;
+  width: 340px;
+  max-height: min(420px, calc(100vh - 16px));
   overflow: hidden;
-  border: 1px solid var(--line);
-  border-radius: var(--radius);
+  border: 1px solid var(--deck-panel-edge);
+  border-radius: 16px;
   background: var(--surface);
   box-shadow:
-    0 18px 48px rgba(0, 0, 0, 0.55),
-    0 0 0 1px rgba(124, 92, 255, 0.12);
-  font-size: 12px;
+    inset 0 1px 0 color-mix(in srgb, var(--deck-ink) 7%, transparent),
+    0 30px 60px -18px color-mix(in srgb, var(--deck-mat) 85%, transparent);
+  font-size: 12.5px;
+  transform-origin: 50% 0;
+  animation: deckPaletteIn 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.deckMenu[data-side="above"] {
+  transform-origin: 50% 100%;
+}
+
+@keyframes deckPaletteIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.97);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .deckMenuHead {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--line);
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px 8px;
 }
 
-.deckMenuHead strong {
-  color: var(--text);
-  font-size: 13px;
+.deckMenuMini {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--deck-rim);
+  border-radius: 10px;
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--c, var(--deck-panel-edge)) 60%, var(--deck-board)) 0%,
+    color-mix(in srgb, var(--c, var(--deck-panel-edge)) 38%, var(--deck-mat)) 100%
+  );
+  color: var(--deck-ink);
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  font-size: 17px;
+}
+
+.deckMenuMini-nav {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--deck-nav) 92%, var(--deck-ink)) 0%,
+    color-mix(in srgb, var(--deck-nav) 72%, var(--deck-board)) 100%
+  );
+}
+
+.deckMenuMini-folder {
+  background: var(--deck-folder);
+  color: var(--deck-on-folder);
+  font-size: 15px;
+}
+
+.deckMenuMini-empty {
+  border-style: dashed;
+  border-color: var(--deck-hairline);
+  background: var(--deck-key);
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.deckMenuHeadTitle {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.deckMenuHeadTitle strong {
+  overflow: hidden;
+  font-size: 12.5px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.deckMenuHead span {
+.deckMenuHeadSub {
+  overflow: hidden;
   color: var(--muted);
   font-size: 10.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.deckMenuChip {
+  flex: none;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+.deckMenuFind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  margin: 0 10px 8px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--deck-mat);
+}
+
+.deckMenuFind:focus-within {
+  border-color: var(--deck-nav);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--deck-nav) 24%, transparent);
+}
+
+.deckMenuFind:empty {
+  display: none;
+}
+
+.deckMenuFindIcon {
+  flex: none;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.deckMenuSearch {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  outline: none;
+}
+
+.deckMenuSearch::placeholder {
+  color: var(--deck-hint);
 }
 
 .deckMenuBody {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 6px;
+  padding: 0 6px 6px;
   scrollbar-width: thin;
+  scrollbar-color: var(--surface-3) transparent;
 }
 
-.deckMenuGroup + .deckMenuGroup {
-  margin-top: 2px;
-}
-
-.deckMenuTitle {
+.deckMenuGroupTitle {
   display: block;
-  padding: 8px 8px 4px;
-  color: var(--muted);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  padding: 8px 8px 3px;
+  color: var(--deck-hint);
+  font-size: 10.5px;
+  font-weight: 500;
 }
 
 .deckMenuItem {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   width: 100%;
-  padding: 7px 8px;
+  min-height: 32px;
+  padding: 6px 8px;
   border: 0;
   border-radius: 8px;
   background: transparent;
   color: var(--text);
   font: inherit;
+  font-size: 12.5px;
   text-align: left;
   cursor: pointer;
 }
 
-.deckMenuItem:hover:not(:disabled) {
-  background: var(--surface-2);
+.deckMenuItem:hover:not(:disabled),
+.deckMenuItemFocus {
+  background: var(--deck-menu-hover);
 }
 
 .deckMenuItem:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
+  outline: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--deck-focus) 55%, transparent);
 }
 
-.deckMenuItemOn {
-  background: var(--accent-soft);
-  color: var(--text);
+.deckMenuItem:disabled {
+  opacity: 0.5;
+  cursor: default;
 }
 
 .deckMenuItemOn .deckMenuLabel {
   font-weight: 600;
 }
 
-.deckMenuItem:disabled {
-  opacity: 0.55;
-  cursor: default;
+.deckMenuTick {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 12px;
+  color: var(--deck-focus);
+  font-size: 10px;
+  opacity: 0;
+}
+
+.deckMenuItemOn .deckMenuTick {
+  opacity: 1;
 }
 
 .deckMenuIcon {
+  display: grid;
   flex: none;
+  place-items: center;
   width: 18px;
-  font-size: 14px;
-  text-align: center;
+  font-family: "Segoe UI Emoji", "Apple Color Emoji", sans-serif;
+  font-size: 13px;
 }
 
 .deckMenuLabel {
@@ -3618,74 +4339,45 @@ input[type="range"]::-webkit-slider-thumb {
   flex: none;
   color: var(--muted);
   font-size: 10px;
+  white-space: nowrap;
 }
 
-.deckMenuItemOn .deckMenuHint {
-  color: var(--accent-text);
+.deckMenuItemDanger {
+  color: var(--deck-danger);
 }
 
-.deckMenuTick {
-  flex: none;
-  color: var(--accent-text);
-  opacity: 0;
-}
-
-.deckMenuItemOn .deckMenuTick {
-  opacity: 1;
+.deckMenuItemDanger:hover:not(:disabled),
+.deckMenuItemDanger.deckMenuItemFocus {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
 }
 
 .deckMenuFoot {
-  padding: 6px 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
   border-top: 1px solid var(--line);
-  color: var(--muted);
+  color: var(--deck-hint);
   font-size: 10px;
+  white-space: nowrap;
 }
 
-/* ------------------------------------------------------ deck menu find field */
-
-.deckMenuSearch {
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  outline: none;
+.deckMenuGrow {
+  flex: 1;
 }
 
-.deckMenuSearch::placeholder {
+.deckKbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--deck-mat);
   color: var(--muted);
-}
-
-.deckMenuSearch:focus {
-  box-shadow: inset 0 -2px 0 var(--accent);
+  font-size: 9.5px;
+  font-weight: 600;
 }
 
 .deckMenuNone {
   padding: 8px;
-}
-
-.deckMenuItemFocus {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-/* ------------------------------------------------------- deck card heading */
-
-.deckMapTools {
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.deckPath {
-  color: var(--accent-text);
-  font-weight: 600;
-}
-
-.deckFit {
-  margin: 0;
-  color: var(--warn);
 }
 
 /* ------------------------------------------------------------- deck undo line */
@@ -3703,7 +4395,7 @@ input[type="range"]::-webkit-slider-thumb {
   padding: 8px 14px;
   border-top: 1px solid var(--line);
   background: var(--surface);
-  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 -10px 28px color-mix(in srgb, var(--deck-mat) 45%, transparent);
   color: var(--text);
   font-size: 12px;
   animation: deckUndoIn 120ms ease-out;
@@ -3717,13 +4409,29 @@ input[type="range"]::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
-.deckUndoGo {
+.deckUndoGo,
+.deckUndoClose {
   flex: none;
+  cursor: pointer;
+}
+
+.deckUndoGo {
+  padding: 4px 12px;
+  border: 1px solid var(--deck-panel-edge);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--text);
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.deckUndoGo:hover {
+  border-color: var(--deck-focus);
 }
 
 .deckUndoClose {
   display: flex;
-  flex: none;
   align-items: center;
   justify-content: center;
   width: 22px;
@@ -3733,7 +4441,6 @@ input[type="range"]::-webkit-slider-thumb {
   background: transparent;
   color: var(--muted);
   font-size: 11px;
-  cursor: pointer;
 }
 
 .deckUndoClose:hover {
@@ -3742,29 +4449,19 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .deckUndoClose:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid var(--deck-focus);
   outline-offset: 1px;
-}
-
-.deckPage.deckUndoOpen {
-  padding-bottom: 52px;
 }
 
 @keyframes deckUndoIn {
   from {
-    transform: translateY(100%);
     opacity: 0;
+    transform: translateY(100%);
   }
 
   to {
-    transform: translateY(0);
     opacity: 1;
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .deckUndoBar {
-    animation: none;
+    transform: translateY(0);
   }
 }
 
@@ -3773,4 +4470,145 @@ input[type="range"]::-webkit-slider-thumb {
 .deckUndoBar[hidden],
 .deckUndoBar [hidden] {
   display: none;
+}
+
+/* the app's smallest window: the same page, smaller keys */
+
+@media (max-width: 1080px) {
+  .deckPage {
+    --deck-key-size: 60px;
+    --gap: 6px;
+    gap: 8px;
+  }
+
+  .deckMap[data-cols="8"] {
+    --key: 44px;
+    --gap: 5px;
+  }
+
+  .deckPageTitle {
+    font-size: 22px;
+  }
+
+  .deckPageChip {
+    padding: 4px 10px 5px;
+    font-size: 11.5px;
+  }
+
+  .deckStageBody {
+    gap: 4px;
+    padding: 6px 10px 4px;
+    border-radius: 16px;
+  }
+
+  .deckMap {
+    gap: 5px;
+    padding: 8px;
+    border-radius: 16px;
+  }
+
+  .deckStageTop {
+    font-size: 10px;
+  }
+
+  .deckStageMeta {
+    min-height: 22px;
+  }
+
+  .deckTrays {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 10px;
+  }
+
+  .deckTray {
+    padding: 6px 9px;
+    border-radius: 13px;
+  }
+
+  .deckTrayHead {
+    margin-bottom: 6px;
+  }
+
+  .deckTrayNote {
+    display: none;
+  }
+
+  .deckNavKey {
+    gap: 5px;
+    height: 32px;
+    border-radius: 9px;
+    font-size: 10.5px;
+  }
+
+  .deckNavGlyph {
+    font-size: 13px;
+  }
+
+  .deckFolders {
+    gap: 6px;
+  }
+
+  .deckFolder {
+    gap: 5px;
+    padding: 5px 6px;
+    border-radius: 10px;
+  }
+
+  .deckFolderIcon {
+    width: 18px;
+    height: 18px;
+    font-size: 9px;
+  }
+
+  .deckFolderName {
+    font-size: 10.5px;
+  }
+
+  .deckFolderCount {
+    font-size: 9px;
+  }
+
+  .deckFolderBtn {
+    padding: 2px 5px;
+    font-size: 9px;
+  }
+
+  .deckTray.deckTools {
+    padding: 6px 9px;
+  }
+
+  .deckRule {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .deckMapKeys.deckTurn,
+  .deckMenu,
+  .deckTilePlaying::before,
+  .deckUndoBar {
+    animation: none;
+  }
+
+  .deckTile,
+  .deckPageChip,
+  .deckNavKey,
+  .deckFolder {
+    transition: none;
+  }
+}
+
+/* the short state word on the Deck item in the sidebar (it lived in the old deck block) */
+
+.navSub {
+  margin-left: auto;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.navItem.active .navSub {
+  color: var(--accent-text);
 }

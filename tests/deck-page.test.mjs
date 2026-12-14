@@ -33,18 +33,18 @@ test('the window switches to the deck view and fills it', () => {
 
 test('the deck page lets every control carry a sound', () => {
   const deck = read('deck.js');
-  assert.ok(deck.includes('Screen keys'), 'the six screen keys are listed');
-  assert.ok(deck.includes('Side keys'), 'the three side keys are listed');
-  assert.ok(deck.includes('Encoders'), 'the three encoder presses are listed');
-  assert.ok(deck.includes('setDeckControl'), 'a picker writes the assignment');
-  assert.ok(deck.includes('Remove this assignment'), 'a row can be cleared');
+  assert.ok(deck.includes('deckMapKeys'), 'the screen keys are drawn in a grid');
+  assert.ok(deck.includes('deckMapSide'), 'the plain side keys have their own row');
+  assert.ok(deck.includes('deckMapEncoders'), 'the encoder presses have their own row');
+  assert.ok(deck.includes('setDeckControl'), 'a pick writes the assignment');
+  assert.ok(deck.includes('Remove this assignment'), 'a key can be cleared');
   assert.ok(deck.includes('EMPTY'), 'a key picture is drawn by the app itself');
 });
 
 test('the key menu can be searched, and the card says where the deck is', () => {
   const deck = read('deck.js');
   assert.ok(deck.includes('deckMenuSearch'), 'the menu has a find field');
-  assert.ok(deck.includes('Find an action'), 'and it says what it does');
+  assert.ok(deck.includes('Find a sound, folder or job'), 'and it says what it does');
   assert.ok(deck.includes('filterMenu'), 'typing narrows the menu');
   assert.ok(deck.includes('deckPath'), 'the card head says which page and folder the deck shows');
   assert.ok(deck.includes('deckFit'), 'a deck with too few keys says so');
@@ -74,16 +74,16 @@ test('the page turns between the pages of the board', () => {
   assert.ok(deck.includes("'turn'"), 'the bar turns the page');
   assert.ok(deck.includes('delta: -1') || deck.includes('delta: 1'), 'it turns both ways');
   assert.ok(deck.includes("'wheel'"), 'a wheel over the names scrolls through the pages');
-  assert.ok(deck.includes('its own navigation keys'), 'it says the deck has its own navigation');
+  assert.ok(deck.includes('Fixed on the deck'), 'it says the deck has its own navigation');
 });
 
 test('the page shows the navigation bar and the folders beside the keys', () => {
   const deck = read('deck.js');
   assert.ok(deck.includes("'Navigation'"), 'the navigation card has a heading');
-  assert.ok(deck.includes('deckNavBtn'), 'the three presses are buttons');
+  assert.ok(deck.includes('deckNavKey'), 'the three presses are buttons');
   assert.ok(deck.includes('setDeckPage({ type: \'nav\''), 'a click sends the same press as the deck');
   assert.ok(deck.includes("'Folders'"), 'the folders have a card');
-  assert.ok(deck.includes('+ New folder'), 'a folder can be made here');
+  assert.ok(deck.includes("'+ New folder'"), 'a folder can be made here');
   assert.ok(deck.includes("'remove'"), 'a folder can be deleted here');
   assert.ok(deck.includes('Its sounds stay in the library'), 'and the page says the sounds stay');
   assert.ok(deck.includes('deckTileNav'), 'the bar is drawn on the deck in front of you');

@@ -40,7 +40,7 @@ export function folderIdOf(value: string): string {
   return value.slice(FOLDER_PREFIX.length).trim();
 }
 
-export type DeckMenuGroupId = 'sounds' | 'folders' | 'nav' | 'empty';
+export type DeckMenuGroupId = 'on' | 'nav' | 'folders' | 'sounds' | 'clear';
 
 /** One line of the menu: what a key holds after this pick. */
 export type DeckMenuItem = {
@@ -55,6 +55,8 @@ export type DeckMenuItem = {
   /** Shown, but not a choice: the library or the folder list is empty. */
   disabled?: boolean;
   hint?: string;
+  /** Clears the key. Drawn in the app's danger colour. */
+  danger?: boolean;
 };
 
 export type DeckMenuGroup = {
@@ -66,7 +68,7 @@ export type DeckMenuGroup = {
 export type DeckMenuInput = {
   /** What the key holds now; '' for a free key. */
   value: string;
-  /** The job the navigation bar put on this key, when it has a value of its own. */
+  /** The job the navigation bar put on this key, when it has no value of its own. */
   auto?: DeckNavJob | null;
   sounds: { id: string; name: string; emoji: string }[];
   folders: { id: string; name: string }[];
@@ -92,62 +94,65 @@ function soundLabel(sound: { name: string }): string {
 }
 
 /**
- * Every action one key can have, in four groups.
+ * A key of the navigation bar: its job is set by the bar and cannot change here,
+ * so the menu only says which job it is.
+ */
+function fixedMenu(auto: DeckNavJob): DeckMenuGroup[] {
+  return [
+    {
+      id: 'nav',
+      title: 'Navigation',
+      items: JOBS.map((job) => ({
+        value: navRef(job),
+        label: NAV_LABELS[job],
+        icon: NAV_ICONS[job],
+        on: job === auto,
+        ...(job === auto ? { auto: true, hint: 'from the bar' } : { disabled: true, hint: 'fixed' }),
+      })),
+    },
+  ];
+}
+
+/**
+ * Every action one key can have, in five groups.
  *
- * The item of the action the key has now is marked. When the key has no value
- * of its own but the navigation bar gave it a job, that job is marked and named
- * as the bar's: the user did not put it there, but the key does it.
+ * The item of the action the key has now is marked. A key the navigation bar
+ * holds says so and offers nothing else: the bar owns that place.
  */
 export function deckMenu(input: DeckMenuInput): DeckMenuGroup[] {
   const value = typeof input.value === 'string' ? input.value.trim() : '';
   const auto = input.auto ?? null;
-  const markOf = (item: string): { on: boolean; auto?: boolean } => {
-    if (!value && auto) {
-      return item === navRef(auto) ? { on: true, auto: true } : { on: false };
-    }
-    return { on: item === value };
-  };
+  // A bar key with no value of its own is fixed: nothing else can go there.
+  if (!value && auto) return fixedMenu(auto);
 
-  const sounds: DeckMenuItem[] = input.sounds.length
-    ? input.sounds.map((sound) => ({
-        value: sound.id,
-        label: soundLabel(sound),
-        icon: sound.emoji || '🔊',
-        ...markOf(sound.id),
-      }))
-    : [
+  const markOf = (item: string): { on: boolean } => ({ on: item === value });
+
+  const groups: DeckMenuGroup[] = [];
+
+  // What the key does now, so the palette opens on the answer.
+  if (value) {
+    const job = navJobOf(value);
+    const folder = job ? '' : folderIdOf(value);
+    const sound = job || folder ? null : input.sounds.find((entry) => entry.id === value);
+    groups.push({
+      id: 'on',
+      title: 'On this key',
+      items: [
         {
-          value: '',
-          label: 'No sounds in the library yet',
-          icon: '🔇',
-          on: false,
-          disabled: true,
-          hint: 'Add a sound on the Sounds page first.',
+          value,
+          label: job
+            ? NAV_LABELS[job]
+            : folder
+              ? `Open ${input.folders.find((entry) => entry.id === folder)?.name ?? folder}`
+              : sound
+                ? soundLabel(sound)
+                : 'Empty key',
+          icon: job ? NAV_ICONS[job] : folder ? '📁' : sound?.emoji || '🔊',
+          on: true,
         },
-      ];
-
-  const folders: DeckMenuItem[] = input.folders.length
-    ? input.folders.map((folder) => ({
-        value: folderRef(folder.id),
-        label: folder.name,
-        icon: '📁',
-        ...markOf(folderRef(folder.id)),
-      }))
-    : [
-        {
-          value: '',
-          label: 'No folders yet',
-          icon: '📁',
-          on: false,
-          disabled: true,
-          hint: 'Make one below.',
-        },
-      ];
-
-  const groups: DeckMenuGroup[] = [
-    { id: 'sounds', title: 'Sounds', items: sounds },
-    { id: 'folders', title: 'Folders', items: folders },
-  ];
+      ],
+    });
+  }
 
   if (input.nav) {
     groups.push({
@@ -158,23 +163,62 @@ export function deckMenu(input: DeckMenuInput): DeckMenuGroup[] {
         label: NAV_LABELS[job],
         icon: NAV_ICONS[job],
         ...markOf(navRef(job)),
+        hint: job === 'back' ? 'to page 1' : '',
       })),
     });
   }
 
   groups.push({
-    id: 'empty',
-    title: 'Empty',
-    items: [
-      {
-        value: '',
-        label: 'Empty key',
-        icon: '✕',
-        hint: 'This key does nothing.',
-        ...(value || auto ? { on: false } : { on: true }),
-      },
-    ],
+    id: 'folders',
+    title: 'Folders',
+    items: input.folders.length
+      ? input.folders.map((folder) => ({
+          value: folderRef(folder.id),
+          label: folder.name,
+          icon: '📁',
+          ...markOf(folderRef(folder.id)),
+        }))
+      : [
+          {
+            value: '',
+            label: 'No folders yet',
+            icon: '📁',
+            on: false,
+            disabled: true,
+            hint: 'Make one below.',
+          },
+        ],
   });
+
+  groups.push({
+    id: 'sounds',
+    title: 'Sounds',
+    items: input.sounds.length
+      ? input.sounds.map((sound) => ({
+          value: sound.id,
+          label: soundLabel(sound),
+          icon: sound.emoji || '🔊',
+          ...markOf(sound.id),
+        }))
+      : [
+          {
+            value: '',
+            label: 'No sounds in the library yet',
+            icon: '🔇',
+            on: false,
+            disabled: true,
+            hint: 'Add a sound on the Sounds page first.',
+          },
+        ],
+  });
+
+  if (value) {
+    groups.push({
+      id: 'clear',
+      title: '',
+      items: [{ value: '', label: 'Clear key', icon: '✕', on: false, danger: true }],
+    });
+  }
 
   return groups;
 }
@@ -230,9 +274,9 @@ export function stepMenu(index: number, count: number, key: string): number {
 export type DeckRect = { x: number; y: number; width: number; height: number };
 
 /**
- * Where the menu sits next to its key. It opens to the right; near the right
- * edge of the window it flips to the left, and near the bottom it flips above
- * the key. It never leaves the window, whatever the sizes are.
+ * Where the menu sits next to its key: centred under the key, so the eye stays
+ * where the click was. Near the bottom of the window it flips above the key, and
+ * it never leaves the window, whatever the sizes are.
  */
 export function menuPlacement(
   anchor: DeckRect,
@@ -240,28 +284,17 @@ export function menuPlacement(
   view: { width: number; height: number },
   gap = 8,
   margin = 8,
-): { x: number; y: number; side: 'right' | 'left'; below: boolean } {
+): { x: number; y: number; side: 'below' | 'above' } {
   const room = (value: number, low: number, high: number): number =>
     Math.round(Math.max(low, Math.min(value, Math.max(low, high))));
 
-  let x = anchor.x + anchor.width + gap;
-  let side: 'right' | 'left' = 'right';
-  if (x + menu.width > view.width - margin) {
-    x = anchor.x - menu.width - gap;
-    side = 'left';
-  }
-
-  let y = anchor.y;
-  let below = true;
+  const x = room(anchor.x + anchor.width / 2 - menu.width / 2, margin, view.width - margin - menu.width);
+  let y = anchor.y + anchor.height + gap;
+  let side: 'below' | 'above' = 'below';
   if (y + menu.height > view.height - margin) {
-    y = anchor.y + anchor.height - menu.height;
-    below = false;
+    y = anchor.y - gap - menu.height;
+    side = 'above';
   }
 
-  return {
-    x: room(x, margin, view.width - margin - menu.width),
-    y: room(y, margin, view.height - margin - menu.height),
-    side,
-    below,
-  };
+  return { x, y: room(y, margin, view.height - margin - menu.height), side };
 }
