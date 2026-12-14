@@ -55,12 +55,8 @@ note "system $(. /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-unknown}"), $
 
 if [ -n "$DEB" ]; then
   note "install $(basename "$DEB")"
-  if sudo -n true 2>/dev/null; then
-    sudo apt-get install -y "$DEB" > /tmp/menu-link-install.log 2>&1
-  else
-    sudo -S apt-get install -y "$DEB" > /tmp/menu-link-install.log 2>&1 \
-      <<< "${SUDO_PASS:?set SUDO_PASS for the sudo password}"
-  fi
+  # sudo asks on the terminal when it needs a password, so nothing to set.
+  sudo apt-get install -y "$DEB" > /tmp/menu-link-install.log 2>&1
   code=$?
   tail -3 /tmp/menu-link-install.log
   [ "$code" = 0 ] || fail "the deb did not install (exit $code); see /tmp/menu-link-install.log"

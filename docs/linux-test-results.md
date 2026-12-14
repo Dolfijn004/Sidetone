@@ -151,7 +151,9 @@ GNOME Shell 46.0), logged in twice, once on X11 and once on Wayland. The file wa
 
 The app was started with `gtk-launch sidetone`. That reads
 `/usr/share/applications/sidetone.desktop` and runs its `Exec` line, the same file the GNOME
-menu shows. `tests/desktop/menu-link-check.sh` does this and compares the two class values.
+menu shows. `tests/desktop/menu-link-check.sh Sidetone-<version>.deb` installs that file with
+`apt-get install` (sudo asks for the password), starts the app the same way and compares
+the two class values.
 
 | Check | X11 session | Wayland session |
 | --- | --- | --- |
