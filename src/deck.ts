@@ -10,6 +10,11 @@
  * The page follows the model the app found: the Ajazz has six screen keys,
  * three side keys and three encoders, an Elgato MK.2 fifteen screen keys. A
  * control with no sound keeps its normal job.
+ *
+ * Every key of the drawing is a target: a click or a right click opens the menu
+ * of that key, where the user picks what it does (a sound, a folder, one of the
+ * three navigation jobs, or nothing). A pick is saved at once, so the picture
+ * and the deck change together, and the card head keeps one step back.
  */
 import { DeckHolds } from './deck-hold.js';
 import {
@@ -18,12 +23,23 @@ import {
   ENCODER_ICONS,
   NAV_ICONS,
   NAV_LABELS,
-  pickerSelector,
   SIDE_ICONS,
   tileLabel,
   type DeckLayoutModel,
   type DeckTile,
 } from './deck-layout.js';
+import {
+  deckMenu,
+  folderIdOf,
+  folderRef,
+  menuItems,
+  menuPlacement,
+  navJobOf,
+  navRef,
+  stepMenu,
+  type DeckMenuGroup,
+  type DeckMenuItem,
+} from './deck-menu.js';
 import type {
   DeckAction,
   DeckFolderCard,
@@ -51,10 +67,12 @@ const ENCODER_JOBS = ['mutes the sounds volume', 'plays the pointed slot', 'mute
 /** The same job on a tile, where there is room for a few words. */
 const SIDE_SHORT = ['‹ page', 'back', 'page ›'];
 const ENCODER_SHORT = ['mute sounds', 'play slot', 'mute master'];
-/** A key that holds a folder keeps this in front of the folder's id. */
-const FOLDER_PREFIX = 'folder:';
 /** The jobs of the navigation bar, in the order the bar shows them. */
 const NAV_JOBS: DeckNavJob[] = ['prev', 'back', 'next'];
+/** The colour of a navigation key, on the deck and on the page. */
+const NAV_ACCENT = '#7c5cff';
+/** The colour of a folder key, on the deck and on the page. */
+const FOLDER_ACCENT = '#fbbf24';
 
 const ENCODER_TWIST =
   'Turning encoder 1 sets the sounds volume, encoder 2 picks a slot, and encoder 3 sets the master volume.';
@@ -473,18 +491,18 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     return id ? ctx.sounds().find((sound) => sound.id === id) ?? null : null;
   }
 
-  /** The folder a key holds, or null when it holds a sound. */
+  /** The folder a key holds, or null when it holds a sound or a navigation job. */
   function folderOf(value: string): DeckFolderCard | null {
-    if (!value.startsWith(FOLDER_PREFIX)) return null;
-    const id = value.slice(FOLDER_PREFIX.length);
-    return snapshot.folders.find((folder) => folder.id === id) ?? null;
+    const id = folderIdOf(value);
+    return id ? snapshot.folders.find((folder) => folder.id === id) ?? null : null;
   }
 
   /**
-   * The choices of one key: a sound, or a folder. A folder is not offered
-   * inside another folder: folders hold sounds, one level deep.
+   * The choices of one key: a sound, a folder, or one navigation job. A folder
+   * is not offered inside another folder (folders hold sounds, one level deep),
+   * and a side key or an encoder keeps its own job.
    */
-  function fillOptions(pick: HTMLSelectElement, chosen: string, folders = false): void {
+  function fillOptions(pick: HTMLSelectElement, chosen: string, folders = false, nav = false): void {
     const sounds = ctx.sounds();
     const empty = element(
       'option',
@@ -494,6 +512,14 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     empty.value = '';
     pick.textContent = '';
     pick.append(empty);
+    // A key that does a navigation job needs an option of its own, or the select
+    // would show a sound the key does not play.
+    const job = nav ? navJobOf(chosen) : null;
+    if (job) {
+      const option = element('option', '', `${NAV_ICONS[job]} ${NAV_LABELS[job]}`);
+      option.value = chosen;
+      pick.append(option);
+    }
     for (const entry of sounds) {
       const option = element('option', '', `${entry.emoji} ${entry.name}`);
       option.value = entry.id;
@@ -504,7 +530,17 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       group.label = 'Folders';
       for (const entry of snapshot.folders) {
         const option = element('option', '', `📁 ${entry.name}`);
-        option.value = `${FOLDER_PREFIX}${entry.id}`;
+        option.value = folderRef(entry.id);
+        group.append(option);
+      }
+      pick.append(group);
+    }
+    if (nav) {
+      const group = element('optgroup');
+      group.label = 'Navigation';
+      for (const entry of NAV_JOBS) {
+        const option = element('option', '', `${NAV_ICONS[entry]} ${NAV_LABELS[entry]}`);
+        option.value = navRef(entry);
         group.append(option);
       }
       pick.append(group);
@@ -702,8 +738,11 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   const mapHead = element('div', 'cardHead');
   const mapTitle = element('div', 'cardTitle');
   mapTitle.append(element('h3', '', 'The deck in front of you'));
-  const mapHint = element('span', 'hint', 'click a key to pick its sound');
-  mapHead.append(mapTitle, mapHint);
+  const mapHint = element('span', 'hint', 'click a key to change what it does');
+  const mapUndo = element('button', 'btn ghost small deckUndo', '↶ Undo');
+  mapUndo.type = 'button';
+  mapUndo.hidden = true;
+  mapHead.append(mapTitle, mapHint, mapUndo);
   const map = element('div', 'deckMap');
   const sideCol = element('div', 'deckMapSide');
   const mainCol = element('div', 'deckMapMain');
@@ -720,8 +759,6 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     img: HTMLImageElement | null;
     name: HTMLElement;
     clear: HTMLElement;
-    /** Shown instead of the key picture when the key holds a folder. */
-    icon: HTMLElement | null;
   };
   const tileViews: TileView[] = [];
   const tilePaint = new Map<string, { sig: string; data: string }>();
@@ -734,6 +771,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
    * keys are the navigation bar and never take a sound.
    */
   let soundKeysShown = EMPTY_SNAPSHOT.soundKeys;
+  /** Where the bar sat after the last snapshot, so a hand-placed key redraws it. */
+  let navShown = '';
   /** The chip of the page that is on the deck, so it can be scrolled into view. */
   let onChip: HTMLElement | null = null;
 
@@ -788,122 +827,321 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     pageNext.disabled = few;
     pageRemove.disabled = few;
     pagesCard.classList.toggle('deckSlotsOff', !snapshot.enabled);
-  }
-
-  function pickerFor(tile: DeckTile): HTMLSelectElement | null {
-    return root.querySelector<HTMLSelectElement>(pickerSelector(tile));
-  }
-
-  function openPicker(tile: DeckTile): void {
-    const pick = pickerFor(tile);
-    if (!pick) return;
-    pick.focus();
-    const show = (pick as HTMLSelectElement & { showPicker?: () => void }).showPicker;
-    if (typeof show === 'function') {
-      try {
-        show.call(pick);
-        return;
-      } catch {
-        /* an engine without it falls through to a plain click */
-      }
+    // One step back only means something on the page where it was made.
+    if (undo && undo.page !== current) {
+      undo = null;
+      mapUndo.hidden = true;
     }
-    pick.click();
   }
 
   function clearControl(tile: DeckTile): void {
+    const before = currentValue(tile);
+    if (!before) return;
+    undo = { kind: tile.kind, index: tile.index, label: tile.label, value: before, page: pageNow() };
+    mapUndo.hidden = false;
+    mapUndo.title = `Put ${tile.label} back to ${describe(before)}`;
     void window.api.setDeckControl(tile.kind, tile.index, '').then(applyState);
   }
 
-  /** One key of the navigation bar: a fixed place, a fixed job, no picker. */
-  function buildNavTile(tile: DeckTile): TileView {
-    const job = tile.nav as DeckNavJob;
-    const node = element('div', `deckTile deckTile-${tile.kind} deckTileNav`);
-    node.dataset.control = tile.control;
-    node.dataset.nav = job;
-    node.setAttribute('role', 'button');
-    node.tabIndex = 0;
-    node.title = `Navigation (${tile.label}): the same as that key on the deck`;
-    node.append(element('span', 'deckTileIcon deckTileNavIcon', NAV_ICONS[job]));
-    const name = element('span', 'deckTileName', NAV_LABELS[job]);
-    node.append(name);
-    const go = (): void => pressNav(job);
-    node.addEventListener('click', go);
-    node.addEventListener('keydown', (event) => {
-      if (event.key !== 'Enter' && event.key !== ' ') return;
-      event.preventDefault();
-      go();
-    });
+  // ------------------------------------------------------------------- menu
+  // One menu at a time, beside the key it belongs to. A pick is sent to the
+  // deck layer at once; the card head keeps the value the key had before it, so
+  // one step back is always possible.
+  let menu: HTMLElement | null = null;
+  let menuFor: TileView | null = null;
+  let menuChoices: DeckMenuItem[] = [];
+  let menuIndex = 0;
+  const menuButtons = new Map<number, HTMLButtonElement>();
+  let undo: { kind: ControlKind; index: number; label: string; value: string; page: number } | null =
+    null;
 
-    const target = tile.kind === 'side' ? sideCol : tile.kind === 'encoder' ? encoderRow : keyGrid;
-    target.append(node);
-    return { tile, node, img: null, name, clear: element('span'), icon: null };
+  const MENU_FOOT = 'Arrow keys move · Enter applies · Escape closes';
+
+  /** The job the automatic bar put on this control, or null. */
+  function autoJobOf(tile: DeckTile): DeckNavJob | null {
+    if (tile.nav) return tile.nav;
+    return snapshot.nav.find((key) => key.kind === tile.kind && key.index === tile.index)?.job ?? null;
   }
 
+  /** What a key value means, in the words the user sees on the page. */
+  function describe(value: string): string {
+    const job = navJobOf(value);
+    if (job) return NAV_LABELS[job];
+    const folder = folderOf(value);
+    if (folder) return `folder ${folder.name}`;
+    return soundFor(value)?.name ?? 'empty';
+  }
+
+  /** The line under the key's name in the menu: where the key sits. */
+  function menuSub(tile: DeckTile): string {
+    const folder = snapshot.folders.find((entry) => entry.id === snapshot.openFolder);
+    const where = folder ? `folder ${folder.name}` : pages()[pageNow()]?.name ?? '';
+    return autoJobOf(tile) && !currentValue(tile) ? `${where} · from the bar` : where;
+  }
+
+  function markItem(): void {
+    for (const [at, node] of menuButtons) node.tabIndex = at === menuIndex ? 0 : -1;
+  }
+
+  function focusItem(): void {
+    menuButtons.get(menuIndex)?.focus();
+  }
+
+  function menuButton(item: DeckMenuItem, at: number): HTMLButtonElement {
+    const button = element('button', `deckMenuItem${item.on ? ' deckMenuItemOn' : ''}`);
+    button.type = 'button';
+    button.setAttribute('role', 'menuitemradio');
+    button.setAttribute('aria-checked', item.on ? 'true' : 'false');
+    button.tabIndex = -1;
+    button.append(
+      element('span', 'deckMenuIcon', item.icon),
+      element('span', 'deckMenuLabel', item.label),
+    );
+    if (item.hint) button.append(element('span', 'deckMenuHint', item.hint));
+    if (item.on) button.append(element('span', 'deckMenuTick', '✓'));
+    if (item.disabled) {
+      button.disabled = true;
+      return button;
+    }
+    button.addEventListener('click', () => applyPick(item));
+    button.addEventListener('pointerenter', () => {
+      menuIndex = at;
+      markItem();
+    });
+    return button;
+  }
+
+  function openMenu(view: TileView): void {
+    // A second click on the same key puts the menu away, like a click outside.
+    if (menuFor === view) {
+      closeMenu();
+      return;
+    }
+    closeMenu();
+    const tile = view.tile;
+    const auto = autoJobOf(tile);
+    const groups: DeckMenuGroup[] = deckMenu({
+      value: currentValue(tile),
+      auto,
+      sounds: ctx.sounds().map((sound) => ({ id: sound.id, name: sound.name, emoji: sound.emoji })),
+      folders: snapshot.folders.map((folder) => ({ id: folder.id, name: folder.name })),
+      // A navigation job goes on a screen key of a page, never inside a folder.
+      nav: tile.kind === 'key' && !snapshot.openFolder,
+    });
+    if (auto) {
+      for (const group of groups) {
+        for (const item of group.items) if (item.auto) item.hint = 'from the bar';
+      }
+    }
+
+    const panel = element('div', 'deckMenu');
+    panel.setAttribute('role', 'menu');
+    panel.setAttribute('aria-label', `What ${tile.label} does`);
+    const head = element('div', 'deckMenuHead');
+    head.append(element('strong', '', tile.label), element('span', '', menuSub(tile)));
+    const body = element('div', 'deckMenuBody');
+    menuButtons.clear();
+    menuChoices = menuItems(groups);
+    for (const group of groups) {
+      const box = element('div', 'deckMenuGroup');
+      box.append(element('span', 'deckMenuTitle', group.title));
+      for (const item of group.items) {
+        const at = item.disabled ? -1 : menuChoices.indexOf(item);
+        const button = menuButton(item, at);
+        if (at >= 0) menuButtons.set(at, button);
+        box.append(button);
+      }
+      body.append(box);
+    }
+    const foot = element('div', 'deckMenuFoot');
+    foot.append(element('span', '', MENU_FOOT));
+    panel.append(head, body, foot);
+    document.body.append(panel);
+
+    // It opens beside the key and flips when the key sits near the window edge.
+    const anchor = view.node.getBoundingClientRect();
+    const box = panel.getBoundingClientRect();
+    const spot = menuPlacement(
+      { x: anchor.left, y: anchor.top, width: anchor.width, height: anchor.height },
+      { width: box.width, height: box.height },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    panel.style.left = `${spot.x}px`;
+    panel.style.top = `${spot.y}px`;
+
+    menu = panel;
+    menuFor = view;
+    menuIndex = Math.max(0, menuChoices.findIndex((item) => item.on));
+    markItem();
+    focusItem();
+    view.node.classList.add('deckTileSelected', 'deckTileMenuOpen');
+    view.node.setAttribute('aria-expanded', 'true');
+    document.addEventListener('pointerdown', outsideClick, true);
+    document.addEventListener('keydown', menuKey, true);
+    window.addEventListener('resize', closeMenu);
+    window.addEventListener('scroll', closeMenu, true);
+  }
+
+  function closeMenu(): void {
+    if (!menu) return;
+    document.removeEventListener('pointerdown', outsideClick, true);
+    document.removeEventListener('keydown', menuKey, true);
+    window.removeEventListener('resize', closeMenu);
+    window.removeEventListener('scroll', closeMenu, true);
+    menu.remove();
+    menu = null;
+    const view = menuFor;
+    menuFor = null;
+    menuChoices = [];
+    menuButtons.clear();
+    if (view) {
+      view.node.classList.remove('deckTileSelected', 'deckTileMenuOpen');
+      view.node.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  /** A click anywhere but the menu puts it away; a click on a key opens its own. */
+  function outsideClick(event: PointerEvent): void {
+    const target = event.target as Node | null;
+    if (!menu || !target || menu.contains(target)) return;
+    closeMenu();
+  }
+
+  function menuKey(event: KeyboardEvent): void {
+    if (!menu) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      const view = menuFor;
+      closeMenu();
+      view?.node.focus();
+      return;
+    }
+    if (!menu.contains(event.target as Node)) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      menuButtons.get(menuIndex)?.click();
+      return;
+    }
+    const asked = event.key === 'Tab' ? (event.shiftKey ? 'ArrowUp' : 'ArrowDown') : event.key;
+    const next = stepMenu(menuIndex, menuChoices.length, asked);
+    if (next === menuIndex) return;
+    event.preventDefault();
+    menuIndex = next;
+    markItem();
+    focusItem();
+  }
+
+  /** One pick: saved at once, and one step back stays in the card head. */
+  function applyPick(item: DeckMenuItem): void {
+    const view = menuFor;
+    if (!view || item.disabled) return;
+    const tile = view.tile;
+    const before = currentValue(tile);
+    closeMenu();
+    if (item.value === before) return;
+    undo = { kind: tile.kind, index: tile.index, label: tile.label, value: before, page: pageNow() };
+    mapHint.textContent = `${tile.label}: ${describe(item.value)}`;
+    mapUndo.hidden = false;
+    mapUndo.title = `Put ${tile.label} back to ${describe(before)}`;
+    void window.api.setDeckControl(tile.kind, tile.index, item.value).then(applyState);
+  }
+
+  mapUndo.addEventListener('click', () => {
+    const last = undo;
+    if (!last) return;
+    undo = null;
+    mapUndo.hidden = true;
+    mapHint.textContent = 'click a key to change what it does';
+    void window.api.setDeckControl(last.kind, last.index, last.value).then(applyState);
+    ctx.toast(`${last.label} is back to ${describe(last.value)}.`);
+  });
+
   function buildTile(tile: DeckTile): TileView {
-    if (tile.nav) return buildNavTile(tile);
-    const node = element('div', `deckTile deckTile-${tile.kind}`);
+    const node = element('div', `deckTile deckTile-${tile.kind}${tile.nav ? ' deckTileNav' : ''}`);
     node.dataset.control = tile.control;
     node.setAttribute('role', 'button');
+    node.setAttribute('aria-haspopup', 'menu');
+    node.setAttribute('aria-expanded', 'false');
     node.tabIndex = 0;
-    node.title = `${tile.label}: click to pick a sound, right-click to clear it`;
+    node.title = `${tile.label}: click to change what it does`;
+    node.append(element('span', 'deckTileTag', tile.label));
 
     let img: HTMLImageElement | null = null;
     let icon: HTMLElement | null = null;
     if (tile.kind === 'key') {
+      // Every screen key, the bar included, shows the same kind of picture the
+      // deck gets, so a bar key and a hand-placed one never look different.
       img = element('img', 'deckTileImg');
       img.alt = '';
       img.width = KEY_SIZE;
       img.height = KEY_SIZE;
-      icon = element('span', 'deckTileIcon deckTileFolderIcon', '📁');
-      icon.hidden = true;
-      node.append(img, icon);
     } else {
       const icons = tile.kind === 'side' ? SIDE_ICONS : ENCODER_ICONS;
-      node.append(element('span', 'deckTileIcon', icons[tile.index]));
+      icon = element('span', 'deckTileIcon', icons[tile.index] ?? '•');
     }
-    const name = element('span', 'deckTileName', 'Empty');
+    const name = element('span', 'deckTileName', tile.nav ? NAV_LABELS[tile.nav] : 'Empty');
+    if (img) node.append(img);
+    if (icon) node.append(icon);
+    node.append(name);
+
     const clear = element('span', 'deckTileClear', '✕');
     clear.setAttribute('role', 'button');
     clear.setAttribute('aria-label', `Clear ${tile.label}`);
-    node.append(name, clear);
+    node.append(clear);
+    clear.addEventListener('click', (event) => {
+      event.stopPropagation();
+      clearControl(tile);
+    });
 
+    const view: TileView = { tile, node, img, name, clear };
     node.addEventListener('click', (event) => {
-      if (event.target === clear) {
-        clearControl(tile);
-        return;
-      }
-      // A key that holds a folder opens it, like that key does on the deck.
-      const folder = folderOf(currentValue(tile));
-      if (folder) {
-        changeFolder({ type: 'open', id: folder.id });
-        return;
-      }
-      openPicker(tile);
+      if (event.target === clear) return;
+      openMenu(view);
     });
     node.addEventListener('contextmenu', (event) => {
       event.preventDefault();
-      clearControl(tile);
+      openMenu(view);
     });
     node.addEventListener('keydown', (event) => {
       if (event.key !== 'Enter' && event.key !== ' ') return;
       event.preventDefault();
-      openPicker(tile);
+      openMenu(view);
     });
 
     const target = tile.kind === 'side' ? sideCol : tile.kind === 'encoder' ? encoderRow : keyGrid;
     target.append(node);
-    return { tile, node, img, name, clear, icon };
+    return view;
   }
 
-  function tileImage(key: string, sound: Sound | null, playing: boolean): string {
-    const sig = sound
-      ? `${sound.id}|${sound.name}|${sound.emoji}|${sound.color ?? ''}|${playing}`
-      : `empty|${playing}`;
+  /** One key picture, drawn only when its look changed. */
+  function paintOnce(key: string, sig: string, make: () => string): string {
     const held = tilePaint.get(key);
     if (held && held.sig === sig) return held.data;
-    const data = keyImage(sound, playing, false, 0, active);
+    const data = make();
     tilePaint.set(key, { sig, data });
     return data;
+  }
+
+  /** The picture of one key on the page, the same one the deck gets. */
+  function pictureOf(tile: DeckTile, value: string, playing: boolean): string {
+    const job = tile.nav ?? navJobOf(value);
+    const folder = job ? null : folderOf(value);
+    const sound = job || folder ? null : soundFor(value);
+    if (job) {
+      return paintOnce(tile.control, `nav|${job}`, () =>
+        plateImage(NAV_ICONS[job], NAV_LABELS[job], NAV_ACCENT, 0, active),
+      );
+    }
+    if (folder) {
+      return paintOnce(tile.control, `folder|${folder.id}|${folder.name}`, () =>
+        plateImage('📁', folder.name, FOLDER_ACCENT, 0, active),
+      );
+    }
+    return paintOnce(
+      tile.control,
+      `sound|${value}|${sound?.name ?? ''}|${sound?.emoji ?? ''}|${sound?.color ?? ''}|${playing}`,
+      () => keyImage(sound, playing, false, 0, active),
+    );
   }
 
   function paintTiles(): void {
@@ -912,31 +1150,38 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       if (view.tile.nav) {
         // The bar never changes place: it only says whether back has work to do.
         view.node.classList.toggle('deckTileNavBusy', view.tile.nav === 'back' && snapshot.openFolder !== '');
+        view.clear.hidden = true;
+        if (view.img) {
+          const data = pictureOf(view.tile, '', false);
+          if (data && view.img.getAttribute('src') !== data) view.img.setAttribute('src', data);
+        }
         continue;
       }
       const raw = currentValue(view.tile);
-      const folder = folderOf(raw);
-      const sound = folder ? null : soundFor(raw);
+      const job = navJobOf(raw);
+      const folder = job ? null : folderOf(raw);
+      const sound = job || folder ? null : soundFor(raw);
       const playing = sound ? ctx.isPlaying(sound.id) : false;
       const open = folder ? snapshot.openFolder === folder.id : false;
       view.node.classList.toggle('deckTilePlaying', playing);
-      view.node.classList.toggle('deckTileEmpty', !sound && !folder);
+      view.node.classList.toggle('deckTileEmpty', !sound && !folder && !job);
       view.node.classList.toggle('deckTileFolder', Boolean(folder));
       view.node.classList.toggle('deckTileFolderOpen', open);
+      view.node.classList.toggle('deckTileNav', Boolean(job));
       // A side key or an encoder with no sound still has a job; the tile says which.
       const short = view.tile.kind === 'side' ? SIDE_SHORT : ENCODER_SHORT;
-      view.name.textContent = folder
-        ? `${open ? '↩ ' : ''}${folder.name}`
-        : sound
-          ? sound.name
-          : view.tile.kind === 'key'
-            ? 'Empty'
-            : short[view.tile.index] ?? 'Empty';
+      view.name.textContent = job
+        ? NAV_LABELS[job]
+        : folder
+          ? `${open ? '↩ ' : ''}${folder.name}`
+          : sound
+            ? sound.name
+            : view.tile.kind === 'key'
+              ? 'Empty'
+              : short[view.tile.index] ?? 'Empty';
       view.clear.hidden = !raw;
-      if (view.icon) view.icon.hidden = !folder;
       if (view.img) {
-        view.img.hidden = Boolean(folder);
-        const data = tileImage(view.tile.control, sound, playing);
+        const data = pictureOf(view.tile, raw, playing);
         if (data && view.img.getAttribute('src') !== data) view.img.setAttribute('src', data);
       }
     }
@@ -1050,45 +1295,68 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
     for (const row of rows) {
       const raw = currentId(row);
-      const folder = folderOf(raw);
-      const id = folder ? '' : raw;
+      const job = row.kind === 'key' ? navJobOf(raw) : null;
+      const folder = job ? null : folderOf(raw);
+      const id = folder || job ? '' : raw;
       const sound = soundFor(id);
       const selected = row.kind === 'key' && row.index === snapshot.selected;
+      const onPage = row.kind === 'key' && !snapshot.openFolder;
 
       // Names are prefixed: a bare `empty` or `selected` already means
       // something else in this app's stylesheet.
       row.row.classList.toggle('deckSlotSelected', selected);
-      row.row.classList.toggle('deckSlotFree', !sound && !folder);
+      row.row.classList.toggle('deckSlotFree', !sound && !folder && !job);
       row.row.classList.toggle('deckSlotFolder', Boolean(folder));
+      row.row.classList.toggle('deckSlotNav', Boolean(job));
       if (row.badge) row.badge.hidden = !selected;
       if (row.job) row.job.hidden = Boolean(sound);
       row.clear.disabled = !raw;
 
-      if (row.preview) {
+      if (row.preview && !folder && !job) {
         const data = keyImage(sound, sound ? ctx.isPlaying(sound.id) : false, selected, 0, active);
         if (data && row.preview.getAttribute('src') !== data) row.preview.setAttribute('src', data);
       }
       // A row built after a model change has no list yet, even when it has no sound.
-      const chosen = folder ? raw : sound ? id : '';
+      const chosen = folder || job ? raw : sound ? id : '';
       if (rebuild || !row.pick.options.length || row.pick.value !== chosen) {
-        // Inside a folder a key holds a sound only: folders never nest.
-        fillOptions(row.pick, chosen, row.kind === 'key' && !snapshot.openFolder);
+        // Inside a folder a key holds a sound only: folders never nest, and a
+        // navigation job goes on a page key.
+        fillOptions(row.pick, chosen, onPage, onPage);
       }
     }
     paintTiles();
   }
 
+  /** The navigation jobs the user put on the page that is on the deck. */
+  function manualNav(): { job: DeckNavJob; index: number }[] {
+    const found: { job: DeckNavJob; index: number }[] = [];
+    (pages()[pageNow()]?.keys ?? []).forEach((value, index) => {
+      const job = navJobOf(value);
+      if (job) found.push({ job, index });
+    });
+    return found;
+  }
+
   /** The bar under the page bar: the same three presses as on the deck. */
   function renderNav(): void {
-    for (const [job, button] of navButtons) {
-      button.hidden = !snapshot.nav.some((key) => key.job === job);
-    }
     const bar = snapshot.nav;
-    navWhere.textContent = !bar.length
-      ? 'this deck has no keys to spare'
-      : bar.every((key) => key.kind === 'side')
+    const placed = snapshot.openFolder ? [] : manualNav();
+    for (const [job, button] of navButtons) {
+      button.hidden =
+        !bar.some((key) => key.job === job) && !placed.some((entry) => entry.job === job);
+    }
+    const whereBar = bar.length
+      ? bar.every((key) => key.kind === 'side')
         ? 'on the side keys'
-        : `on key${bar.length === 1 ? '' : 's'} ${bar.map((key) => key.index + 1).join(', ')}`;
+        : `on key${bar.length === 1 ? '' : 's'} ${bar.map((key) => key.index + 1).join(', ')}`
+      : '';
+    const whereHand = placed.length
+      ? `${placed.length} placed by hand on key${placed.length === 1 ? '' : 's'} ${placed
+          .map((entry) => entry.index + 1)
+          .join(', ')}`
+      : '';
+    navWhere.textContent =
+      [whereBar, whereHand].filter(Boolean).join(' · ') || 'this deck has no keys to spare';
     navCard.classList.toggle('deckSlotsOff', !snapshot.enabled);
   }
 
@@ -1158,17 +1426,19 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     const images: { slot: number; data: string }[] = [];
     for (let slot = 0; slot < active.displays; slot += 1) {
       const raw = snapshot.slots[slot] ?? '';
-      const navJob = snapshot.nav.find((key) => key.kind === 'key' && key.index === slot)?.job ?? null;
-      const folder = navJob ? null : folderOf(raw);
-      const sound = navJob || folder ? null : soundFor(raw);
+      const barJob = snapshot.nav.find((key) => key.kind === 'key' && key.index === slot)?.job ?? null;
+      // A job the user placed by hand draws the same plate as a bar key.
+      const job: DeckNavJob | null = barJob ?? (navJobOf(raw) || null);
+      const folder = job ? null : folderOf(raw);
+      const sound = job || folder ? null : soundFor(raw);
       const playing = sound ? ctx.isPlaying(sound.id) : false;
       // A navigation key and a folder key have their own picture, the same on
       // the deck as on this page.
       const picture = (rotation: 0 | 90 | 180 | 270): string =>
-        navJob
-          ? plateImage(NAV_ICONS[navJob], NAV_LABELS[navJob], '#7c5cff', rotation, active)
+        job
+          ? plateImage(NAV_ICONS[job], NAV_LABELS[job], NAV_ACCENT, rotation, active)
           : folder
-            ? plateImage('📁', folder.name, '#fbbf24', rotation, active)
+            ? plateImage('📁', folder.name, FOLDER_ACCENT, rotation, active)
             : keyImage(sound, playing, slot === snapshot.selected, rotation, active);
       const data = picture(active.image.rotation);
       if (!data) continue;
@@ -1193,6 +1463,9 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     const nextSoundKeys = Math.max(0, Math.trunc(Number(next.soundKeys ?? nextModel.displays)));
     const barChanged = nextSoundKeys !== soundKeysShown;
     soundKeysShown = nextSoundKeys;
+    // Where the bar sits can move without the key count changing, when a job is
+    // placed by hand or a hand-placed key is emptied, so the bar is watched too.
+    const navSig = (next.nav ?? []).map((key) => `${key.kind}${key.index}${key.job}`).join(',');
     snapshot = {
       ...next,
       folders: next.folders ?? [],
@@ -1204,11 +1477,13 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       encoders: Array.from({ length: 3 }, (_, index) => next.encoders?.[index] ?? ''),
     };
     active = nextModel;
-    if (modelChanged || barChanged) {
+    if (modelChanged || barChanged || navSig !== navShown) {
       shown.clear();
+      closeMenu();
       rebuildRows();
       rebuildTiles();
     }
+    navShown = navSig;
     if (!wasConnected && snapshot.status === 'connected') shown.clear();
     if (!snapshot.enabled) holds.clear();
     renderStatus();

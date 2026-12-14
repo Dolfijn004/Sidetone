@@ -1,10 +1,10 @@
 // The drawing on the Deck page: every control in its real place, and a click on
-// a tile that leads to the picker of that same control.
+// a tile that opens the menu of that same control.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
-const { DECK_LAYOUT, ENCODER_LABELS, SIDE_LABELS, buildDeckLayout, controlId, pickerSelector, tileLabel, tilesOf } =
+const { DECK_LAYOUT, ENCODER_LABELS, SIDE_LABELS, buildDeckLayout, controlId, tileLabel, tilesOf } =
   await import('../dist/renderer/deck-layout.js');
 
 test('the drawing carries every control exactly once', () => {
@@ -87,19 +87,15 @@ test('a tile is called the same as its list row', () => {
   assert.equal(tileLabel('encoder', 0), ENCODER_LABELS[0]);
 });
 
-test('a click on a tile points at the picker of that same control', () => {
-  const tile = tilesOf('key')[3];
-  assert.equal(pickerSelector(tile), '[data-control="key-3"]');
-  assert.equal(
-    pickerSelector(tilesOf('encoder')[2]),
-    '[data-control="encoder-2"]',
-    'and the encoders find theirs too',
-  );
+test('a tile is named the same as its list row', () => {
+  assert.equal(tilesOf('key')[3].control, 'key-3');
+  assert.equal(tilesOf('encoder')[2].control, 'encoder-2', 'and the encoders have theirs too');
 
-  // The list rows carry the same name, so the selector cannot miss.
+  // The tile and the list row take the name from the same helper, so the two
+  // can never drift apart.
   const source = readFileSync(new URL('../src/deck.ts', import.meta.url), 'utf8');
   assert.match(source, /pick\.dataset\.control = controlId\(kind, index\)/);
-  assert.match(source, /root\.querySelector<HTMLSelectElement>\(pickerSelector\(tile\)\)/);
+  assert.match(source, /node\.dataset\.control = tile\.control/);
 });
 
 test('the built page draws the deck and lights up what plays', () => {
@@ -107,7 +103,7 @@ test('the built page draws the deck and lights up what plays', () => {
   for (const part of ['deckMap', 'deckMapKeys', 'deckMapSide', 'deckMapEncoders', 'deckTilePlaying']) {
     assert.ok(deck.includes(part), `${part} is in the built page`);
   }
-  assert.ok(deck.includes('showPicker'), 'a click opens the real picker');
-  assert.ok(deck.includes('contextmenu'), 'a right-click clears the assignment');
+  assert.ok(deck.includes('deckMenu'), 'a click opens the menu of that key');
+  assert.ok(deck.includes('contextmenu'), 'a right-click opens the same menu');
   assert.ok(deck.includes('The deck in front of you'), 'the drawing has its own heading');
 });

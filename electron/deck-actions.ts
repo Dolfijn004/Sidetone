@@ -16,11 +16,27 @@
  * take the place of the page for a while; back closes it again. A folder holds
  * sounds and never another folder.
  *
+ * A key can hold one of the bar's jobs instead: the page before, the page after
+ * or back, placed by hand. Such a key keeps `nav:<job>`. The automatic bar gives
+ * that job up, so no job sits on two keys and no press does two things.
+ *
  * A press and a release are separate actions: the window needs the release to
  * stop repeating while a control stays down.
  */
-import { navPlan, type DeckNavJob } from './deck-nav.js';
+import {
+  navJobOf,
+  navPlan,
+  navRef,
+  withoutJobs,
+  type DeckNavJob,
+  type DeckNavPlan,
+  type NavModel,
+} from './deck-nav.js';
 import { SLOT_COUNT, type DeckInput } from './deck-protocol.js';
+
+// The value encodings of a key live with the bar and the folder list, so the
+// deck layer, the page and the tests all read a key the same way.
+export { NAV_PREFIX, navJobOf, navRef } from './deck-nav.js';
 
 export type DeckVolumeTarget = 'sounds' | 'master';
 
@@ -95,7 +111,7 @@ export type DeckProfile = {
   openFolder: string;
 };
 
-export const DECK_STATE_VERSION = 5;
+export const DECK_STATE_VERSION = 6;
 export const SIDE_COUNT = 3;
 export const ENCODER_COUNT = 3;
 export const DECK_REPEAT_MS = 150;
@@ -368,7 +384,8 @@ export function controlSound(state: DeckState, kind: DeckControlKind, index: num
   if (!Number.isInteger(index) || index < 0 || index >= CONTROL_COUNT[kind]) return '';
   if (kind === 'key') {
     const value = keyValue(state, index);
-    return folderIdOf(value) ? '' : value;
+    // A folder and a navigation job are both "not a sound".
+    return folderIdOf(value) || navJobOf(value) ? '' : value;
   }
   return state[kind === 'side' ? 'side' : 'encoders'][index] ?? '';
 }
@@ -387,6 +404,17 @@ export function setControlSound(
   if (!isControlKind(kind)) return state;
   if (!Number.isInteger(index) || index < 0 || index >= CONTROL_COUNT[kind]) return state;
   const id = typeof soundId === 'string' ? soundId.trim() : '';
+  const navJob = navJobOf(id);
+  if (navJob) {
+    // A navigation job sits on a screen key of the page. A folder holds sounds
+    // only, and a side key or an encoder already has its own job.
+    if (kind !== 'key' || state.openFolder) return state;
+    const pages = [...state.pages];
+    const keys = pages[state.page].keys.map((key) => (navJobOf(key) === navJob ? '' : key));
+    keys[index] = navRef(navJob);
+    pages[state.page] = { ...pages[state.page], keys };
+    return { ...state, pages };
+  }
   const folderId = folderIdOf(id);
   if (folderId && !folderById(state, folderId)) return state;
   if (kind === 'key') {
@@ -493,6 +521,41 @@ export function removePage(state: DeckState, index: number): DeckState {
 
 // -------------------------------------------------------------- navigation
 
+/** One navigation job a user put on a screen key of the visible page. */
+export type ManualNavKey = { job: DeckNavJob; index: number };
+
+/**
+ * The jobs the user placed by hand on the page that is on the deck, in key
+ * order. Inside a folder there are none: a folder holds sounds only.
+ */
+export function manualNavKeys(state: DeckState): ManualNavKey[] {
+  if (state.openFolder) return [];
+  const keys = pageKeys(state);
+  const found: ManualNavKey[] = [];
+  for (let index = 0; index < keys.length; index += 1) {
+    const job = navJobOf(keys[index]);
+    if (job) found.push({ job, index });
+  }
+  return found;
+}
+
+/**
+ * The bar for the page that is on the deck. A job the user placed by hand takes
+ * its place out of the automatic bar; the other jobs keep theirs, so the bar
+ * never moves under the user's fingers more than it has to. Inside a folder the
+ * automatic bar is whole again, because back has to be able to close it.
+ */
+export function navPlanFor(state: DeckState, model: NavModel): DeckNavPlan {
+  const auto = navPlan(model);
+  if (state.openFolder) return auto;
+  const displays = Math.max(0, Math.trunc(model.displays));
+  const jobs = manualNavKeys(state)
+    .filter((key) => key.index < displays)
+    .map((key) => key.job);
+  if (!jobs.length) return auto;
+  return withoutJobs(auto, jobs);
+}
+
 export type NavOutcome = {
   state: DeckState;
   /** Back on the first page has nothing left to go back to: it stops all. */
@@ -546,13 +609,18 @@ export function actionForInput(
   counts: DeckCounts = DEFAULT_COUNTS,
 ): DeckAction | null {
   const screens = Math.max(0, Math.trunc(counts.keys));
-  const plan = navPlan({ displays: screens, side: counts.side });
+  // A job placed by hand takes its place out of the automatic bar, so one press
+  // never does two things.
+  const plan = navPlanFor(state, { displays: screens, side: counts.side });
 
   if (input.type === 'key') {
     if (input.index < screens) {
       const nav = plan.keys.find((key) => key.kind === 'key' && key.index === input.index);
       if (nav) return input.down ? { type: 'nav', job: nav.job } : null;
       const value = keyValue(state, input.index);
+      // A key the user gave a navigation job to does that job, wherever it sits.
+      const navJob = navJobOf(value);
+      if (navJob) return input.down ? { type: 'nav', job: navJob } : null;
       const folder = folderIdOf(value);
       if (folder) return input.down && folderById(state, folder) ? { type: 'folder', folder } : null;
       if (!value) return null;
