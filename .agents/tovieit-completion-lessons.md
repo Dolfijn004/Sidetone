@@ -59,3 +59,16 @@ retried. Next time: size the fleet to the cap before promising a number, run wav
 at most five, and write in the plan which slots the lead answers itself. Report "ran"
 as the number of surviving agents, with the refused slot named, never as the requested
 number. Evidence: `workers.md` row 15, PR #14.
+
+## See the real main process with a temp profile
+
+2026-12-14, deck undo (`feat/deck-undo`). The page can be checked with a fake `window.api`,
+but that proves nothing about the main process, the IPC or the file. The app already reads
+`SIDETONE_USER_DATA`, so a live check can run the real app on a throwaway profile: write a
+`deck.json` there, start `electron . --remote-debugging-port=…` with that variable, click
+the real buttons through CDP, and read the file back afterwards. That is how the undo was
+seen to write the whole board again, not just how the line looked.
+
+Next time a change touches the main process and the window, do this instead of a fake-api
+harness: it is the same amount of work and it is evidence for both halves. Evidence:
+`docs/deck/deck-undo-line.jpg`, `docs/deck/deck-undo-done.jpg`, PR #15.
