@@ -139,9 +139,51 @@ AppImage is asked once more after its in-app update: the job downloads the AppIm
 last release, starts it in a privileged container (the update needs a real FUSE mount),
 points its feed at the new build, and checks the window class of the file the update leaves
 behind. The four cases run at the same time, and the run page lists each case with the
-window class it read; a case that fails shows its last lines there. Only the real window
-link is left to measure: the window that the menu
-starts, on X11 and on Wayland.
+window class it read; a case that fails shows its last lines there. The window that the menu
+starts was measured once on a real GNOME desktop, on X11 and on Wayland; see "Real desktop
+menu link" below.
+
+## Real desktop menu link, Ubuntu 24.04.5 (2026-12-14)
+
+This run used a real GNOME desktop, not Xvfb: an Ubuntu 24.04.5 LTS VM (VirtualBox 7.2,
+GNOME Shell 46.0), logged in twice, once on X11 and once on Wayland. The file was
+`Sidetone-1.0.15.deb` (87 MB, sha256 `ac4edbf9…`), installed with `apt-get install`.
+
+The app was started with `gtk-launch sidetone`. That reads
+`/usr/share/applications/sidetone.desktop` and runs its `Exec` line, the same file the GNOME
+menu shows. `tests/desktop/menu-link-check.sh` does this and compares the two class values.
+
+| Check | X11 session | Wayland session |
+| --- | --- | --- |
+| Session | `type=x11`, display `:1` | `type=wayland`, display `:0` (XWayland) |
+| Install | `apt-get install` exit 0, version 1.0.15 | the same install |
+| Entry | `Name=Sidetone`, `Exec=/opt/sidetone/sidetone %U`, `StartupWMClass=Sidetone` | same |
+| `desktop-file-validate` | ok | ok |
+| Start from the entry | window titled `sidetone`, on screen | window titled `sidetone`, on screen |
+| `WM_CLASS` | `"sidetone" "Sidetone"` | `"sidetone" "Sidetone"` |
+| Link | the class equals `StartupWMClass=Sidetone` | the class equals `StartupWMClass=Sidetone` |
+| Native Wayland app id | not used | `sidetone` |
+
+On Wayland the window that the entry starts is an XWayland client, so it still has
+`WM_CLASS`, and that class is what links it to the entry.
+
+The native Wayland backend was run once by hand, because the entry's `Exec` line carries no
+such flag:
+
+```bash
+WAYLAND_DEBUG=client /opt/sidetone/sidetone --ozone-platform=wayland
+```
+
+That window opens no X window (`xdotool search` finds none), so it has no `WM_CLASS`. The
+window sends its own app id, and `WAYLAND_DEBUG=client` prints it:
+
+```
+-> xdg_toplevel#41.set_app_id("sidetone")
+-> xdg_toplevel#41.set_title("Sidetone")
+```
+
+`sidetone` is the entry name without `.desktop`, the name that `desktopName` sets in
+`package.json`. That is the rule a desktop uses to link a Wayland window to its menu entry.
 
 ## AppImage entry
 
@@ -162,9 +204,14 @@ entry and the icon (`AppImageLauncher`, `appimaged`) has both.
 
 ## Not tested
 
-- A real desktop session: GNOME, KDE, XFCE and Wayland. Every run used Xvfb.
-- A real desktop menu and its launcher: GNOME, KDE, Walker or Rofi. The entry itself was
-  read and started with `gtk-launch`, which reads the same file.
+- A real desktop session: only GNOME was run, once on X11 and once on Wayland on Ubuntu
+  24.04.5. KDE, XFCE and every other distro still ran only on Xvfb.
+- A desktop menu itself: the entry was started with `gtk-launch`, which reads the same file
+  the GNOME menu shows. Clicking the icon in the app grid was not part of the run, and no
+  other launcher (KDE, Walker, Rofi) was tried.
+- The shell's own window list: `org.gnome.Shell.Introspect.GetWindows` answers only the
+  desktop portals, so the app id above comes from the Wayland protocol and the link follows
+  from the naming rule. No shell reply confirmed the match.
 - openSUSE: the rpm installed on Fedora only.
 - A visible tray icon on Debian (no `stalonetray` in its archive) and on a
   desktop that has no appindicator host.
