@@ -157,7 +157,7 @@ export function moveByOffset(id: string, delta: number): void {
 export function bindPadDrag(pad: HTMLElement, sound: Sound): void {
   pad.addEventListener('dragstart', (event) => {
     libraryState.dragging = sound.id;
-    pad.classList.add('libraryState.dragging');
+    pad.classList.add('dragging');
     if (event.dataTransfer) {
       event.dataTransfer.effectAllowed = 'move';
       event.dataTransfer.setData('text/plain', sound.id);
@@ -165,7 +165,7 @@ export function bindPadDrag(pad: HTMLElement, sound: Sound): void {
   });
   pad.addEventListener('dragend', () => {
     libraryState.dragging = null;
-    pad.classList.remove('libraryState.dragging');
+    pad.classList.remove('dragging');
     clearDropMarks();
   });
   pad.addEventListener('dragover', (event) => {
