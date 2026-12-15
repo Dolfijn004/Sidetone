@@ -43,6 +43,39 @@ const DEFAULT_PLAY: PlayOptions = {
   trimEnd: 1,
 };
 
+export type PreviewOptions = {
+  /** Fraction of the file to start from; defaults to the trim start. */
+  from?: number;
+  /** Wall-clock seconds before the preview stops by itself. */
+  maxSeconds?: number;
+  /** Overrides the pad's loop setting for this preview. */
+  loop?: boolean;
+};
+
+type PreviewState = {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  ctx: DeviceContext;
+  startedAt: number;
+  begin: number;
+  loopStart: number;
+  loopEnd: number;
+  loop: boolean;
+  speed: number;
+  duration: number;
+  soundId: string;
+  token: number;
+};
+
+type PlaybackVoice = {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  trimBegin: number;
+  begin: number;
+  endAt: number;
+  speed: number;
+};
+
 function playOptions(sound: Sound): PlayOptions {
   return {
     volume: sound.volume,
@@ -86,6 +119,9 @@ export class AudioEngine {
   private voices = new Map<AudioBufferSourceNode, Voice>();
   private settings: Settings | null = null;
   private ducked = false;
+  private previewState: PreviewState | null = null;
+  private previewRequest = 0;
+  private previewSeq = 0;
 
   onVoices: ((count: number) => void) | null = null;
   onNotice: ((message: string) => void) | null = null;
@@ -260,6 +296,96 @@ export class AudioEngine {
     return played;
   }
 
+  /** True while a local editor preview is playing. */
+  isPreviewing(): boolean {
+    return this.previewState !== null;
+  }
+
+  /** The preview position as a fraction of the file, or null when nothing previews. */
+  previewFraction(): number | null {
+    const state = this.previewState;
+    if (!state) return null;
+    const elapsed = Math.max(0, state.ctx.currentTime - state.startedAt) * state.speed;
+    let pos = state.begin + elapsed;
+    if (state.loop) {
+      const span = Math.max(0.02, state.loopEnd - state.loopStart);
+      if (pos >= state.loopEnd) pos = state.loopStart + ((pos - state.loopStart) % span);
+    } else if (pos >= state.loopEnd) {
+      return null;
+    }
+    return Math.max(0, Math.min(1, pos / Math.max(0.001, state.duration)));
+  }
+
+  /**
+   * Play a pad in the monitor output only, for the sound editor. It uses the same
+   * settings as playback but never touches the board or the pad voice count. Starting
+   * a preview stops the previous one; `stopPreview()` also cancels a pending start.
+   */
+  async preview(sound: Sound, options: PreviewOptions = {}): Promise<boolean> {
+    this.stopPreview();
+    const request = this.previewRequest;
+    await this.resume();
+    if (request !== this.previewRequest) return false;
+    const ctx = this.monitor;
+    const bus = this.previewBus;
+    if (!ctx || !bus) return false;
+    const buffer = await this.buffer(sound, 'monitor');
+    if (!buffer || request !== this.previewRequest) return false;
+
+    const base = playOptions(sound);
+    const loop = options.loop === undefined ? base.loop : options.loop;
+    const voice = this.beginPlayback(ctx, bus, buffer, { ...base, loop }, options.from);
+    const token = (this.previewSeq += 1);
+    const { source, gain, begin, endAt, trimBegin, speed } = voice;
+    if (options.maxSeconds && options.maxSeconds > 0) {
+      const wall = loop ? options.maxSeconds : Math.min(options.maxSeconds, Math.max(0, (endAt - begin) / speed));
+      if (wall > 0) source.stop(ctx.currentTime + wall);
+    }
+    source.onended = () => {
+      try {
+        source.disconnect();
+        gain.disconnect();
+      } catch {
+        /* ignore */
+      }
+      if (this.previewState?.token === token) this.previewState = null;
+    };
+    this.previewState = {
+      source,
+      gain,
+      ctx,
+      startedAt: ctx.currentTime,
+      begin,
+      loopStart: trimBegin,
+      loopEnd: endAt,
+      loop,
+      speed,
+      duration: buffer.duration,
+      soundId: sound.id,
+      token,
+    };
+    return true;
+  }
+
+  stopPreview(): void {
+    this.previewRequest += 1;
+    const state = this.previewState;
+    if (!state) return;
+    this.previewState = null;
+    const now = state.ctx.currentTime;
+    try {
+      state.gain.gain.cancelScheduledValues(now);
+      state.gain.gain.setTargetAtTime(STOP_SILENCE, now, STOP_TIME_CONSTANT);
+    } catch {
+      /* ignore */
+    }
+    try {
+      state.source.stop(now + STOP_FADE_SECONDS);
+    } catch {
+      /* ignore */
+    }
+  }
+
   /**
    * Decode the pads on screen ahead of the first click. Sequential on purpose:
    * a burst of parallel decodes is slower than one at a time and can stall the UI.
@@ -298,6 +424,7 @@ export class AudioEngine {
   }
 
   async stopAll(): Promise<void> {
+    this.stopPreview();
     this.fadeOutVoices([...this.voices]);
   }
 
@@ -338,45 +465,7 @@ export class AudioEngine {
     options: PlayOptions,
     soundId?: string,
   ): void {
-    const source = ctx.createBufferSource();
-    source.buffer = buffer;
-
-    const speed = Math.max(0.25, Math.min(4, Number.isFinite(options.speed) && options.speed > 0 ? options.speed : 1));
-    source.playbackRate.value = speed;
-
-    const duration = buffer.duration;
-    const startAt = Math.max(0, Math.min(duration * options.trimStart, Math.max(0, duration - 0.02)));
-    const endAt = Math.min(duration, Math.max(startAt + 0.02, duration * options.trimEnd));
-    const level = Math.max(0, Math.min(2, options.volume));
-    const boost = options.normalize ? (options.loudnessGain ?? this.normalizationGain(buffer)) : 1;
-    const volume = Math.max(0.0001, Math.min(4, level * boost));
-
-    const playSeconds = Math.max(0.02, (endAt - startAt) / speed);
-    const fadeIn = Math.max(0, Math.min(5, options.fadeIn));
-    const fadeOut = Math.max(0, Math.min(5, options.fadeOut));
-    const fadeInSeconds = fadeIn > 0 ? Math.min(fadeIn, playSeconds * 0.9) : 0;
-
-    const gain = ctx.createGain();
-    const now = ctx.currentTime;
-    gain.gain.setValueAtTime(fadeInSeconds > 0 ? 0.0001 : volume, now);
-    if (fadeInSeconds > 0) gain.gain.linearRampToValueAtTime(volume, now + fadeInSeconds);
-    if (!options.loop && fadeOut > 0 && playSeconds > 0.08) {
-      const fadeFrom = Math.max(now + fadeInSeconds, now + playSeconds - fadeOut);
-      gain.gain.setValueAtTime(volume, fadeFrom);
-      gain.gain.linearRampToValueAtTime(0.0001, now + playSeconds);
-    }
-
-    source.connect(gain).connect(bus);
-
-    if (options.loop) {
-      source.loop = true;
-      source.loopStart = startAt;
-      source.loopEnd = endAt;
-      source.start(0, startAt);
-    } else {
-      source.start(0, startAt, Math.max(0.02, endAt - startAt));
-    }
-
+    const { source, gain } = this.beginPlayback(ctx, bus, buffer, options);
     this.voices.set(source, { gain, ctx, soundId });
     this.emitVoices();
 
@@ -390,6 +479,85 @@ export class AudioEngine {
       this.voices.delete(source);
       this.emitVoices();
     };
+  }
+
+  /**
+   * Create one source and gain, schedule the fades and start it. `fromFraction` lets a
+   * preview start in the middle of the trimmed region; pad playback leaves it unset.
+   */
+  private beginPlayback(
+    ctx: DeviceContext,
+    bus: GainNode,
+    buffer: AudioBuffer,
+    options: PlayOptions,
+    fromFraction?: number,
+  ): PlaybackVoice {
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+
+    const speed = Math.max(0.25, Math.min(4, Number.isFinite(options.speed) && options.speed > 0 ? options.speed : 1));
+    source.playbackRate.value = speed;
+
+    const duration = buffer.duration;
+    const trimStart = Math.max(0, Math.min(1, Number.isFinite(options.trimStart) ? options.trimStart : 0));
+    const trimEnd = Math.max(trimStart, Math.min(1, Number.isFinite(options.trimEnd) ? options.trimEnd : 1));
+    const trimBegin = Math.max(0, Math.min(duration * trimStart, Math.max(0, duration - 0.02)));
+    const endAt = Math.min(duration, Math.max(trimBegin + 0.02, duration * trimEnd));
+    const begin =
+      fromFraction === undefined
+        ? trimBegin
+        : Math.max(trimBegin, Math.min(endAt - 0.02, duration * Math.max(0, Math.min(1, fromFraction))));
+    const level = Math.max(0, Math.min(2, options.volume));
+    const boost = options.normalize ? (options.loudnessGain ?? this.normalizationGain(buffer)) : 1;
+    const volume = Math.max(0.0001, Math.min(4, level * boost));
+
+    const totalWall = Math.max(0.02, (endAt - trimBegin) / speed);
+    const offsetWall = Math.max(0, (begin - trimBegin) / speed);
+    const remainingWall = Math.max(0.02, (endAt - begin) / speed);
+    const fadeIn = Math.max(0, Math.min(5, options.fadeIn));
+    const fadeOut = Math.max(0, Math.min(5, options.fadeOut));
+    const fadeInSeconds = fadeIn > 0 ? Math.min(fadeIn, totalWall * 0.9) : 0;
+
+    const gain = ctx.createGain();
+    const now = ctx.currentTime;
+    let startLevel = volume;
+    let fadeInLeft = 0;
+    if (fadeInSeconds > 0 && offsetWall < fadeInSeconds) {
+      fadeInLeft = fadeInSeconds - offsetWall;
+      startLevel = Math.max(0.0001, Math.min(volume, volume * (offsetWall / fadeInSeconds)));
+    }
+    let fadeOutAt = Number.POSITIVE_INFINITY;
+    if (!options.loop && fadeOut > 0 && totalWall > 0.08) {
+      const fadeOutStart = Math.max(fadeInSeconds, totalWall - fadeOut);
+      if (offsetWall >= fadeOutStart) {
+        const left = Math.max(0, totalWall - offsetWall);
+        const span = Math.max(0.001, totalWall - fadeOutStart);
+        startLevel = Math.min(startLevel, Math.max(0.0001, volume * Math.min(1, left / span)));
+        fadeOutAt = 0;
+      } else {
+        fadeOutAt = fadeOutStart - offsetWall;
+      }
+    }
+    gain.gain.setValueAtTime(startLevel, now);
+    if (fadeInLeft > 0) gain.gain.linearRampToValueAtTime(volume, now + fadeInLeft);
+    if (fadeOutAt === 0) {
+      gain.gain.linearRampToValueAtTime(0.0001, now + remainingWall);
+    } else if (Number.isFinite(fadeOutAt) && fadeOutAt < remainingWall) {
+      gain.gain.setValueAtTime(volume, now + fadeOutAt);
+      gain.gain.linearRampToValueAtTime(0.0001, now + remainingWall);
+    }
+
+    source.connect(gain).connect(bus);
+
+    if (options.loop) {
+      source.loop = true;
+      source.loopStart = trimBegin;
+      source.loopEnd = endAt;
+      source.start(0, begin);
+    } else {
+      source.start(0, begin, Math.max(0.02, endAt - begin));
+    }
+    return { source, gain, trimBegin, begin, endAt, speed };
   }
 
   /** 0.95 / peak, capped at 4x, so quiet clips are lifted and clipped ones are not pushed further. */
@@ -490,6 +658,7 @@ export class AudioEngine {
   }
 
   forget(id: string): void {
+    if (this.previewState?.soundId === id) this.stopPreview();
     const entry = this.buffers.get(id);
     if (entry?.board) this.cachedSeconds.board -= entry.board.duration;
     if (entry?.monitor) this.cachedSeconds.monitor -= entry.monitor.duration;

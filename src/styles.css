@@ -1815,12 +1815,22 @@ input[type="range"]::-webkit-slider-thumb {
 
 .peFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   min-height: 72px;
   padding: 14px 24px;
   border-top: 1px solid var(--line);
   background: var(--surface);
+}
+
+.peHear {
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.peCompare:disabled {
+  cursor: default;
 }
 
 .peDelete {

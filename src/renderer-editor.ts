@@ -1,3 +1,5 @@
+import { autoPreviewRange, needsLoudnessForNormalize, previewSound, type PreviewField } from './editor-preview.js';
+import { sameSoundSettings, soundSettings, type SoundSettings } from './editor-settings.js';
 import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, peaks, playLength, save, state, toast, updatePadDuration } from './renderer-core.js';
 import { measureLoudness, renderAll, renderGrid, renderScenes } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
@@ -11,14 +13,153 @@ import type { PlaybackMode, Sound, SoundOutput } from './types.js';
 
 export let editorReturnFocus: HTMLElement | null = null;
 
+// ------------------------------------------------------------------ preview
+
+let previewOnChange = true;
+let previewTone: 'now' | 'before' = 'now';
+let previewBaseline: SoundSettings | null = null;
+let previewSoundId: string | null = null;
+let previewFrame = 0;
+let autoPreviewTimer = 0;
+let previewRequest = 0;
+
+function editingSound(): Sound | undefined {
+  return state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
+}
+
+function redrawWaveIfEditing(): void {
+  const sound = editingSound();
+  const canvas = editorEl.querySelector<HTMLCanvasElement>('.peWave');
+  if (sound && canvas) drawWave(canvas, sound);
+}
+
+function startPreviewLoop(): void {
+  if (previewFrame) return;
+  previewFrame = window.requestAnimationFrame(function tick() {
+    previewFrame = 0;
+    const sound = editingSound();
+    if (!sound) return;
+    if (!engine.isPreviewing()) {
+      previewSoundId = null;
+      redrawWaveIfEditing();
+      return;
+    }
+    redrawWaveIfEditing();
+    previewFrame = window.requestAnimationFrame(tick);
+  });
+}
+
+function stopPreview(redraw = true): void {
+  previewRequest += 1;
+  if (autoPreviewTimer) {
+    window.clearTimeout(autoPreviewTimer);
+    autoPreviewTimer = 0;
+  }
+  engine.stopPreview();
+  if (previewFrame) {
+    window.cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+  }
+  previewSoundId = null;
+  if (redraw) redrawWaveIfEditing();
+}
+
+function startEditorSession(sound: Sound): void {
+  stopPreview(false);
+  previewOnChange = true;
+  previewTone = 'now';
+  previewBaseline = soundSettings(sound);
+}
+
+function endEditorSession(): void {
+  stopPreview(false);
+  previewBaseline = null;
+  previewTone = 'now';
+  previewOnChange = true;
+}
+
+async function playPreview(sound: Sound, options: { field?: PreviewField; explicitFrom?: number } = {}): Promise<void> {
+  if (state.editing !== sound.id || state.missing.has(sound.id)) return;
+  let from = sound.trimStart;
+  let maxSeconds: number | undefined;
+  let loop = sound.loop;
+  if (options.explicitFrom !== undefined) {
+    from = Math.max(sound.trimStart, Math.min(sound.trimEnd - 0.001, options.explicitFrom));
+  } else if (options.field) {
+    const range = autoPreviewRange(sound, options.field);
+    from = range.from;
+    maxSeconds = range.maxSeconds;
+    loop = false;
+  }
+  const source = previewSound(sound, previewBaseline, previewTone);
+  const request = (previewRequest += 1);
+  previewSoundId = sound.id;
+  const started = await engine.preview(source, { from, maxSeconds, loop });
+  if (request !== previewRequest || state.editing !== sound.id) return;
+  if (!started) {
+    previewSoundId = null;
+    redrawWaveIfEditing();
+    return;
+  }
+  redrawWaveIfEditing();
+  startPreviewLoop();
+}
+
+function autoPreview(field: PreviewField): void {
+  if (!previewOnChange) return;
+  const sound = editingSound();
+  if (!sound || state.missing.has(sound.id)) return;
+  if (autoPreviewTimer) window.clearTimeout(autoPreviewTimer);
+  autoPreviewTimer = window.setTimeout(() => {
+    autoPreviewTimer = 0;
+    const current = editingSound();
+    if (!current) return;
+    void playPreview(current, { field });
+  }, 180);
+}
+
+export function startEditorPreview(): void {
+  const sound = editingSound();
+  if (sound) void playPreview(sound);
+}
+
+export function stopEditorPreview(): void {
+  const sound = editingSound();
+  stopPreview();
+  if (sound) engine.stop(sound.id);
+}
+
+export function toggleEditorPreview(): void {
+  const sound = editingSound();
+  if (!sound) return;
+  if (engine.isPreviewing() || previewSoundId !== null) {
+    stopPreview();
+    return;
+  }
+  void playPreview(sound);
+}
+
+function toggleCompare(sound: Sound): void {
+  if (!previewBaseline) return;
+  previewTone = previewTone === 'before' ? 'now' : 'before';
+  renderEditor();
+  void playPreview(sound, { field: 'start' });
+}
+
 export function openEditor(id: string): void {
   closePanelsExcept('editor');
   closeAddDialog();
+  const fresh = state.editing !== id;
   if (!state.editing) {
     const active = document.activeElement;
     editorReturnFocus = active instanceof HTMLElement && active !== document.body ? active : null;
   }
   state.editing = id;
+  if (fresh) {
+    const sound = state.lib.sounds.find((entry) => entry.id === id);
+    if (sound) startEditorSession(sound);
+    else endEditorSession();
+  }
   appShellEl.inert = true;
   renderEditor();
   editorEl.querySelector<HTMLButtonElement>('.peBack')?.focus({ preventScroll: true });
@@ -27,6 +168,7 @@ export function openEditor(id: string): void {
 export function closeEditor(): void {
   const id = state.editing;
   if (!id) return;
+  endEditorSession();
   const returnFocus = editorReturnFocus;
   editorReturnFocus = null;
   state.editing = null;
@@ -80,6 +222,7 @@ export function closePanelsExcept(except: PanelName): void {
 export function renderEditor(): void {
   const sound = state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
   if (!sound) {
+    if (previewBaseline || previewSoundId || engine.isPreviewing()) endEditorSession();
     appShellEl.inert = false;
     editorEl.hidden = true;
     editorEl.replaceChildren();
@@ -161,6 +304,7 @@ export function renderEditor(): void {
     save();
     updatePadDuration(sound);
   });
+  startRange.addEventListener('change', () => autoPreview('trimStart'));
   endRange.addEventListener('input', () => {
     sound.trimEnd = Math.max(Number(endRange.value) / 1000, sound.trimStart + 0.01);
     endRange.value = String(Math.round(sound.trimEnd * 1000));
@@ -169,6 +313,7 @@ export function renderEditor(): void {
     save();
     updatePadDuration(sound);
   });
+  endRange.addEventListener('change', () => autoPreview('trimEnd'));
 
   const volumeOut = h('output', { text: `${Math.round(sound.volume * 100)}%` });
   const volumeRange = h('input', {
@@ -184,6 +329,7 @@ export function renderEditor(): void {
     volumeOut.textContent = `${volumeRange.value}%`;
     save();
   });
+  volumeRange.addEventListener('change', () => autoPreview('volume'));
 
   const speedOut = h('output', { text: `${Math.round((sound.speed ?? 1) * 100)}%` });
   const speedRange = h('input', {
@@ -201,6 +347,7 @@ export function renderEditor(): void {
     save();
     updatePadDuration(sound);
   });
+  speedRange.addEventListener('change', () => autoPreview('speed'));
 
   const fadeInOut = h('output', { text: `${sound.fadeIn ?? 0} ms` });
   const fadeInRange = h('input', {
@@ -217,6 +364,7 @@ export function renderEditor(): void {
     drawWave(canvas, sound);
     save();
   });
+  fadeInRange.addEventListener('change', () => autoPreview('fadeIn'));
 
   const fadeOutOut = h('output', { text: `${sound.fadeOut ?? 0} ms` });
   const fadeOutRange = h('input', {
@@ -233,13 +381,21 @@ export function renderEditor(): void {
     drawWave(canvas, sound);
     save();
   });
+  fadeOutRange.addEventListener('change', () => autoPreview('fadeOut'));
 
   const normalizeInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
   normalizeInput.checked = sound.normalize === true;
   normalizeInput.addEventListener('change', () => {
     sound.normalize = normalizeInput.checked;
     save();
-    if (normalizeInput.checked && sound.lufs === undefined) void measureLoudness(sound).then(refreshLoudness);
+    if (needsLoudnessForNormalize(sound, normalizeInput.checked)) {
+      void measureLoudness(sound).then(() => {
+        refreshLoudness();
+        if (state.editing === sound.id) autoPreview('normalize');
+      });
+    } else {
+      autoPreview('normalize');
+    }
   });
 
   const emojiInput = h('input', {
@@ -507,23 +663,54 @@ export function renderEditor(): void {
   const deleteBtn = deleteButton(sound, '✕ Delete sound');
   deleteBtn.className = 'peDelete';
 
+  const compareDirty = previewBaseline !== null && !sameSoundSettings(soundSettings(sound), previewBaseline);
+  if (!compareDirty) previewTone = 'now';
+
+  const hearInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
+  hearInput.checked = previewOnChange;
+  hearInput.addEventListener('change', () => {
+    previewOnChange = hearInput.checked;
+    if (!previewOnChange && autoPreviewTimer) {
+      window.clearTimeout(autoPreviewTimer);
+      autoPreviewTimer = 0;
+    }
+  });
+
+  const compareButton = h('button', {
+    class: 'btn ghost small peCompare',
+    text: previewTone === 'before' ? 'A/B: Before' : 'A/B: Now',
+    title:
+      previewTone === 'before'
+        ? 'Hear the sound with your changes'
+        : 'Hear the sound as it was when you opened the editor',
+    disabled: !compareDirty,
+    onclick: () => toggleCompare(sound),
+  });
+
   const footer = h(
     'footer',
     { class: 'peFooter' },
     deleteBtn,
     h('span', { class: 'peDeleteHint', text: 'Deletes ask first' }),
     h('span', { class: 'peFooterSpacer' }),
+    h(
+      'label',
+      { class: 'peSwitch peHear', title: 'Play a short preview after changing a sound control' },
+      hearInput,
+      h('span', { text: 'Hear changes' }),
+    ),
+    compareButton,
     h('button', {
       class: 'btn ghost',
-      text: '▶ Test locally',
+      text: '▶ Play',
       title: 'Play only in your headphones; nothing goes to the soundboard output',
-      onclick: () => void engine.play(sound, 'monitor'),
+      onclick: startEditorPreview,
     }),
     h('button', {
       class: 'btn ghost',
       text: '■ Stop',
-      title: 'Stop this sound',
-      onclick: () => engine.stop(sound.id),
+      title: 'Stop the preview and any playing copy of this sound',
+      onclick: stopEditorPreview,
     }),
     h('button', { class: 'btn primary', text: '✓ Done', title: 'Close the editor (Esc)', onclick: closeEditor }),
   );
@@ -654,6 +841,15 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   ctx.fillText('IN', Math.min(width - 16, Math.max(pad, startX + 4)), height - 3);
   const outLabel = 'OUT';
   ctx.fillText(outLabel, Math.min(width - 24, Math.max(pad, endX - 24)), height - 3);
+
+  if (previewSoundId === sound.id) {
+    const fraction = engine.previewFraction();
+    if (fraction !== null) {
+      const fractionX = pad + fraction * (width - pad * 2);
+      ctx.fillStyle = 'rgba(255,255,255,0.92)';
+      ctx.fillRect(fractionX - 1, top, 2, usable);
+    }
+  }
 }
 
 export function deleteButton(sound: Sound, label = 'Delete'): HTMLButtonElement {

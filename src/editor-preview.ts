@@ -1,0 +1,70 @@
+import type { SoundSettings } from './editor-settings.js';
+import type { Sound } from './types.js';
+
+export type PreviewField =
+  | 'trimStart'
+  | 'trimEnd'
+  | 'fadeIn'
+  | 'fadeOut'
+  | 'volume'
+  | 'speed'
+  | 'normalize'
+  | 'start';
+
+export type PreviewTone = 'now' | 'before';
+
+export type PreviewRange = { from: number; maxSeconds: number };
+
+const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
+const finite = (value: number | undefined, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+/**
+ * Where a short automatic preview starts and how long it may play, for the control
+ * that just changed. `from` is a fraction of the file; `maxSeconds` is wall time.
+ */
+export function autoPreviewRange(sound: Sound, field: PreviewField): PreviewRange {
+  const duration = Math.max(0, finite(sound.duration, 0));
+  const rawSpeed = finite(sound.speed, 1);
+  const speed = clamp(rawSpeed > 0 ? rawSpeed : 1, 0.25, 4);
+  const trimStart = clamp(finite(sound.trimStart, 0), 0, 1);
+  const trimEnd = Math.max(trimStart + 0.01, clamp(finite(sound.trimEnd, 1), 0, 1));
+  if (duration <= 0) return { from: trimStart, maxSeconds: 4 };
+  const playSeconds = ((trimEnd - trimStart) * duration) / speed;
+  const minPlay = Math.max(0.1, playSeconds);
+
+  const spanFrom = (wallSeconds: number): number => {
+    const span = (wallSeconds * speed) / duration;
+    return clamp(trimEnd - span, trimStart, trimEnd);
+  };
+
+  if (field === 'trimStart') {
+    return { from: trimStart, maxSeconds: Math.min(4, minPlay) };
+  }
+  if (field === 'trimEnd') {
+    const windowSeconds = Math.min(playSeconds, 2.5);
+    return { from: spanFrom(windowSeconds), maxSeconds: Math.min(4, minPlay) };
+  }
+  if (field === 'fadeIn') {
+    const fade = Math.max(0, finite(sound.fadeIn, 0)) / 1000;
+    const wanted = Math.min(4.5, Math.max(1.5, fade + 0.5));
+    return { from: trimStart, maxSeconds: Math.min(wanted, minPlay) };
+  }
+  if (field === 'fadeOut') {
+    const fade = Math.max(0, finite(sound.fadeOut, 0)) / 1000;
+    const wanted = Math.min(4.5, Math.max(2.5, fade + 0.3));
+    return { from: spanFrom(Math.min(playSeconds, wanted)), maxSeconds: Math.min(wanted, minPlay) };
+  }
+  return { from: trimStart, maxSeconds: Math.min(4, minPlay) };
+}
+
+/** The sound to preview: current settings, or the ones saved when the editor opened. */
+export function previewSound(sound: Sound, before: SoundSettings | null, tone: PreviewTone): Sound {
+  if (tone !== 'before' || !before) return sound;
+  return { ...sound, ...before };
+}
+
+/** A ticked loudness match needs a measurement before the preview can sound right. */
+export function needsLoudnessForNormalize(sound: Sound, checked: boolean): boolean {
+  return checked && (sound.lufs === undefined || sound.peak === undefined);
+}

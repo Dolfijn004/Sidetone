@@ -1,6 +1,6 @@
 import { mountDeck } from './deck.js';
 import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, editorEl, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, updateActionBtn, updateState, voicesEl } from './renderer-core.js';
-import { closeEditor, drawWave, focusEditorHotkey, renderEditor, trapEditorTab } from './renderer-editor.js';
+import { closeEditor, drawWave, focusEditorHotkey, renderEditor, toggleEditorPreview, trapEditorTab } from './renderer-editor.js';
 import { adoptSound, beginNewCollection, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
 import { cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
 import { closeRecord, fillRecordSources, openRecord, recording, rememberRecordChannel, rememberRecordSource, startRecording, stopRecording, toggleRecording } from './renderer-recording.js';
@@ -12,6 +12,17 @@ import { defaultSettings } from './types.js';
 import type { ImportResult, LinkFormat, SortBy, Sound } from './types.js';
 
 // ------------------------------------------------------------------- events
+
+/** Space previews in the editor unless the focus is in a field that needs the key. */
+function allowsEditorSpace(target: EventTarget | null): boolean {
+  const node = target as HTMLElement | null;
+  if (!node || !node.tagName) return true;
+  if (node.isContentEditable) return false;
+  const tag = node.tagName;
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return false;
+  if (tag === 'INPUT') return (node as HTMLInputElement).type === 'range';
+  return true;
+}
 
 export function bindEvents(): void {
   navSoundsEl.addEventListener('click', () => setView('sounds'));
@@ -488,6 +499,13 @@ export function bindEvents(): void {
       }
 
       if (state.editing && event.key === 'Tab' && trapEditorTab(event)) return;
+
+      if (state.editing && event.key === ' ' && !event.repeat && allowsEditorSpace(event.target)) {
+        event.preventDefault();
+        event.stopPropagation();
+        toggleEditorPreview();
+        return;
+      }
 
       if (state.editing && event.key === 'Escape') {
         event.preventDefault();
