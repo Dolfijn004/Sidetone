@@ -1,7 +1,7 @@
 // Preview ranges and A/B copies for the sound editor, without a DOM or audio device.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewSound } from '../dist/renderer/editor-preview.js';
+import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewSound, remainingPreviewSeconds } from '../dist/renderer/editor-preview.js';
 import { soundSettings } from '../dist/renderer/editor-settings.js';
 
 const close = (actual, expected, epsilon = 1e-9) =>
@@ -100,14 +100,29 @@ test('an unknown duration does not produce a broken range', () => {
 });
 
 test('the before version uses the settings saved when the editor opened', () => {
-  const before = soundSettings(sound({ volume: 0.5, trimStart: 0.2, trimEnd: 0.8, loop: true }));
-  const current = sound({ volume: 1.5, trimStart: 0.4, trimEnd: 0.9, loop: false });
+  const before = soundSettings(
+    sound({ volume: 0.5, trimStart: 0.2, trimEnd: 0.8, loop: true, speed: 1.5, fadeIn: 250, fadeOut: 500, normalize: true }),
+  );
+  const current = sound({
+    volume: 1.5,
+    trimStart: 0.4,
+    trimEnd: 0.9,
+    loop: false,
+    speed: 0.75,
+    fadeIn: 0,
+    fadeOut: 0,
+    normalize: false,
+  });
   const beforeSound = previewSound(current, before, 'before');
   assert.notEqual(beforeSound, current);
   assert.equal(beforeSound.volume, 0.5);
   assert.equal(beforeSound.trimStart, 0.2);
   assert.equal(beforeSound.trimEnd, 0.8);
   assert.equal(beforeSound.loop, true);
+  assert.equal(beforeSound.speed, 1.5, 'the editor shows the Before speed');
+  assert.equal(beforeSound.fadeIn, 250, 'the editor shows the Before fade in');
+  assert.equal(beforeSound.fadeOut, 500, 'the editor shows the Before fade out');
+  assert.equal(beforeSound.normalize, true, 'the editor shows the Before loudness setting');
   assert.equal(beforeSound.id, current.id, 'the buffer cache still knows the sound');
   assert.equal(beforeSound.file, current.file);
   assert.equal(current.volume, 1.5, 'the current sound is not changed');
@@ -128,6 +143,13 @@ test('a click on the wave starts inside the trimmed part of the version being pl
   close(clampPreviewFrom(beforeSound, 0.8), 0.499, 1e-9, 'the before version stops at its own trim end');
   close(clampPreviewFrom(beforeSound, 0.2), 0.2);
   assert.equal(clampPreviewFrom(sound({ trimStart: 0.3, trimEnd: 0.3 }), 0.9), 0.3);
+});
+
+test('a paused limited preview keeps only the time it has left', () => {
+  close(remainingPreviewSeconds(4, 1.5), 2.5);
+  assert.equal(remainingPreviewSeconds(4, 9), 0, 'a finished limit has no time left');
+  assert.equal(remainingPreviewSeconds(0, 1), 0);
+  assert.equal(remainingPreviewSeconds(4, -2), 4, 'a negative elapsed time counts as the start');
 });
 
 test('loudness matching waits for a measurement only when one is missing', () => {

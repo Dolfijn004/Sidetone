@@ -1925,6 +1925,22 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--accent-text);
 }
 
+.peCompareNotice {
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--accent-text);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.editor input:disabled,
+.editor select:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+
 .peDelete {
   padding: 8px 12px;
   border: 1px solid rgba(255, 107, 129, 0.32);

@@ -13,7 +13,7 @@ import type { ImportResult, LinkFormat, SortBy, Sound } from './types.js';
 
 // ------------------------------------------------------------------- events
 
-/** Space previews in the editor unless the focus is in a field that needs the key. */
+/** Space plays or pauses the editor preview unless the focus is in a field that needs the key. */
 function allowsEditorSpace(target: EventTarget | null): boolean {
   const node = target as HTMLElement | null;
   if (!node || !node.tagName) return true;

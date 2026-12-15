@@ -64,6 +64,13 @@ export function previewSound(sound: Sound, before: SoundSettings | null, tone: P
   return { ...sound, ...before };
 }
 
+/** Wall-clock seconds left in a limited preview after it has played for `elapsedSeconds`. */
+export function remainingPreviewSeconds(maxSeconds: number, elapsedSeconds: number): number {
+  const total = finite(maxSeconds, 0);
+  if (total <= 0) return 0;
+  return Math.max(0, total - Math.max(0, finite(elapsedSeconds, 0)));
+}
+
 /** Where a click on the wave starts a preview, inside the trimmed part of that version. */
 export function clampPreviewFrom(sound: Sound, fraction: number): number {
   const trimStart = clamp(finite(sound.trimStart, 0), 0, 1);
