@@ -52,6 +52,14 @@ import {
 } from './deck-actions.js';
 import type { DeckNavJob, DeckNavKey } from './deck-nav.js';
 import {
+  emptyHistory,
+  historyInfo,
+  redoStep,
+  remember,
+  undoStep,
+  type DeckHistory,
+} from './deck-history.js';
+import {
   brightnessWrites,
   commitWrites,
   DECK_VENDORS,
@@ -100,6 +108,12 @@ export type DeckSnapshot = {
   selected: number;
   /** How often a held control starts its sound again, in milliseconds. */
   repeatMs: number;
+  /** The last change that can be undone, and how many are kept. */
+  undo: { label: string; count: number } | null;
+  /** The change an undo took away, so it can be put back. */
+  redo: { label: string; count: number } | null;
+  /** The last thing that happened to the undo list, for the line on the page. */
+  last: { label: string; kind: 'change' | 'undo' | 'redo'; seq: number } | null;
 };
 
 type HidDeviceInfo = {
@@ -197,6 +211,10 @@ export type DeckController = {
   changeFolder(change: DeckFolderChange): DeckSnapshot;
   /** Replaces every page at once, after a board was brought over. */
   setPages(pages: DeckPage[]): DeckSnapshot;
+  /** Puts the board back the way it was before the last change a user regrets. */
+  undo(): DeckSnapshot;
+  /** Puts back the change an undo took away. */
+  redo(): DeckSnapshot;
   /** The pages and folders a profile keeps. */
   profile(): DeckProfile;
   /** Puts the pages and folders of a profile back, sounds included by id. */
@@ -215,6 +233,20 @@ export type DeckController = {
   report(): string;
   shutdown(): void;
 };
+
+/** What one control holds right now, so a clear can be told from a pick. */
+function controlValue(state: DeckState, kind: DeckControlKind, index: number): string {
+  if (kind === 'key') return pageKeys(state)[index] ?? '';
+  if (kind === 'side') return state.side[index] ?? '';
+  return state.encoders[index] ?? '';
+}
+
+/** The name a user reads in the undo line. */
+function controlName(kind: DeckControlKind, index: number): string {
+  if (kind === 'side') return `Side key ${index + 1}`;
+  if (kind === 'encoder') return `Encoder ${index + 1}`;
+  return `Key ${index + 1}`;
+}
 
 export function deckStatePath(userData: string): string {
   return path.join(userData, 'deck.json');
@@ -290,6 +322,8 @@ function interfaceRank(model: DeckModel, info: HidDeviceInfo): number {
 export function createDeck(options: DeckOptions): DeckController {
   const file = deckStatePath(options.userData);
   let state = readDeckState(file);
+  /** The boards before the last changes, kept in memory beside the file. */
+  let history: DeckHistory = emptyHistory();
   let model: DeckModel | null = null;
   let device: HidHandle | null = null;
   let status: DeckStatus = state.enabled ? 'missing' : 'off';
@@ -324,7 +358,9 @@ export function createDeck(options: DeckOptions): DeckController {
   // placed by hand takes its key out of the bar, so it never sits twice.
   const nav = () => navPlanFor(state, { displays: counts().keys, side: counts().side });
 
-  const snapshot = (): DeckSnapshot => ({
+  const snapshot = (): DeckSnapshot => {
+    const info = historyInfo(history);
+    return {
     enabled: state.enabled,
     status,
     message,
@@ -345,7 +381,11 @@ export function createDeck(options: DeckOptions): DeckController {
     encoders: [...state.encoders],
     selected: state.selected,
     repeatMs: state.repeatMs,
-  });
+    undo: info.undo,
+    redo: info.redo,
+    last: info.last,
+    };
+  };
 
   function emit(): void {
     options.onState(snapshot());
@@ -353,6 +393,15 @@ export function createDeck(options: DeckOptions): DeckController {
 
   function persist(): void {
     writeDeckState(file, state);
+  }
+
+  /**
+   * Keeps the board as it was before a change a user would want back. The whole
+   * board is kept, so an undo puts the pages, the folders and the keys back in
+   * one go, and the file is written whole either way.
+   */
+  function rememberChange(label: string, was: DeckState): void {
+    history = remember(history, label, was);
   }
 
   /**
@@ -764,6 +813,10 @@ export function createDeck(options: DeckOptions): DeckController {
       if (!isControlKind(kind)) return snapshot();
       const next = setControlSound(state, kind, index, soundId);
       if (next === state) return snapshot();
+      // Emptying a control that held something is the one pick worth an undo.
+      if (controlValue(state, kind, index) && !soundId) {
+        rememberChange(`${controlName(kind, index)} cleared`, state);
+      }
       state = next;
       persist();
       // A screen key only needs a repaint; the other controls show no picture.
@@ -790,12 +843,21 @@ export function createDeck(options: DeckOptions): DeckController {
     changePage(change: DeckPageChange): DeckSnapshot {
       const before = state;
       const kind = (change ?? {}) as Partial<DeckPageChange> & { index?: number; job?: unknown };
+      let label = '';
       if (kind.type === 'select') state = selectPage(state, Number(kind.index ?? 0));
       else if (kind.type === 'turn') state = turnPage(state, Number(kind.delta ?? 1));
       else if (kind.type === 'add') state = addPage(state);
-      else if (kind.type === 'remove') state = removePage(state, Number(kind.index ?? state.page));
-      else if (kind.type === 'rename') {
+      else if (kind.type === 'remove') {
+        const index = Math.min(state.pages.length - 1, Math.max(0, Math.trunc(Number(kind.index ?? state.page))));
+        const gone = state.pages[index]?.name ?? '';
+        state = removePage(state, Number(kind.index ?? state.page));
+        // The last page cannot go, so only a real removal is worth an undo.
+        if (state !== before) label = `Page '${gone}' deleted`;
+      } else if (kind.type === 'rename') {
+        const index = Math.min(state.pages.length - 1, Math.max(0, Math.trunc(Number(kind.index ?? state.page))));
+        const was = state.pages[index]?.name ?? '';
         state = renamePage(state, Number(kind.index ?? state.page), String(kind.name ?? ''));
+        if (state !== before) label = `Page '${was}' renamed to '${state.pages[index]?.name ?? ''}'`;
       } else if (kind.type === 'nav') {
         // The same press as a finger on the deck: page back, page on, back.
         const outcome = navigate(state, kind.job as DeckNavJob);
@@ -803,6 +865,7 @@ export function createDeck(options: DeckOptions): DeckController {
         state = outcome.state;
       }
       if (state === before) return snapshot();
+      if (label) rememberChange(label, before);
       persist();
       shown.clear();
       options.log(`[deck] page ${state.page + 1}/${state.pages.length}: ${state.pages[state.page].name}`);
@@ -813,6 +876,7 @@ export function createDeck(options: DeckOptions): DeckController {
       const before = state;
       const kind = (change ?? {}) as Partial<DeckFolderChange> & { id?: unknown; name?: unknown; slot?: unknown };
       const id = typeof kind.id === 'string' ? kind.id : '';
+      let label = '';
       if (kind.type === 'add') {
         state = addFolder(state, String(kind.name ?? ''));
         if (state !== before) {
@@ -827,7 +891,9 @@ export function createDeck(options: DeckOptions): DeckController {
       } else if (kind.type === 'rename') {
         state = renameFolder(state, id, String(kind.name ?? ''));
       } else if (kind.type === 'remove') {
+        const gone = folderById(state, id)?.name ?? '';
         state = removeFolder(state, id);
+        if (state !== before) label = `Folder '${gone}' deleted`;
       } else if (kind.type === 'open') {
         state = openFolder(state, id);
       } else if (kind.type === 'close') {
@@ -839,6 +905,7 @@ export function createDeck(options: DeckOptions): DeckController {
         }
       }
       if (state === before) return snapshot();
+      if (label) rememberChange(label, before);
       persist();
       shown.clear();
       options.log(
@@ -869,9 +936,37 @@ export function createDeck(options: DeckOptions): DeckController {
     },
     setPages(pages: DeckPage[]): DeckSnapshot {
       const list = Array.isArray(pages) && pages.length ? pages : [normalizePage({}, 0)];
-      state = normalizeDeckState({ ...state, pages: list, page: 0 });
+      const before = state;
+      const next = normalizeDeckState({ ...state, pages: list, page: 0 });
+      // A board brought over replaces the pages, so the old ones are kept whole.
+      if (JSON.stringify(next.pages) !== JSON.stringify(before.pages)) {
+        rememberChange('Board brought over', before);
+      }
+      state = next;
       persist();
       shown.clear();
+      emit();
+      return snapshot();
+    },
+    undo(): DeckSnapshot {
+      const step = undoStep(history, state);
+      if (!step) return snapshot();
+      history = step.history;
+      state = step.state;
+      persist();
+      shown.clear();
+      options.log(`[deck] undo: ${step.label}`);
+      emit();
+      return snapshot();
+    },
+    redo(): DeckSnapshot {
+      const step = redoStep(history, state);
+      if (!step) return snapshot();
+      history = step.history;
+      state = step.state;
+      persist();
+      shown.clear();
+      options.log(`[deck] redo: ${step.label}`);
       emit();
       return snapshot();
     },

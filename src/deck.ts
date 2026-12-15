@@ -394,7 +394,13 @@ const EMPTY_SNAPSHOT: DeckSnapshot = {
   encoders: ['', '', ''],
   selected: 0,
   repeatMs: 150,
+  undo: null,
+  redo: null,
+  last: null,
 };
+
+/** How long the undo line stays before it goes away by itself. */
+const UNDO_LINE_MS = 8000;
 
 export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   root.textContent = '';
@@ -1574,6 +1580,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     renderFit();
     renderFolders();
     renderRows();
+    renderUndo();
     sync();
   }
 
@@ -1703,6 +1710,81 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
         reportBtn.disabled = false;
       });
   });
+  // ------------------------------------------------------------- undo line
+  // A change a user regrets leaves a short line at the bottom of the window for
+  // eight seconds, with Undo. The page makes room for it, so it never covers a
+  // key. Ctrl+Z works at any time, and Escape closes the line without undoing.
+  const undoBar = element('div', 'deckUndoBar');
+  undoBar.setAttribute('role', 'status');
+  undoBar.setAttribute('aria-live', 'polite');
+  undoBar.hidden = true;
+  const undoText = element('span', 'deckUndoText');
+  const undoGo = element('button', 'btn ghost small deckUndoGo', 'Undo');
+  undoGo.type = 'button';
+  const redoGo = element('button', 'btn ghost small deckUndoGo', 'Redo');
+  redoGo.type = 'button';
+  const undoClose = element('button', 'deckUndoClose', '✕');
+  undoClose.type = 'button';
+  undoClose.setAttribute('aria-label', 'Close');
+  undoBar.append(undoText, undoGo, redoGo, undoClose);
+  root.append(undoBar);
+  let undoHide = 0;
+  let undoSeq = 0;
+
+  function hideUndo(): void {
+    if (undoHide) window.clearTimeout(undoHide);
+    undoHide = 0;
+    undoBar.hidden = true;
+    root.classList.remove('deckUndoOpen');
+  }
+
+  function showUndo(text: string, canUndo: boolean, canRedo: boolean): void {
+    undoText.textContent = text;
+    undoGo.hidden = !canUndo;
+    redoGo.hidden = !canRedo;
+    undoBar.hidden = false;
+    root.classList.add('deckUndoOpen');
+    if (undoHide) window.clearTimeout(undoHide);
+    undoHide = window.setTimeout(hideUndo, UNDO_LINE_MS);
+  }
+
+  /** The line follows the undo list: a change, an undo or a redo. */
+  function renderUndo(): void {
+    const last = snapshot.last;
+    if (!last || last.seq === undoSeq) return;
+    undoSeq = last.seq;
+    if (last.kind === 'change') showUndo(`${last.label} · Undo`, true, false);
+    else if (last.kind === 'undo') showUndo(`Undone: ${last.label}`, false, true);
+    else showUndo(`Redone: ${last.label}`, true, false);
+  }
+
+  undoGo.addEventListener('click', () => {
+    void window.api.undoDeck().then(applyState);
+  });
+  redoGo.addEventListener('click', () => {
+    void window.api.redoDeck().then(applyState);
+  });
+  undoClose.addEventListener('click', hideUndo);
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !undoBar.hidden) {
+      // Escape closes the line and leaves the board alone.
+      hideUndo();
+      return;
+    }
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (event.key.toLowerCase() !== 'z') return;
+    const view = document.getElementById('deckView');
+    if (view && view.hidden) return;
+    const target = event.target as HTMLElement | null;
+    const tag = target?.tagName?.toLowerCase() ?? '';
+    // A name field keeps its own undo.
+    if (tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable) return;
+    event.preventDefault();
+    if (event.shiftKey) void window.api.redoDeck().then(applyState);
+    else void window.api.undoDeck().then(applyState);
+  });
+
   window.api.onDeckState((next) => applyState(next));
   window.api.onDeckAction((action) => handleAction(action));
 

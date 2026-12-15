@@ -371,6 +371,12 @@ export type DeckSnapshot = {
   selected: number;
   /** How often a held control starts its sound again, in milliseconds. */
   repeatMs: number;
+  /** The last change that can be undone, and how many are kept. */
+  undo: { label: string; count: number } | null;
+  /** The change an undo took away, so it can be put back. */
+  redo: { label: string; count: number } | null;
+  /** The last thing that happened to the undo list, for the line on the page. */
+  last: { label: string; kind: 'change' | 'undo' | 'redo'; seq: number } | null;
 };
 
 /** What a press on the deck asks the window to do. */
@@ -429,6 +435,10 @@ export interface Api {
       | { type: 'close' }
       | { type: 'place'; id: string; slot: number },
   ): Promise<DeckSnapshot>;
+  /** Puts the board back the way it was before the last change a user regrets. */
+  undoDeck(): Promise<DeckSnapshot>;
+  /** Puts back the change an undo took away. */
+  redoDeck(): Promise<DeckSnapshot>;
   /** Reads the Stream Dock app's soundboard into this library and the deck pages. */
   importStreamDockBoard(): Promise<DeckImportResult>;
   setDeckImages(images: { slot: number; data: string }[]): Promise<void>;
