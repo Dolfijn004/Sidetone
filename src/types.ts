@@ -335,6 +335,8 @@ export interface Api {
   setScenes(scenes: string[]): Promise<SaveResult>;
   importFiles(): Promise<ImportResult>;
   importBuffers(items: { name: string; data: Uint8Array }[]): Promise<ImportResult>;
+  /** The local path of a file dropped from the operating system. */
+  pathForFile(file: File): string;
   readAudio(file: string): Promise<Uint8Array>;
   deleteSound(id: string): Promise<DeleteResult>;
   deleteSounds(ids: string[]): Promise<DeleteResult>;

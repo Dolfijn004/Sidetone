@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
 const api = {
   /** The renderer needs this for the few labels and options that differ per OS. */
@@ -30,6 +30,8 @@ const api = {
   setScenes: (scenes: unknown) => ipcRenderer.invoke('library:setScenes', scenes),
   importFiles: () => ipcRenderer.invoke('sounds:import'),
   importBuffers: (items: { name: string; data: Uint8Array }[]) => ipcRenderer.invoke('sounds:importBuffers', items),
+  pathForFile: (file: unknown) =>
+    webUtils.getPathForFile(file as Parameters<typeof webUtils.getPathForFile>[0]),
   readAudio: (file: string) => ipcRenderer.invoke('sounds:read', file),
   deleteSound: (id: string) => ipcRenderer.invoke('library:deleteSound', id),
   deleteSounds: (ids: string[]) => ipcRenderer.invoke('library:deleteSounds', ids),

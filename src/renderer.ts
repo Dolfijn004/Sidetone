@@ -1,5 +1,6 @@
 import { mountDeck } from './deck.js';
-import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, updateActionBtn, updateState, voicesEl } from './renderer-core.js';
+import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, updateActionBtn, updateState, voicesEl } from './renderer-core.js';
+import { dropFileKind, isExternalFileDrag } from './drop-import.js';
 import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
 import { adoptSound, beginNewCollection, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
 import { cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
@@ -32,6 +33,21 @@ function usesNativeUndo(target: EventTarget | null): boolean {
   if (node.tagName !== 'INPUT') return false;
   const type = (node as HTMLInputElement).type;
   return type !== 'range' && type !== 'checkbox' && type !== 'radio' && type !== 'color' && type !== 'file';
+}
+
+let fileDragDepth = 0;
+
+function internalDragActive(): boolean {
+  return Boolean(libraryState.dragging || libraryState.draggingScene);
+}
+
+function resetDropUi(): void {
+  fileDragDepth = 0;
+  dropZoneEl.hidden = true;
+}
+
+function showDropZone(): void {
+  dropZoneEl.hidden = false;
 }
 
 export function bindEvents(): void {
@@ -591,41 +607,135 @@ export function bindEvents(): void {
     true,
   );
 
-  // Dropping files still works everywhere; nothing is drawn over the window for it.
+  // Only external file drags open the drop zone; pad and collection drags stay internal.
+  window.addEventListener('dragenter', (event) => {
+    if (!isExternalFileDrag(event.dataTransfer, internalDragActive())) return;
+    event.preventDefault();
+    fileDragDepth += 1;
+    showDropZone();
+  });
   window.addEventListener('dragover', (event) => {
+    if (isExternalFileDrag(event.dataTransfer, internalDragActive())) {
+      event.preventDefault();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
+      showDropZone();
+      return;
+    }
     event.preventDefault();
     if (!event.dataTransfer) return;
     // A pad drag only allows "move"; claiming "copy" here would cancel the drop.
-    event.dataTransfer.dropEffect = libraryState.dragging || libraryState.draggingScene ? 'move' : 'copy';
+    event.dataTransfer.dropEffect = internalDragActive() ? 'move' : 'copy';
+  });
+  window.addEventListener('dragleave', (event) => {
+    if (!fileDragDepth) return;
+    if (
+      event.clientX <= 0 ||
+      event.clientY <= 0 ||
+      event.clientX >= window.innerWidth ||
+      event.clientY >= window.innerHeight
+    ) {
+      resetDropUi();
+      return;
+    }
+    fileDragDepth = Math.max(0, fileDragDepth - 1);
+    if (fileDragDepth === 0) dropZoneEl.hidden = true;
   });
   window.addEventListener('drop', (event) => {
     event.preventDefault();
-    if (libraryState.draggingScene) return;
+    const external = isExternalFileDrag(event.dataTransfer, internalDragActive());
+    resetDropUi();
+    if (!external) return;
     void importDropped(event);
   });
+  window.addEventListener('dragend', resetDropUi);
+  window.addEventListener('blur', resetDropUi);
 }
 
 export async function importDropped(event: DragEvent): Promise<void> {
+  resetDropUi();
   try {
     const files = [...(event.dataTransfer?.files ?? [])];
     if (!files.length) return;
     const accepted: { name: string; data: Uint8Array }[] = [];
+    const packs: { name: string; path: string }[] = [];
     const rejected: string[] = [];
     for (const file of files) {
-      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-      if (!AUDIO_EXT.has(ext)) {
+      const kind = dropFileKind(file.name, AUDIO_EXT);
+      if (kind === 'unsupported') {
         rejected.push(file.name);
+        continue;
+      }
+      if (kind === 'pack') {
+        let filePath = '';
+        try {
+          filePath = window.api.pathForFile(file).trim();
+        } catch {
+          filePath = '';
+        }
+        if (!filePath) {
+          toast(`Could not read the location of ${file.name}.`, true);
+          continue;
+        }
+        packs.push({ name: file.name, path: filePath });
         continue;
       }
       const buffer = await file.arrayBuffer();
       accepted.push({ name: file.name, data: new Uint8Array(buffer) });
     }
-    if (rejected.length) toast(`Skipped unsupported file${rejected.length === 1 ? '' : 's'}: ${rejected.join(', ')}`, true);
-    if (!accepted.length) return;
-    await afterImport(await window.api.importBuffers(accepted));
+    if (rejected.length) {
+      toast(`Skipped unsupported file${rejected.length === 1 ? '' : 's'}: ${rejected.join(', ')}`, true);
+    }
+    if (accepted.length) await afterImport(await window.api.importBuffers(accepted));
+    if (packs.length) await importDroppedPacks(packs);
   } catch (err) {
     toast(`Could not add dropped files: ${cleanIpcError(err)}`, true);
   }
+}
+
+async function importDroppedPacks(packs: { name: string; path: string }[]): Promise<void> {
+  let createdTotal = 0;
+  let skippedTotal = 0;
+  let collectionsTotal = 0;
+  const failed: string[] = [];
+  for (const pack of packs) {
+    try {
+      const result = await window.api.importLibraryPack(pack.path, { mode: 'keep' });
+      for (const collection of result.collections) {
+        if (!state.lib.scenes.some((scene) => scene.toLowerCase() === collection.toLowerCase())) {
+          state.lib.scenes.push(collection);
+        }
+      }
+      for (const sound of result.created) adoptSound(sound);
+      if (result.created.length) {
+        renderAll();
+        for (const sound of result.created) void fillDuration(sound);
+        save();
+      }
+      createdTotal += result.created.length;
+      skippedTotal += result.skipped;
+      collectionsTotal += result.collections.length;
+      if (!result.created.length) {
+        toast(
+          result.skipped
+            ? `Nothing new from ${pack.name}: those sounds are already in your library.`
+            : `Nothing could be imported from ${pack.name}.`,
+          true,
+        );
+      }
+    } catch (err) {
+      failed.push(`${pack.name} (${cleanIpcError(err)})`);
+    }
+  }
+  if (createdTotal > 0) {
+    const addedCollections = collectionsTotal
+      ? ` · ${collectionsTotal} new collection${collectionsTotal === 1 ? '' : 's'}`
+      : '';
+    const skipped = skippedTotal ? ` · ${skippedTotal} skipped` : '';
+    toast(
+      `Imported ${createdTotal} sound${createdTotal === 1 ? '' : 's'} into the pack's collections${addedCollections}${skipped}`,
+    );
+  }
+  for (const failure of failed) toast(`Could not import ${failure}`, true);
 }
 
 export async function importViaDialog(): Promise<void> {

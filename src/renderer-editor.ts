@@ -25,13 +25,14 @@ import {
   clampView,
   fitView,
   fractionAtX,
+  hitPlayhead,
   hitWave,
   panView,
   panViewByPixels,
   peaksForRange,
+  playheadX,
   waveGeometry,
   wheelZoomFactor,
-  xAtFraction,
   zoomLabel,
   zoomView,
   zoomViewBy,
@@ -63,6 +64,7 @@ let autoPreviewTimer = 0;
 let previewRequest = 0;
 let pausedFraction: number | null = null;
 let pausedMaxSeconds: number | undefined;
+let scrubFraction: number | null = null;
 let activePreview: { field?: PreviewField; compare?: boolean; maxSeconds?: number } = {};
 let previewStartedAt = 0;
 let syncCompareDisplay: (() => void) | null = null;
@@ -195,6 +197,7 @@ function redrawWaveIfEditing(): void {
 /** The white line: the live preview position, or the point where the preview was paused. */
 function playheadFractionFor(soundId: string): number | null {
   if (previewSoundId !== soundId) return null;
+  if (scrubFraction !== null) return scrubFraction;
   if (pausedFraction !== null) return pausedFraction;
   return engine.isPreviewing() ? engine.previewFraction() : null;
 }
@@ -203,21 +206,43 @@ function refreshTransportUi(): void {
   if (!transportUi) return;
   const playing = engine.isPreviewing();
   transportUi.pauseBtn.disabled = !playing;
-  const paused = !playing && previewSoundId !== null && pausedFraction !== null;
+  const paused = !playing && previewSoundId !== null && (pausedFraction !== null || scrubFraction !== null);
   transportUi.playBtn.title = paused
     ? 'Continue playing from the paused point in your headphones'
     : 'Play only in your headphones; nothing goes to the soundboard output';
 }
 
 function discardPausedPreview(): void {
-  if (pausedFraction === null) return;
+  if (pausedFraction === null && scrubFraction === null) return;
   pausedFraction = null;
   pausedMaxSeconds = undefined;
+  scrubFraction = null;
   if (!engine.isPreviewing()) {
     previewSoundId = null;
     redrawWaveIfEditing();
   }
   refreshTransportUi();
+}
+
+/** Stop any running preview but keep the line, so the playhead can follow the pointer. */
+function beginPlayheadScrub(sound: Sound, fraction: number): void {
+  if (autoPreviewTimer) {
+    window.clearTimeout(autoPreviewTimer);
+    autoPreviewTimer = 0;
+  }
+  previewRequest += 1;
+  if (previewFrame) {
+    window.cancelAnimationFrame(previewFrame);
+    previewFrame = 0;
+  }
+  engine.stopPreview();
+  previewSoundId = sound.id;
+  pausedFraction = null;
+  pausedMaxSeconds = undefined;
+  activePreview = {};
+  scrubFraction = fraction;
+  refreshTransportUi();
+  redrawWaveIfEditing();
 }
 
 function startPreviewLoop(): void {
@@ -230,6 +255,7 @@ function startPreviewLoop(): void {
       previewSoundId = null;
       pausedFraction = null;
       pausedMaxSeconds = undefined;
+      scrubFraction = null;
       activePreview = {};
       refreshTransportUi();
       redrawWaveIfEditing();
@@ -254,6 +280,7 @@ function stopPreview(redraw = true): void {
   previewSoundId = null;
   pausedFraction = null;
   pausedMaxSeconds = undefined;
+  scrubFraction = null;
   activePreview = {};
   refreshTransportUi();
   if (redraw) redrawWaveIfEditing();
@@ -301,6 +328,7 @@ async function beginPreview(
   }
   pausedFraction = null;
   pausedMaxSeconds = undefined;
+  scrubFraction = null;
   activePreview = { field: spec.field, compare: spec.compare, maxSeconds };
   previewStartedAt = performance.now();
   previewSoundId = sound.id;
@@ -364,6 +392,7 @@ export function pauseEditorPreview(): void {
   const fraction = engine.previewFraction();
   if (fraction === null) return;
   previewSoundId = sound.id;
+  scrubFraction = null;
   pausedFraction = fraction;
   if (activePreview.maxSeconds !== undefined) {
     const elapsed = Math.max(0, (performance.now() - previewStartedAt) / 1000);
@@ -433,6 +462,7 @@ function toggleCompare(sound: Sound): void {
   previewTone = previewTone === 'before' ? 'now' : 'before';
   pausedFraction = null;
   pausedMaxSeconds = undefined;
+  scrubFraction = null;
   refreshCompareButton(sound);
   syncCompareDisplay?.();
   void playPreview(sound, { compare: true });
@@ -579,6 +609,7 @@ function fitWaveView(sound: Sound): void {
 function resetWaveSession(): void {
   waveView = fitView();
   waveFocus = null;
+  scrubFraction = null;
   waveBuffer = null;
   viewPeaks = null;
   viewRequest += 1;
@@ -789,6 +820,7 @@ export function renderEditor(): void {
   type WavePanDrag = { pointerId: number; startX: number; startView: WaveView; moved: boolean; fraction: number };
   let drag: WaveDrag | null = null;
   let wavePan: WavePanDrag | null = null;
+  let playheadDrag: { pointerId: number; fraction: number } | null = null;
   const canvasPoint = (event: { clientX: number; clientY: number }): { x: number; y: number; w: number; h: number } => {
     const rect = canvas.getBoundingClientRect();
     const w = canvas.clientWidth || rect.width || 640;
@@ -802,6 +834,8 @@ export function renderEditor(): void {
   };
   const viewZoomed = (): boolean => waveView.start > 1e-6 || waveView.end < 1 - 1e-6;
   const cursorFor = (geo: WaveGeometry, x: number, y: number): string => {
+    const playhead = playheadFractionFor(sound.id);
+    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) return 'ew-resize';
     if (!isBeforeView(sound)) {
       const hit = hitWave(geo, x, y);
       if (hit === 'fadeIn' || hit === 'fadeOut') return 'ew-resize';
@@ -814,7 +848,18 @@ export function renderEditor(): void {
   canvas.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const { x, y, w, h } = canvasPoint(event);
-    const geo = waveGeometry(displaySoundFor(sound), waveView, w, h);
+    const viewSound = displaySoundFor(sound);
+    const geo = waveGeometry(viewSound, waveView, w, h);
+    const playhead = playheadFractionFor(sound.id);
+    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) {
+      const start = clampPreviewFrom(viewSound, playhead);
+      playheadDrag = { pointerId: event.pointerId, fraction: start };
+      canvas.setPointerCapture?.(event.pointerId);
+      canvas.style.cursor = 'ew-resize';
+      beginPlayheadScrub(sound, start);
+      event.preventDefault();
+      return;
+    }
     const kind = hitWave(geo, x, y);
     if (kind && !isBeforeView(sound)) {
       drag = { pointerId: event.pointerId, kind, moved: false };
@@ -831,6 +876,15 @@ export function renderEditor(): void {
   canvas.addEventListener('pointermove', (event) => {
     const { x, y, w, h } = canvasPoint(event);
     const geo = waveGeometry(displaySoundFor(sound), waveView, w, h);
+    if (playheadDrag && playheadDrag.pointerId === event.pointerId) {
+      const raw = Math.max(waveView.start, Math.min(waveView.end, fractionAtX(x, geo.pad, w - geo.pad * 2, waveView)));
+      const next = clampPreviewFrom(displaySoundFor(sound), clamp01(raw));
+      playheadDrag.fraction = next;
+      scrubFraction = next;
+      canvas.style.cursor = 'ew-resize';
+      drawWave(canvas, sound);
+      return;
+    }
     if (!drag || drag.pointerId !== event.pointerId) {
       if (wavePan && wavePan.pointerId === event.pointerId) {
         const dx = x - wavePan.startX;
@@ -893,6 +947,23 @@ export function renderEditor(): void {
   });
 
   const finishWavePointer = (event: PointerEvent): void => {
+    if (playheadDrag && playheadDrag.pointerId === event.pointerId) {
+      const { fraction } = playheadDrag;
+      playheadDrag = null;
+      if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
+      canvas.style.cursor = '';
+      if (event.type === 'pointerup') {
+        scrubFraction = null;
+        waveFocus = fraction;
+        void playPreview(sound, { explicitFrom: fraction });
+      } else {
+        scrubFraction = null;
+        previewSoundId = null;
+        refreshTransportUi();
+        redrawWaveIfEditing();
+      }
+      return;
+    }
     if (drag && drag.pointerId === event.pointerId) {
       const { kind, moved } = drag;
       drag = null;
@@ -1652,9 +1723,46 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
 
   const fraction = playheadFractionFor(viewSound.id);
   if (fraction !== null && fraction >= view.start && fraction <= view.end) {
-    const fractionX = xAtFraction(fraction, view, pad, width - pad * 2);
+    const fractionX = playheadX(fraction, view, geo);
     ctx.fillStyle = 'rgba(255,255,255,0.92)';
     ctx.fillRect(fractionX - 1, top, 2, usable);
+    ctx.beginPath();
+    ctx.arc(fractionX, top + 10, 4.5, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = 'rgba(17,20,28,0.7)';
+    ctx.stroke();
+    if (scrubFraction !== null) {
+      const duration = Math.max(0, Number.isFinite(viewSound.duration) ? viewSound.duration : 0);
+      const label = formatClock(fraction * duration);
+      ctx.font = '600 10.5px "Segoe UI", system-ui';
+      const labelWidth = Math.ceil(ctx.measureText(label).width) + 14;
+      const labelHeight = 20;
+      const labelX = Math.max(pad, Math.min(width - pad - labelWidth, fractionX - labelWidth / 2));
+      const labelY = top + 20;
+      const radius = 6;
+      ctx.beginPath();
+      ctx.moveTo(labelX + radius, labelY);
+      ctx.lineTo(labelX + labelWidth - radius, labelY);
+      ctx.quadraticCurveTo(labelX + labelWidth, labelY, labelX + labelWidth, labelY + radius);
+      ctx.lineTo(labelX + labelWidth, labelY + labelHeight - radius);
+      ctx.quadraticCurveTo(labelX + labelWidth, labelY + labelHeight, labelX + labelWidth - radius, labelY + labelHeight);
+      ctx.lineTo(labelX + radius, labelY + labelHeight);
+      ctx.quadraticCurveTo(labelX, labelY + labelHeight, labelX, labelY + labelHeight - radius);
+      ctx.lineTo(labelX, labelY + radius);
+      ctx.quadraticCurveTo(labelX, labelY, labelX + radius, labelY);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(18,21,30,0.94)';
+      ctx.fill();
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, labelX + 7, labelY + labelHeight / 2 + 0.5);
+      ctx.textBaseline = 'alphabetic';
+    }
   }
 }
 

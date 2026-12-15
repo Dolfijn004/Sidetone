@@ -6,10 +6,12 @@ import {
   clampView,
   fitView,
   fractionAtX,
+  hitPlayhead,
   hitWave,
   panView,
   panViewByPixels,
   peaksForRange,
+  playheadX,
   waveGeometry,
   wheelZoomFactor,
   xAtFraction,
@@ -141,6 +143,21 @@ test('the wave geometry places trim edges and fade handles', () => {
   close(zoomed.startX, 8);
   close(zoomed.endX, 632);
   close(zoomed.fadeInX, 8 + (1 / 5) * 624);
+});
+
+test('the playhead can be grabbed near its line inside the visible view', () => {
+  const geo = waveGeometry(sound(), fitView(), 640, 180);
+  const x = playheadX(0.5, fitView(), geo);
+  close(x, 8 + 0.5 * 624);
+  assert.equal(hitPlayhead(0.5, fitView(), geo, x), true, 'a click on the line grabs it');
+  assert.equal(hitPlayhead(0.5, fitView(), geo, x + 8), true, 'the grab zone reaches 8 pixels to the right');
+  assert.equal(hitPlayhead(0.5, fitView(), geo, x - 8), true, 'and 8 pixels to the left');
+  assert.equal(hitPlayhead(0.5, fitView(), geo, x + 9), false, 'farther away is a plain wave click');
+  assert.equal(hitPlayhead(null, fitView(), geo, x), false, 'no playhead means nothing to grab');
+  const zoomed = { start: 0.25, end: 0.5 };
+  const zoomedGeo = waveGeometry(sound(), zoomed, 640, 180);
+  assert.equal(hitPlayhead(0.35, zoomed, zoomedGeo, playheadX(0.35, zoomed, zoomedGeo)), true);
+  assert.equal(hitPlayhead(0.75, zoomed, zoomedGeo, 500), false, 'a playhead outside the zoomed view is hidden');
 });
 
 test('a fade handle sits on its trim edge at the top when the fade is zero', () => {

@@ -682,7 +682,7 @@
           <span class="addChoiceCopy"><strong>Record a sound</strong><small>Capture an input or this computer's audio.</small></span>
           <span class="addChoiceArrow">›</span>
         </button>
-        <span class="hint addHint">You can also drag audio files onto the window.</span>
+        <span class="hint addHint">You can also drag audio files or a .sbpack file onto the window.</span>
       </div>
     </dialog>
 
@@ -703,6 +703,14 @@
       <span id="recordTime">0:00</span>
       <span id="recordBarSource" class="hint"></span>
       <button id="btnRecordBarStop" class="btn danger small">Stop</button>
+    </div>
+
+    <div id="dropZone" class="dropZone" hidden aria-hidden="true">
+      <div class="dropZoneCard">
+        <div class="dropZoneIcon" aria-hidden="true">📥</div>
+        <strong>Drop to add to Sidetone</strong>
+        <span>Audio files become new sounds. A .sbpack file imports a whole pack into its own collections.</span>
+      </div>
     </div>
 
     <div id="toasts" class="toasts" role="status" aria-live="polite"></div>

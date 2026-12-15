@@ -10,6 +10,7 @@ export const ZOOM_STEP = 1.25;
 export const WAVE_PAD = 8;
 export const FADE_HANDLE_RADIUS = 10;
 export const TRIM_HIT_WIDTH = 9;
+export const PLAYHEAD_HIT_WIDTH = 8;
 
 const clamp = (value: number, low: number, high: number): number => Math.max(low, Math.min(high, value));
 const finite = (value: number | undefined, fallback: number): number =>
@@ -136,6 +137,24 @@ export function waveGeometry(sound: Sound, view: WaveView, width: number, height
     fadeInX: startX + fadeInPx,
     fadeOutX: endX - fadeOutPx,
   };
+}
+
+/** The x position of the playhead line for a file fraction in the visible view. */
+export function playheadX(fraction: number, view: WaveView, geometry: WaveGeometry): number {
+  return xAtFraction(fraction, view, geometry.pad, geometry.width - geometry.pad * 2);
+}
+
+/** True when a point is close enough to the visible playhead line to grab it. */
+export function hitPlayhead(
+  fraction: number | null,
+  view: WaveView,
+  geometry: WaveGeometry,
+  x: number,
+): boolean {
+  if (fraction === null || !Number.isFinite(fraction) || !Number.isFinite(x)) return false;
+  const current = clampView(view);
+  if (fraction < current.start || fraction > current.end) return false;
+  return Math.abs(x - playheadX(fraction, current, geometry)) <= PLAYHEAD_HIT_WIDTH;
 }
 
 /** Which handle is under a point on the wave, or null for a plain click. */

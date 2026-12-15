@@ -105,6 +105,7 @@ export const statusEl = $<HTMLElement>('statusText');
 export const voicesEl = $<HTMLElement>('voices');
 export const sideVoicesEl = $<HTMLElement>('sideVoices');
 export const editorEl = $<HTMLElement>('editor');
+export const dropZoneEl = $<HTMLElement>('dropZone');
 export const appShellEl = document.querySelector<HTMLElement>('.appShell') as HTMLElement;
 export const toastsEl = $<HTMLElement>('toasts');
 export const metaEl = $<HTMLElement>('libMeta');
