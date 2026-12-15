@@ -4,6 +4,9 @@ import test from 'node:test';
 import { AudioEngine } from '../dist/renderer/audio.js';
 import { defaultSettings } from '../dist/renderer/types.js';
 
+// stopAll schedules its voice cleanup through window; node has no window.
+if (!globalThis.window) globalThis.window = { setTimeout: (fn) => setTimeout(fn, 0), clearTimeout };
+
 const close = (actual, expected, epsilon = 1e-9) =>
   assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} is not within ${epsilon} of ${expected}`);
 
@@ -166,4 +169,217 @@ test('peak normalization lifts quiet clips, caps the boost and leaves silence al
   const quiet = buffer([0.25]);
   close(engine.normalizationGain(quiet), 3.8);
   close(engine.normalizationGain(quiet), 3.8, 0, 'the peak is cached');
+});
+
+// ------------------------------------------------------------- preview channel
+
+const previewTestSound = (overrides = {}) => ({
+  id: 's1',
+  name: 'Test',
+  file: 'test.mp3',
+  emoji: '🔊',
+  color: '#7c5cff',
+  volume: 1,
+  output: 'both',
+  playback: 'overlap',
+  toggle: false,
+  scene: '',
+  hotkey: '',
+  trimStart: 0,
+  trimEnd: 1,
+  loop: false,
+  favorite: false,
+  createdAt: 0,
+  order: 0,
+  duration: 10,
+  plays: 0,
+  speed: 1,
+  normalize: false,
+  fadeIn: 0,
+  fadeOut: 0,
+  ...overrides,
+});
+
+function previewHarness() {
+  const param = () => ({
+    value: 0,
+    events: [],
+    setValueAtTime(value, time) {
+      this.events.push(['set', value, time]);
+    },
+    linearRampToValueAtTime(value, time) {
+      this.events.push(['ramp', value, time]);
+    },
+    cancelScheduledValues(time) {
+      this.events.push(['cancel', time]);
+    },
+    setTargetAtTime(value, time, constant) {
+      this.events.push(['target', value, time, constant]);
+    },
+  });
+  const sources = [];
+  const gains = [];
+  const bus = { name: 'previewBus' };
+  const ctx = {
+    currentTime: 0,
+    state: 'running',
+    createBufferSource() {
+      const source = {
+        buffer: null,
+        playbackRate: { value: 1 },
+        loop: false,
+        loopStart: 0,
+        loopEnd: 0,
+        started: null,
+        stopped: null,
+        connected: [],
+        connect(node) {
+          this.connected.push(node);
+          return node;
+        },
+        disconnect() {
+          this.disconnected = true;
+        },
+        start(...args) {
+          this.started = args;
+        },
+        stop(time) {
+          this.stopped = time;
+        },
+      };
+      sources.push(source);
+      return source;
+    },
+    createGain() {
+      const gain = {
+        gain: param(),
+        outputs: [],
+        connect(node) {
+          this.outputs.push(node);
+          return node;
+        },
+        disconnect() {
+          this.disconnected = true;
+        },
+      };
+      gains.push(gain);
+      return gain;
+    },
+  };
+  const engine = new AudioEngine(async () => new ArrayBuffer(0));
+  engine.monitor = ctx;
+  engine.previewBus = bus;
+  const kinds = [];
+  const buffer = {
+    duration: 10,
+    numberOfChannels: 1,
+    sampleRate: 1000,
+    getChannelData: () => new Float32Array(1000),
+  };
+  engine.buffer = async (_sound, kind) => {
+    kinds.push(kind);
+    return buffer;
+  };
+  return { engine, ctx, bus, sources, gains, kinds, buffer };
+}
+
+test('a preview plays only in the monitor output and reports its position', async () => {
+  const { engine, ctx, bus, sources, gains, kinds } = previewHarness();
+  const ok = await engine.preview(previewTestSound(), { from: 0.2 });
+  assert.equal(ok, true);
+  assert.deepEqual(kinds, ['monitor'], 'the preview only reads the monitor buffer');
+  assert.equal(engine.isPreviewing(), true);
+  const [source] = sources;
+  assert.deepEqual(source.started, [0, 2, 8], 'starts at the clicked point and ends at the trim end');
+  assert.equal(source.connected[0], gains[0]);
+  assert.equal(gains[0].outputs[0], bus, 'the gain goes to the preview bus only');
+  close(engine.previewFraction(), 0.2);
+  ctx.currentTime = 3;
+  close(engine.previewFraction(), 0.5);
+  ctx.currentTime = 9;
+  assert.equal(engine.previewFraction(), null, 'past the trim end there is no position');
+});
+
+test('a preview start stays inside the trimmed range', async () => {
+  const { engine, sources } = previewHarness();
+  const range = { trimStart: 0.2, trimEnd: 0.6 };
+  await engine.preview(previewTestSound(range), { from: 0.05 });
+  assert.deepEqual(sources[0].started, [0, 2, 4], 'a click before the trim starts at the trim start');
+  await engine.preview(previewTestSound(range), { from: 0.95 });
+  close(sources[1].started[1], 5.98);
+  close(sources[1].started[2], 0.02);
+});
+
+test('a looping preview wraps inside the trimmed region', async () => {
+  const { engine, ctx, sources } = previewHarness();
+  await engine.preview(previewTestSound({ trimStart: 0.25, trimEnd: 0.75, loop: true }));
+  const [source] = sources;
+  assert.equal(source.loop, true);
+  assert.equal(source.loopStart, 2.5);
+  assert.equal(source.loopEnd, 7.5);
+  assert.deepEqual(source.started, [0, 2.5]);
+  ctx.currentTime = 3;
+  close(engine.previewFraction(), 0.55);
+  ctx.currentTime = 7;
+  close(engine.previewFraction(), 0.45, 1e-9);
+});
+
+test('an automatic preview stops after its short limit', async () => {
+  const { engine, ctx, sources } = previewHarness();
+  await engine.preview(previewTestSound(), { maxSeconds: 2 });
+  assert.equal(sources[0].stopped, 2);
+  await engine.preview(previewTestSound({ trimEnd: 0.3 }), { maxSeconds: 4 });
+  assert.equal(sources[1].stopped, 3, 'a limit longer than the clip stops at the trim end');
+  ctx.currentTime = 5;
+  await engine.preview(previewTestSound({ loop: true }), { maxSeconds: 1.5 });
+  assert.equal(sources[2].stopped, 6.5, 'a looping preview obeys the limit from the current time');
+});
+
+test('stopPreview fades the preview out and cancels a pending start', async () => {
+  const { engine, ctx, sources, gains } = previewHarness();
+  await engine.preview(previewTestSound());
+  ctx.currentTime = 1;
+  engine.stopPreview();
+  assert.equal(engine.isPreviewing(), false);
+  assert.equal(engine.previewFraction(), null);
+  close(sources[0].stopped, 1 + 0.12);
+  assert.ok(
+    gains[0].gain.events.some((event) => event[0] === 'target'),
+    'the gain fades to silence',
+  );
+
+  const second = previewHarness();
+  let release = null;
+  second.engine.buffer = () =>
+    new Promise((resolve) => {
+      release = () => resolve(second.buffer);
+    });
+  const pending = second.engine.preview(previewTestSound());
+  for (let i = 0; i < 5 && !release; i += 1) await Promise.resolve();
+  assert.ok(release, 'the decoder is pending');
+  second.engine.stopPreview();
+  release();
+  assert.equal(await pending, false);
+  assert.equal(second.sources.length, 0, 'no source was created after the stop');
+});
+
+test('a second preview replaces the first and its end cannot clear the new one', async () => {
+  const { engine, sources } = previewHarness();
+  await engine.preview(previewTestSound());
+  const first = sources[0];
+  await engine.preview(previewTestSound({ trimStart: 0.5 }));
+  assert.equal(sources.length, 2);
+  assert.ok(first.stopped !== null, 'the old preview is stopped');
+  assert.equal(engine.isPreviewing(), true);
+  first.onended();
+  assert.equal(engine.isPreviewing(), true, 'the old source ending does not clear the new preview');
+  sources[1].onended();
+  assert.equal(engine.isPreviewing(), false);
+});
+
+test('stopAll also stops the preview', async () => {
+  const { engine } = previewHarness();
+  await engine.preview(previewTestSound());
+  await engine.stopAll();
+  assert.equal(engine.isPreviewing(), false);
 });

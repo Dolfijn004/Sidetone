@@ -1407,6 +1407,29 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--text);
 }
 
+.peHistoryBtn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.peHistoryBtn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.peHistoryBtn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
 .peHeadDivider {
   width: 1px;
   height: 38px;
@@ -1558,6 +1581,78 @@ input[type="range"]::-webkit-slider-thumb {
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface-2);
+  touch-action: pan-y;
+}
+
+.peOverview {
+  display: block;
+  width: 100%;
+  height: 18px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--surface-2);
+  cursor: grab;
+  touch-action: none;
+}
+
+.peOverview:active {
+  cursor: grabbing;
+}
+
+.peZoomRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+}
+
+.peZoomBtn {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.peZoomBtn.peZoomFit {
+  width: auto;
+  padding: 0 9px;
+  font-size: 10.5px;
+}
+
+.peZoomBtn:hover:not(:disabled) {
+  background: var(--surface-3);
+}
+
+.peZoomBtn:disabled {
+  cursor: default;
+  opacity: 0.4;
+}
+
+.peZoomLevel {
+  min-width: 28px;
+  color: var(--text);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.peZoomRange {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.peZoomSpacer {
+  flex: 1;
 }
 
 .peTrimField {
@@ -1707,6 +1802,12 @@ input[type="range"]::-webkit-slider-thumb {
   gap: 12px;
 }
 
+.peSoundActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 .peSelectRow {
   display: flex;
   flex-direction: column;
@@ -1815,12 +1916,22 @@ input[type="range"]::-webkit-slider-thumb {
 
 .peFooter {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   min-height: 72px;
   padding: 14px 24px;
   border-top: 1px solid var(--line);
   background: var(--surface);
+}
+
+.peHear {
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.peCompare:disabled {
+  cursor: default;
 }
 
 .peDelete {
