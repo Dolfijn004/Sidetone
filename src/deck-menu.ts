@@ -11,34 +11,18 @@
  * menu sends exactly that value back, so a pick needs no second translation.
  */
 import type { DeckNavJob } from './types.js';
+import { folderIdOf, folderRef, navJobOf, navRef } from './shared/helpers.js';
 
-/** A key that turns the page keeps this in front of the job. */
-export const NAV_PREFIX = 'nav:';
-/** A key that opens a folder keeps this in front of the folder's id. */
-export const FOLDER_PREFIX = 'folder:';
+export {
+  FOLDER_PREFIX,
+  NAV_PREFIX,
+  folderIdOf,
+  folderRef,
+  navJobOf,
+  navRef,
+} from './shared/helpers.js';
 
 const JOBS: DeckNavJob[] = ['prev', 'back', 'next'];
-
-export function navRef(job: DeckNavJob): string {
-  return `${NAV_PREFIX}${job}`;
-}
-
-/** The navigation job inside a key's value, or null when it holds something else. */
-export function navJobOf(value: string): DeckNavJob | null {
-  if (typeof value !== 'string' || !value.startsWith(NAV_PREFIX)) return null;
-  const job = value.slice(NAV_PREFIX.length);
-  return (JOBS as string[]).includes(job) ? (job as DeckNavJob) : null;
-}
-
-export function folderRef(id: string): string {
-  return id ? `${FOLDER_PREFIX}${id}` : '';
-}
-
-/** The folder id inside a key's value, or '' when it holds something else. */
-export function folderIdOf(value: string): string {
-  if (typeof value !== 'string' || !value.startsWith(FOLDER_PREFIX)) return '';
-  return value.slice(FOLDER_PREFIX.length).trim();
-}
 
 export type DeckMenuGroupId = 'on' | 'nav' | 'folders' | 'sounds' | 'clear';
 

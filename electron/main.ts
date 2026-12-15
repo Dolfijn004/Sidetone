@@ -67,6 +67,7 @@ import {
 import { navPlan } from './deck-nav.js';
 import { readStreamDockBoard } from './deck-import.js';
 import { installVbCable } from './vb-cable.js';
+import { defaultSettings, type Settings } from '../src/shared/helpers.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -135,35 +136,6 @@ type Sound = {
   cover?: string;
 };
 
-type Settings = {
-  boardDeviceId: string;
-  boardDeviceLabel: string;
-  monitorDeviceId: string;
-  monitorDeviceLabel: string;
-  micDeviceId: string;
-  micDeviceLabel: string;
-  micPassthrough: boolean;
-  micVolume: number;
-  duckSounds: boolean;
-  duckThreshold: number;
-  duckAmount: number;
-  sortBy: 'default' | 'name' | 'newest' | 'plays' | 'manual';
-  linkFormat: 'mp3' | 'm4a' | 'wav';
-  localMonitor: boolean;
-  soundsVolume: number;
-  masterVolume: number;
-  ttsVoice: string;
-  ttsRate: number;
-  panicHotkey: string;
-  showHotkey: string;
-  recordHotkey: string;
-  recordSourceId: string;
-  recordSourceLabel: string;
-  recordChannel: 'both' | 'left' | 'right';
-  closeToTray: boolean;
-  openAtLogin: boolean;
-};
-
 type Library = { version: number; sounds: Sound[]; scenes: string[]; settings: Settings };
 
 const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
@@ -206,37 +178,6 @@ function log(message: string): void {
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-
-function defaultSettings(): Settings {
-  return {
-    boardDeviceId: '',
-    boardDeviceLabel: '',
-    monitorDeviceId: '',
-    monitorDeviceLabel: '',
-    micDeviceId: '',
-    micDeviceLabel: '',
-    micPassthrough: false,
-    micVolume: 1,
-    duckSounds: true,
-    duckThreshold: -38,
-    duckAmount: 0.65,
-    sortBy: 'default',
-    linkFormat: 'mp3',
-    localMonitor: true,
-    soundsVolume: 1,
-    masterVolume: 1,
-    ttsVoice: '',
-    ttsRate: 0,
-    panicHotkey: 'Control+Alt+Escape',
-    showHotkey: '',
-    recordHotkey: '',
-    recordSourceId: '',
-    recordSourceLabel: '',
-    recordChannel: 'both',
-    closeToTray: true,
-    openAtLogin: false,
-  };
-}
 
 function normalizeSettings(raw: Partial<Settings>): Settings {
   const base = defaultSettings();

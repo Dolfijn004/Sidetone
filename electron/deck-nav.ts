@@ -11,7 +11,9 @@
  * the deck is small, so a sound keeps a place to sit. Nothing here knows one
  * model by name; the numbers come from the model the app found.
  */
-export type DeckNavJob = 'prev' | 'back' | 'next';
+import type { DeckNavJob } from '../src/shared/helpers.js';
+
+export { NAV_PREFIX, navJobOf, navRef, type DeckNavJob } from '../src/shared/helpers.js';
 
 /** One fixed navigation key. `index` counts inside its own kind. */
 export type DeckNavKey = {
@@ -100,23 +102,6 @@ export const NAV_ICONS: Record<DeckNavJob, string> = {
 // A user can put a bar job on any screen key by hand. Such a key keeps
 // `nav:<job>` for its value, the way a folder key keeps `folder:<id>`, so the
 // page, the state file and a profile carry it without a second list.
-
-/** A key value that means "do this navigation job" instead of holding a sound. */
-export const NAV_PREFIX = 'nav:';
-
-const NAV_JOBS: DeckNavJob[] = ['prev', 'back', 'next'];
-
-/** The value a key keeps to do one navigation job. */
-export function navRef(job: DeckNavJob): string {
-  return NAV_JOBS.includes(job) ? `${NAV_PREFIX}${job}` : '';
-}
-
-/** The job a key value asks for, or null when the key holds a sound or a folder. */
-export function navJobOf(value: unknown): DeckNavJob | null {
-  if (typeof value !== 'string' || !value.startsWith(NAV_PREFIX)) return null;
-  const job = value.slice(NAV_PREFIX.length);
-  return job === 'prev' || job === 'back' || job === 'next' ? job : null;
-}
 
 /**
  * The same bar without the jobs a user placed by hand, so a job never appears

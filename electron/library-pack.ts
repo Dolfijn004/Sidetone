@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
+import { finite, text } from '../src/shared/helpers.js';
 
 /**
  * A shared soundboard library is a plain ZIP with a `library.json` manifest and
@@ -221,14 +222,6 @@ export function readZip(buffer: Buffer): Map<string, Buffer> {
     at += 46 + nameLength + extraLength + commentLength;
   }
   return files;
-}
-
-function finite(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-function text(value: unknown, fallback: string, max = 200): string {
-  return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : fallback;
 }
 
 /** Validate the manifest; anything unknown is dropped and every number is clamped. */
