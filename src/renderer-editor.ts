@@ -174,6 +174,7 @@ function applyHistoryStep(direction: 'undo' | 'redo'): void {
       if (other) other.hotkey = '';
     }
   }
+  previewTone = 'now';
   save();
   renderScenes();
   renderGrid();
@@ -358,6 +359,7 @@ async function playPreview(
   let loop = source.loop;
   if (options.compare) {
     loop = false;
+    if (options.explicitFrom !== undefined) from = clampPreviewFrom(source, options.explicitFrom);
   } else if (options.explicitFrom !== undefined) {
     from = clampPreviewFrom(source, options.explicitFrom);
   } else if (options.field) {
@@ -820,7 +822,7 @@ export function renderEditor(): void {
   type WavePanDrag = { pointerId: number; startX: number; startView: WaveView; moved: boolean; fraction: number };
   let drag: WaveDrag | null = null;
   let wavePan: WavePanDrag | null = null;
-  let playheadDrag: { pointerId: number; fraction: number } | null = null;
+  let playheadDrag: { pointerId: number; fraction: number; compare: boolean } | null = null;
   const canvasPoint = (event: { clientX: number; clientY: number }): { x: number; y: number; w: number; h: number } => {
     const rect = canvas.getBoundingClientRect();
     const w = canvas.clientWidth || rect.width || 640;
@@ -834,13 +836,13 @@ export function renderEditor(): void {
   };
   const viewZoomed = (): boolean => waveView.start > 1e-6 || waveView.end < 1 - 1e-6;
   const cursorFor = (geo: WaveGeometry, x: number, y: number): string => {
-    const playhead = playheadFractionFor(sound.id);
-    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) return 'ew-resize';
     if (!isBeforeView(sound)) {
       const hit = hitWave(geo, x, y);
       if (hit === 'fadeIn' || hit === 'fadeOut') return 'ew-resize';
       if (hit === 'trimStart' || hit === 'trimEnd') return 'col-resize';
     }
+    const playhead = playheadFractionFor(sound.id);
+    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) return 'ew-resize';
     if (x >= geo.startX && x <= geo.endX) return viewZoomed() ? 'grab' : 'pointer';
     return 'default';
   };
@@ -850,21 +852,21 @@ export function renderEditor(): void {
     const { x, y, w, h } = canvasPoint(event);
     const viewSound = displaySoundFor(sound);
     const geo = waveGeometry(viewSound, waveView, w, h);
-    const playhead = playheadFractionFor(sound.id);
-    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) {
-      const start = clampPreviewFrom(viewSound, playhead);
-      playheadDrag = { pointerId: event.pointerId, fraction: start };
-      canvas.setPointerCapture?.(event.pointerId);
-      canvas.style.cursor = 'ew-resize';
-      beginPlayheadScrub(sound, start);
-      event.preventDefault();
-      return;
-    }
     const kind = hitWave(geo, x, y);
     if (kind && !isBeforeView(sound)) {
       drag = { pointerId: event.pointerId, kind, moved: false };
       canvas.setPointerCapture?.(event.pointerId);
       stopPreview();
+      event.preventDefault();
+      return;
+    }
+    const playhead = playheadFractionFor(sound.id);
+    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) {
+      const start = clampPreviewFrom(viewSound, playhead);
+      playheadDrag = { pointerId: event.pointerId, fraction: start, compare: activePreview.compare === true };
+      canvas.setPointerCapture?.(event.pointerId);
+      canvas.style.cursor = 'ew-resize';
+      beginPlayheadScrub(sound, start);
       event.preventDefault();
       return;
     }
@@ -948,14 +950,14 @@ export function renderEditor(): void {
 
   const finishWavePointer = (event: PointerEvent): void => {
     if (playheadDrag && playheadDrag.pointerId === event.pointerId) {
-      const { fraction } = playheadDrag;
+      const { fraction, compare } = playheadDrag;
       playheadDrag = null;
       if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
       canvas.style.cursor = '';
       if (event.type === 'pointerup') {
         scrubFraction = null;
         waveFocus = fraction;
-        void playPreview(sound, { explicitFrom: fraction });
+        void playPreview(sound, { explicitFrom: fraction, compare });
       } else {
         scrubFraction = null;
         previewSoundId = null;
@@ -1234,6 +1236,7 @@ export function renderEditor(): void {
       ? `${formatClock(source.duration * source.trimStart)} – ${formatClock(source.duration * source.trimEnd)}`
       : '—';
   };
+  const waveHintEl = h('span', { class: 'peHint', text: `${playsText()} of ${fullText()}` });
   const waveMetaEl = h(
     'div',
     { class: 'peWaveMeta' },
@@ -1245,6 +1248,7 @@ export function renderEditor(): void {
       h('span', { text: `Trim ${trimText()}` }),
       h('span', { text: `Plays ${playsText()} of ${fullText()}` }),
     );
+    waveHintEl.textContent = `${playsText()} of ${fullText()}`;
   };
 
   const loudnessValueEl = h('span', { class: 'peStatValue', text: loudnessLufs(sound) });
@@ -1302,7 +1306,6 @@ export function renderEditor(): void {
 
   const fileType = (sound.file.split('.').pop() ?? '').toUpperCase() || 'AUDIO';
 
-  const waveHintEl = h('span', { class: 'peHint', text: `${playsText()} of ${fullText()}` });
   const waveCard = h(
     'section',
     { class: 'peCard peWaveCard' },
@@ -1567,7 +1570,6 @@ export function renderEditor(): void {
     compareNotice.hidden = !before;
     refreshActionButtons(sound);
     refreshMeta();
-    waveHintEl.textContent = `${playsText()} of ${fullText()}`;
     drawWave(canvas, sound);
     drawOverview(overview, sound);
   };
