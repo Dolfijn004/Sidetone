@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { normalizeDeckProfile, type DeckProfile } from './deck-actions.js';
 import { createZip, MAX_PACK_BYTES, readZip, type PackSound } from './library-pack.js';
+import { finite, text } from '../src/shared/helpers.js';
 
 /**
  * A full profile is private to one person: sounds plus every setting, hotkey,
@@ -43,14 +44,6 @@ export type ParsedProfile = {
 };
 
 type ZipEntry = { name: string; data: Buffer };
-
-function finite(value: unknown, fallback: number): number {
-  return typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-}
-
-function text(value: unknown, fallback: string, max = 200): string {
-  return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : fallback;
-}
 
 function cleanCollection(value: unknown): string {
   const name = text(value, '', 24);

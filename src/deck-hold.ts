@@ -12,15 +12,9 @@
  * No DOM and no audio here: the page hands in the four things it needs, so the
  * rhythm can be measured in a test.
  */
-export const DEFAULT_REPEAT_MS = 150;
-export const MIN_REPEAT_MS = 80;
-export const MAX_REPEAT_MS = 1000;
+import { clampRepeatMs, DEFAULT_REPEAT_MS } from './shared/helpers.js';
 
-export function clampRepeatMs(value: unknown): number {
-  const ms = Math.trunc(Number(value));
-  if (!Number.isFinite(ms)) return DEFAULT_REPEAT_MS;
-  return Math.min(MAX_REPEAT_MS, Math.max(MIN_REPEAT_MS, ms));
-}
+export { clampRepeatMs, DEFAULT_REPEAT_MS, MAX_REPEAT_MS, MIN_REPEAT_MS } from './shared/helpers.js';
 
 export type HoldHooks = {
   /** Is this sound playing right now? */

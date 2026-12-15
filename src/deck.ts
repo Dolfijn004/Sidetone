@@ -1001,7 +1001,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     document.addEventListener('pointerdown', outsideClick, true);
     document.addEventListener('keydown', menuKey, true);
     window.addEventListener('resize', closeMenu);
-    window.addEventListener('scroll', closeMenu, true);
+    window.addEventListener('scroll', menuScroll, true);
   }
 
   function closeMenu(): void {
@@ -1009,7 +1009,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     document.removeEventListener('pointerdown', outsideClick, true);
     document.removeEventListener('keydown', menuKey, true);
     window.removeEventListener('resize', closeMenu);
-    window.removeEventListener('scroll', closeMenu, true);
+    window.removeEventListener('scroll', menuScroll, true);
     menu.remove();
     menu = null;
     const view = menuFor;
@@ -1032,6 +1032,13 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     closeMenu();
   }
 
+  /** A scroll inside the list keeps it open; a scroll of the page behind closes it. */
+  function menuScroll(event: Event): void {
+    const target = event.target as Node | null;
+    if (menu && target && menu.contains(target)) return;
+    closeMenu();
+  }
+
   function menuKey(event: KeyboardEvent): void {
     if (!menu) return;
     if (event.key === 'Escape') {
@@ -1049,6 +1056,16 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       return;
     }
     if (!menu.contains(event.target as Node)) return;
+    if (event.key === 'PageDown' || event.key === 'PageUp') {
+      if (!menuBody) return;
+      const page = Math.max(32, Math.round((menuBody.clientHeight || 200) * 0.9));
+      const from = menuBody.scrollTop || 0;
+      const next = Math.max(0, from + (event.key === 'PageDown' ? page : -page));
+      if (next === from) return;
+      event.preventDefault();
+      menuBody.scrollTop = next;
+      return;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       const choice = menuChoices[menuIndex];

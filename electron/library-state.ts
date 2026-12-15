@@ -1,0 +1,99 @@
+import { randomUUID } from 'node:crypto';
+import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
+
+const DEFAULT_COLOR = '#7c5cff';
+
+const num = (value: unknown, fallback: number): number =>
+  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
+
+export function normalizeSettings(raw: Partial<Settings>): Settings {
+  const base = defaultSettings();
+  const value = raw ?? {};
+  // Older libraries used masterVolume as the pad bus. Keep the loudness those
+  // users already had, and introduce the new final master at unity.
+  const legacyMaster =
+    value.soundsVolume === undefined && typeof value.masterVolume === 'number' && Number.isFinite(value.masterVolume)
+      ? Math.max(0, Math.min(1.5, value.masterVolume))
+      : null;
+  return {
+    ...base,
+    boardDeviceId: typeof value.boardDeviceId === 'string' ? value.boardDeviceId : '',
+    boardDeviceLabel: typeof value.boardDeviceLabel === 'string' ? value.boardDeviceLabel : '',
+    monitorDeviceId: typeof value.monitorDeviceId === 'string' ? value.monitorDeviceId : '',
+    monitorDeviceLabel: typeof value.monitorDeviceLabel === 'string' ? value.monitorDeviceLabel : '',
+    micDeviceId: typeof value.micDeviceId === 'string' ? value.micDeviceId : '',
+    micDeviceLabel: typeof value.micDeviceLabel === 'string' ? value.micDeviceLabel : '',
+    micPassthrough: value.micPassthrough === true,
+    micVolume: Math.max(0, Math.min(1.5, num(value.micVolume, base.micVolume))),
+    duckSounds: typeof value.duckSounds === 'boolean' ? value.duckSounds : base.duckSounds,
+    duckThreshold: Math.max(-60, Math.min(-20, num(value.duckThreshold, base.duckThreshold))),
+    duckAmount: Math.max(0, Math.min(1, num(value.duckAmount, base.duckAmount))),
+    sortBy:
+      value.sortBy === 'name' || value.sortBy === 'newest' || value.sortBy === 'plays' || value.sortBy === 'manual'
+        ? value.sortBy
+        : 'default',
+    linkFormat: value.linkFormat === 'm4a' || value.linkFormat === 'wav' ? value.linkFormat : 'mp3',
+    localMonitor: typeof value.localMonitor === 'boolean' ? value.localMonitor : base.localMonitor,
+    soundsVolume: Math.max(0, Math.min(1.5, num(value.soundsVolume, legacyMaster ?? base.soundsVolume))),
+    masterVolume:
+      legacyMaster !== null
+        ? base.masterVolume
+        : Math.max(0, Math.min(1.5, num(value.masterVolume, base.masterVolume))),
+    ttsVoice: typeof value.ttsVoice === 'string' ? value.ttsVoice : '',
+    ttsRate: Math.max(-10, Math.min(10, Math.round(num(value.ttsRate, 0)))),
+    panicHotkey: typeof value.panicHotkey === 'string' ? value.panicHotkey : base.panicHotkey,
+    showHotkey: typeof value.showHotkey === 'string' ? value.showHotkey.trim() : '',
+    recordHotkey: typeof value.recordHotkey === 'string' ? value.recordHotkey.trim() : '',
+    recordSourceId: typeof value.recordSourceId === 'string' ? value.recordSourceId : '',
+    recordSourceLabel: typeof value.recordSourceLabel === 'string' ? value.recordSourceLabel : '',
+    recordChannel:
+      value.recordChannel === 'left' || value.recordChannel === 'right' ? value.recordChannel : 'both',
+    closeToTray: typeof value.closeToTray === 'boolean' ? value.closeToTray : base.closeToTray,
+    openAtLogin: value.openAtLogin === true,
+  };
+}
+
+export function normalizeSound(raw: Partial<Sound>): Sound {
+  return {
+    id: typeof raw.id === 'string' && raw.id ? raw.id : randomUUID(),
+    name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Untitled',
+    file: typeof raw.file === 'string' ? raw.file : '',
+    emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji : '🔊',
+    color: typeof raw.color === 'string' && raw.color ? raw.color : DEFAULT_COLOR,
+    volume: Math.max(0, Math.min(2, num(raw.volume, 1))),
+    output: raw.output === 'board' || raw.output === 'monitor' ? raw.output : 'both',
+    playback: raw.playback === 'restart' || raw.playback === 'exclusive' ? raw.playback : 'overlap',
+    toggle: raw.toggle === true,
+    scene: typeof raw.scene === 'string' ? raw.scene : '',
+    hotkey: typeof raw.hotkey === 'string' ? raw.hotkey : '',
+    trimStart: Math.max(0, Math.min(1, num(raw.trimStart, 0))),
+    trimEnd: Math.max(0, Math.min(1, num(raw.trimEnd, 1))),
+    loop: raw.loop === true,
+    favorite: raw.favorite === true,
+    createdAt: num(raw.createdAt, Date.now()),
+    order: Math.max(0, Math.floor(num(raw.order, 0))),
+    duration: Math.max(0, num(raw.duration, 0)),
+    plays: Math.max(0, Math.floor(num(raw.plays, 0))),
+    speed: Math.max(0.25, Math.min(4, num(raw.speed, 1))),
+    normalize: raw.normalize === true,
+    fadeIn: Math.max(0, Math.min(5000, num(raw.fadeIn, 0))),
+    fadeOut: Math.max(0, Math.min(5000, num(raw.fadeOut, 0))),
+    ...(typeof raw.lufs === 'number' && Number.isFinite(raw.lufs) ? { lufs: raw.lufs } : {}),
+    ...(typeof raw.peak === 'number' && Number.isFinite(raw.peak) ? { peak: Math.max(0, raw.peak) } : {}),
+    ...(typeof raw.artist === 'string' && raw.artist.trim() ? { artist: raw.artist.trim().slice(0, 120) } : {}),
+    ...(typeof raw.album === 'string' && raw.album.trim() ? { album: raw.album.trim().slice(0, 120) } : {}),
+    ...(typeof raw.cover === 'string' && /^[a-z0-9][a-z0-9._-]*\.(?:jpg|jpeg|png|webp)$/i.test(raw.cover)
+      ? { cover: raw.cover }
+      : {}),
+  };
+}
+
+export function normalizeLibrary(raw: unknown): Library {
+  const value = (raw ?? {}) as Partial<Library>;
+  return {
+    version: 1,
+    sounds: Array.isArray(value.sounds) ? value.sounds.map((sound) => normalizeSound(sound)) : [],
+    scenes: Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [],
+    settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>),
+  };
+}

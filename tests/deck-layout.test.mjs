@@ -1,8 +1,8 @@
 // The drawing on the Deck page: every control in its real place, and a click on
 // a tile that opens the menu of that same control.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { AJAZZ, SOUNDS, byClassOne, findAll, findOne, openDeck } from './fixtures/deck-dom.mjs';
 
 const {
   DECK_LAYOUT,
@@ -121,33 +121,64 @@ test('a tile is called the same as its list row', () => {
   assert.equal(tileLabel('encoder', 0), ENCODER_LABELS[0]);
 });
 
-test('a tile carries the name the deck state uses', () => {
-  assert.equal(tilesOf('key')[3].control, 'key-3');
-  assert.equal(tilesOf('encoder')[2].control, 'encoder-2', 'and the encoders have theirs too');
-
-  // The tile and the deck state take the name from the same helper, so the two
-  // can never drift apart.
-  const source = readFileSync(new URL('../src/deck.ts', import.meta.url), 'utf8');
-  assert.match(source, /node\.dataset\.control = tile\.control/);
+test('a tile carries the name the deck state uses', async () => {
+  const { root } = await openDeck({ board: AJAZZ, sounds: SOUNDS });
+  const layout = buildDeckLayout(AJAZZ.model, AJAZZ.nav);
+  const tiles = findAll(root, (node) => node.dataset?.control && node.classList?.contains('deckTile'));
+  assert.deepEqual(
+    tiles.map((node) => node.dataset.control).sort(),
+    layout.map((tile) => tile.control).sort(),
+    'every control of the state has one tile with the same name',
+  );
+  const encoder = tiles.find((node) => node.dataset.control === 'encoder-2');
+  assert.equal(encoder.classList.contains('deckTile-encoder'), true);
 });
 
-test('the built page draws the deck and lights up what plays', () => {
-  const deck = readFileSync(new URL('../dist/renderer/deck.js', import.meta.url), 'utf8');
-  for (const part of [
-    'deckMap',
-    'deckMapKeys',
-    'deckMapSide',
-    'deckMapEncoders',
-    'deckStrip',
-    'deckTilePlaying',
-  ]) {
-    assert.ok(deck.includes(part), `${part} is in the built page`);
-  }
-  assert.ok(deck.includes('deckMenu'), 'a click opens the menu of that key');
-  assert.ok(deck.includes('contextmenu'), 'a right-click opens the same menu');
-  assert.ok(
-    deck.includes("setAttribute('aria-label', 'The deck in front of you')"),
-    'the board says what it is',
-  );
-  assert.ok(deck.includes('hasStrip'), 'the strip follows the model, not a name');
+test('the page draws the deck, opens the menu of a key and lights up what plays', async () => {
+  const { root, document } = await openDeck({
+    board: AJAZZ,
+    sounds: SOUNDS,
+    playing: (id) => id === 's1',
+  });
+  const map = byClassOne(root, 'deckMap');
+  assert.ok(byClassOne(map, 'deckMapKeys'), 'the screen keys have their grid');
+  assert.ok(byClassOne(map, 'deckMapSide'), 'the side keys have their row');
+  assert.ok(byClassOne(map, 'deckMapEncoders'), 'the encoders have their row');
+  assert.equal(map.getAttribute('aria-label'), 'The deck in front of you');
+  const playing = findOne(root, (node) => node.dataset?.control === 'key-0');
+  const quiet = findOne(root, (node) => node.dataset?.control === 'key-1');
+  assert.equal(playing.classList.contains('deckTilePlaying'), true, 'the key that plays is lit');
+  assert.equal(quiet.classList.contains('deckTilePlaying'), false, 'a quiet key is not');
+
+  playing.dispatch('click');
+  assert.ok(byClassOne(document.body, 'deckMenu'), 'a click opens the menu of that key');
+});
+
+test('the touch strip follows the dials of the model, not its name', async () => {
+  const plus = {
+    ...AJAZZ,
+    model: {
+      id: 'stream-deck-plus',
+      name: 'Stream Deck +',
+      keys: 8,
+      displays: 8,
+      side: 0,
+      encoders: 4,
+      cols: 4,
+      rows: 2,
+      image: { width: 120, rotation: 0, format: 'jpeg' },
+    },
+    pages: [{ name: 'Main', keys: Array.from({ length: 8 }, (_, index) => (index === 0 ? 's1' : '')) }],
+    slots: ['s1', '', '', '', '', '', '', ''],
+    nav: [],
+    side: [],
+    encoders: ['', '', '', ''],
+  };
+  const { root, panel } = await openDeck({ board: plus, sounds: SOUNDS });
+  const strip = byClassOne(root, 'deckStrip');
+  assert.equal(strip.hidden, false, 'the four-dial deck shows the strip');
+  assert.equal(findAll(strip, (node) => node.classList?.contains('deckStripSeg')).length, 4);
+
+  panel.applyState(AJAZZ);
+  assert.equal(byClassOne(root, 'deckStrip').hidden, true, 'the Ajazz has no strip');
 });

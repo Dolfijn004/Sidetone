@@ -1,102 +1,15 @@
+import type { Library, Settings, Sound } from './shared/helpers.js';
+
+export { defaultSettings } from './shared/helpers.js';
+export type { Library, Settings, Sound } from './shared/helpers.js';
+
 export type SoundOutput = 'both' | 'board' | 'monitor';
 export type PlaybackMode = 'overlap' | 'restart' | 'exclusive';
 export type RecordChannel = 'both' | 'left' | 'right';
 
-export type Sound = {
-  id: string;
-  name: string;
-  file: string;
-  emoji: string;
-  color: string;
-  volume: number;
-  /** Where this pad plays: the virtual cable, your headphones, or both. */
-  output: SoundOutput;
-  /** What happens when the pad is triggered while it is already playing. */
-  playback: PlaybackMode;
-  /** A second trigger (pad or hotkey) stops the pad instead of playing it again. */
-  toggle: boolean;
-  scene: string;
-  hotkey: string;
-  trimStart: number;
-  trimEnd: number;
-  loop: boolean;
-  favorite: boolean;
-  createdAt: number;
-  /** Position used by the manual sort mode; lower comes first. */
-  order: number;
-  duration: number;
-  /** How many times the pad was triggered. */
-  plays: number;
-  /** Playback rate: 1 = normal, 0.5 = half speed (lower pitch), 2 = double speed (higher pitch). */
-  speed: number;
-  /** Peak-normalize the file when it plays, so quiet clips are audible and loud ones do not clip. */
-  normalize: boolean;
-  /** Fade-in length in milliseconds. */
-  fadeIn: number;
-  /** Fade-out length in milliseconds. */
-  fadeOut: number;
-  /** Integrated loudness in LUFS, measured once from the file. */
-  lufs?: number;
-  /** Linear sample peak (0..1) from the same measurement. */
-  peak?: number;
-  /** Singer or band, filled in for tracks that came from Spotify. */
-  artist?: string;
-  /** Album name, filled in for tracks that came from a Spotify album. */
-  album?: string;
-  /** Cover art file in the covers folder. */
-  cover?: string;
-};
-
 export type SortBy = 'default' | 'name' | 'newest' | 'plays' | 'manual';
 
 export type LinkFormat = 'mp3' | 'm4a' | 'wav';
-
-export type Settings = {
-  boardDeviceId: string;
-  boardDeviceLabel: string;
-  monitorDeviceId: string;
-  monitorDeviceLabel: string;
-  micDeviceId: string;
-  micDeviceLabel: string;
-  micPassthrough: boolean;
-  micVolume: number;
-  duckSounds: boolean;
-  /** Mic level (dBFS) that starts ducking. Release happens 6 dB below this. */
-  duckThreshold: number;
-  /** How far sounds drop while talking: 0.65 = 65% quieter. */
-  duckAmount: number;
-  sortBy: SortBy;
-  linkFormat: LinkFormat;
-  localMonitor: boolean;
-  /** Every pad before the final mix. */
-  soundsVolume: number;
-  /** The final mixed output, after mic and sound levels. */
-  masterVolume: number;
-  ttsVoice: string;
-  ttsRate: number;
-  /** Global accelerator that stops every sound from any app. */
-  panicHotkey: string;
-  /** Global accelerator that brings the window back; empty means none. */
-  showHotkey: string;
-  /** Global accelerator that starts and stops a recording. */
-  recordHotkey: string;
-  /** Audio input device id, or `__system` for the computer's own output. */
-  recordSourceId: string;
-  recordSourceLabel: string;
-  /** Which side of a stereo source to record. */
-  recordChannel: RecordChannel;
-  /** Keep the app in the tray when the window is closed. */
-  closeToTray: boolean;
-  /** Start with Windows. Off unless the user opts in. */
-  openAtLogin: boolean;
-};
-
-export type Library = {
-  version: number;
-  sounds: Sound[];
-  scenes: string[];
-  settings: Settings;
-};
 
 export type SaveResult = { hotkeyFailures: string[] };
 
@@ -276,37 +189,6 @@ export type LinkInfo = {
   ext: string;
   live: boolean;
 };
-
-export function defaultSettings(): Settings {
-  return {
-    boardDeviceId: '',
-    boardDeviceLabel: '',
-    monitorDeviceId: '',
-    monitorDeviceLabel: '',
-    micDeviceId: '',
-    micDeviceLabel: '',
-    micPassthrough: false,
-    micVolume: 1,
-    duckSounds: true,
-    duckThreshold: -38,
-    duckAmount: 0.65,
-    sortBy: 'default',
-    linkFormat: 'mp3',
-    localMonitor: true,
-    soundsVolume: 1,
-    masterVolume: 1,
-    ttsVoice: '',
-    ttsRate: 0,
-    panicHotkey: 'Control+Alt+Escape',
-    showHotkey: '',
-    recordHotkey: '',
-    recordSourceId: '',
-    recordSourceLabel: '',
-    recordChannel: 'both',
-    closeToTray: true,
-    openAtLogin: false,
-  };
-}
 
 /** How the deck connection stands; keep in sync with electron/deck.ts. */
 export type DeckStatus = 'off' | 'busy' | 'missing' | 'unsupported' | 'connected' | 'error';

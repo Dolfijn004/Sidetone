@@ -1,0 +1,462 @@
+import { backupListEl, backupPanelEl, backupStatusEl, engine, h, markLibrarySynced, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packStatusEl, packSummaryEl, packTargetEl, packTargetRowEl, profileBackupBtn, profilePanelEl, profileRestoreGoBtn, profileStatusEl, profileSummaryEl, profileWarningsEl, save, saveState, searchInput, settleSaves, state, toast } from './renderer-core.js';
+import { closePanelsExcept } from './renderer-editor.js';
+import { adoptSound, renderAll } from './renderer-library.js';
+import { cleanIpcError, formatBytes } from './renderer-link.js';
+import { effectiveSettings, refreshControls, refreshDevices } from './renderer-routing.js';
+import { setSelecting } from './renderer-selection.js';
+import { fillDuration } from './renderer.js';
+import type { BackupInfo, LibraryImportTarget, ProfileRestoreResult, Settings } from './types.js';
+
+// ---------------------------------------------------------- library sharing
+
+export function closePack(): void {
+  packPanelEl.hidden = true;
+  state.pack = null;
+  packStatusEl.textContent = '';
+}
+
+export function closeProfile(): void {
+  profilePanelEl.hidden = true;
+  state.profile = null;
+  profileStatusEl.textContent = '';
+}
+
+export function closeBackup(): void {
+  backupPanelEl.hidden = true;
+  backupStatusEl.textContent = '';
+}
+
+export function backupDate(info: BackupInfo): string {
+  const date = new Date(info.createdAt);
+  return Number.isNaN(date.getTime()) ? info.name : date.toLocaleString();
+}
+
+export function renderBackupList(): void {
+  if (!state.backups.length) {
+    backupListEl.replaceChildren(
+      h('div', {
+        class: 'backupEmpty',
+        text: 'No safety copies yet. One is made automatically before each profile or backup restore.',
+      }),
+    );
+    return;
+  }
+  backupListEl.replaceChildren(
+    ...state.backups.map((info) => {
+      const missing = info.missingAudio.length
+        ? ` · ${info.missingAudio.length} missing audio file${info.missingAudio.length === 1 ? '' : 's'}`
+        : '';
+      const collections = info.collections.length
+        ? `${info.collections.length} collection${info.collections.length === 1 ? '' : 's'}`
+        : 'no collections';
+      return h(
+        'div',
+        { class: 'backupItem' },
+        h(
+          'div',
+          {},
+          h('div', { class: 'linkPreviewTitle', text: backupDate(info) }),
+          h('div', {
+            class: 'linkPreviewMeta',
+            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${missing}`,
+          }),
+        ),
+        h('button', {
+          class: 'btn small',
+          text: 'Restore',
+          onclick: () => confirmBackupRestore(info),
+        }),
+      );
+    }),
+  );
+}
+
+export async function openBackups(): Promise<void> {
+  closePanelsExcept('backup');
+  backupPanelEl.hidden = false;
+  backupStatusEl.textContent = '';
+  backupListEl.replaceChildren(h('div', { class: 'backupEmpty', text: 'Loading backups…' }));
+  try {
+    state.backups = await window.api.listBackups();
+    renderBackupList();
+  } catch (err) {
+    backupListEl.replaceChildren(
+      h('div', { class: 'backupEmpty', text: `Could not read the backups: ${cleanIpcError(err)}` }),
+    );
+    toast(`Could not read the backups: ${cleanIpcError(err)}`, true);
+  }
+}
+
+export function confirmBackupRestore(info: BackupInfo): void {
+  const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': 'Restore backup' });
+  const title = h('h2', { text: 'Restore this backup?' });
+  const body = h('p', {
+    text: `This replaces your current library, collections and settings with the copy from ${backupDate(
+      info,
+    )}. A fresh safety copy is written first.`,
+  });
+  const actions = h('div', { class: 'confirmActions' });
+  const cancel = h('button', { class: 'btn ghost', text: 'Cancel' });
+  const restore = h('button', { class: 'btn danger', text: 'Restore backup' });
+  cancel.addEventListener('click', () => dialog.close('cancel'));
+  restore.addEventListener('click', () => dialog.close('restore'));
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) dialog.close('cancel');
+  });
+  dialog.addEventListener(
+    'close',
+    () => {
+      const confirmed = dialog.returnValue === 'restore';
+      dialog.remove();
+      if (confirmed) void runBackupRestore(info);
+    },
+    { once: true },
+  );
+  actions.append(cancel, restore);
+  dialog.append(title, body, actions);
+  document.body.append(dialog);
+  dialog.showModal();
+  cancel.focus();
+}
+
+export function renderPackPanel(): void {
+  const info = state.pack;
+  if (!info) return;
+  closePanelsExcept('pack');
+  packPanelEl.hidden = false;
+  const exported = info.exportedAt ? new Date(info.exportedAt) : null;
+  packSummaryEl.replaceChildren(
+    h('div', { class: 'linkPreviewTitle', text: info.name }),
+    h('div', {
+      class: 'linkPreviewMeta',
+      text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${info.collections.length} collection${
+        info.collections.length === 1 ? '' : 's'
+      } · ${formatBytes(info.bytes)}${exported && !Number.isNaN(exported.getTime()) ? ` · exported ${exported.toLocaleDateString()}` : ''}`,
+    }),
+    h('div', {
+      class: 'linkPreviewMeta',
+      text: info.collections.length
+        ? `Collections: ${info.collections.slice(0, 8).join(', ')}${info.collections.length > 8 ? '…' : ''}`
+        : 'No collections in this pack.',
+    }),
+  );
+  packModeEl.value = 'keep';
+  packTargetRowEl.hidden = true;
+  packTargetEl.replaceChildren(
+    h('option', { value: '', text: 'Main list (Unsorted)' }),
+    ...state.lib.scenes.map((collection) => h('option', { value: `c:${collection}`, text: collection })),
+    h('option', { value: '__new', text: 'New collection…' }),
+  );
+  packTargetEl.value = '';
+  packNewCollectionEl.hidden = true;
+  packNewCollectionEl.value = '';
+  packStatusEl.textContent = '';
+}
+
+export async function exportLibrary(ids?: string[]): Promise<void> {
+  try {
+    const result = await window.api.exportLibrary(ids);
+    if (!result) return;
+    const missing = result.missing
+      ? ` · skipped ${result.missing} missing file${result.missing === 1 ? '' : 's'}`
+      : '';
+    const scope = ids ? 'selected ' : '';
+    toast(`Exported ${result.count} ${scope}sound${result.count === 1 ? '' : 's'}${missing}`);
+  } catch (err) {
+    toast(`Could not export ${ids ? 'the selected sounds' : 'the library'}: ${cleanIpcError(err)}`, true);
+  }
+}
+
+export async function inspectLibraryPack(): Promise<void> {
+  try {
+    const info = await window.api.inspectLibraryPack();
+    if (!info) return;
+    state.pack = info;
+    renderPackPanel();
+  } catch (err) {
+    toast(`Could not read that library: ${cleanIpcError(err)}`, true);
+  }
+}
+
+export async function runPackImport(): Promise<void> {
+  const info = state.pack;
+  if (!info) return;
+  let target: LibraryImportTarget;
+  if (packModeEl.value === 'keep') {
+    target = { mode: 'keep' };
+  } else {
+    const choice = packTargetEl.value;
+    if (choice === '__new') {
+      const collection = packNewCollectionEl.value.trim();
+      if (!collection) {
+        packStatusEl.textContent = 'Type a name for the new collection.';
+        packNewCollectionEl.focus();
+        return;
+      }
+      target = { mode: 'collection', collection };
+    } else if (choice.startsWith('c:')) {
+      target = { mode: 'collection', collection: choice.slice(2) };
+    } else {
+      target = { mode: 'main' };
+    }
+  }
+
+  packStatusEl.textContent = 'Importing…';
+  packImportBtn.disabled = true;
+  try {
+    const result = await window.api.importLibraryPack(info.path, target);
+    for (const collection of result.collections) {
+      if (!state.lib.scenes.some((scene) => scene.toLowerCase() === collection.toLowerCase())) {
+        state.lib.scenes.push(collection);
+      }
+    }
+    for (const sound of result.created) adoptSound(sound);
+    if (!result.created.length) {
+      packStatusEl.textContent = result.skipped
+        ? 'Nothing new: those sounds are already in your library.'
+        : 'Nothing could be imported from that pack.';
+      return;
+    }
+    renderAll();
+    for (const sound of result.created) void fillDuration(sound);
+    save();
+    closePack();
+    const where =
+      target.mode === 'keep'
+        ? "the pack's collections"
+        : target.mode === 'collection'
+          ? `“${target.collection}”`
+          : 'the main list';
+    const skipped = result.skipped
+      ? ` · ${result.skipped} skipped`
+      : '';
+    const addedCollections = result.collections.length
+      ? ` · ${result.collections.length} new collection${result.collections.length === 1 ? '' : 's'}`
+      : '';
+    toast(
+      `Imported ${result.created.length} sound${result.created.length === 1 ? '' : 's'} into ${where}${addedCollections}${skipped}`,
+    );
+  } catch (err) {
+    packStatusEl.textContent = '';
+    toast(`Could not import that library: ${cleanIpcError(err)}`, true);
+  } finally {
+    packImportBtn.disabled = false;
+  }
+}
+
+export function profileMissingDevices(settings: Settings): string[] {
+  if (!state.devices.length) return [];
+  const checks: { kind: MediaDeviceKind; id: string; label: string; name: string }[] = [
+    { kind: 'audiooutput', id: settings.boardDeviceId, label: settings.boardDeviceLabel, name: 'soundboard output' },
+    { kind: 'audiooutput', id: settings.monitorDeviceId, label: settings.monitorDeviceLabel, name: 'monitor output' },
+    { kind: 'audioinput', id: settings.micDeviceId, label: settings.micDeviceLabel, name: 'microphone' },
+  ];
+  const missing: string[] = [];
+  for (const check of checks) {
+    const id = check.id === 'default' || check.id === 'communications' ? '' : check.id;
+    if (!id && !check.label) continue;
+    const found = state.devices.some(
+      (device) =>
+        device.kind === check.kind &&
+        ((!!id && device.deviceId === id) || (!!check.label && device.label === check.label)),
+    );
+    if (!found) missing.push(check.name);
+  }
+  return missing;
+}
+
+export function namesForWarning(names: string[], max = 4): string {
+  if (names.length <= max) return names.join(', ');
+  return `${names.slice(0, max).join(', ')} and ${names.length - max} more`;
+}
+
+export function addProfileWarning(message: string, danger = false): void {
+  profileWarningsEl.append(h('div', { class: `profileWarning${danger ? ' danger' : ''}`, text: message }));
+}
+
+export function renderProfilePanel(): void {
+  const info = state.profile;
+  if (!info) return;
+  closePanelsExcept('profile');
+  profilePanelEl.hidden = false;
+  profileStatusEl.textContent = '';
+
+  const exported = info.exportedAt ? new Date(info.exportedAt) : null;
+  const date = exported && !Number.isNaN(exported.getTime()) ? ` · saved ${exported.toLocaleString()}` : '';
+  profileSummaryEl.replaceChildren(
+    h('div', { class: 'linkPreviewTitle', text: info.name }),
+    h('div', {
+      class: 'linkPreviewMeta',
+      text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${info.collections.length} collection${
+        info.collections.length === 1 ? '' : 's'
+      } · ${info.favoriteCount} favorite${info.favoriteCount === 1 ? '' : 's'} · ${info.hotkeyCount} pad hotkey${
+        info.hotkeyCount === 1 ? '' : 's'
+      } · ${formatBytes(info.bytes)}${date}`,
+    }),
+    h('div', {
+      class: 'linkPreviewMeta',
+      text: 'Includes every setting, global hotkey, collection, favorite and sound trim/volume option.',
+    }),
+  );
+
+  profileWarningsEl.replaceChildren();
+  addProfileWarning(
+    `Restoring replaces your current ${info.currentSounds} sound${info.currentSounds === 1 ? '' : 's'} and ${info.currentCollections} collection${
+      info.currentCollections === 1 ? '' : 's'
+    }, plus all settings and hotkeys. A safety copy is written to the Sidetone backups folder first.`,
+    true,
+  );
+  if (!info.soundCount) {
+    addProfileWarning('This profile has no sounds. Restoring it leaves an empty library.');
+  }
+  if (info.missingAudio.length) {
+    addProfileWarning(
+      `${info.missingAudio.length} sound${info.missingAudio.length === 1 ? ' has' : 's have'} no audio in the file and will be skipped: ${namesForWarning(
+        info.missingAudio,
+      )}.`,
+    );
+  }
+  if (info.hotkeyConflicts.length) {
+    addProfileWarning(
+      `Some pad hotkeys conflict with another hotkey in this profile. Those pads will be restored without one: ${namesForWarning(
+        info.hotkeyConflicts,
+      )}.`,
+    );
+  }
+  const missingDevices = profileMissingDevices(info.settings);
+  if (missingDevices.length) {
+    addProfileWarning(
+      `This computer does not currently list the ${missingDevices.join(
+        ' or ',
+      )} saved in the profile. Those settings are kept, and missing devices fall back to the system default until you pick one.`,
+    );
+  }
+}
+
+export async function exportProfile(): Promise<void> {
+  profileBackupBtn.disabled = true;
+  try {
+    const result = await window.api.exportProfile();
+    if (!result) return;
+    const missing = result.missing
+      ? ` · skipped ${result.missing} missing file${result.missing === 1 ? '' : 's'}`
+      : '';
+    toast(`Backed up ${result.count} sound${result.count === 1 ? '' : 's'} and all settings${missing}`);
+  } catch (err) {
+    toast(`Could not back up the profile: ${cleanIpcError(err)}`, true);
+  } finally {
+    profileBackupBtn.disabled = false;
+  }
+}
+
+export async function inspectProfile(): Promise<void> {
+  try {
+    const info = await window.api.inspectProfile();
+    if (!info) return;
+    state.profile = info;
+    renderProfilePanel();
+  } catch (err) {
+    toast(`Could not read that profile: ${cleanIpcError(err)}`, true);
+  }
+}
+
+export async function applyRestoredLibrary(result: ProfileRestoreResult): Promise<void> {
+  state.lib = result.library;
+  state.missing.clear();
+  state.scene = 'all';
+  state.query = '';
+  searchInput.value = '';
+  state.editing = null;
+  state.capturing = null;
+  state.capturingPanic = false;
+  state.capturingShow = false;
+  state.capturingRecord = false;
+  state.hotkeyFailures = result.hotkeyFailures;
+  closeProfile();
+  closeBackup();
+  setSelecting(false);
+  markLibrarySynced();
+  saveState.libraryLoaded = true;
+  saveState.savesSuspended = false;
+  await refreshDevices();
+  refreshControls();
+  renderAll();
+
+  if (state.lib.settings.micPassthrough) {
+    const ok = await engine.startMic(effectiveSettings().micDeviceId);
+    if (!ok) {
+      state.lib.settings.micPassthrough = false;
+      refreshControls();
+      save();
+      toast('The restored settings wanted mic passthrough, but the microphone could not be opened.', true);
+    }
+  } else {
+    engine.stopMic();
+  }
+}
+
+export async function runProfileRestore(): Promise<void> {
+  const info = state.profile;
+  if (!info || saveState.profileBusy) return;
+  saveState.profileBusy = true;
+  profileRestoreGoBtn.disabled = true;
+  profileStatusEl.textContent = 'Restoring…';
+  try {
+    await settleSaves();
+    saveState.savesSuspended = true;
+    await engine.stopAll();
+    const result = await window.api.restoreProfile(info.path);
+    try {
+      await applyRestoredLibrary(result);
+      const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
+      const cleared = result.hotkeysCleared
+        ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
+        : '';
+      toast(`Restored ${result.restored} sounds and all settings${skipped}${cleared}`);
+    } catch (err) {
+      toast(`The profile was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
+    }
+  } catch (err) {
+    profileStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
+    toast(`Could not restore that profile: ${cleanIpcError(err)}`, true);
+  } finally {
+    saveState.savesSuspended = false;
+    saveState.profileBusy = false;
+    profileRestoreGoBtn.disabled = false;
+  }
+}
+
+export async function runBackupRestore(info: BackupInfo): Promise<void> {
+  if (saveState.profileBusy) return;
+  saveState.profileBusy = true;
+  backupStatusEl.textContent = `Restoring the backup from ${backupDate(info)}…`;
+  backupListEl.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+    button.disabled = true;
+  });
+  try {
+    await settleSaves();
+    saveState.savesSuspended = true;
+    await engine.stopAll();
+    const result = await window.api.restoreBackup(info.path);
+    try {
+      await applyRestoredLibrary(result);
+      const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
+      const cleared = result.hotkeysCleared
+        ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
+        : '';
+      toast(`Restored the backup from ${backupDate(info)}${skipped}${cleared}`);
+      closeBackup();
+    } catch (err) {
+      toast(`The backup was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
+    }
+  } catch (err) {
+    backupStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
+    toast(`Could not restore that backup: ${cleanIpcError(err)}`, true);
+  } finally {
+    saveState.savesSuspended = false;
+    saveState.profileBusy = false;
+    backupListEl.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      button.disabled = false;
+    });
+  }
+}

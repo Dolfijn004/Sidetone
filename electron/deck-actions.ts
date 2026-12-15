@@ -33,10 +33,27 @@ import {
   type NavModel,
 } from './deck-nav.js';
 import { SLOT_COUNT, type DeckInput } from './deck-protocol.js';
+import {
+  DEFAULT_REPEAT_MS,
+  FOLDER_PREFIX,
+  MAX_REPEAT_MS,
+  MIN_REPEAT_MS,
+  clampRepeatMs,
+  folderIdOf,
+  folderRef,
+} from '../src/shared/helpers.js';
 
 // The value encodings of a key live with the bar and the folder list, so the
 // deck layer, the page and the tests all read a key the same way.
 export { NAV_PREFIX, navJobOf, navRef } from './deck-nav.js';
+export {
+  FOLDER_PREFIX,
+  MAX_REPEAT_MS,
+  MIN_REPEAT_MS,
+  clampRepeatMs,
+  folderIdOf,
+  folderRef,
+};
 
 export type DeckVolumeTarget = 'sounds' | 'master';
 
@@ -114,9 +131,7 @@ export type DeckProfile = {
 export const DECK_STATE_VERSION = 6;
 export const SIDE_COUNT = 3;
 export const ENCODER_COUNT = 3;
-export const DECK_REPEAT_MS = 150;
-export const MIN_REPEAT_MS = 80;
-export const MAX_REPEAT_MS = 1000;
+export const DECK_REPEAT_MS = DEFAULT_REPEAT_MS;
 /** A board with more pages than this is not a board any more. */
 export const MAX_PAGES = 32;
 /** A board with more folders than this is a list, not a board. */
@@ -125,8 +140,6 @@ export const MAX_FOLDERS = 64;
 export const MAX_PAGE_NAME = 40;
 /** The longest folder name that still fits a key. */
 export const MAX_FOLDER_NAME = 24;
-/** A key that holds a folder keeps this in front of the folder's id. */
-export const FOLDER_PREFIX = 'folder:';
 
 const CONTROL_COUNT: Record<DeckControlKind, number> = {
   key: SLOT_COUNT,
@@ -146,13 +159,6 @@ export function defaultPageName(index: number): string {
 /** `Folder 1`, `Folder 2`, … for a folder that has no name yet. */
 export function defaultFolderName(index: number): string {
   return `Folder ${index + 1}`;
-}
-
-/** A repeat tempo from the file or from the page, kept in a usable range. */
-export function clampRepeatMs(value: unknown): number {
-  const ms = Math.trunc(Number(value));
-  if (!Number.isFinite(ms)) return DECK_REPEAT_MS;
-  return Math.min(MAX_REPEAT_MS, Math.max(MIN_REPEAT_MS, ms));
 }
 
 function readList(value: unknown, count: number): string[] {
@@ -249,10 +255,6 @@ export function isControlKind(value: unknown): value is DeckControlKind {
   return value === 'key' || value === 'side' || value === 'encoder';
 }
 
-export function controlCount(kind: DeckControlKind): number {
-  return CONTROL_COUNT[kind];
-}
-
 /** The page that is on the deck right now. */
 export function currentPage(state: DeckState): DeckPage {
   return state.pages[state.page] ?? state.pages[0];
@@ -264,22 +266,6 @@ export function pageKeys(state: DeckState): string[] {
 }
 
 // ------------------------------------------------------------------- folders
-
-/** The reference a key keeps to a folder, or `''`. */
-export function folderRef(id: string): string {
-  return id ? `${FOLDER_PREFIX}${id}` : '';
-}
-
-/** The folder id inside a key's value, or `''` when it holds a sound. */
-export function folderIdOf(value: unknown): string {
-  if (typeof value !== 'string' || !value.startsWith(FOLDER_PREFIX)) return '';
-  const id = value.slice(FOLDER_PREFIX.length);
-  return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
-}
-
-export function isFolderRef(value: unknown): boolean {
-  return Boolean(folderIdOf(value));
-}
 
 export function folderById(state: DeckState, id: string): DeckFolder | null {
   if (!id) return null;

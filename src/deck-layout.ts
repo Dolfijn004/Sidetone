@@ -53,7 +53,6 @@ export const DEFAULT_LAYOUT_MODEL: DeckLayoutModel = {
 export const SIDE_LABELS = ['Side key ↑', 'Side key ⌂', 'Side key ↓'];
 export const SIDE_ICONS = ['↑', '⌂', '↓'];
 export const ENCODER_LABELS = ['Encoder 1 press', 'Encoder 2 press', 'Encoder 3 press'];
-export const ENCODER_ICONS = ['①', '②', '③'];
 
 /** What a navigation key is called on the drawing. */
 export const NAV_LABELS: Record<DeckNavJob, string> = {
@@ -143,11 +142,6 @@ export function buildDeckLayout(
 
 /** The Ajazz drawing, kept for the page before a model is known. */
 export const DECK_LAYOUT: DeckTile[] = buildDeckLayout();
-
-/** Only the keys that carry a sound: the navigation bar is not one of them. */
-export function soundTiles(layout: DeckTile[]): DeckTile[] {
-  return layout.filter((tile) => tile.kind === 'key' && !tile.nav);
-}
 
 export function tilesOf(kind: DeckControlKind, layout: DeckTile[] = DECK_LAYOUT): DeckTile[] {
   return layout.filter((tile) => tile.kind === kind && !tile.nav);
