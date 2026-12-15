@@ -64,6 +64,13 @@ export function previewSound(sound: Sound, before: SoundSettings | null, tone: P
   return { ...sound, ...before };
 }
 
+/** Where a click on the wave starts a preview, inside the trimmed part of that version. */
+export function clampPreviewFrom(sound: Sound, fraction: number): number {
+  const trimStart = clamp(finite(sound.trimStart, 0), 0, 1);
+  const trimEnd = Math.max(trimStart, clamp(finite(sound.trimEnd, 1), 0, 1));
+  return clamp(finite(fraction, trimStart), trimStart, Math.max(trimStart, trimEnd - 0.001));
+}
+
 /** A ticked loudness match needs a measurement before the preview can sound right. */
 export function needsLoudnessForNormalize(sound: Sound, checked: boolean): boolean {
   return checked && (sound.lufs === undefined || sound.peak === undefined);

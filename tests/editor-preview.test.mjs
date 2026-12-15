@@ -1,7 +1,7 @@
 // Preview ranges and A/B copies for the sound editor, without a DOM or audio device.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autoPreviewRange, needsLoudnessForNormalize, previewSound } from '../dist/renderer/editor-preview.js';
+import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewSound } from '../dist/renderer/editor-preview.js';
 import { soundSettings } from '../dist/renderer/editor-settings.js';
 
 const close = (actual, expected, epsilon = 1e-9) =>
@@ -113,6 +113,21 @@ test('the before version uses the settings saved when the editor opened', () => 
   assert.equal(current.volume, 1.5, 'the current sound is not changed');
   assert.equal(previewSound(current, before, 'now'), current);
   assert.equal(previewSound(current, null, 'before'), current);
+});
+
+test('a click on the wave starts inside the trimmed part of the version being played', () => {
+  const trimmed = sound({ trimStart: 0.2, trimEnd: 0.6 });
+  assert.equal(clampPreviewFrom(trimmed, 0.05), 0.2);
+  assert.equal(clampPreviewFrom(trimmed, 0.4), 0.4);
+  close(clampPreviewFrom(trimmed, 0.95), 0.599);
+  assert.equal(clampPreviewFrom(sound(), Number.NaN), 0, 'a missing point falls back to the trim start');
+
+  const before = soundSettings(sound({ trimStart: 0.1, trimEnd: 0.5 }));
+  const current = sound({ trimStart: 0.4, trimEnd: 0.9 });
+  const beforeSound = previewSound(current, before, 'before');
+  close(clampPreviewFrom(beforeSound, 0.8), 0.499, 1e-9, 'the before version stops at its own trim end');
+  close(clampPreviewFrom(beforeSound, 0.2), 0.2);
+  assert.equal(clampPreviewFrom(sound({ trimStart: 0.3, trimEnd: 0.3 }), 0.9), 0.3);
 });
 
 test('loudness matching waits for a measurement only when one is missing', () => {

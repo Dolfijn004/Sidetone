@@ -4,6 +4,9 @@ export type WaveView = { start: number; end: number };
 export type WaveHit = 'trimStart' | 'trimEnd' | 'fadeIn' | 'fadeOut';
 
 export const MIN_VIEW_SPAN = 1 / 32;
+export const MAX_ZOOM = 32;
+/** Each press of the zoom buttons changes the view by a quarter around the focus. */
+export const ZOOM_STEP = 1.25;
 export const WAVE_PAD = 8;
 export const FADE_HANDLE_RADIUS = 10;
 export const TRIM_HIT_WIDTH = 9;
@@ -22,15 +25,28 @@ export function clampView(view: WaveView): WaveView {
   return { start, end: start + span };
 }
 
-/** direction 1 zooms in (factor 2), -1 zooms out. `focus` is the fraction kept in place. */
-export function zoomView(view: WaveView, direction: 1 | -1, focus = 0.5): WaveView {
+/** Zoom by a factor around `focus` (kept at the same place on screen). Factor > 1 zooms in. */
+export function zoomViewBy(view: WaveView, factor: number, focus = 0.5): WaveView {
   const current = clampView(view);
   const span = current.end - current.start;
-  const nextSpan = clamp(direction > 0 ? span / 2 : span * 2, MIN_VIEW_SPAN, 1);
+  const safeFactor = finite(factor, 1);
+  const nextSpan = clamp(span / (safeFactor > 0 ? safeFactor : 1), MIN_VIEW_SPAN, 1);
   const anchor = clamp(focus, current.start, current.end);
   const ratio = span > 0 ? (anchor - current.start) / span : 0.5;
   const start = clamp(anchor - ratio * nextSpan, 0, 1 - nextSpan);
   return { start, end: start + nextSpan };
+}
+
+/** direction 1 zooms in, -1 zooms out. `focus` is the fraction kept in place. */
+export function zoomView(view: WaveView, direction: 1 | -1, focus = 0.5, factor = ZOOM_STEP): WaveView {
+  return zoomViewBy(view, direction > 0 ? factor : 1 / factor, focus);
+}
+
+/** Convert a wheel step into a smooth zoom factor. Scrolling up zooms in. */
+export function wheelZoomFactor(deltaY: number, deltaMode = 0): number {
+  if (!Number.isFinite(deltaY) || deltaY === 0) return 1;
+  const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1;
+  return clamp(Math.exp(-deltaY * unit * 0.002), 0.5, 2);
 }
 
 export function panView(view: WaveView, start: number): WaveView {
@@ -40,9 +56,31 @@ export function panView(view: WaveView, start: number): WaveView {
   return { start: next, end: next + span };
 }
 
+/** Drag the visible window: moving the pointer right moves the window back in the file. */
+export function panViewByPixels(view: WaveView, deltaX: number, width: number): WaveView {
+  const current = clampView(view);
+  const span = current.end - current.start;
+  const safeWidth = Math.max(1, finite(width, 1));
+  const shift = (finite(deltaX, 0) / safeWidth) * span;
+  return panView(current, current.start - shift);
+}
+
 export function zoomFactor(view: WaveView): number {
   const current = clampView(view);
-  return Math.round(1 / (current.end - current.start));
+  return 1 / (current.end - current.start);
+}
+
+export function atMaxZoom(view: WaveView): boolean {
+  const current = clampView(view);
+  return current.end - current.start <= MIN_VIEW_SPAN + 1e-9;
+}
+
+/** Short label for the zoom level: 1x, 1.3x, 2x, up to 32x. */
+export function zoomLabel(view: WaveView): string {
+  const raw = zoomFactor(view);
+  if (raw >= MAX_ZOOM - 1e-6) return `${MAX_ZOOM}×`;
+  const rounded = Math.round(raw * 10) / 10;
+  return `${Number.isInteger(rounded) ? rounded.toFixed(0) : rounded.toFixed(1)}×`;
 }
 
 export function xAtFraction(fraction: number, view: WaveView, left: number, width: number): number {

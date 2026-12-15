@@ -2,20 +2,28 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  atMaxZoom,
   clampView,
   fitView,
   fractionAtX,
   hitWave,
   panView,
+  panViewByPixels,
   peaksForRange,
   waveGeometry,
+  wheelZoomFactor,
   xAtFraction,
   zoomFactor,
+  zoomLabel,
   zoomView,
+  zoomViewBy,
 } from '../dist/renderer/editor-wave.js';
 
-const close = (actual, expected, epsilon = 1e-9) =>
-  assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} is not within ${epsilon} of ${expected}`);
+const close = (actual, expected, epsilon = 1e-9, message = '') =>
+  assert.ok(
+    Math.abs(actual - expected) <= epsilon,
+    `${actual} is not within ${epsilon} of ${expected}${message ? `: ${message}` : ''}`,
+  );
 
 const sound = (overrides = {}) => ({
   trimStart: 0,
@@ -27,27 +35,59 @@ const sound = (overrides = {}) => ({
   ...overrides,
 });
 
-test('zooming in halves the view around the focus and zooming out restores it', () => {
+test('zoom buttons change the view in fine steps around the focus', () => {
   const full = fitView();
-  assert.deepEqual(zoomView(full, 1, 0.2), { start: 0.1, end: 0.6 });
-  const second = zoomView({ start: 0.1, end: 0.6 }, 1, 0.2);
-  close(second.start, 0.15);
-  assert.deepEqual(second.end, 0.4);
-  assert.deepEqual(zoomView({ start: 0.1, end: 0.6 }, -1, 0.2), { start: 0, end: 1 });
-  assert.equal(zoomFactor(zoomView(full, 1, 0.2)), 2);
+  const first = zoomView(full, 1, 0.2);
+  close(first.end - first.start, 0.8);
+  close(first.start, 0.04);
+  close(first.end, 0.84);
+  close(zoomFactor(first), 1.25);
+  assert.equal(zoomLabel(first), '1.3×');
+
+  const second = zoomView(first, 1, 0.2);
+  close(second.end - second.start, 0.64);
+  close(second.start, 0.072);
+  close(second.end, 0.712);
+  close(zoomFactor(second), 1.5625);
+  assert.equal(zoomLabel(second), '1.6×');
+  close((0.2 - second.start) / (second.end - second.start), 0.2, 1e-9);
+
+  const back = zoomView(first, -1, 0.2);
+  close(back.start, 0);
+  close(back.end, 1);
+  assert.equal(zoomLabel(fitView()), '1×');
+  assert.equal(zoomLabel({ start: 0, end: 0.5 }), '2×');
 });
 
 test('zoom stays inside the file and stops at 32x', () => {
-  assert.deepEqual(zoomView(fitView(), 1, 0), { start: 0, end: 0.5 });
-  assert.deepEqual(zoomView(fitView(), 1, 1), { start: 0.5, end: 1 });
+  assert.deepEqual(zoomViewBy(fitView(), 2, 0), { start: 0, end: 0.5 });
+  assert.deepEqual(zoomViewBy(fitView(), 2, 1), { start: 0.5, end: 1 });
   let view = fitView();
-  for (let i = 0; i < 10; i += 1) view = zoomView(view, 1, 0.5);
+  for (let i = 0; i < 30; i += 1) view = zoomView(view, 1, 0.5);
   close(view.end - view.start, 1 / 32);
-  assert.equal(zoomFactor(view), 32);
+  close(zoomFactor(view), 32);
+  assert.equal(atMaxZoom(view), true);
+  assert.equal(zoomLabel(view), '32×');
+  assert.equal(atMaxZoom(fitView()), false);
   assert.deepEqual(zoomView(fitView(), -1, 0.5), { start: 0, end: 1 }, 'zooming out at full view changes nothing');
-  const out = zoomView({ start: 0.02, end: 0.07 }, -1, 0.02);
+  const out = zoomViewBy({ start: 0.02, end: 0.07 }, 0.5, 0.02);
   close(out.end - out.start, 0.1);
+  close(out.start, 0.02);
+  close(out.end, 0.12);
   assert.ok(out.start >= 0 && out.end <= 1, 'zooming out stays inside the file');
+});
+
+test('wheel zoom is smooth and limited to the same range', () => {
+  const view = zoomViewBy({ start: 0.2, end: 0.6 }, 1.1, 0.5);
+  close(view.end - view.start, 0.4 / 1.1);
+  close((0.5 - view.start) / (view.end - view.start), 0.75, 1e-9, 'the pointer stays at the same place');
+  assert.ok(wheelZoomFactor(-100) > 1, 'scrolling up zooms in');
+  assert.ok(wheelZoomFactor(100) < 1, 'scrolling down zooms out');
+  assert.ok(wheelZoomFactor(-10) > 1 && wheelZoomFactor(-10) < wheelZoomFactor(-100), 'small steps are finer');
+  close(wheelZoomFactor(0), 1);
+  assert.equal(wheelZoomFactor(-100000), 2, 'one wheel event zooms at most 2x');
+  assert.equal(wheelZoomFactor(100000), 0.5, 'one wheel event zooms out at most 2x');
+  assert.ok(wheelZoomFactor(-100, 1) > wheelZoomFactor(-100, 0), 'line-mode wheels zoom further per notch');
 });
 
 test('panning moves the window without leaving the file', () => {
@@ -55,6 +95,18 @@ test('panning moves the window without leaving the file', () => {
   assert.deepEqual(panView({ start: 0.25, end: 0.5 }, -1), { start: 0, end: 0.25 });
   assert.deepEqual(panView({ start: 0.25, end: 0.5 }, 2), { start: 0.75, end: 1 });
   assert.deepEqual(panView(fitView(), 0.3), { start: 0, end: 1 });
+});
+
+test('dragging on the wave moves a zoomed view', () => {
+  const view = { start: 0.25, end: 0.5 };
+  assert.deepEqual(panViewByPixels(view, 300, 600), { start: 0.125, end: 0.375 });
+  assert.deepEqual(panViewByPixels(view, -300, 600), { start: 0.375, end: 0.625 });
+  assert.deepEqual(panViewByPixels(view, 1000, 600), { start: 0, end: 0.25 });
+  const right = panViewByPixels(view, -1000, 600);
+  close(right.start, 2 / 3);
+  close(right.end, 11 / 12);
+  assert.deepEqual(panViewByPixels(view, -2000, 600), { start: 0.75, end: 1 });
+  assert.deepEqual(panViewByPixels(fitView(), 200, 600), { start: 0, end: 1 });
 });
 
 test('clamping repairs a view that fell outside the file', () => {
