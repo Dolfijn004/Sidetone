@@ -160,6 +160,11 @@ click opens the same menu as a click. Escape or a click outside closes it, and t
 keys and Enter work too. A tap on a touch screen opens the menu as well. The last pick
 can be undone from the head of the card.
 
+The menu has a find field. Type part of a name and only the matching lines stay; the
+arrow keys and Enter work on what is left. Escape clears the text first, and a second
+Escape closes the menu. This matters as soon as a library has more sounds than fit on
+one screen.
+
 The automatic navigation bar sits in the same place on every page:
 
 - **Page back** and **Page on** turn to the page before or after, and round at the ends.
@@ -170,6 +175,10 @@ A deck with side keys puts the bar on them, so no screen key is spent. A deck wi
 screen keys puts the bar at the end of the last row: three keys from twelve screen keys
 up, two from six, and one from three. Below three screen keys there is no automatic bar,
 and those keys stay free for sounds.
+
+The head of the drawing says which page the deck shows, and `Main / Taunts` when a folder
+is open, so Back has a visible destination. When the connected deck has fewer keys than
+the page uses, the card says how many keys cannot be reached from this deck.
 
 You can also place a navigation action by hand, on any screen key, for example **Page on**
 on the bottom-right key of an Elgato deck: click that key and pick it under **Navigation**.
@@ -193,6 +202,8 @@ pages and folders, and travels with a profile.
 ![The key menu open on the bottom-right key of an Elgato MK.2 layout](docs/deck/deck-key-menu.png)
 
 ![The same key after choosing Page on](docs/deck/deck-page-on.png)
+
+![The find field in the key menu, with one sound left](docs/deck/deck-menu-search.jpg)
 
 ### Add a deck model
 
