@@ -2,7 +2,7 @@
   "name": "sidetone",
   "productName": "Sidetone",
   "desktopName": "sidetone.desktop",
-  "version": "1.0.18",
+  "version": "1.0.19",
   "private": true,
   "license": "GPL-3.0-only",
   "description": "Sidetone: a soundboard with per-app audio routing, mic passthrough and global hotkeys",
