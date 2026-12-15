@@ -1,5 +1,24 @@
+import {
+  applyEditorFields,
+  createHistory,
+  editorFields,
+  record as recordHistory,
+  redo as redoHistory,
+  redoLabel,
+  undo as undoHistory,
+  undoLabel,
+  type DisplacedHotkey,
+  type EditorHistory,
+} from './editor-history.js';
 import { autoPreviewRange, needsLoudnessForNormalize, previewSound, type PreviewField } from './editor-preview.js';
-import { sameSoundSettings, soundSettings, type SoundSettings } from './editor-settings.js';
+import {
+  DEFAULT_SOUND_SETTINGS,
+  applySoundSettings,
+  isDefaultSoundSettings,
+  sameSoundSettings,
+  soundSettings,
+  type SoundSettings,
+} from './editor-settings.js';
 import {
   FADE_HANDLE_RADIUS,
   clampView,
@@ -39,8 +58,83 @@ let previewFrame = 0;
 let autoPreviewTimer = 0;
 let previewRequest = 0;
 
+// ------------------------------------------------------------------ history
+
+let editorHistory: EditorHistory | null = null;
+let settingsClipboard: SoundSettings | null = null;
+let historyUi: { undoBtn: HTMLButtonElement; redoBtn: HTMLButtonElement } | null = null;
+let actionUi: { pasteBtn: HTMLButtonElement; resetBtn: HTMLButtonElement } | null = null;
+
 function editingSound(): Sound | undefined {
   return state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
+}
+
+function refreshHistoryButtons(): void {
+  if (!historyUi || !editorHistory) return;
+  const undoText = undoLabel(editorHistory);
+  const redoText = redoLabel(editorHistory);
+  historyUi.undoBtn.disabled = undoText === null;
+  historyUi.undoBtn.title = undoText ? `Undo: ${undoText}` : 'Nothing to undo';
+  historyUi.undoBtn.setAttribute('aria-label', historyUi.undoBtn.title);
+  historyUi.redoBtn.disabled = redoText === null;
+  historyUi.redoBtn.title = redoText ? `Redo: ${redoText}` : 'Nothing to redo';
+  historyUi.redoBtn.setAttribute('aria-label', historyUi.redoBtn.title);
+}
+
+function refreshActionButtons(sound: Sound): void {
+  if (!actionUi) return;
+  actionUi.pasteBtn.disabled = settingsClipboard === null;
+  actionUi.resetBtn.disabled = isDefaultSoundSettings(soundSettings(sound));
+}
+
+function recordEditor(sound: Sound, key: string, label: string, displaced?: DisplacedHotkey[]): void {
+  if (!editorHistory) editorHistory = createHistory(editorFields(sound));
+  recordHistory(editorHistory, editorFields(sound), { key, label, at: Date.now(), displaced });
+  refreshHistoryButtons();
+  refreshActionButtons(sound);
+}
+
+export function recordEditorHotkey(soundId: string, displaced: DisplacedHotkey[]): void {
+  if (state.editing !== soundId) return;
+  const sound = editingSound();
+  if (sound) recordEditor(sound, 'hotkey', 'Hotkey', displaced);
+}
+
+function applyHistoryStep(direction: 'undo' | 'redo'): void {
+  const sound = editingSound();
+  if (!sound || !editorHistory) return;
+  const current = editorFields(sound);
+  if (direction === 'undo') {
+    const step = undoHistory(editorHistory, current);
+    if (!step) return;
+    stopPreview(false);
+    applyEditorFields(sound, step.fields);
+    for (const item of step.restore) {
+      const other = state.lib.sounds.find((entry) => entry.id === item.id);
+      if (other) other.hotkey = item.hotkey;
+    }
+  } else {
+    const step = redoHistory(editorHistory, current);
+    if (!step) return;
+    stopPreview(false);
+    applyEditorFields(sound, step.fields);
+    for (const id of step.clear) {
+      const other = state.lib.sounds.find((entry) => entry.id === id);
+      if (other) other.hotkey = '';
+    }
+  }
+  save();
+  renderScenes();
+  renderGrid();
+  renderEditor();
+}
+
+export function undoEditor(): void {
+  applyHistoryStep('undo');
+}
+
+export function redoEditor(): void {
+  applyHistoryStep('redo');
 }
 
 function redrawWaveIfEditing(): void {
@@ -85,6 +179,7 @@ function startEditorSession(sound: Sound): void {
   previewOnChange = true;
   previewTone = 'now';
   previewBaseline = soundSettings(sound);
+  editorHistory = createHistory(editorFields(sound));
   resetWaveSession();
 }
 
@@ -93,6 +188,9 @@ function endEditorSession(): void {
   previewBaseline = null;
   previewTone = 'now';
   previewOnChange = true;
+  editorHistory = null;
+  historyUi = null;
+  actionUi = null;
   resetWaveSession();
 }
 
@@ -180,6 +278,13 @@ let waveBuffer: { id: string; buffer: AudioBuffer } | null = null;
 let viewPeaks: { key: string; data: Float32Array } | null = null;
 let viewRequest = 0;
 let zoomUi: ZoomUi | null = null;
+
+const WAVE_LABELS: Record<WaveHit, string> = {
+  trimStart: 'Trim start',
+  trimEnd: 'Trim end',
+  fadeIn: 'Fade in',
+  fadeOut: 'Fade out',
+};
 
 const clamp01 = (value: number): number => Math.max(0, Math.min(1, value));
 const viewKey = (id: string, view: WaveView): string => `${id}:${view.start.toFixed(5)}:${view.end.toFixed(5)}`;
@@ -386,6 +491,9 @@ export function renderEditor(): void {
   const sound = state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
   if (!sound) {
     if (previewBaseline || previewSoundId || engine.isPreviewing()) endEditorSession();
+    editorHistory = null;
+    historyUi = null;
+    actionUi = null;
     zoomUi = null;
     appShellEl.inert = false;
     editorEl.hidden = true;
@@ -394,8 +502,11 @@ export function renderEditor(): void {
   }
   editorEl.hidden = false;
   editorEl.replaceChildren();
+  historyUi = null;
+  actionUi = null;
 
   const missing = state.missing.has(sound.id);
+  const recordChange = (key: string, label: string): void => recordEditor(sound, key, label);
 
   const nameInput = h('input', {
     class: 'edName',
@@ -406,6 +517,7 @@ export function renderEditor(): void {
   }) as HTMLInputElement;
   nameInput.addEventListener('input', () => {
     sound.name = nameInput.value;
+    recordChange('name', 'Name');
     save();
     renderGrid();
   });
@@ -437,6 +549,7 @@ export function renderEditor(): void {
     text: 'Clear',
     onclick: () => {
       sound.hotkey = '';
+      recordChange('hotkey', 'Hotkey');
       state.capturing = null;
       save();
       renderEditor();
@@ -577,6 +690,7 @@ export function renderEditor(): void {
     refreshMeta();
     drawWave(canvas, sound);
     drawOverview(overview, sound);
+    recordChange(drag.kind, WAVE_LABELS[drag.kind]);
     save();
     updatePadDuration(sound);
   });
@@ -620,6 +734,7 @@ export function renderEditor(): void {
     refreshMeta();
     drawWave(canvas, sound);
     drawOverview(overview, sound);
+    recordChange(kind, WAVE_LABELS[kind]);
     save();
     updatePadDuration(sound);
     autoPreview(kind);
@@ -673,6 +788,7 @@ export function renderEditor(): void {
     startRange.value = String(Math.round(sound.trimStart * 1000));
     refreshMeta();
     drawWave(canvas, sound);
+    recordChange('trimStart', 'Trim start');
     save();
     updatePadDuration(sound);
   });
@@ -682,6 +798,7 @@ export function renderEditor(): void {
     endRange.value = String(Math.round(sound.trimEnd * 1000));
     refreshMeta();
     drawWave(canvas, sound);
+    recordChange('trimEnd', 'Trim end');
     save();
     updatePadDuration(sound);
   });
@@ -699,6 +816,7 @@ export function renderEditor(): void {
   volumeRange.addEventListener('input', () => {
     sound.volume = Number(volumeRange.value) / 100;
     volumeOut.textContent = `${volumeRange.value}%`;
+    recordChange('volume', 'Volume');
     save();
   });
   volumeRange.addEventListener('change', () => autoPreview('volume'));
@@ -716,6 +834,7 @@ export function renderEditor(): void {
     sound.speed = Number(speedRange.value) / 100;
     speedOut.textContent = `${speedRange.value}%`;
     refreshMeta();
+    recordChange('speed', 'Speed / pitch');
     save();
     updatePadDuration(sound);
   });
@@ -734,6 +853,7 @@ export function renderEditor(): void {
     sound.fadeIn = Number(fadeInRange.value);
     fadeInOut.textContent = `${fadeInRange.value} ms`;
     drawWave(canvas, sound);
+    recordChange('fadeIn', 'Fade in');
     save();
   });
   fadeInRange.addEventListener('change', () => autoPreview('fadeIn'));
@@ -751,6 +871,7 @@ export function renderEditor(): void {
     sound.fadeOut = Number(fadeOutRange.value);
     fadeOutOut.textContent = `${fadeOutRange.value} ms`;
     drawWave(canvas, sound);
+    recordChange('fadeOut', 'Fade out');
     save();
   });
   fadeOutRange.addEventListener('change', () => autoPreview('fadeOut'));
@@ -759,6 +880,7 @@ export function renderEditor(): void {
   normalizeInput.checked = sound.normalize === true;
   normalizeInput.addEventListener('change', () => {
     sound.normalize = normalizeInput.checked;
+    recordChange('normalize', 'Match loudness');
     save();
     if (needsLoudnessForNormalize(sound, normalizeInput.checked)) {
       void measureLoudness(sound).then(() => {
@@ -780,6 +902,7 @@ export function renderEditor(): void {
     if (emojiInput.value !== next) emojiInput.value = next;
     sound.emoji = next;
     emojiTile.textContent = next;
+    recordChange('emoji', 'Emoji');
     save();
     renderGrid();
   });
@@ -794,6 +917,7 @@ export function renderEditor(): void {
   colorInput.addEventListener('input', () => {
     sound.color = colorInput.value;
     colorValue.textContent = colorInput.value.toUpperCase();
+    recordChange('color', 'Color');
     save();
     renderGrid();
     drawWave(canvas, sound);
@@ -803,6 +927,7 @@ export function renderEditor(): void {
   loopInput.checked = sound.loop;
   loopInput.addEventListener('change', () => {
     sound.loop = loopInput.checked;
+    recordChange('loop', 'Loop');
     save();
   });
 
@@ -816,6 +941,7 @@ export function renderEditor(): void {
   outputSelect.value = sound.output ?? 'both';
   outputSelect.addEventListener('change', () => {
     sound.output = outputSelect.value as SoundOutput;
+    recordChange('output', 'Output');
     save();
   });
 
@@ -829,6 +955,7 @@ export function renderEditor(): void {
   playbackSelect.value = sound.playback ?? 'overlap';
   playbackSelect.addEventListener('change', () => {
     sound.playback = playbackSelect.value as PlaybackMode;
+    recordChange('playback', 'Playback mode');
     save();
   });
 
@@ -836,6 +963,7 @@ export function renderEditor(): void {
   toggleInput.checked = sound.toggle === true;
   toggleInput.addEventListener('change', () => {
     sound.toggle = toggleInput.checked;
+    recordChange('toggle', 'Press again to stop');
     save();
   });
 
@@ -873,11 +1001,24 @@ export function renderEditor(): void {
     const next = collectionSelect.value;
     if (next === sound.scene) return;
     sound.scene = next;
+    recordChange('collection', 'Collection');
     save();
     renderScenes();
     renderGrid();
     refreshMeta();
   });
+
+  const undoBtn = h('button', {
+    class: 'peHistoryBtn',
+    text: '↶',
+    onclick: undoEditor,
+  }) as HTMLButtonElement;
+  const redoBtn = h('button', {
+    class: 'peHistoryBtn',
+    text: '↷',
+    onclick: redoEditor,
+  }) as HTMLButtonElement;
+  historyUi = { undoBtn, redoBtn };
 
   const head = h(
     'header',
@@ -893,6 +1034,8 @@ export function renderEditor(): void {
     ),
     collectionSelect,
     h('span', { class: 'peHeadSpacer' }),
+    undoBtn,
+    redoBtn,
     h('div', { class: 'peSaved' }, h('span', { text: '✓' }), h('span', { text: 'Saved automatically' })),
   );
 
@@ -966,6 +1109,45 @@ export function renderEditor(): void {
     ),
   );
 
+  const copySettings = h('button', {
+    class: 'btn ghost small',
+    text: 'Copy settings',
+    title: 'Copy level, trim, fades and playback settings',
+    onclick: () => {
+      settingsClipboard = soundSettings(sound);
+      refreshActionButtons(sound);
+      toast('Sound settings copied');
+    },
+  }) as HTMLButtonElement;
+  const pasteSettings = h('button', {
+    class: 'btn ghost small',
+    text: 'Paste settings',
+    title: 'Paste the copied sound settings into this pad',
+    onclick: () => {
+      if (!settingsClipboard) return;
+      stopPreview();
+      applySoundSettings(sound, settingsClipboard);
+      recordEditor(sound, 'paste', 'Paste settings');
+      save();
+      renderGrid();
+      renderEditor();
+    },
+  }) as HTMLButtonElement;
+  const resetSettings = h('button', {
+    class: 'btn ghost small',
+    text: 'Reset sound settings',
+    title: 'Reset volume, trim, fades and playback settings to defaults',
+    onclick: () => {
+      stopPreview();
+      applySoundSettings(sound, DEFAULT_SOUND_SETTINGS);
+      recordEditor(sound, 'reset', 'Reset sound settings');
+      save();
+      renderGrid();
+      renderEditor();
+    },
+  }) as HTMLButtonElement;
+  actionUi = { pasteBtn: pasteSettings, resetBtn: resetSettings };
+
   const soundCard = h(
     'section',
     { class: 'peCard' },
@@ -993,6 +1175,7 @@ export function renderEditor(): void {
       h('div', { class: 'peSliderField' }, h('div', { class: 'peSliderHead' }, h('label', { text: 'Fade in' }), fadeInOut), fadeInRange),
       h('div', { class: 'peSliderField' }, h('div', { class: 'peSliderHead' }, h('label', { text: 'Fade out' }), fadeOutOut), fadeOutRange),
     ),
+    h('div', { class: 'peSoundActions' }, copySettings, pasteSettings, resetSettings),
   );
 
   const playbackCard = h(
@@ -1099,6 +1282,9 @@ export function renderEditor(): void {
     ),
     footer,
   );
+
+  refreshHistoryButtons();
+  refreshActionButtons(sound);
 
   if (missing) {
     refreshZoomUi(sound);

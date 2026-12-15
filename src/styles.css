@@ -1407,6 +1407,29 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--text);
 }
 
+.peHistoryBtn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 16px;
+}
+
+.peHistoryBtn:hover:not(:disabled) {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.peHistoryBtn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+
 .peHeadDivider {
   width: 1px;
   height: 38px;
@@ -1777,6 +1800,12 @@ input[type="range"]::-webkit-slider-thumb {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.peSoundActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .peSelectRow {

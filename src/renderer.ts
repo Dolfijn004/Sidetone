@@ -1,6 +1,6 @@
 import { mountDeck } from './deck.js';
 import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, updateActionBtn, updateState, voicesEl } from './renderer-core.js';
-import { closeEditor, focusEditorHotkey, redrawEditorWave, renderEditor, toggleEditorPreview, trapEditorTab } from './renderer-editor.js';
+import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
 import { adoptSound, beginNewCollection, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
 import { cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
 import { closeRecord, fillRecordSources, openRecord, recording, rememberRecordChannel, rememberRecordSource, startRecording, stopRecording, toggleRecording } from './renderer-recording.js';
@@ -22,6 +22,16 @@ function allowsEditorSpace(target: EventTarget | null): boolean {
   if (tag === 'TEXTAREA' || tag === 'SELECT') return false;
   if (tag === 'INPUT') return (node as HTMLInputElement).type === 'range';
   return true;
+}
+
+/** Text fields keep their own undo; sliders, checkboxes, colour pickers and buttons do not. */
+function usesNativeUndo(target: EventTarget | null): boolean {
+  const node = target as HTMLElement | null;
+  if (!node || !node.tagName) return false;
+  if (node.isContentEditable || node.tagName === 'TEXTAREA') return true;
+  if (node.tagName !== 'INPUT') return false;
+  const type = (node as HTMLInputElement).type;
+  return type !== 'range' && type !== 'checkbox' && type !== 'radio' && type !== 'color' && type !== 'file';
 }
 
 export function bindEvents(): void {
@@ -490,12 +500,33 @@ export function bindEvents(): void {
           return;
         }
         const soundId = state.capturing;
+        const displaced = state.lib.sounds
+          .filter((entry) => entry.id !== soundId && entry.hotkey && entry.hotkey.toLowerCase() === accelerator.toLowerCase())
+          .map((entry) => ({ id: entry.id, hotkey: entry.hotkey }));
         if (assignHotkey(soundId, accelerator)) {
+          recordEditorHotkey(soundId, displaced);
           state.capturing = null;
           renderEditor();
           focusEditorHotkey();
         }
         return;
+      }
+
+      if (
+        state.editing &&
+        !state.capturing &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.altKey &&
+        !usesNativeUndo(event.target)
+      ) {
+        const key = event.key.toLowerCase();
+        if (key === 'z' || key === 'y') {
+          event.preventDefault();
+          event.stopPropagation();
+          if (key === 'y' || event.shiftKey) redoEditor();
+          else undoEditor();
+          return;
+        }
       }
 
       if (state.editing && event.key === 'Tab' && trapEditorTab(event)) return;
