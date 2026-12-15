@@ -249,10 +249,6 @@ export function isControlKind(value: unknown): value is DeckControlKind {
   return value === 'key' || value === 'side' || value === 'encoder';
 }
 
-export function controlCount(kind: DeckControlKind): number {
-  return CONTROL_COUNT[kind];
-}
-
 /** The page that is on the deck right now. */
 export function currentPage(state: DeckState): DeckPage {
   return state.pages[state.page] ?? state.pages[0];
@@ -275,10 +271,6 @@ export function folderIdOf(value: unknown): string {
   if (typeof value !== 'string' || !value.startsWith(FOLDER_PREFIX)) return '';
   const id = value.slice(FOLDER_PREFIX.length);
   return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
-}
-
-export function isFolderRef(value: unknown): boolean {
-  return Boolean(folderIdOf(value));
 }
 
 export function folderById(state: DeckState, id: string): DeckFolder | null {
