@@ -95,3 +95,38 @@ export const NAV_ICONS: Record<DeckNavJob, string> = {
   back: '⌂',
   next: '›',
 };
+
+// ------------------------------------------------------------- placed by hand
+// A user can put a bar job on any screen key by hand. Such a key keeps
+// `nav:<job>` for its value, the way a folder key keeps `folder:<id>`, so the
+// page, the state file and a profile carry it without a second list.
+
+/** A key value that means "do this navigation job" instead of holding a sound. */
+export const NAV_PREFIX = 'nav:';
+
+const NAV_JOBS: DeckNavJob[] = ['prev', 'back', 'next'];
+
+/** The value a key keeps to do one navigation job. */
+export function navRef(job: DeckNavJob): string {
+  return NAV_JOBS.includes(job) ? `${NAV_PREFIX}${job}` : '';
+}
+
+/** The job a key value asks for, or null when the key holds a sound or a folder. */
+export function navJobOf(value: unknown): DeckNavJob | null {
+  if (typeof value !== 'string' || !value.startsWith(NAV_PREFIX)) return null;
+  const job = value.slice(NAV_PREFIX.length);
+  return job === 'prev' || job === 'back' || job === 'next' ? job : null;
+}
+
+/**
+ * The same bar without the jobs a user placed by hand, so a job never appears
+ * twice and one press never does two things. A screen key that the bar gives up
+ * can hold a sound again, so `soundKeys` grows by that key.
+ */
+export function withoutJobs(plan: DeckNavPlan, jobs: DeckNavJob[]): DeckNavPlan {
+  if (!jobs.length) return plan;
+  const keys = plan.keys.filter((key) => !jobs.includes(key.job));
+  if (keys.length === plan.keys.length) return plan;
+  const freed = plan.keys.filter((key) => key.kind === 'key' && jobs.includes(key.job)).length;
+  return { keys, soundKeys: plan.soundKeys + freed };
+}

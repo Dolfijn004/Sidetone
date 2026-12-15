@@ -71,11 +71,6 @@ export function controlId(kind: DeckControlKind, index: number): string {
   return `${kind}-${index}`;
 }
 
-/** The picker of this control, in the list view below the drawing. */
-export function pickerSelector(tile: DeckTile): string {
-  return `[data-control="${tile.control}"]`;
-}
-
 export function tileLabel(kind: DeckControlKind, index: number): string {
   if (kind === 'key') return `Key ${index + 1}`;
   if (kind === 'side') return SIDE_LABELS[index] ?? `Side key ${index + 1}`;
@@ -92,6 +87,8 @@ export function buildDeckLayout(
   const jobOf = (kind: 'key' | 'side', index: number): DeckNavJob | undefined =>
     nav.find((key) => key.kind === kind && key.index === index)?.job;
 
+  // A tile is always called after its place on the deck, never after the job it
+  // happens to do: the user picks a key, and the menu names that key.
   // Screen keys: row 0 is the top row, `cols` keys in each row.
   for (let index = 0; index < model.displays; index += 1) {
     const navJob = jobOf('key', index);
@@ -101,7 +98,7 @@ export function buildDeckLayout(
       row: Math.floor(index / cols),
       column: index % cols,
       control: controlId('key', index),
-      label: navJob ? NAV_LABELS[navJob] : tileLabel('key', index),
+      label: tileLabel('key', index),
       ...(navJob ? { nav: navJob } : {}),
     });
   }
@@ -114,7 +111,7 @@ export function buildDeckLayout(
       row: index,
       column: -1,
       control: controlId('side', index),
-      label: navJob ? NAV_LABELS[navJob] : tileLabel('side', index),
+      label: tileLabel('side', index),
       ...(navJob ? { nav: navJob } : {}),
     });
   }

@@ -28,6 +28,7 @@ import {
   folderById,
   isControlKind,
   navigate,
+  navPlanFor,
   normalizeDeckProfile,
   normalizeDeckState,
   normalizePage,
@@ -49,7 +50,7 @@ import {
   type DeckProfile,
   type DeckState,
 } from './deck-actions.js';
-import { navPlan, type DeckNavJob, type DeckNavKey } from './deck-nav.js';
+import type { DeckNavJob, DeckNavKey } from './deck-nav.js';
 import {
   brightnessWrites,
   commitWrites,
@@ -319,8 +320,9 @@ export function createDeck(options: DeckOptions): DeckController {
   });
 
   // The bar never knows a model by name: the counts of the model that is
-  // connected say how many keys it may use and where they sit.
-  const nav = () => navPlan({ displays: counts().keys, side: counts().side });
+  // connected say how many keys it may use and where they sit. A job the user
+  // placed by hand takes its key out of the bar, so it never sits twice.
+  const nav = () => navPlanFor(state, { displays: counts().keys, side: counts().side });
 
   const snapshot = (): DeckSnapshot => ({
     enabled: state.enabled,

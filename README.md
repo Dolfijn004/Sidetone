@@ -145,7 +145,22 @@ The screen keys sit on pages, and every page keeps its own name and its own keys
 `deck.json`. Pages and folders therefore survive a restart, and they travel with a
 profile.
 
-A few keys of every page are the navigation bar, in the same place on every page:
+The drawing of the deck is the editor. Click a key, right-click it, or press Enter on it,
+and a menu opens beside the key. It lists every action a key can have, in four groups:
+
+- **Sounds**: one line per sound in the library.
+- **Folders**: one line per folder.
+- **Navigation**: **Page back**, **Back** and **Page on**.
+- **Empty**: the key does nothing.
+
+The line of the action the key has now is marked. One pick is saved at once, and the key
+changes with it: a sound key shows the sound, a folder key shows the folder, and a
+navigation key shows its own sign, so you can see at a glance what each key does. A right
+click opens the same menu as a click. Escape or a click outside closes it, and the arrow
+keys and Enter work too. A tap on a touch screen opens the menu as well. The last pick
+can be undone from the head of the card.
+
+The automatic navigation bar sits in the same place on every page:
 
 - **Page back** and **Page on** turn to the page before or after, and round at the ends.
 - **Back** closes an open folder, then goes to the first page. On the first page it
@@ -153,19 +168,31 @@ A few keys of every page are the navigation bar, in the same place on every page
 
 A deck with side keys puts the bar on them, so no screen key is spent. A deck with only
 screen keys puts the bar at the end of the last row: three keys from twelve screen keys
-up, two from six, and one from three. A deck with fewer keys keeps them for sounds. The
-bar never covers a key where a sound still needs a place.
+up, two from six, and one from three. Below three screen keys there is no automatic bar,
+and those keys stay free for sounds.
+
+You can also place a navigation action by hand, on any screen key, for example **Page on**
+on the bottom-right key of an Elgato deck: click that key and pick it under **Navigation**.
+A job you place by hand takes that place out of the automatic bar, so it never sits on two
+keys, and the key the bar gives up can hold a sound again. On a deck of three to five
+screen keys only **Page on** is automatic; you can place **Page back** and **Back** by hand.
 
 A key can hold a folder. Press it to open the folder: its sounds take the place of the
 page, and **Back** closes it again. A folder holds sounds, one level deep. To fill a
 folder, open it on the Deck page and pick a sound for each key, the same way as a page.
 **✕ Delete** removes the folder only: its sounds stay in the library, and you can place
-them again.
+them again. Inside a folder the bar is whole again, so **Back** can always close it.
 
-The Deck page shows the bar, the folders and the keys the deck shows. A click on a bar
-button or on a folder does exactly what a finger on the deck does.
+An empty key does nothing and is drawn as empty; you can give it an action later. The
+**Navigation** buttons and the **Open** button beside a folder do exactly what a finger on
+the deck does. Everything on this page is kept in `deck.json` (version 6) beside the
+pages and folders, and travels with a profile.
 
 ![Pages, the navigation bar and an open folder on the Deck page](docs/deck/deck-pages-and-folders.png)
+
+![The key menu open on the bottom-right key of an Elgato MK.2 layout](docs/deck/deck-key-menu.png)
+
+![The same key after choosing Page on](docs/deck/deck-page-on.png)
 
 ### Add a deck model
 
