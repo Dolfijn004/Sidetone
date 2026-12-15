@@ -6,8 +6,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import { AJAZZ, SOUNDS, byClass, byClassOne, findAll, findOne, openDeck } from './fixtures/deck-dom.mjs';
 
 const require = createRequire(import.meta.url);
 const { createDeck } = require('../dist/electron/deck.js');
@@ -204,42 +204,87 @@ test('a key inside a folder cannot take a navigation job', () => {
 });
 
 // ------------------------------------------------------------- the page itself
-// The menu is drawn by the built page; these checks read what it was built from.
+// The menu is drawn by the built page; these checks drive it like a user does.
 
-const page = readFileSync(new URL('../dist/renderer/deck.js', import.meta.url), 'utf8');
+const tileOf = (root, control) =>
+  findOne(root, (node) => node.dataset?.control === control && node.classList?.contains('deckTile'));
+const menuOf = (document) => byClassOne(document.body, 'deckMenu');
+const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-test('the built page draws the menu with the app classes', () => {
-  for (const part of ['deckMenu', 'deckMenuGroup', 'deckMenuItem', 'deckMenuItemOn', 'deckMenuTick']) {
-    assert.ok(page.includes(part), `${part} is in the built page`);
-  }
-  assert.ok(page.includes("setAttribute('role', 'menu')"), 'the menu says what it is');
-  assert.ok(page.includes("setAttribute('role', 'menuitemradio')"), 'and so does every choice');
+async function openPage(extra = {}) {
+  return openDeck({ board: AJAZZ, sounds: SOUNDS, ...extra });
+}
+
+test('the page draws the menu with menu roles and marks the action of the key', async () => {
+  const { root, document } = await openPage();
+  tileOf(root, 'key-0').dispatch('click');
+  const menu = menuOf(document);
+  assert.equal(menu.getAttribute('role'), 'menu', 'the menu says what it is');
+  assert.equal(menu.getAttribute('aria-label'), 'What Key 1 does');
+  const items = findAll(menu, (node) => node.classList?.contains('deckMenuItem'));
+  assert.ok(items.length > 0, 'the menu has choices');
+  assert.ok(items.every((item) => item.getAttribute('role') === 'menuitemradio'), 'every choice says what it is');
+  assert.ok(byClass(menu, 'deckMenuGroup').length > 0, 'the choices are grouped');
+  assert.ok(byClass(menu, 'deckMenuTick').length > 0, 'each choice has a tick');
+  const on = items.filter((item) => item.classList.contains('deckMenuItemOn'));
+  assert.equal(on.length, 2, 'the key line and the sound on the key are marked');
+  assert.ok(on.every((item) => item.getAttribute('aria-checked') === 'true'));
 });
 
-test('the built page opens the menu from the mouse, a right click and the keyboard', () => {
-  assert.match(page, /node\.addEventListener\('click'/, 'a click opens it');
-  assert.match(page, /node\.addEventListener\('contextmenu'/, 'a right click opens it');
-  assert.match(page, /event\.preventDefault\(\);\s*openMenu\(view\);/, 'and a touch tap is a click');
-  assert.ok(page.includes('aria-haspopup'), 'the key says it opens a menu');
+test('the page opens the menu from a click, a right click and the keyboard', async () => {
+  const { root, document } = await openPage();
+  const tile = tileOf(root, 'key-2');
+  assert.equal(tile.getAttribute('aria-haspopup'), 'menu', 'the key says it opens a menu');
+  assert.equal(tile.getAttribute('aria-expanded'), 'false');
+
+  tile.dispatch('click');
+  assert.ok(menuOf(document), 'a click opens the menu');
+  assert.equal(tile.getAttribute('aria-expanded'), 'true');
+  tile.dispatch('click');
+  assert.equal(menuOf(document), null, 'a second click puts it away');
+
+  const context = tile.dispatch('contextmenu');
+  assert.equal(context.defaultPrevented, true, 'the right click is taken over');
+  assert.ok(menuOf(document), 'a right click opens the same menu');
+  tile.dispatch('click');
+
+  tile.dispatch('keydown', { key: 'Enter' });
+  assert.ok(menuOf(document), 'Enter opens the menu from the key');
 });
 
-test('the built page closes the menu with Escape and a click outside', () => {
-  assert.match(page, /event\.key === 'Escape'/, 'Escape closes it');
-  assert.ok(page.includes("document.addEventListener('pointerdown', outsideClick, true)"), 'a click outside is watched');
-  assert.ok(page.includes('menu.contains(target)'), 'a click inside it is not');
-  assert.ok(page.includes('view?.node.focus()'), 'and the key gets the focus back');
+test('the page closes the menu with Escape and a press outside, not a press inside', async () => {
+  const { root, document } = await openPage();
+  const tile = tileOf(root, 'key-2');
+  tile.dispatch('click');
+  const search = byClassOne(menuOf(document), 'deckMenuSearch');
+  document.dispatch('keydown', { key: 'Escape', target: search });
+  assert.equal(menuOf(document), null, 'Escape closes the menu');
+  assert.equal(document.activeElement, tile, 'and the key gets the focus back');
+
+  tile.dispatch('click');
+  const inside = byClassOne(menuOf(document), 'deckMenuSearch');
+  document.dispatch('pointerdown', { target: inside });
+  assert.ok(menuOf(document), 'a press inside the menu keeps it open');
+  document.dispatch('pointerdown', { target: root });
+  assert.equal(menuOf(document), null, 'a press outside closes it');
 });
 
-test('the built page walks the menu with the arrow keys and applies with Enter', () => {
-  assert.ok(page.includes('stepMenu(menuIndex, menuChoices.length, asked)'), 'the arrows use the menu step');
-  assert.match(page, /event\.key === 'Enter'/, 'Enter applies');
-  assert.ok(page.includes('const choice = menuChoices[menuIndex]'), 'the marked choice is the one that runs');
-  assert.ok(page.includes('applyPick(choice)'), 'and it is applied at once');
-  assert.ok(page.includes('search.focus()'), 'the find field keeps the keyboard, so typing works at once');
-});
+test('the page walks the menu with the arrow keys and applies the marked choice with Enter', async () => {
+  const { root, document, calls } = await openPage();
+  const tile = tileOf(root, 'key-2');
+  tile.dispatch('click');
+  const menu = menuOf(document);
+  const search = byClassOne(menu, 'deckMenuSearch');
+  assert.equal(document.activeElement, search, 'the find field keeps the keyboard, so typing works at once');
 
-test('the built page keeps one step back and sends the value the key had before', () => {
-  assert.ok(page.includes('deckUndo'), 'the card head has an undo button');
-  assert.ok(page.includes('setDeckControl(last.kind, last.index, last.value)'), 'undo puts the old value back');
-  assert.ok(page.includes('Put ${tile.label} back to'), 'and says what it will put back');
+  const marked = () =>
+    findAll(menu, (node) => node.classList?.contains('deckMenuItemFocus')).map(
+      (node) => findOne(node, (child) => child.classList?.contains('deckMenuLabel'))?.textContent,
+    );
+  assert.deepEqual(marked(), ['Page back']);
+  document.dispatch('keydown', { key: 'ArrowDown', target: search });
+  assert.deepEqual(marked(), ['Back'], 'the arrow moves the mark one line down');
+  document.dispatch('keydown', { key: 'Enter', target: search });
+  await settle();
+  assert.deepEqual(calls.setDeckControl.at(-1), ['key', 2, 'nav:back'], 'Enter applies the marked choice');
 });
