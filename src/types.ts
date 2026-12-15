@@ -1,67 +1,15 @@
-import type { Settings } from './shared/helpers.js';
+import type { Library, Settings, Sound } from './shared/helpers.js';
 
 export { defaultSettings } from './shared/helpers.js';
-export type { Settings } from './shared/helpers.js';
+export type { Library, Settings, Sound } from './shared/helpers.js';
 
 export type SoundOutput = 'both' | 'board' | 'monitor';
 export type PlaybackMode = 'overlap' | 'restart' | 'exclusive';
 export type RecordChannel = 'both' | 'left' | 'right';
 
-export type Sound = {
-  id: string;
-  name: string;
-  file: string;
-  emoji: string;
-  color: string;
-  volume: number;
-  /** Where this pad plays: the virtual cable, your headphones, or both. */
-  output: SoundOutput;
-  /** What happens when the pad is triggered while it is already playing. */
-  playback: PlaybackMode;
-  /** A second trigger (pad or hotkey) stops the pad instead of playing it again. */
-  toggle: boolean;
-  scene: string;
-  hotkey: string;
-  trimStart: number;
-  trimEnd: number;
-  loop: boolean;
-  favorite: boolean;
-  createdAt: number;
-  /** Position used by the manual sort mode; lower comes first. */
-  order: number;
-  duration: number;
-  /** How many times the pad was triggered. */
-  plays: number;
-  /** Playback rate: 1 = normal, 0.5 = half speed (lower pitch), 2 = double speed (higher pitch). */
-  speed: number;
-  /** Peak-normalize the file when it plays, so quiet clips are audible and loud ones do not clip. */
-  normalize: boolean;
-  /** Fade-in length in milliseconds. */
-  fadeIn: number;
-  /** Fade-out length in milliseconds. */
-  fadeOut: number;
-  /** Integrated loudness in LUFS, measured once from the file. */
-  lufs?: number;
-  /** Linear sample peak (0..1) from the same measurement. */
-  peak?: number;
-  /** Singer or band, filled in for tracks that came from Spotify. */
-  artist?: string;
-  /** Album name, filled in for tracks that came from a Spotify album. */
-  album?: string;
-  /** Cover art file in the covers folder. */
-  cover?: string;
-};
-
 export type SortBy = 'default' | 'name' | 'newest' | 'plays' | 'manual';
 
 export type LinkFormat = 'mp3' | 'm4a' | 'wav';
-
-export type Library = {
-  version: number;
-  sounds: Sound[];
-  scenes: string[];
-  settings: Settings;
-};
 
 export type SaveResult = { hotkeyFailures: string[] };
 

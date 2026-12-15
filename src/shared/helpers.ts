@@ -49,6 +49,48 @@ export function text(value: unknown, fallback: string, max = 200): string {
   return typeof value === 'string' && value.trim() ? value.trim().slice(0, max) : fallback;
 }
 
+export type Sound = {
+  id: string;
+  name: string;
+  file: string;
+  emoji: string;
+  color: string;
+  volume: number;
+  output: 'both' | 'board' | 'monitor';
+  playback: 'overlap' | 'restart' | 'exclusive';
+  toggle: boolean;
+  scene: string;
+  hotkey: string;
+  trimStart: number;
+  trimEnd: number;
+  loop: boolean;
+  favorite: boolean;
+  createdAt: number;
+  /** Position used by the manual sort mode; lower comes first. */
+  order: number;
+  duration: number;
+  plays: number;
+  speed: number;
+  normalize: boolean;
+  fadeIn: number;
+  fadeOut: number;
+  lufs?: number;
+  peak?: number;
+  /** Singer or band, filled in for tracks that came from Spotify. */
+  artist?: string;
+  /** Album name, filled in for tracks that came from a Spotify album. */
+  album?: string;
+  /** Cover art file in the covers folder. */
+  cover?: string;
+};
+
+export type Library = {
+  version: number;
+  sounds: Sound[];
+  scenes: string[];
+  settings: Settings;
+};
+
 export type Settings = {
   boardDeviceId: string;
   boardDeviceLabel: string;
