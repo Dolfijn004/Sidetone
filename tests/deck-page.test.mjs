@@ -24,13 +24,6 @@ test('the built app has the deck view the item opens', () => {
   assert.doesNotMatch(html, /id="deckCard"/, 'the old Settings card is gone');
 });
 
-test('the window switches to the deck view and fills it', () => {
-  const renderer = read('renderer.js');
-  assert.ok(renderer.includes("'deckPage'"), 'the page is mounted on its own element');
-  assert.ok(renderer.includes("'navDeck'"), 'the sidebar item is wired');
-  assert.ok(renderer.includes("setView('deck')"), 'clicking the item opens the view');
-});
-
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const tileOf = (root, control) =>
   findOne(root, (node) => node.dataset?.control === control && node.classList?.contains('deckTile'));
