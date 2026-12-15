@@ -72,3 +72,16 @@ seen to write the whole board again, not just how the line looked.
 Next time a change touches the main process and the window, do this instead of a fake-api
 harness: it is the same amount of work and it is evidence for both halves. Evidence:
 `docs/deck/deck-undo-line.jpg`, `docs/deck/deck-undo-done.jpg`, PR #15.
+
+## Reload the window before you measure a stylesheet
+
+2026-12-14, deck Lumen look (`feat/deck-lumen`). A CDP probe reported exactly the same
+scroll and block heights twice in a row after a CSS rebuild. The app had started before
+the build, so the window still held the old stylesheet: identical numbers after a style
+edit mean the page was never reloaded, not that the edit did nothing. The cycle was lost.
+
+Next time a probe measures layout or look, send `Emulation.setDeviceMetricsOverride` and
+`Page.reload { ignoreCache: true }` first, then set the size and wait, and treat unchanged
+numbers as proof of a stale window. Restart the app with a fresh temp profile only when the
+data changed, not the stylesheet. Evidence: PR #16 fit check (771 px before the reload,
+647 px after it).

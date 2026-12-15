@@ -1,11 +1,11 @@
 /**
  * Where each control sits on the drawing of the deck.
  *
- * The drawing follows the model that is connected: the Ajazz AKP03E has three
- * side keys in a column on the left, six screen keys in two rows of three and
- * three encoders under them; an Elgato MK.2 has fifteen screen keys in three
- * rows of five and nothing else. The numbers here are row and column on that
- * drawing, so the page can place every tile without a second description.
+ * The drawing follows the model that is connected: the Ajazz AKP03E has six
+ * screen keys in two rows of three, three plain side keys in a row under them and
+ * three dials below that; an Elgato MK.2 has fifteen screen keys in three rows of
+ * five and nothing else. The numbers here are row and column on that drawing, so
+ * the page can place every tile without a second description.
  *
  * A few keys of every page are the navigation bar. The app is told which ones by
  * the deck itself (`nav` in the snapshot), so the drawing never guesses where
@@ -20,7 +20,7 @@ export type DeckTile = {
   index: number;
   /** Row on the drawing, from the top. */
   row: number;
-  /** Column on the drawing; the side keys sit one column left of the keys. */
+  /** Column on the drawing. */
   column: number;
   /** The name the page and the deck state share, for example `key-3`. */
   control: string;
@@ -37,6 +37,8 @@ export type DeckLayoutModel = {
   rows: number;
   side: number;
   encoders: number;
+  /** The touch strip above the dials. Only the deck with four dials has one. */
+  strip?: boolean;
 };
 
 /** The Ajazz layout, for a page that has no model yet. */
@@ -77,6 +79,14 @@ export function tileLabel(kind: DeckControlKind, index: number): string {
   return ENCODER_LABELS[index] ?? `Encoder ${index + 1} press`;
 }
 
+/**
+ * The touch strip belongs to the dials: the deck with four dials is the only one
+ * that has it. It is drawn, not driven, because no model lists a strip yet.
+ */
+export function hasStrip(model: DeckLayoutModel): boolean {
+  return typeof model.strip === 'boolean' ? model.strip : model.encoders >= 4;
+}
+
 /** Every control of one model, in its real place on the drawing. */
 export function buildDeckLayout(
   model: DeckLayoutModel = DEFAULT_LAYOUT_MODEL,
@@ -84,6 +94,7 @@ export function buildDeckLayout(
 ): DeckTile[] {
   const tiles: DeckTile[] = [];
   const cols = Math.max(1, model.cols);
+  const rows = Math.max(0, Math.trunc(model.rows));
   const jobOf = (kind: 'key' | 'side', index: number): DeckNavJob | undefined =>
     nav.find((key) => key.kind === kind && key.index === index)?.job;
 
@@ -102,25 +113,26 @@ export function buildDeckLayout(
       ...(navJob ? { nav: navJob } : {}),
     });
   }
-  // Side keys in a column on the left, level with the rows of keys.
+  // Plain side keys in a row under the keys, where they sit on the Ajazz, and
+  // the dials under them. Both use the same key size as the screen keys.
   for (let index = 0; index < model.side; index += 1) {
     const navJob = jobOf('side', index);
     tiles.push({
       kind: 'side',
       index,
-      row: index,
-      column: -1,
+      row: rows,
+      column: index,
       control: controlId('side', index),
       label: tileLabel('side', index),
       ...(navJob ? { nav: navJob } : {}),
     });
   }
-  // Encoders under the keys.
+  const dialRow = rows + (model.side > 0 ? 1 : 0);
   for (let index = 0; index < model.encoders; index += 1) {
     tiles.push({
       kind: 'encoder',
       index,
-      row: model.rows,
+      row: dialRow,
       column: index,
       control: controlId('encoder', index),
       label: tileLabel('encoder', index),

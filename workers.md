@@ -47,3 +47,22 @@ PC, 2026-12-14.
 
 The lead did the rest itself: the controller and IPC wiring, the page line and keys, the
 two screenshots, and the checks.
+
+## Lumen round, on `feat/deck-lumen`
+
+Three subagents, because the look touched one stylesheet and the four test files that
+asserted the old look. The account allows ten at once across all chats, so three fitted in
+one wave with room to spare; the lead took `src/deck.ts`, `src/deck-menu.ts` and
+`src/deck-layout.ts` itself, since the markup and the palette moved more than the tests.
+The lead did not write down the clock times for this round, so the times are left out
+rather than guessed.
+
+| # | Subagent | Question | Result in one line | Overlapped |
+|---|----------|----------|--------------------|------------|
+| 1 | lumen-css | What does the Lumen stage, board, tray and palette look like in the app's own colours, as tokens? | 19 `--deck-*` tokens in `:root` and a Lumen section in `src/styles.css`, replacing the old deck block, with the narrow-window and reduced-motion rules. | no: the tests needed its class names |
+| 2 | tests-layout-menu | Do the layout and the palette tests describe the new shape: side keys in a row, dials below, the bar's fixed key, centred placement? | `tests/deck-layout.test.mjs` and `tests/deck-menu.test.mjs` (27 tests) rewritten to the new shape. | yes: with 3 |
+| 3 | tests-page-slots | Do the page and slot tests still hold every mechanic, now that the tiles are DOM and the groups moved? | `tests/deck-page.test.mjs` and `tests/deck-slots.test.mjs` (20 tests) follow the tiles and the new group order. | yes: with 2 |
+
+The lead did the rest itself: `src/deck.ts`, `src/deck-menu.ts`, `src/deck-layout.ts`, the
+README subsection, the fit loops in the running app, the five screenshots and the checks.
+
