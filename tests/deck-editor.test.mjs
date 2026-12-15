@@ -269,6 +269,41 @@ test('the page closes the menu with Escape and a press outside, not a press insi
   assert.equal(menuOf(document), null, 'a press outside closes it');
 });
 
+test('scrolling inside the menu keeps it open, a scroll outside still closes it', async () => {
+  const { root, document, window } = await openPage();
+  const tile = tileOf(root, 'key-2');
+  tile.dispatch('click');
+  const menu = menuOf(document);
+  const body = byClassOne(menu, 'deckMenuBody');
+  const search = byClassOne(menu, 'deckMenuSearch');
+  body.clientHeight = 200;
+
+  body.scrollTop = 40;
+  window.dispatch('scroll', { target: body });
+  assert.equal(menuOf(document), menu, 'a wheel or scrollbar scroll inside the list keeps it open');
+
+  document.dispatch('pointerdown', { target: body });
+  assert.equal(menuOf(document), menu, 'a press on the scrollbar keeps it open');
+
+  const before = body.scrollTop;
+  document.dispatch('keydown', { key: 'PageDown', target: search });
+  assert.ok(body.scrollTop > before, 'PageDown scrolls the list');
+  document.dispatch('keydown', { key: 'PageUp', target: search });
+  assert.equal(body.scrollTop, before, 'PageUp scrolls back');
+  assert.equal(menuOf(document), menu, 'the keyboard scroll keeps it open');
+
+  search.value = 'bruh';
+  search.dispatch('input');
+  assert.deepEqual(
+    findAll(menu, (node) => node.classList?.contains('deckMenuLabel')).map((node) => node.textContent),
+    ['Bruh'],
+    'the find field still works',
+  );
+
+  window.dispatch('scroll', { target: root });
+  assert.equal(menuOf(document), null, 'a scroll outside the menu closes it');
+});
+
 test('the page walks the menu with the arrow keys and applies the marked choice with Enter', async () => {
   const { root, document, calls } = await openPage();
   const tile = tileOf(root, 'key-2');
