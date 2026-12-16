@@ -53,7 +53,7 @@ import {
   type WaveView,
 } from './editor-wave.js';
 import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, peaks, playLength, save, state, stopCapture, toast, updatePadDuration } from './renderer-core.js';
-import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
+import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
 import { closeBackup, closePack, closeProfile } from './renderer-sharing.js';
@@ -635,7 +635,7 @@ export function closePanelsExcept(except: PanelName): void {
   if (except !== 'pack') closePack();
   if (except !== 'profile') closeProfile();
   if (except !== 'backup') closeBackup();
-  resetLibraryTransient();
+  resetLibraryInteraction();
 }
 
 /** Close all side panels and editor; used after a profile or backup restore. */

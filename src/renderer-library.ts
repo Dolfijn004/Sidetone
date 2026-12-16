@@ -62,20 +62,30 @@ export function visibleSounds(): Sound[] {
   return buckets.flatMap((bucket) => sortList(bucket, sortBy));
 }
 
-/** Drop transient library UI and invalidate pending preload or loudness work. */
-export function resetLibraryTransient(): void {
+/** Drop drag, menu and drop-marker UI without stopping preload or loudness work. */
+export function resetLibraryInteraction(): void {
   libraryState.dismissPadMenu?.();
   libraryState.dismissPadMenu = null;
   libraryState.dragging = null;
   libraryState.draggingScene = null;
+  clearDropMarks();
+  clearSceneDropMarks();
+}
+
+/** Invalidate pending preload and loudness work after the visible sounds change. */
+export function resetLibraryPreload(): void {
   if (libraryState.preloadTimer !== null) {
     window.clearTimeout(libraryState.preloadTimer);
     libraryState.preloadTimer = null;
   }
   libraryState.preloadGeneration += 1;
   libraryState.measuring.clear();
-  clearDropMarks();
-  clearSceneDropMarks();
+}
+
+/** Full transient reset for a library replace: drag UI and pending preload work. */
+export function resetLibraryTransient(): void {
+  resetLibraryInteraction();
+  resetLibraryPreload();
 }
 
 /** Cancel a half-typed new collection, e.g. when another library is loaded. */
