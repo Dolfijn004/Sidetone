@@ -8,16 +8,28 @@ import {
   undo as undoHistory,
   undoLabel,
   type DisplacedHotkey,
-  type EditorHistory,
 } from './editor-history.js';
 import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewSound, remainingPreviewSeconds, type PreviewField } from './editor-preview.js';
+import {
+  beginPreviewState,
+  clearPausedPreview,
+  createEditorState,
+  nextPreviewRequest,
+  pausePreviewState,
+  playheadFractionForPreview,
+  previewIsPaused,
+  resetPreviewPlayback,
+  resetPreviewSession,
+  resetWaveState,
+  scrubPreviewState,
+  type ZoomUi,
+} from './editor-session.js';
 import {
   DEFAULT_SOUND_SETTINGS,
   applySoundSettings,
   isDefaultSoundSettings,
   sameSoundSettings,
   soundSettings,
-  type SoundSettings,
 } from './editor-settings.js';
 import {
   FADE_HANDLE_RADIUS,
@@ -51,90 +63,93 @@ import type { PlaybackMode, Sound, SoundOutput } from './types.js';
 
 // ------------------------------------------------------------------- editor
 
-export let editorReturnFocus: HTMLElement | null = null;
+const editorState = createEditorState();
+const preview = editorState.preview;
+const wave = editorState.wave;
+const session = editorState.session;
+const ui = editorState.ui;
 
-// ------------------------------------------------------------------ preview
+function cancelAutoPreviewTimer(): void {
+  if (!preview.autoPreviewTimer) return;
+  window.clearTimeout(preview.autoPreviewTimer);
+  preview.autoPreviewTimer = 0;
+}
 
-let previewOnChange = true;
-let previewTone: 'now' | 'before' = 'now';
-let previewBaseline: SoundSettings | null = null;
-let previewSoundId: string | null = null;
-let previewFrame = 0;
-let autoPreviewTimer = 0;
-let previewRequest = 0;
-let pausedFraction: number | null = null;
-let pausedMaxSeconds: number | undefined;
-let scrubFraction: number | null = null;
-let activePreview: { field?: PreviewField; compare?: boolean; maxSeconds?: number } = {};
-let previewStartedAt = 0;
-let syncCompareDisplay: (() => void) | null = null;
-let transportUi: { playBtn: HTMLButtonElement; pauseBtn: HTMLButtonElement } | null = null;
+function cancelPreviewTimers(): void {
+  cancelAutoPreviewTimer();
+  if (!preview.previewFrame) return;
+  window.cancelAnimationFrame(preview.previewFrame);
+  preview.previewFrame = 0;
+}
 
-// ------------------------------------------------------------------ history
-
-let editorHistory: EditorHistory | null = null;
-let settingsClipboard: SoundSettings | null = null;
-let historyUi: { undoBtn: HTMLButtonElement; redoBtn: HTMLButtonElement } | null = null;
-let actionUi: { copyBtn: HTMLButtonElement; pasteBtn: HTMLButtonElement; resetBtn: HTMLButtonElement } | null = null;
-let compareUi: HTMLButtonElement | null = null;
+/** DOM references belong to the last render; the return focus stays until the editor closes. */
+function resetEditorUi(clearReturnFocus = true): void {
+  ui.syncCompareDisplay = null;
+  ui.transportUi = null;
+  ui.historyUi = null;
+  ui.actionUi = null;
+  ui.compareUi = null;
+  ui.zoomUi = null;
+  if (clearReturnFocus) ui.returnFocus = null;
+}
 
 function editingSound(): Sound | undefined {
   return state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
 }
 
 function refreshHistoryButtons(): void {
-  if (!historyUi || !editorHistory) return;
-  const undoText = undoLabel(editorHistory);
-  const redoText = redoLabel(editorHistory);
-  historyUi.undoBtn.disabled = undoText === null;
-  historyUi.undoBtn.title = undoText ? `Undo: ${undoText}` : 'Nothing to undo';
-  historyUi.undoBtn.setAttribute('aria-label', historyUi.undoBtn.title);
-  historyUi.redoBtn.disabled = redoText === null;
-  historyUi.redoBtn.title = redoText ? `Redo: ${redoText}` : 'Nothing to redo';
-  historyUi.redoBtn.setAttribute('aria-label', historyUi.redoBtn.title);
+  if (!ui.historyUi || !session.editorHistory) return;
+  const undoText = undoLabel(session.editorHistory);
+  const redoText = redoLabel(session.editorHistory);
+  ui.historyUi.undoBtn.disabled = undoText === null;
+  ui.historyUi.undoBtn.title = undoText ? `Undo: ${undoText}` : 'Nothing to undo';
+  ui.historyUi.undoBtn.setAttribute('aria-label', ui.historyUi.undoBtn.title);
+  ui.historyUi.redoBtn.disabled = redoText === null;
+  ui.historyUi.redoBtn.title = redoText ? `Redo: ${redoText}` : 'Nothing to redo';
+  ui.historyUi.redoBtn.setAttribute('aria-label', ui.historyUi.redoBtn.title);
 }
 
 function refreshActionButtons(sound: Sound): void {
-  if (!actionUi) return;
+  if (!ui.actionUi) return;
   const before = isBeforeView(sound);
-  actionUi.copyBtn.disabled = before;
-  actionUi.pasteBtn.disabled = before || settingsClipboard === null;
-  actionUi.resetBtn.disabled = before || isDefaultSoundSettings(soundSettings(sound));
+  ui.actionUi.copyBtn.disabled = before;
+  ui.actionUi.pasteBtn.disabled = before || session.settingsClipboard === null;
+  ui.actionUi.resetBtn.disabled = before || isDefaultSoundSettings(soundSettings(sound));
 }
 
 function compareIsDirty(sound: Sound): boolean {
-  return previewBaseline !== null && !sameSoundSettings(soundSettings(sound), previewBaseline);
+  return preview.previewBaseline !== null && !sameSoundSettings(soundSettings(sound), preview.previewBaseline);
 }
 
 function isBeforeView(sound: Sound): boolean {
-  return previewTone === 'before' && previewBaseline !== null && compareIsDirty(sound);
+  return preview.previewTone === 'before' && preview.previewBaseline !== null && compareIsDirty(sound);
 }
 
 /** The settings the editor shows: Now, or the saved Before version while A/B is on Before. */
 function displaySoundFor(sound: Sound): Sound {
-  return previewSound(sound, previewBaseline, previewTone);
+  return previewSound(sound, preview.previewBaseline, preview.previewTone);
 }
 
 function refreshCompareButton(sound: Sound): void {
   const dirty = compareIsDirty(sound);
-  if (!dirty) previewTone = 'now';
-  if (!compareUi) return;
-  compareUi.disabled = !dirty;
-  compareUi.classList.toggle('active', dirty && previewTone === 'before');
-  compareUi.textContent = previewTone === 'before' ? 'A/B: Before' : 'A/B: Now';
-  compareUi.title = !dirty
+  if (!dirty) preview.previewTone = 'now';
+  if (!ui.compareUi) return;
+  ui.compareUi.disabled = !dirty;
+  ui.compareUi.classList.toggle('active', dirty && preview.previewTone === 'before');
+  ui.compareUi.textContent = preview.previewTone === 'before' ? 'A/B: Before' : 'A/B: Now';
+  ui.compareUi.title = !dirty
     ? 'No changes to compare yet'
-    : previewTone === 'before'
+    : preview.previewTone === 'before'
       ? 'Before: the sound as it was when you opened the editor. Click to hear Now.'
       : 'Now: the sound with your changes. Click to hear Before.';
 }
 
 function recordEditor(sound: Sound, key: string, label: string, displaced?: DisplacedHotkey[]): void {
-  if (!editorHistory) editorHistory = createHistory(editorFields(sound));
-  recordHistory(editorHistory, editorFields(sound), { key, label, at: Date.now(), displaced });
-  const wasBefore = previewTone === 'before';
-  previewTone = 'now';
-  if (wasBefore && (engine.isPreviewing() || previewSoundId !== null || pausedFraction !== null)) {
+  if (!session.editorHistory) session.editorHistory = createHistory(editorFields(sound));
+  recordHistory(session.editorHistory, editorFields(sound), { key, label, at: Date.now(), displaced });
+  const wasBefore = preview.previewTone === 'before';
+  preview.previewTone = 'now';
+  if (wasBefore && (engine.isPreviewing() || preview.previewSoundId !== null || preview.pausedFraction !== null)) {
     stopPreview(false);
   } else {
     discardPausedPreview();
@@ -142,7 +157,7 @@ function recordEditor(sound: Sound, key: string, label: string, displaced?: Disp
   refreshHistoryButtons();
   refreshActionButtons(sound);
   refreshCompareButton(sound);
-  if (wasBefore) syncCompareDisplay?.();
+  if (wasBefore) ui.syncCompareDisplay?.();
 }
 
 export function recordEditorHotkey(soundId: string, displaced: DisplacedHotkey[]): void {
@@ -153,10 +168,10 @@ export function recordEditorHotkey(soundId: string, displaced: DisplacedHotkey[]
 
 function applyHistoryStep(direction: 'undo' | 'redo'): void {
   const sound = editingSound();
-  if (!sound || !editorHistory) return;
+  if (!sound || !session.editorHistory) return;
   const current = editorFields(sound);
   if (direction === 'undo') {
-    const step = undoHistory(editorHistory, current);
+    const step = undoHistory(session.editorHistory, current);
     if (!step) return;
     stopPreview(false);
     applyEditorFields(sound, step.fields);
@@ -165,7 +180,7 @@ function applyHistoryStep(direction: 'undo' | 'redo'): void {
       if (other) other.hotkey = item.hotkey;
     }
   } else {
-    const step = redoHistory(editorHistory, current);
+    const step = redoHistory(session.editorHistory, current);
     if (!step) return;
     stopPreview(false);
     applyEditorFields(sound, step.fields);
@@ -174,7 +189,7 @@ function applyHistoryStep(direction: 'undo' | 'redo'): void {
       if (other) other.hotkey = '';
     }
   }
-  previewTone = 'now';
+  preview.previewTone = 'now';
   save();
   renderScenes();
   renderGrid();
@@ -197,117 +212,90 @@ function redrawWaveIfEditing(): void {
 
 /** The white line: the live preview position, or the point where the preview was paused. */
 function playheadFractionFor(soundId: string): number | null {
-  if (previewSoundId !== soundId) return null;
-  if (scrubFraction !== null) return scrubFraction;
-  if (pausedFraction !== null) return pausedFraction;
-  return engine.isPreviewing() ? engine.previewFraction() : null;
+  const engineFraction = engine.isPreviewing() ? engine.previewFraction() : null;
+  return playheadFractionForPreview(preview, soundId, engineFraction);
 }
 
 function refreshTransportUi(): void {
-  if (!transportUi) return;
+  if (!ui.transportUi) return;
   const playing = engine.isPreviewing();
-  transportUi.pauseBtn.disabled = !playing;
-  const paused = !playing && previewSoundId !== null && (pausedFraction !== null || scrubFraction !== null);
-  transportUi.playBtn.title = paused
+  ui.transportUi.pauseBtn.disabled = !playing;
+  const paused = previewIsPaused(preview, playing);
+  ui.transportUi.playBtn.title = paused
     ? 'Continue playing from the paused point in your headphones'
     : 'Play only in your headphones; nothing goes to the soundboard output';
 }
 
 function discardPausedPreview(): void {
-  if (pausedFraction === null && scrubFraction === null) return;
-  pausedFraction = null;
-  pausedMaxSeconds = undefined;
-  scrubFraction = null;
+  if (preview.pausedFraction === null && preview.scrubFraction === null) return;
+  clearPausedPreview(preview);
   if (!engine.isPreviewing()) {
-    previewSoundId = null;
+    preview.previewSoundId = null;
     redrawWaveIfEditing();
   }
+  refreshTransportUi();
+}
+
+/** Drop a pointer scrub without starting playback, for a cancelled grab or a redraw. */
+function abortPointerScrub(): void {
+  if (preview.scrubFraction === null) return;
+  preview.scrubFraction = null;
+  if (!engine.isPreviewing()) preview.previewSoundId = null;
   refreshTransportUi();
 }
 
 /** Stop any running preview but keep the line, so the playhead can follow the pointer. */
 function beginPlayheadScrub(sound: Sound, fraction: number): void {
-  if (autoPreviewTimer) {
-    window.clearTimeout(autoPreviewTimer);
-    autoPreviewTimer = 0;
-  }
-  previewRequest += 1;
-  if (previewFrame) {
-    window.cancelAnimationFrame(previewFrame);
-    previewFrame = 0;
-  }
+  cancelPreviewTimers();
+  nextPreviewRequest(preview);
   engine.stopPreview();
-  previewSoundId = sound.id;
-  pausedFraction = null;
-  pausedMaxSeconds = undefined;
-  activePreview = {};
-  scrubFraction = fraction;
+  scrubPreviewState(preview, sound.id, fraction);
   refreshTransportUi();
   redrawWaveIfEditing();
 }
 
 function startPreviewLoop(): void {
-  if (previewFrame) return;
-  previewFrame = window.requestAnimationFrame(function tick() {
-    previewFrame = 0;
+  if (preview.previewFrame) return;
+  preview.previewFrame = window.requestAnimationFrame(function tick() {
+    preview.previewFrame = 0;
     const sound = editingSound();
     if (!sound) return;
     if (!engine.isPreviewing()) {
-      previewSoundId = null;
-      pausedFraction = null;
-      pausedMaxSeconds = undefined;
-      scrubFraction = null;
-      activePreview = {};
+      resetPreviewPlayback(preview);
       refreshTransportUi();
       redrawWaveIfEditing();
       return;
     }
     redrawWaveIfEditing();
-    previewFrame = window.requestAnimationFrame(tick);
+    preview.previewFrame = window.requestAnimationFrame(tick);
   });
 }
 
 function stopPreview(redraw = true): void {
-  previewRequest += 1;
-  if (autoPreviewTimer) {
-    window.clearTimeout(autoPreviewTimer);
-    autoPreviewTimer = 0;
-  }
+  nextPreviewRequest(preview);
+  cancelPreviewTimers();
   engine.stopPreview();
-  if (previewFrame) {
-    window.cancelAnimationFrame(previewFrame);
-    previewFrame = 0;
-  }
-  previewSoundId = null;
-  pausedFraction = null;
-  pausedMaxSeconds = undefined;
-  scrubFraction = null;
-  activePreview = {};
+  resetPreviewPlayback(preview);
   refreshTransportUi();
   if (redraw) redrawWaveIfEditing();
 }
 
 function startEditorSession(sound: Sound): void {
   stopPreview(false);
-  previewOnChange = true;
-  previewTone = 'now';
-  previewBaseline = soundSettings(sound);
-  editorHistory = createHistory(editorFields(sound));
-  resetWaveSession();
+  preview.previewOnChange = true;
+  preview.previewTone = 'now';
+  preview.previewBaseline = soundSettings(sound);
+  session.editorHistory = createHistory(editorFields(sound));
+  resetWaveState(wave);
+  resetEditorUi(false);
 }
 
-function endEditorSession(): void {
+export function endEditorSession(): void {
   stopPreview(false);
-  previewBaseline = null;
-  previewTone = 'now';
-  previewOnChange = true;
-  editorHistory = null;
-  historyUi = null;
-  actionUi = null;
-  compareUi = null;
-  transportUi = null;
-  syncCompareDisplay = null;
-  resetWaveSession();
+  resetPreviewSession(preview);
+  session.editorHistory = null;
+  resetWaveState(wave);
+  resetEditorUi();
 }
 
 async function beginPreview(
@@ -317,28 +305,15 @@ async function beginPreview(
   loop: boolean,
   maxSeconds: number | undefined,
 ): Promise<void> {
-  const source = previewSound(sound, previewBaseline, previewTone);
-  if (autoPreviewTimer) {
-    window.clearTimeout(autoPreviewTimer);
-    autoPreviewTimer = 0;
-  }
-  const request = (previewRequest += 1);
-  if (previewFrame) {
-    window.cancelAnimationFrame(previewFrame);
-    previewFrame = 0;
-  }
-  pausedFraction = null;
-  pausedMaxSeconds = undefined;
-  scrubFraction = null;
-  activePreview = { field: spec.field, compare: spec.compare, maxSeconds };
-  previewStartedAt = performance.now();
-  previewSoundId = sound.id;
+  const source = previewSound(sound, preview.previewBaseline, preview.previewTone);
+  cancelPreviewTimers();
+  const request = nextPreviewRequest(preview);
+  beginPreviewState(preview, sound.id, { field: spec.field, compare: spec.compare, maxSeconds }, performance.now());
   refreshTransportUi();
   const started = await engine.preview(source, { from, maxSeconds, loop });
-  if (request !== previewRequest || state.editing !== sound.id) return;
+  if (request !== preview.previewRequest || state.editing !== sound.id) return;
   if (!started) {
-    previewSoundId = null;
-    activePreview = {};
+    resetPreviewPlayback(preview);
     refreshTransportUi();
     redrawWaveIfEditing();
     return;
@@ -353,7 +328,7 @@ async function playPreview(
   options: { field?: PreviewField; explicitFrom?: number; compare?: boolean } = {},
 ): Promise<void> {
   if (state.editing !== sound.id || state.missing.has(sound.id)) return;
-  const source = previewSound(sound, previewBaseline, previewTone);
+  const source = previewSound(sound, preview.previewBaseline, preview.previewTone);
   let from = source.trimStart;
   let maxSeconds: number | undefined;
   let loop = source.loop;
@@ -373,15 +348,15 @@ async function playPreview(
 
 async function resumePreview(sound: Sound): Promise<void> {
   if (state.editing !== sound.id || state.missing.has(sound.id)) return;
-  const fraction = pausedFraction;
+  const fraction = preview.pausedFraction;
   if (fraction === null) return;
-  const source = previewSound(sound, previewBaseline, previewTone);
-  const loop = activePreview.compare || activePreview.field ? false : source.loop;
-  const maxSeconds = activePreview.maxSeconds !== undefined ? pausedMaxSeconds : undefined;
+  const source = previewSound(sound, preview.previewBaseline, preview.previewTone);
+  const loop = preview.activePreview.compare || preview.activePreview.field ? false : source.loop;
+  const maxSeconds = preview.activePreview.maxSeconds !== undefined ? preview.pausedMaxSeconds : undefined;
   const from = clampPreviewFrom(source, fraction);
   await beginPreview(
     sound,
-    { field: activePreview.field, compare: activePreview.compare },
+    { field: preview.activePreview.field, compare: preview.activePreview.compare },
     from,
     loop,
     maxSeconds,
@@ -393,36 +368,26 @@ export function pauseEditorPreview(): void {
   if (!sound || !engine.isPreviewing()) return;
   const fraction = engine.previewFraction();
   if (fraction === null) return;
-  previewSoundId = sound.id;
-  scrubFraction = null;
-  pausedFraction = fraction;
-  if (activePreview.maxSeconds !== undefined) {
-    const elapsed = Math.max(0, (performance.now() - previewStartedAt) / 1000);
-    pausedMaxSeconds = Math.max(0.05, remainingPreviewSeconds(activePreview.maxSeconds, elapsed));
-  } else {
-    pausedMaxSeconds = undefined;
+  let maxSeconds: number | undefined;
+  if (preview.activePreview.maxSeconds !== undefined) {
+    const elapsed = Math.max(0, (performance.now() - preview.previewStartedAt) / 1000);
+    maxSeconds = Math.max(0.05, remainingPreviewSeconds(preview.activePreview.maxSeconds, elapsed));
   }
-  if (autoPreviewTimer) {
-    window.clearTimeout(autoPreviewTimer);
-    autoPreviewTimer = 0;
-  }
-  previewRequest += 1;
+  pausePreviewState(preview, sound.id, fraction, maxSeconds);
+  cancelPreviewTimers();
+  nextPreviewRequest(preview);
   engine.stopPreview();
-  if (previewFrame) {
-    window.cancelAnimationFrame(previewFrame);
-    previewFrame = 0;
-  }
   refreshTransportUi();
   redrawWaveIfEditing();
 }
 
 function autoPreview(field: PreviewField): void {
-  if (!previewOnChange) return;
+  if (!preview.previewOnChange) return;
   const sound = editingSound();
   if (!sound || state.missing.has(sound.id)) return;
-  if (autoPreviewTimer) window.clearTimeout(autoPreviewTimer);
-  autoPreviewTimer = window.setTimeout(() => {
-    autoPreviewTimer = 0;
+  cancelAutoPreviewTimer();
+  preview.autoPreviewTimer = window.setTimeout(() => {
+    preview.autoPreviewTimer = 0;
     const current = editingSound();
     if (!current) return;
     void playPreview(current, { field });
@@ -432,7 +397,7 @@ function autoPreview(field: PreviewField): void {
 export function startEditorPreview(): void {
   const sound = editingSound();
   if (!sound) return;
-  if (!engine.isPreviewing() && pausedFraction !== null && previewSoundId === sound.id) {
+  if (!engine.isPreviewing() && preview.pausedFraction !== null && preview.previewSoundId === sound.id) {
     void resumePreview(sound);
     return;
   }
@@ -452,7 +417,7 @@ export function toggleEditorPreview(): void {
     pauseEditorPreview();
     return;
   }
-  if (pausedFraction !== null && previewSoundId === sound.id) {
+  if (preview.pausedFraction !== null && preview.previewSoundId === sound.id) {
     void resumePreview(sound);
     return;
   }
@@ -460,32 +425,15 @@ export function toggleEditorPreview(): void {
 }
 
 function toggleCompare(sound: Sound): void {
-  if (!previewBaseline || !compareIsDirty(sound)) return;
-  previewTone = previewTone === 'before' ? 'now' : 'before';
-  pausedFraction = null;
-  pausedMaxSeconds = undefined;
-  scrubFraction = null;
+  if (!preview.previewBaseline || !compareIsDirty(sound)) return;
+  preview.previewTone = preview.previewTone === 'before' ? 'now' : 'before';
+  clearPausedPreview(preview);
   refreshCompareButton(sound);
-  syncCompareDisplay?.();
+  ui.syncCompareDisplay?.();
   void playPreview(sound, { compare: true });
 }
 
 // -------------------------------------------------------------------- wave
-
-type ZoomUi = {
-  outBtn: HTMLButtonElement;
-  inBtn: HTMLButtonElement;
-  fitBtn: HTMLButtonElement;
-  levelEl: HTMLElement;
-  rangeEl: HTMLElement;
-};
-
-let waveView: WaveView = { start: 0, end: 1 };
-let waveFocus: number | null = null;
-let waveBuffer: { id: string; buffer: AudioBuffer } | null = null;
-let viewPeaks: { key: string; data: Float32Array } | null = null;
-let viewRequest = 0;
-let zoomUi: ZoomUi | null = null;
 
 const WAVE_LABELS: Record<WaveHit, string> = {
   trimStart: 'Trim start',
@@ -506,25 +454,27 @@ function zoomRangeText(sound: Sound, view: WaveView): string {
 function viewPeaksFor(sound: Sound, view: WaveView): Float32Array | undefined {
   if (view.start <= 0 && view.end >= 1) return peaks.get(sound.id);
   const key = viewKey(sound.id, view);
-  if (viewPeaks?.key === key) return viewPeaks.data;
-  if (waveBuffer?.id === sound.id) {
-    viewPeaks = {
+  if (wave.viewPeaks?.key === key) return wave.viewPeaks.data;
+  const buffer = wave.waveBuffer;
+  if (buffer?.id === sound.id) {
+    wave.viewPeaks = {
       key,
-      data: peaksForRange(waveBuffer.buffer.getChannelData(0), view.start, view.end, 900),
+      data: peaksForRange(buffer.buffer.getChannelData(0), view.start, view.end, 900),
     };
-    return viewPeaks.data;
+    return wave.viewPeaks.data;
   }
   return undefined;
 }
 
 async function ensureViewPeaks(sound: Sound): Promise<void> {
-  const view = waveView;
+  const view = wave.waveView;
   if (view.start <= 0 && view.end >= 1) return;
   if (viewPeaksFor(sound, view)) return;
-  const request = (viewRequest += 1);
+  wave.viewRequest += 1;
+  const request = wave.viewRequest;
   const buffer = await engine.getBuffer(sound, 'board');
-  if (!buffer || request !== viewRequest || state.editing !== sound.id) return;
-  waveBuffer = { id: sound.id, buffer };
+  if (!buffer || request !== wave.viewRequest || state.editing !== sound.id) return;
+  wave.waveBuffer = { id: sound.id, buffer };
   redrawEditorWave();
 }
 
@@ -564,8 +514,8 @@ function drawOverview(canvas: HTMLCanvasElement, sound: Sound): void {
   ctx.fillRect(pad + trimStart * area - 0.5, 0, 1, height);
   ctx.fillRect(pad + trimEnd * area - 0.5, 0, 1, height);
 
-  const winStart = pad + waveView.start * area;
-  const winWidth = Math.max(4, (waveView.end - waveView.start) * area);
+  const winStart = pad + wave.waveView.start * area;
+  const winWidth = Math.max(4, (wave.waveView.end - wave.waveView.start) * area);
   ctx.fillStyle = 'rgba(167,139,250,0.16)';
   ctx.fillRect(winStart, 0, winWidth, height);
   ctx.strokeStyle = 'rgba(167,139,250,0.95)';
@@ -574,48 +524,39 @@ function drawOverview(canvas: HTMLCanvasElement, sound: Sound): void {
 }
 
 function refreshZoomUi(sound: Sound): void {
-  const view = clampView(waveView);
-  if (zoomUi) {
+  const view = clampView(wave.waveView);
+  const zoom = ui.zoomUi;
+  if (zoom) {
     const atFull = view.start <= 0 && view.end >= 1;
     const atMax = atMaxZoom(view);
-    zoomUi.outBtn.disabled = atFull;
-    zoomUi.inBtn.disabled = atMax;
-    zoomUi.fitBtn.disabled = atFull;
-    zoomUi.levelEl.textContent = zoomLabel(view);
-    zoomUi.rangeEl.textContent = zoomRangeText(sound, view);
+    zoom.outBtn.disabled = atFull;
+    zoom.inBtn.disabled = atMax;
+    zoom.fitBtn.disabled = atFull;
+    zoom.levelEl.textContent = zoomLabel(view);
+    zoom.rangeEl.textContent = zoomRangeText(sound, view);
   }
-  const wave = editorEl.querySelector<HTMLCanvasElement>('.peWave');
-  if (wave) drawWave(wave, sound);
+  const canvas = editorEl.querySelector<HTMLCanvasElement>('.peWave');
+  if (canvas) drawWave(canvas, sound);
   const overview = editorEl.querySelector<HTMLCanvasElement>('.peOverview');
   if (overview) drawOverview(overview, sound);
 }
 
 function setWaveView(sound: Sound, next: WaveView): void {
-  waveView = clampView(next);
+  wave.waveView = clampView(next);
   refreshZoomUi(sound);
   void ensureViewPeaks(sound);
 }
 
 function zoomWaveStep(sound: Sound, direction: 1 | -1): void {
-  const view = waveView;
+  const view = wave.waveView;
   const playhead = playheadFractionFor(sound.id);
-  const anchor = playhead ?? waveFocus ?? (view.start + view.end) / 2;
+  const anchor = playhead ?? wave.waveFocus ?? (view.start + view.end) / 2;
   setWaveView(sound, zoomView(view, direction, anchor));
 }
 
 function fitWaveView(sound: Sound): void {
-  waveFocus = null;
+  wave.waveFocus = null;
   setWaveView(sound, fitView());
-}
-
-function resetWaveSession(): void {
-  waveView = fitView();
-  waveFocus = null;
-  scrubFraction = null;
-  waveBuffer = null;
-  viewPeaks = null;
-  viewRequest += 1;
-  zoomUi = null;
 }
 
 export function redrawEditorWave(): void {
@@ -630,7 +571,7 @@ export function openEditor(id: string): void {
   const fresh = state.editing !== id;
   if (!state.editing) {
     const active = document.activeElement;
-    editorReturnFocus = active instanceof HTMLElement && active !== document.body ? active : null;
+    ui.returnFocus = active instanceof HTMLElement && active !== document.body ? active : null;
   }
   state.editing = id;
   if (fresh) {
@@ -646,9 +587,8 @@ export function openEditor(id: string): void {
 export function closeEditor(): void {
   const id = state.editing;
   if (!id) return;
+  const returnFocus = ui.returnFocus;
   endEditorSession();
-  const returnFocus = editorReturnFocus;
-  editorReturnFocus = null;
   state.editing = null;
   state.capturing = null;
   renderEditor();
@@ -700,26 +640,16 @@ export function closePanelsExcept(except: PanelName): void {
 export function renderEditor(): void {
   const sound = state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
   if (!sound) {
-    if (previewBaseline || previewSoundId || engine.isPreviewing()) endEditorSession();
-    editorHistory = null;
-    historyUi = null;
-    actionUi = null;
-    compareUi = null;
-    zoomUi = null;
-    syncCompareDisplay = null;
-    transportUi = null;
+    endEditorSession();
     appShellEl.inert = false;
     editorEl.hidden = true;
     editorEl.replaceChildren();
     return;
   }
   editorEl.hidden = false;
+  abortPointerScrub();
+  resetEditorUi(false);
   editorEl.replaceChildren();
-  historyUi = null;
-  actionUi = null;
-  compareUi = null;
-  syncCompareDisplay = null;
-  transportUi = null;
 
   const missing = state.missing.has(sound.id);
   const recordChange = (key: string, label: string): void => recordEditor(sound, key, label);
@@ -779,7 +709,7 @@ export function renderEditor(): void {
       'Waveform. Drag the IN and OUT edges to trim, drag the fade points, click to play from that point, drag to move a zoomed view, or hold Ctrl and scroll to zoom.',
   }) as HTMLCanvasElement;
   const overview = h('canvas', { class: 'peOverview', 'aria-hidden': 'true' }) as HTMLCanvasElement;
-  zoomUi = {
+  const zoomUi: ZoomUi = {
     outBtn: h('button', {
       class: 'peZoomBtn',
       text: '−',
@@ -800,13 +730,14 @@ export function renderEditor(): void {
       title: 'Show the whole file',
       onclick: () => fitWaveView(sound),
     }),
-    levelEl: h('span', { class: 'peZoomLevel', text: zoomLabel(waveView) }),
-    rangeEl: h('span', { class: 'peZoomRange', text: zoomRangeText(sound, waveView) }),
+    levelEl: h('span', { class: 'peZoomLevel', text: zoomLabel(wave.waveView) }),
+    rangeEl: h('span', { class: 'peZoomRange', text: zoomRangeText(sound, wave.waveView) }),
   };
-  const atFull = waveView.start <= 0 && waveView.end >= 1;
+  ui.zoomUi = zoomUi;
+  const atFull = wave.waveView.start <= 0 && wave.waveView.end >= 1;
   zoomUi.outBtn.disabled = atFull;
   zoomUi.fitBtn.disabled = atFull;
-  zoomUi.inBtn.disabled = atMaxZoom(waveView);
+  zoomUi.inBtn.disabled = atMaxZoom(wave.waveView);
   const zoomRow = h(
     'div',
     { class: 'peZoomRow' },
@@ -834,7 +765,7 @@ export function renderEditor(): void {
       h,
     };
   };
-  const viewZoomed = (): boolean => waveView.start > 1e-6 || waveView.end < 1 - 1e-6;
+  const viewZoomed = (): boolean => wave.waveView.start > 1e-6 || wave.waveView.end < 1 - 1e-6;
   const cursorFor = (geo: WaveGeometry, x: number, y: number): string => {
     if (!isBeforeView(sound)) {
       const hit = hitWave(geo, x, y);
@@ -842,7 +773,7 @@ export function renderEditor(): void {
       if (hit === 'trimStart' || hit === 'trimEnd') return 'col-resize';
     }
     const playhead = playheadFractionFor(sound.id);
-    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) return 'ew-resize';
+    if (playhead !== null && hitPlayhead(playhead, wave.waveView, geo, x)) return 'ew-resize';
     if (x >= geo.startX && x <= geo.endX) return viewZoomed() ? 'grab' : 'pointer';
     return 'default';
   };
@@ -851,7 +782,7 @@ export function renderEditor(): void {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const { x, y, w, h } = canvasPoint(event);
     const viewSound = displaySoundFor(sound);
-    const geo = waveGeometry(viewSound, waveView, w, h);
+    const geo = waveGeometry(viewSound, wave.waveView, w, h);
     const kind = hitWave(geo, x, y);
     if (kind && !isBeforeView(sound)) {
       drag = { pointerId: event.pointerId, kind, moved: false };
@@ -861,28 +792,29 @@ export function renderEditor(): void {
       return;
     }
     const playhead = playheadFractionFor(sound.id);
-    if (playhead !== null && hitPlayhead(playhead, waveView, geo, x)) {
+    if (playhead !== null && hitPlayhead(playhead, wave.waveView, geo, x)) {
       const start = clampPreviewFrom(viewSound, playhead);
-      playheadDrag = { pointerId: event.pointerId, fraction: start, compare: activePreview.compare === true };
+      playheadDrag = { pointerId: event.pointerId, fraction: start, compare: preview.activePreview.compare === true };
       canvas.setPointerCapture?.(event.pointerId);
       canvas.style.cursor = 'ew-resize';
       beginPlayheadScrub(sound, start);
       event.preventDefault();
       return;
     }
-    const fraction = clamp01(fractionAtX(x, geo.pad, w - geo.pad * 2, waveView));
-    wavePan = { pointerId: event.pointerId, startX: x, startView: waveView, moved: false, fraction };
+    const fraction = clamp01(fractionAtX(x, geo.pad, w - geo.pad * 2, wave.waveView));
+    wavePan = { pointerId: event.pointerId, startX: x, startView: wave.waveView, moved: false, fraction };
     canvas.setPointerCapture?.(event.pointerId);
   });
 
   canvas.addEventListener('pointermove', (event) => {
     const { x, y, w, h } = canvasPoint(event);
-    const geo = waveGeometry(displaySoundFor(sound), waveView, w, h);
+    const geo = waveGeometry(displaySoundFor(sound), wave.waveView, w, h);
     if (playheadDrag && playheadDrag.pointerId === event.pointerId) {
-      const raw = Math.max(waveView.start, Math.min(waveView.end, fractionAtX(x, geo.pad, w - geo.pad * 2, waveView)));
+      if (!canvas.isConnected) return;
+      const raw = Math.max(wave.waveView.start, Math.min(wave.waveView.end, fractionAtX(x, geo.pad, w - geo.pad * 2, wave.waveView)));
       const next = clampPreviewFrom(displaySoundFor(sound), clamp01(raw));
       playheadDrag.fraction = next;
-      scrubFraction = next;
+      preview.scrubFraction = next;
       canvas.style.cursor = 'ew-resize';
       drawWave(canvas, sound);
       return;
@@ -893,7 +825,7 @@ export function renderEditor(): void {
         if (!wavePan.moved && Math.abs(dx) < 4) return;
         wavePan.moved = true;
         if (!viewZoomed()) return;
-        waveFocus = null;
+        wave.waveFocus = null;
         canvas.style.cursor = 'grabbing';
         setWaveView(sound, panViewByPixels(wavePan.startView, dx, Math.max(1, w - geo.pad * 2)));
         return;
@@ -901,7 +833,7 @@ export function renderEditor(): void {
       canvas.style.cursor = cursorFor(geo, x, y);
       return;
     }
-    const fraction = clamp01(fractionAtX(x, geo.pad, w - geo.pad * 2, waveView));
+    const fraction = clamp01(fractionAtX(x, geo.pad, w - geo.pad * 2, wave.waveView));
     const region = Math.max(1, geo.endX - geo.startX);
     const playSeconds = Math.max(0.01, playLength(sound));
     let changed = false;
@@ -909,14 +841,14 @@ export function renderEditor(): void {
       const next = Math.max(0, Math.min(sound.trimEnd - 0.01, Math.round(fraction * 1000) / 1000));
       if (next !== sound.trimStart) {
         sound.trimStart = next;
-        waveFocus = next;
+        wave.waveFocus = next;
         changed = true;
       }
     } else if (drag.kind === 'trimEnd') {
       const next = Math.min(1, Math.max(sound.trimStart + 0.01, Math.round(fraction * 1000) / 1000));
       if (next !== sound.trimEnd) {
         sound.trimEnd = next;
-        waveFocus = next;
+        wave.waveFocus = next;
         changed = true;
       }
     } else if (drag.kind === 'fadeIn') {
@@ -955,13 +887,11 @@ export function renderEditor(): void {
       if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
       canvas.style.cursor = '';
       if (event.type === 'pointerup') {
-        scrubFraction = null;
-        waveFocus = fraction;
+        preview.scrubFraction = null;
+        wave.waveFocus = fraction;
         void playPreview(sound, { explicitFrom: fraction, compare });
       } else {
-        scrubFraction = null;
-        previewSoundId = null;
-        refreshTransportUi();
+        abortPointerScrub();
         redrawWaveIfEditing();
       }
       return;
@@ -979,7 +909,7 @@ export function renderEditor(): void {
     if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
     canvas.style.cursor = '';
     if (event.type === 'pointerup' && !moved) {
-      waveFocus = fraction;
+      wave.waveFocus = fraction;
       void playPreview(sound, { explicitFrom: fraction });
     }
   };
@@ -991,11 +921,11 @@ export function renderEditor(): void {
     (event) => {
       if (!event.ctrlKey && !event.metaKey) return;
       const { x, w, h } = canvasPoint(event);
-      const geo = waveGeometry(displaySoundFor(sound), waveView, w, h);
-      const fraction = clamp01(fractionAtX(x, geo.pad, w - geo.pad * 2, waveView));
+      const geo = waveGeometry(displaySoundFor(sound), wave.waveView, w, h);
+      const fraction = clamp01(fractionAtX(x, geo.pad, w - geo.pad * 2, wave.waveView));
       const factor = wheelZoomFactor(event.deltaY, event.deltaMode);
-      waveFocus = fraction;
-      setWaveView(sound, zoomViewBy(waveView, factor, fraction));
+      wave.waveFocus = fraction;
+      setWaveView(sound, zoomViewBy(wave.waveView, factor, fraction));
       event.preventDefault();
     },
     { passive: false },
@@ -1003,7 +933,7 @@ export function renderEditor(): void {
 
   canvas.addEventListener('dblclick', (event) => {
     const { x, y, w, h } = canvasPoint(event);
-    const geo = waveGeometry(displaySoundFor(sound), waveView, w, h);
+    const geo = waveGeometry(displaySoundFor(sound), wave.waveView, w, h);
     const kind = hitWave(geo, x, y);
     if (!kind || isBeforeView(sound)) return;
     let changed = false;
@@ -1042,19 +972,19 @@ export function renderEditor(): void {
   overview.addEventListener('pointerdown', (event) => {
     if (event.pointerType === 'mouse' && event.button !== 0) return;
     const fraction = overviewFraction(event);
-    const span = waveView.end - waveView.start;
-    const inside = fraction >= waveView.start && fraction <= waveView.end;
-    const offset = inside ? fraction - waveView.start : span / 2;
+    const span = wave.waveView.end - wave.waveView.start;
+    const inside = fraction >= wave.waveView.start && fraction <= wave.waveView.end;
+    const offset = inside ? fraction - wave.waveView.start : span / 2;
     panDrag = { pointerId: event.pointerId, grabOffset: offset };
     overview.setPointerCapture?.(event.pointerId);
-    waveFocus = null;
-    if (!inside) setWaveView(sound, panView(waveView, fraction - offset));
+    wave.waveFocus = null;
+    if (!inside) setWaveView(sound, panView(wave.waveView, fraction - offset));
     event.preventDefault();
   });
   overview.addEventListener('pointermove', (event) => {
     if (!panDrag || panDrag.pointerId !== event.pointerId) return;
-    waveFocus = null;
-    setWaveView(sound, panView(waveView, overviewFraction(event) - panDrag.grabOffset));
+    wave.waveFocus = null;
+    setWaveView(sound, panView(wave.waveView, overviewFraction(event) - panDrag.grabOffset));
   });
   const finishPan = (event: PointerEvent): void => {
     if (panDrag && panDrag.pointerId === event.pointerId) panDrag = null;
@@ -1283,7 +1213,7 @@ export function renderEditor(): void {
     text: '↷',
     onclick: redoEditor,
   }) as HTMLButtonElement;
-  historyUi = { undoBtn, redoBtn };
+  ui.historyUi = { undoBtn, redoBtn };
 
   const head = h(
     'header',
@@ -1367,7 +1297,7 @@ export function renderEditor(): void {
     text: 'Copy settings',
     title: 'Copy level, trim, fades and playback settings',
     onclick: () => {
-      settingsClipboard = soundSettings(sound);
+      session.settingsClipboard = soundSettings(sound);
       refreshActionButtons(sound);
       toast('Sound settings copied');
     },
@@ -1377,9 +1307,9 @@ export function renderEditor(): void {
     text: 'Paste settings',
     title: 'Paste the copied sound settings into this pad',
     onclick: () => {
-      if (!settingsClipboard) return;
+      if (!session.settingsClipboard) return;
       stopPreview();
-      applySoundSettings(sound, settingsClipboard);
+      applySoundSettings(sound, session.settingsClipboard);
       recordEditor(sound, 'paste', 'Paste settings');
       save();
       renderGrid();
@@ -1399,7 +1329,7 @@ export function renderEditor(): void {
       renderEditor();
     },
   }) as HTMLButtonElement;
-  actionUi = { copyBtn: copySettings, pasteBtn: pasteSettings, resetBtn: resetSettings };
+  ui.actionUi = { copyBtn: copySettings, pasteBtn: pasteSettings, resetBtn: resetSettings };
 
   const soundCard = h(
     'section',
@@ -1474,21 +1404,18 @@ export function renderEditor(): void {
   deleteBtn.className = 'peDelete';
 
   const hearInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
-  hearInput.checked = previewOnChange;
+  hearInput.checked = preview.previewOnChange;
   hearInput.addEventListener('change', () => {
-    previewOnChange = hearInput.checked;
-    if (!previewOnChange && autoPreviewTimer) {
-      window.clearTimeout(autoPreviewTimer);
-      autoPreviewTimer = 0;
-    }
+    preview.previewOnChange = hearInput.checked;
+    if (!preview.previewOnChange) cancelAutoPreviewTimer();
   });
 
   const compareButton = h('button', {
     class: 'btn ghost small peCompare',
-    text: previewTone === 'before' ? 'A/B: Before' : 'A/B: Now',
+    text: preview.previewTone === 'before' ? 'A/B: Before' : 'A/B: Now',
     onclick: () => toggleCompare(sound),
   }) as HTMLButtonElement;
-  compareUi = compareButton;
+  ui.compareUi = compareButton;
   refreshCompareButton(sound);
   const compareNotice = h('span', {
     class: 'peCompareNotice',
@@ -1508,7 +1435,7 @@ export function renderEditor(): void {
     title: 'Pause the preview; the white line stays and Play continues from there',
     onclick: pauseEditorPreview,
   }) as HTMLButtonElement;
-  transportUi = { playBtn: playButton, pauseBtn: pauseButton };
+  ui.transportUi = { playBtn: playButton, pauseBtn: pauseButton };
 
   const footer = h(
     'footer',
@@ -1590,7 +1517,7 @@ export function renderEditor(): void {
     footer,
   );
 
-  syncCompareDisplay = applyCompareDisplay;
+  ui.syncCompareDisplay = applyCompareDisplay;
   refreshHistoryButtons();
   refreshActionButtons(sound);
   refreshTransportUi();
@@ -1629,7 +1556,7 @@ export async function computePeaks(sound: Sound): Promise<void> {
   if (peaks.has(sound.id)) return;
   const buffer = await engine.getBuffer(sound, 'board');
   if (!buffer) return;
-  if (state.editing === sound.id) waveBuffer = { id: sound.id, buffer };
+  if (state.editing === sound.id) wave.waveBuffer = { id: sound.id, buffer };
   peaks.set(sound.id, peaksForRange(buffer.getChannelData(0), 0, 1, 900));
   if (!sound.duration) sound.duration = buffer.duration;
 }
@@ -1646,7 +1573,7 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   ctx.clearRect(0, 0, width, height);
 
   const viewSound = displaySoundFor(sound);
-  const view = clampView(waveView);
+  const view = clampView(wave.waveView);
   const geo = waveGeometry(viewSound, view, width, height);
   const mid = height / 2;
   const { pad, top, usable, startX, endX, fadeInX, fadeOutX } = geo;
@@ -1735,7 +1662,7 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
     ctx.lineWidth = 1.5;
     ctx.strokeStyle = 'rgba(17,20,28,0.7)';
     ctx.stroke();
-    if (scrubFraction !== null) {
+    if (preview.scrubFraction !== null) {
       const duration = Math.max(0, Number.isFinite(viewSound.duration) ? viewSound.duration : 0);
       const label = formatClock(fraction * duration);
       ctx.font = '600 10.5px "Segoe UI", system-ui';
@@ -1839,6 +1766,7 @@ export async function deleteSound(sound: Sound): Promise<void> {
   engine.forget(sound.id);
   peaks.delete(sound.id);
   if (state.editing === sound.id) {
+    endEditorSession();
     state.editing = null;
     state.capturing = null;
   }

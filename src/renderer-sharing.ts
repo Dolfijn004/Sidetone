@@ -1,5 +1,5 @@
 import { backupListEl, backupPanelEl, backupStatusEl, engine, h, markLibrarySynced, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packStatusEl, packSummaryEl, packTargetEl, packTargetRowEl, profileBackupBtn, profilePanelEl, profileRestoreGoBtn, profileStatusEl, profileSummaryEl, profileWarningsEl, save, saveState, searchInput, settleSaves, state, toast } from './renderer-core.js';
-import { closePanelsExcept } from './renderer-editor.js';
+import { closePanelsExcept, endEditorSession } from './renderer-editor.js';
 import { adoptSound, renderAll } from './renderer-library.js';
 import { cleanIpcError, formatBytes } from './renderer-link.js';
 import { effectiveSettings, refreshControls, refreshDevices } from './renderer-routing.js';
@@ -366,6 +366,7 @@ export async function applyRestoredLibrary(result: ProfileRestoreResult): Promis
   state.scene = 'all';
   state.query = '';
   searchInput.value = '';
+  endEditorSession();
   state.editing = null;
   state.capturing = null;
   state.capturingPanic = false;

@@ -1,5 +1,5 @@
 import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, toast } from './renderer-core.js';
-import { renderEditor, undoDelete } from './renderer-editor.js';
+import { endEditorSession, renderEditor, undoDelete } from './renderer-editor.js';
 import { renderAll, renderGrid } from './renderer-library.js';
 
 // --------------------------------------------------------------- selection
@@ -104,6 +104,7 @@ export async function deleteSelected(): Promise<void> {
     peaks.delete(id);
   }
   if (state.editing && ids.includes(state.editing)) {
+    endEditorSession();
     state.editing = null;
     state.capturing = null;
   }
