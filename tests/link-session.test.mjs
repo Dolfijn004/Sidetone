@@ -1,7 +1,12 @@
 // Link request tokens: closing or reopening the panel invalidates old async replies.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { linkRequestCurrent, nextLinkRequest } from '../dist/renderer/link-session.js';
+import {
+  beginLinkJob,
+  finishLinkJob,
+  linkRequestCurrent,
+  nextLinkRequest,
+} from '../dist/renderer/link-session.js';
 
 test('only the newest link request is current', () => {
   const state = { request: 0 };
@@ -17,4 +22,22 @@ test('only the newest link request is current', () => {
   // Closing the panel advances the token so an in-flight answer cannot touch the UI.
   nextLinkRequest(state);
   assert.equal(linkRequestCurrent(state, second), false);
+});
+
+test('closing the panel keeps a running job busy', () => {
+  const state = { request: 0, busy: false, activity: null };
+  const request = beginLinkJob(state, 'download');
+  assert.equal(state.busy, true);
+  assert.equal(state.activity, 'download');
+  assert.equal(linkRequestCurrent(state, request), true);
+
+  // A close or reopen bumps the panel token, but must not make the job look idle.
+  nextLinkRequest(state);
+  assert.equal(linkRequestCurrent(state, request), false, 'the old panel updates are stale');
+  assert.equal(state.busy, true, 'the main process is still downloading');
+  assert.equal(state.activity, 'download');
+
+  finishLinkJob(state);
+  assert.equal(state.busy, false);
+  assert.equal(state.activity, null);
 });

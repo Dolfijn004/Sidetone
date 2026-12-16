@@ -603,6 +603,7 @@ export function registerLinkIpc(deps: LinkIpcDeps): void {
     const format: LinkFormat = value.format === 'm4a' || value.format === 'wav' ? value.format : 'mp3';
     if (linkBusy) throw new Error('Another link is still downloading.');
     linkBusy = true;
+    linkCancelled = false;
     try {
       return await downloadFromLink(url, format);
     } finally {
@@ -620,7 +621,14 @@ export function registerLinkIpc(deps: LinkIpcDeps): void {
 
   ipcMain.handle('link:update', async () => {
     if (linkBusy) throw new Error('Wait for the current download to finish.');
-    return updateYtDlp();
+    linkBusy = true;
+    linkCancelled = false;
+    try {
+      return await updateYtDlp();
+    } finally {
+      linkBusy = false;
+      linkChild = null;
+    }
   });
 
   ipcMain.handle('spotify:inspect', async (_event, payload: unknown) => {
@@ -664,6 +672,7 @@ export function registerLinkIpc(deps: LinkIpcDeps): void {
     const format: LinkFormat = value.format === 'm4a' || value.format === 'wav' ? value.format : 'mp3';
     if (linkBusy) throw new Error('Another link is still downloading.');
     linkBusy = true;
+    linkCancelled = false;
     try {
       return await downloadFromLink(url, format, {
         title: track.title,
