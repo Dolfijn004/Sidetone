@@ -370,3 +370,51 @@ test('turning the deck off clears the one-step undo once', async () => {
   panel.applyState({ ...AJAZZ, enabled: false });
   assert.equal(undoOne.hidden, true, 'switching off drops the per-session undo');
 });
+
+const deckWithVolume = async (start = 0.8) => {
+  let sendAction = null;
+  const volumes = { sounds: start, master: 1 };
+  const setCalls = [];
+  const deck = await openDeck({
+    board: AJAZZ,
+    sounds: SOUNDS,
+    api: { onDeckAction: (cb) => (sendAction = cb) },
+    context: {
+      volume: (target) => volumes[target],
+      setVolume: (target, value) => {
+        volumes[target] = value;
+        setCalls.push([target, value]);
+      },
+    },
+  });
+  return { ...deck, volumes, setCalls, sendAction: (action) => sendAction(action) };
+};
+
+test('deck mute gives the old volume back when the deck switches off', async () => {
+  const { panel, volumes, sendAction } = await deckWithVolume();
+  sendAction({ type: 'mute', target: 'sounds' });
+  assert.equal(volumes.sounds, 0, 'mute sets the bus to zero');
+  panel.applyState({ ...AJAZZ, enabled: false });
+  assert.equal(volumes.sounds, 0.8, 'switching off restores the remembered volume');
+});
+
+test('deck mute gives the old volume back after a reconnect', async () => {
+  const { panel, volumes, sendAction } = await deckWithVolume();
+  sendAction({ type: 'mute', target: 'sounds' });
+  assert.equal(volumes.sounds, 0, 'mute sets the bus to zero');
+  panel.applyState({ ...AJAZZ, status: 'missing', message: 'gone' });
+  assert.equal(volumes.sounds, 0, 'the mute stays while the deck is away');
+  panel.applyState(AJAZZ);
+  assert.equal(volumes.sounds, 0.8, 'the reconnect restores the remembered volume');
+});
+
+test('an external volume change to zero while muted clears the deck mute memory', async () => {
+  const { panel, volumes, sendAction, setCalls } = await deckWithVolume();
+  sendAction({ type: 'mute', target: 'sounds' });
+  assert.equal(volumes.sounds, 0);
+  panel.externalVolume('sounds');
+  setCalls.length = 0;
+  panel.applyState({ ...AJAZZ, enabled: false });
+  assert.equal(volumes.sounds, 0, 'the deck does not bring back the old 0.8 after an external zero');
+  assert.equal(setCalls.length, 0, 'no volume write is needed');
+});

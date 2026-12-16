@@ -109,6 +109,8 @@ export type DeckPanel = {
   /** Sends new key pictures to the deck; unchanged keys are not sent again. */
   sync(): void;
   applyState(state: DeckSnapshot): void;
+  /** A volume slider changed outside the deck; forget the deck's mute memory. */
+  externalVolume(target?: 'sounds' | 'master'): void;
   /** Stops timers and listeners when the page goes away. */
   destroy(): void;
 };
@@ -1572,10 +1574,25 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   function resetMuteState(): void {
     for (const target of ['sounds', 'master'] as const) {
-      const current = ctx.volume(target);
-      transient.muted[target] = false;
-      transient.beforeMute[target] = current > 0 ? current : 1;
-      transient.seenVolume[target] = current;
+      if (transient.muted[target]) {
+        // Give the audio back instead of leaving it silent with a forgotten level.
+        setVolume(target, transient.beforeMute[target] || 1);
+      } else {
+        const current = ctx.volume(target);
+        transient.beforeMute[target] = current > 0 ? current : 1;
+        transient.seenVolume[target] = current;
+      }
+    }
+  }
+
+  /** A change made outside the deck clears its mute memory for that volume. */
+  function noteExternalVolume(target?: 'sounds' | 'master'): void {
+    const targets: readonly ('sounds' | 'master')[] = target ? [target] : ['sounds', 'master'];
+    for (const name of targets) {
+      const actual = ctx.volume(name);
+      transient.seenVolume[name] = actual;
+      transient.muted[name] = false;
+      transient.beforeMute[name] = actual > 0 ? actual : 1;
     }
   }
 
@@ -1583,11 +1600,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   function syncExternalVolume(): void {
     for (const target of ['sounds', 'master'] as const) {
       const actual = ctx.volume(target);
-      if (Math.abs(actual - transient.seenVolume[target]) > 0.0001) {
-        transient.seenVolume[target] = actual;
-        transient.muted[target] = false;
-        transient.beforeMute[target] = actual > 0 ? actual : 1;
-      }
+      if (Math.abs(actual - transient.seenVolume[target]) > 0.0001) noteExternalVolume(target);
     }
   }
 
@@ -1778,6 +1791,10 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     },
     sync,
     applyState,
+    externalVolume(target?: 'sounds' | 'master'): void {
+      if (transient.destroyed) return;
+      noteExternalVolume(target);
+    },
     destroy,
   };
 }

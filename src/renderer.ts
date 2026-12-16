@@ -357,6 +357,9 @@ export function bindEvents(): void {
     for (const input of inputs) {
       input.addEventListener('input', () => {
         state.lib.settings[key] = Number(input.value);
+        if (key === 'soundsVolume' || key === 'masterVolume') {
+          deckState.panel?.externalVolume(key === 'soundsVolume' ? 'sounds' : 'master');
+        }
         syncVolumeControls(state.lib.settings);
         engine.setLevels(effectiveSettings());
         save();
