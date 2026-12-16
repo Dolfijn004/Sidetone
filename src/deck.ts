@@ -109,6 +109,8 @@ export type DeckPanel = {
   /** Sends new key pictures to the deck; unchanged keys are not sent again. */
   sync(): void;
   applyState(state: DeckSnapshot): void;
+  /** Stops timers and listeners when the page goes away. */
+  destroy(): void;
 };
 
 function element<K extends keyof HTMLElementTagNameMap>(
@@ -416,6 +418,29 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   let active: DeckModelCard = DEFAULT_MODEL;
   const shown = new Map<number, string>();
   const tileViews: TileView[] = [];
+  const transient = {
+    menu: null as HTMLElement | null,
+    menuFor: null as TileView | null,
+    menuGroups: [] as DeckMenuGroup[],
+    menuChoices: [] as DeckMenuItem[],
+    menuIndex: 0,
+    menuBody: null as HTMLElement | null,
+    menuSearch: null as HTMLInputElement | null,
+    menuButtons: new Map<number, HTMLButtonElement>(),
+    undo: null as { kind: ControlKind; index: number; label: string; value: string; page: number } | null,
+    undoHide: 0,
+    undoSeq: 0,
+    pageSignature: '',
+    folderSignature: '',
+    turnKey: '',
+    turnTimer: 0,
+    onChip: null as HTMLElement | null,
+    syncTimers: new Set<number>(),
+    muted: { sounds: false, master: false },
+    beforeMute: { sounds: 1, master: 1 },
+    seenVolume: { sounds: ctx.volume('sounds'), master: ctx.volume('master') },
+    destroyed: false,
+  };
 
   // One short word in the page head; the full sentence goes on its own line, so a
   // long message can never run over the switch.
@@ -630,12 +655,9 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   undoClose.setAttribute('aria-label', 'Close');
   undoBar.append(undoText, undoGo, redoGo, undoClose);
   root.append(undoBar);
-  let undoHide = 0;
-  let undoSeq = 0;
-
   function hideUndo(): void {
-    if (undoHide) window.clearTimeout(undoHide);
-    undoHide = 0;
+    if (transient.undoHide) window.clearTimeout(transient.undoHide);
+    transient.undoHide = 0;
     undoBar.hidden = true;
     root.classList.remove('deckUndoOpen');
   }
@@ -646,18 +668,25 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     redoGo.hidden = !canRedo;
     undoBar.hidden = false;
     root.classList.add('deckUndoOpen');
-    if (undoHide) window.clearTimeout(undoHide);
-    undoHide = window.setTimeout(hideUndo, UNDO_LINE_MS);
+    if (transient.undoHide) window.clearTimeout(transient.undoHide);
+    transient.undoHide = window.setTimeout(hideUndo, UNDO_LINE_MS);
   }
 
   /** The line follows the undo list: a change, an undo or a redo. */
   function renderUndo(): void {
     const last = snapshot.last;
-    if (!last || last.seq === undoSeq) return;
-    undoSeq = last.seq;
+    if (!last || last.seq === transient.undoSeq) return;
+    transient.undoSeq = last.seq;
     if (last.kind === 'change') showUndo(`${last.label} · Undo`, true, false);
     else if (last.kind === 'undo') showUndo(`Undone: ${last.label}`, false, true);
     else showUndo(`Redone: ${last.label}`, true, false);
+  }
+
+  /** Forget the one-step tile undo after the page, folder or model changes. */
+  function clearUndoState(): void {
+    transient.undo = null;
+    undoOne.hidden = true;
+    undoOne.title = '';
   }
 
   // -------------------------------------------------------------- library
@@ -695,13 +724,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   }
 
   // ---------------------------------------------------------------- pages
-  let pageSignature = '';
-  let folderSignature = '';
-  /** Where the stage is now, so a change of page is the only thing that turns it. */
-  let turnKey = '';
-  let turnTimer = 0;
   /** The tab of the page that is on the deck, so it can be scrolled into view. */
-  let onChip: HTMLElement | null = null;
 
   /** The pages a state file can hold; the deck layer always sends one. */
   function pages(): { name: string; keys: string[] }[] {
@@ -724,8 +747,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     keyGrid.classList.remove('deckTurn');
     void keyGrid.offsetWidth;
     keyGrid.classList.add('deckTurn');
-    if (turnTimer) window.clearTimeout(turnTimer);
-    turnTimer = window.setTimeout(() => keyGrid.classList.remove('deckTurn'), TURN_MS + 40);
+    if (transient.turnTimer) window.clearTimeout(transient.turnTimer);
+    transient.turnTimer = window.setTimeout(() => keyGrid.classList.remove('deckTurn'), TURN_MS + 40);
   }
 
   /** Keeps the tab of the page that is on the deck inside the bar. */
@@ -769,10 +792,10 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     const signature = `${list.map((page) => page.name).join('|')}#${current}`;
     pageTitle.textContent = folder ? folder.name : list[current]?.name ?? '';
     pageCount.textContent = folder ? 'Folder · open on the deck' : `Page ${current + 1} of ${list.length}`;
-    if (signature !== pageSignature) {
-      pageSignature = signature;
+    if (signature !== transient.pageSignature) {
+      transient.pageSignature = signature;
       tabs.textContent = '';
-      onChip = null;
+      transient.onChip = null;
       list.forEach((page, index) => {
         const chip = element('button', `deckPageChip${index === current && !folder ? ' deckPageChipOn' : ''}`, page.name);
         chip.type = 'button';
@@ -780,10 +803,10 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
         chip.dataset.page = String(index);
         chip.addEventListener('click', () => goPage({ type: 'select', index }));
         tabs.append(chip);
-        if (index === current && !folder) onChip = chip;
+        if (index === current && !folder) transient.onChip = chip;
       });
       // After the bar is laid out, so a page far to the right is scrolled into view.
-      const chip = onChip;
+      const chip = transient.onChip;
       if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => scrollChip(chip));
       else scrollChip(chip);
     }
@@ -798,17 +821,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   // One palette at a time, under the key it belongs to. A pick is sent to the
   // deck layer at once; the stage keeps the value the key had before it, so one
   // step back is always possible.
-  let menu: HTMLElement | null = null;
-  let menuFor: TileView | null = null;
   /** The whole menu of this key, before the find field narrows it. */
-  let menuGroups: DeckMenuGroup[] = [];
-  let menuChoices: DeckMenuItem[] = [];
-  let menuIndex = 0;
-  let menuBody: HTMLElement | null = null;
-  let menuSearch: HTMLInputElement | null = null;
-  const menuButtons = new Map<number, HTMLButtonElement>();
-  let undo: { kind: ControlKind; index: number; label: string; value: string; page: number } | null =
-    null;
 
   /** The job the automatic bar put on this control, or null. */
   function autoJobOf(tile: DeckTile): DeckNavJob | null {
@@ -836,36 +849,36 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   /** The mark is a colour, so the find field keeps the keyboard for typing. */
   function markItem(): void {
-    for (const [at, node] of menuButtons) {
-      node.tabIndex = at === menuIndex ? 0 : -1;
-      node.classList.toggle('deckMenuItemFocus', at === menuIndex);
+    for (const [at, node] of transient.menuButtons) {
+      node.tabIndex = at === transient.menuIndex ? 0 : -1;
+      node.classList.toggle('deckMenuItemFocus', at === transient.menuIndex);
     }
-    const marked = menuButtons.get(menuIndex);
+    const marked = transient.menuButtons.get(transient.menuIndex);
     if (marked && typeof marked.scrollIntoView === 'function') marked.scrollIntoView({ block: 'nearest' });
   }
 
   /** The lines that match the typed text, in the same groups. */
   function showChoices(query: string): void {
-    if (!menuBody) return;
-    menuBody.textContent = '';
-    menuButtons.clear();
-    const groups = filterMenu(menuGroups, query);
-    menuChoices = menuItems(groups);
+    if (!transient.menuBody) return;
+    transient.menuBody.textContent = '';
+    transient.menuButtons.clear();
+    const groups = filterMenu(transient.menuGroups, query);
+    transient.menuChoices = menuItems(groups);
     for (const group of groups) {
       const box = element('div', 'deckMenuGroup');
       if (group.title) box.append(element('span', 'deckMenuGroupTitle', group.title));
       for (const item of group.items) {
-        const at = item.disabled ? -1 : menuChoices.indexOf(item);
+        const at = item.disabled ? -1 : transient.menuChoices.indexOf(item);
         const button = menuButton(item, at);
-        if (at >= 0) menuButtons.set(at, button);
+        if (at >= 0) transient.menuButtons.set(at, button);
         box.append(button);
       }
-      menuBody.append(box);
+      transient.menuBody.append(box);
     }
-    if (!menuChoices.length) {
-      menuBody.append(element('p', 'deckHint deckMenuNone', 'No action matches that.'));
+    if (!transient.menuChoices.length) {
+      transient.menuBody.append(element('p', 'deckHint deckMenuNone', 'No action matches that.'));
     }
-    menuIndex = Math.min(Math.max(0, menuIndex), Math.max(0, menuChoices.length - 1));
+    transient.menuIndex = Math.min(Math.max(0, transient.menuIndex), Math.max(0, transient.menuChoices.length - 1));
     markItem();
   }
 
@@ -891,7 +904,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     }
     button.addEventListener('click', () => applyPick(item));
     button.addEventListener('pointerenter', () => {
-      menuIndex = at;
+      transient.menuIndex = at;
       markItem();
     });
     return button;
@@ -899,7 +912,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   function openMenu(view: TileView): void {
     // A second click on the same key puts the palette away, like a click outside.
-    if (menuFor === view) {
+    if (transient.menuFor === view) {
       closeMenu();
       return;
     }
@@ -950,7 +963,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     search.placeholder = 'Find a sound, folder or job';
     search.setAttribute('aria-label', 'Find a sound, folder or job');
     search.addEventListener('input', () => {
-      menuIndex = 0;
+      transient.menuIndex = 0;
       showChoices(search.value);
     });
     if (!(auto && !value)) find.append(element('span', 'deckMenuFindIcon', '⌕'), search);
@@ -973,10 +986,10 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     }
     panel.append(panelHead, find, body, foot);
     document.body.append(panel);
-    menuGroups = groups;
-    menuBody = body;
-    menuSearch = auto && !value ? null : search;
-    menuIndex = Math.max(0, menuItems(groups).findIndex((item) => item.on));
+    transient.menuGroups = groups;
+    transient.menuBody = body;
+    transient.menuSearch = auto && !value ? null : search;
+    transient.menuIndex = Math.max(0, menuItems(groups).findIndex((item) => item.on));
     showChoices('');
 
     // It opens under the key and flips above when the key sits near the bottom.
@@ -991,11 +1004,11 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     panel.style.top = `${spot.y}px`;
     panel.dataset.side = spot.side;
 
-    menu = panel;
-    menuFor = view;
-    menuIndex = Math.max(0, menuChoices.findIndex((item) => item.on));
+    transient.menu = panel;
+    transient.menuFor = view;
+    transient.menuIndex = Math.max(0, transient.menuChoices.findIndex((item) => item.on));
     markItem();
-    if (menuSearch) search.focus();
+    if (transient.menuSearch) search.focus();
     view.node.classList.add('deckTileMenuOpen');
     view.node.setAttribute('aria-expanded', 'true');
     document.addEventListener('pointerdown', outsideClick, true);
@@ -1005,20 +1018,20 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   }
 
   function closeMenu(): void {
-    if (!menu) return;
+    if (!transient.menu) return;
     document.removeEventListener('pointerdown', outsideClick, true);
     document.removeEventListener('keydown', menuKey, true);
     window.removeEventListener('resize', closeMenu);
     window.removeEventListener('scroll', menuScroll, true);
-    menu.remove();
-    menu = null;
-    const view = menuFor;
-    menuFor = null;
-    menuGroups = [];
-    menuChoices = [];
-    menuButtons.clear();
-    menuBody = null;
-    menuSearch = null;
+    transient.menu.remove();
+    transient.menu = null;
+    const view = transient.menuFor;
+    transient.menuFor = null;
+    transient.menuGroups = [];
+    transient.menuChoices = [];
+    transient.menuButtons.clear();
+    transient.menuBody = null;
+    transient.menuSearch = null;
     if (view) {
       view.node.classList.remove('deckTileMenuOpen');
       view.node.setAttribute('aria-expanded', 'false');
@@ -1028,68 +1041,68 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   /** A click anywhere but the menu puts it away; a click on a key opens its own. */
   function outsideClick(event: PointerEvent): void {
     const target = event.target as Node | null;
-    if (!menu || !target || menu.contains(target)) return;
+    if (!transient.menu || !target || transient.menu.contains(target)) return;
     closeMenu();
   }
 
   /** A scroll inside the list keeps it open; a scroll of the page behind closes it. */
   function menuScroll(event: Event): void {
     const target = event.target as Node | null;
-    if (menu && target && menu.contains(target)) return;
+    if (transient.menu && target && transient.menu.contains(target)) return;
     closeMenu();
   }
 
   function menuKey(event: KeyboardEvent): void {
-    if (!menu) return;
+    if (!transient.menu) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       // The typed text goes first, the palette second: one Escape never surprises.
-      if (menuSearch?.value) {
-        menuSearch.value = '';
-        menuIndex = 0;
+      if (transient.menuSearch?.value) {
+        transient.menuSearch.value = '';
+        transient.menuIndex = 0;
         showChoices('');
         return;
       }
-      const view = menuFor;
+      const view = transient.menuFor;
       closeMenu();
       view?.node.focus();
       return;
     }
-    if (!menu.contains(event.target as Node)) return;
+    if (!transient.menu.contains(event.target as Node)) return;
     if (event.key === 'PageDown' || event.key === 'PageUp') {
-      if (!menuBody) return;
-      const page = Math.max(32, Math.round((menuBody.clientHeight || 200) * 0.9));
-      const from = menuBody.scrollTop || 0;
+      if (!transient.menuBody) return;
+      const page = Math.max(32, Math.round((transient.menuBody.clientHeight || 200) * 0.9));
+      const from = transient.menuBody.scrollTop || 0;
       const next = Math.max(0, from + (event.key === 'PageDown' ? page : -page));
       if (next === from) return;
       event.preventDefault();
-      menuBody.scrollTop = next;
+      transient.menuBody.scrollTop = next;
       return;
     }
     if (event.key === 'Enter') {
       event.preventDefault();
-      const choice = menuChoices[menuIndex];
+      const choice = transient.menuChoices[transient.menuIndex];
       if (choice) applyPick(choice);
       return;
     }
     // Tab walks the same list as the arrow keys, so the find field keeps focus.
     const asked = event.key === 'Tab' ? (event.shiftKey ? 'ArrowUp' : 'ArrowDown') : event.key;
-    const next = stepMenu(menuIndex, menuChoices.length, asked);
-    if (next === menuIndex) return;
+    const next = stepMenu(transient.menuIndex, transient.menuChoices.length, asked);
+    if (next === transient.menuIndex) return;
     event.preventDefault();
-    menuIndex = next;
+    transient.menuIndex = next;
     markItem();
   }
 
   /** One pick: saved at once, and one step back stays on the stage. */
   function applyPick(item: DeckMenuItem): void {
-    const view = menuFor;
+    const view = transient.menuFor;
     if (!view || item.disabled) return;
     const tile = view.tile;
     const before = currentValue(tile);
     closeMenu();
     if (item.value === before) return;
-    undo = { kind: tile.kind, index: tile.index, label: tile.label, value: before, page: pageNow() };
+    transient.undo = { kind: tile.kind, index: tile.index, label: tile.label, value: before, page: pageNow() };
     note.textContent = `${tile.label}: ${describe(item.value)}`;
     undoOne.hidden = false;
     undoOne.title = `Put ${tile.label} back to ${describe(before)}`;
@@ -1099,7 +1112,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   function clearControl(tile: DeckTile): void {
     const before = currentValue(tile);
     if (!before) return;
-    undo = { kind: tile.kind, index: tile.index, label: tile.label, value: before, page: pageNow() };
+    transient.undo = { kind: tile.kind, index: tile.index, label: tile.label, value: before, page: pageNow() };
     undoOne.hidden = false;
     undoOne.title = `Put ${tile.label} back to ${describe(before)}`;
     void window.api.setDeckControl(tile.kind, tile.index, '').then(applyState);
@@ -1154,6 +1167,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
 
   /** Rebuilds the drawing for the model that is connected. */
   function rebuildTiles(): void {
+    holds.clear();
     tileViews.length = 0;
     keyGrid.textContent = '';
     sideRow.textContent = '';
@@ -1340,8 +1354,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     }${active.encoders ? ` · ${active.encoders} dials` : ''}`;
     // A real change of page or folder is the only thing that turns the grid.
     const next = `${pageNow()}|${snapshot.openFolder}`;
-    if (turnKey && next !== turnKey) turnGrid();
-    turnKey = next;
+    if (transient.turnKey && next !== transient.turnKey) turnGrid();
+    transient.turnKey = next;
   }
 
   /** Says so when the page uses keys that this deck cannot show. */
@@ -1376,8 +1390,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       : 'no folders yet';
     folderClose.hidden = !open;
     foldersTray.classList.toggle('deckTrayOff', !snapshot.enabled);
-    if (signature === folderSignature) return;
-    folderSignature = signature;
+    if (signature === transient.folderSignature) return;
+    transient.folderSignature = signature;
     foldersList.textContent = '';
     for (const folder of list) {
       const isOpen = folder.id === snapshot.openFolder;
@@ -1428,6 +1442,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   }
 
   function sync(): void {
+    if (transient.destroyed) return;
     // No deck, no pictures to draw: the board on this page is plain DOM, so a
     // page turn or a pick costs nothing while the deck is off or away.
     if (snapshot.status !== 'connected') {
@@ -1461,8 +1476,47 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     paintTiles();
   }
 
+  function clearSyncTimers(): void {
+    for (const timer of transient.syncTimers) window.clearTimeout(timer);
+    transient.syncTimers.clear();
+  }
+
+  /** Redraw after a deck press, tracking the timeout so destroy can cancel it. */
+  function scheduleSync(delay = 150): void {
+    const timer = window.setTimeout(() => {
+      transient.syncTimers.delete(timer);
+      if (!transient.destroyed) sync();
+    }, delay);
+    transient.syncTimers.add(timer);
+  }
+
+  /** Close the palette and cancel short-lived UI timers. */
+  function closeTransientUi(): void {
+    closeMenu();
+    clearSyncTimers();
+    if (transient.turnTimer) {
+      window.clearTimeout(transient.turnTimer);
+      transient.turnTimer = 0;
+    }
+    keyGrid.classList.remove('deckTurn');
+  }
+
+  /** Drop per-deck session state after a rebuild, reconnect, power-off or teardown. */
+  function resetDeckSession(): void {
+    closeTransientUi();
+    clearUndoState();
+    hideUndo();
+    transient.turnKey = '';
+    holds.clear();
+    resetMuteState();
+  }
+
   function applyState(next: DeckSnapshot): void {
+    if (transient.destroyed) return;
+    syncExternalVolume();
     const wasConnected = snapshot.status === 'connected';
+    const previousPage = pageNow();
+    const previousFolder = snapshot.openFolder ?? '';
     const nextModel = next.model ?? DEFAULT_MODEL;
     const modelChanged = nextModel.id !== active.id;
     const nextSoundKeys = Math.max(0, Math.trunc(Number(next.soundKeys ?? nextModel.displays)));
@@ -1482,14 +1536,23 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       encoders: Array.from({ length: 3 }, (_, index) => next.encoders?.[index] ?? ''),
     };
     active = nextModel;
-    if (modelChanged || barChanged || navSig !== navShown) {
+    const pageChanged = pageNow() !== previousPage;
+    const folderChanged = (snapshot.openFolder ?? '') !== previousFolder;
+    const connectedNow = snapshot.status === 'connected';
+    const rebuilt = modelChanged || barChanged || navSig !== navShown;
+    if (rebuilt) {
       shown.clear();
-      closeMenu();
       rebuildTiles();
     }
     navShown = navSig;
-    if (!wasConnected && snapshot.status === 'connected') shown.clear();
-    if (!snapshot.enabled) holds.clear();
+    if (!wasConnected && connectedNow) {
+      shown.clear();
+      resetDeckSession();
+    }
+    if (!snapshot.enabled) resetDeckSession();
+    if (rebuilt || pageChanged || folderChanged) closeTransientUi();
+    if (modelChanged || pageChanged || folderChanged) clearUndoState();
+    if (!connectedNow) holds.clear();
     renderStatus();
     renderPages();
     renderNav();
@@ -1506,16 +1569,37 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   /** Where the bar sat after the last snapshot, so a hand-placed key redraws it. */
   let navShown = '';
 
-  const muted = { sounds: false, master: false };
-  const beforeMute = { sounds: 1, master: 1 };
+  function resetMuteState(): void {
+    for (const target of ['sounds', 'master'] as const) {
+      const current = ctx.volume(target);
+      transient.muted[target] = false;
+      transient.beforeMute[target] = current > 0 ? current : 1;
+      transient.seenVolume[target] = current;
+    }
+  }
+
+  /** A change made outside the deck clears its mute memory for that volume. */
+  function syncExternalVolume(): void {
+    for (const target of ['sounds', 'master'] as const) {
+      const actual = ctx.volume(target);
+      if (Math.abs(actual - transient.seenVolume[target]) > 0.0001) {
+        transient.seenVolume[target] = actual;
+        transient.muted[target] = false;
+        transient.beforeMute[target] = actual > 0 ? actual : 1;
+      }
+    }
+  }
 
   function setVolume(target: 'sounds' | 'master', value: number): void {
     const next = Math.min(VOLUME_MAX, Math.max(0, Math.round(value * 100) / 100));
     ctx.setVolume(target, next);
-    if (next > 0) muted[target] = false;
+    transient.seenVolume[target] = next;
+    if (next > 0) transient.muted[target] = false;
   }
 
   function handleAction(action: DeckAction): void {
+    if (transient.destroyed) return;
+    syncExternalVolume();
     switch (action.type) {
       case 'press': {
         const sound = soundFor(action.soundId);
@@ -1524,7 +1608,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
           return;
         }
         holds.press(action.control, sound.id);
-        window.setTimeout(sync, 150);
+        scheduleSync();
         return;
       }
       case 'release':
@@ -1532,7 +1616,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
         return;
       case 'stopAll':
         ctx.stopAll();
-        window.setTimeout(sync, 150);
+        scheduleSync();
         return;
       case 'select':
         snapshot = { ...snapshot, selected: action.slot };
@@ -1550,12 +1634,12 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
         return;
       case 'mute': {
         const target = action.target;
-        if (muted[target]) {
-          muted[target] = false;
-          setVolume(target, beforeMute[target] || 1);
+        if (transient.muted[target]) {
+          transient.muted[target] = false;
+          setVolume(target, transient.beforeMute[target] || 1);
         } else {
-          beforeMute[target] = ctx.volume(target) || 1;
-          muted[target] = true;
+          transient.beforeMute[target] = ctx.volume(target) || 1;
+          transient.muted[target] = true;
           setVolume(target, 0);
         }
         return;
@@ -1580,10 +1664,9 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   );
 
   undoOne.addEventListener('click', () => {
-    const last = undo;
+    const last = transient.undo;
     if (!last) return;
-    undo = null;
-    undoOne.hidden = true;
+    clearUndoState();
     note.textContent = 'click a key to change what it does';
     void window.api.setDeckControl(last.kind, last.index, last.value).then(applyState);
     ctx.toast(`${last.label} is back to ${describe(last.value)}.`);
@@ -1639,7 +1722,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   });
   undoClose.addEventListener('click', hideUndo);
 
-  window.addEventListener('keydown', (event) => {
+  function handleWindowKeydown(event: KeyboardEvent): void {
+    if (transient.destroyed) return;
     if (event.key === 'Escape' && !undoBar.hidden) {
       // Escape closes the line and leaves the board alone.
       hideUndo();
@@ -1656,7 +1740,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     event.preventDefault();
     if (event.shiftKey) void window.api.redoDeck().then(applyState);
     else void window.api.undoDeck().then(applyState);
-  });
+  }
+  window.addEventListener('keydown', handleWindowKeydown);
 
   window.api.onDeckState((next) => applyState(next));
   window.api.onDeckAction((action) => handleAction(action));
@@ -1670,8 +1755,17 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   renderFolders();
   paintTiles();
 
+  function destroy(): void {
+    if (transient.destroyed) return;
+    transient.destroyed = true;
+    resetDeckSession();
+    window.removeEventListener('keydown', handleWindowKeydown);
+  }
+
   return {
     render(): void {
+      if (transient.destroyed) return;
+      syncExternalVolume();
       renderStatus();
       renderPages();
       renderNav();
@@ -1683,5 +1777,6 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     },
     sync,
     applyState,
+    destroy,
   };
 }
