@@ -6,10 +6,30 @@ import { defaultSettings } from './types.js';
 import type { BackupInfo, Library, LibraryPackInfo, ProfileInfo, Settings, Sound, UpdateState } from './types.js';
 
 export const deckState = { panel: null as DeckPanel | null };
-export const saveState = { libraryLoaded: false, savesSuspended: false, profileBusy: false };
+export const saveState = {
+  libraryLoaded: false,
+  savesSuspended: false,
+  profileBusy: false,
+  saveTimer: null as number | null,
+  flushing: false,
+  flushAgain: false,
+};
 export const selectionState = { armed: false, timer: 0 };
-export const routingState = { cableBusy: false, cableDone: false };
-export const libraryState = { dragging: null as string | null, draggingScene: null as string | null, dismissPadMenu: null as (() => void) | null, pendingSceneSound: null as string | null };
+export const routingState = {
+  cableBusy: false,
+  cableDone: false,
+  deviceChangeTimer: null as number | null,
+  lastSideMic: '',
+};
+export const libraryState = {
+  dragging: null as string | null,
+  draggingScene: null as string | null,
+  dismissPadMenu: null as (() => void) | null,
+  pendingSceneSound: null as string | null,
+  measuring: new Set<string>(),
+  preloadTimer: null as number | null,
+  preloadGeneration: 0,
+};
 
 export const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
 export const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower|soundboard/i;
@@ -46,8 +66,21 @@ export const state = {
   hotkeyFailures: [] as string[],
 };
 
+export function stopCapture(): void {
+  state.capturing = null;
+  state.capturingPanic = false;
+  state.capturingShow = false;
+  state.capturingRecord = false;
+}
+
 export const peaks = new Map<string, Float32Array>();
 export const coverCache = new Map<string, string>();
+
+/** Drop the per-library caches after a profile or backup replaces the library. */
+export function clearLibraryCaches(): void {
+  peaks.clear();
+  coverCache.clear();
+}
 
 /** Cover art is stored beside the library; load each file once per session. */
 export async function loadCover(file: string): Promise<string> {
@@ -257,10 +290,10 @@ export const routeSoundsVolumeOut = $<HTMLOutputElement>('outRouteSounds');
 export const routeMasterVolumeEl = $<HTMLInputElement>('routeMasterVolume');
 export const routeMasterVolumeOut = $<HTMLOutputElement>('outRouteMaster');
 
-export let updateState: UpdateState | null = null;
+export const update = { state: null as UpdateState | null };
 
 export function renderUpdateState(next: UpdateState): void {
-  updateState = next;
+  update.state = next;
   updateVersionEl.textContent = `Version ${next.currentVersion}`;
   const version = next.currentVersion.startsWith('v') ? next.currentVersion : `v${next.currentVersion}`;
   for (const label of document.querySelectorAll<HTMLElement>('.appVersion')) label.textContent = version;
@@ -471,9 +504,11 @@ export const lastSent = {
   scenes: '',
 };
 
-export let saveTimer: number | null = null;
-export let flushing = false;
-export let flushAgain = false;
+export function cancelSaveTimer(): void {
+  if (saveState.saveTimer === null) return;
+  window.clearTimeout(saveState.saveTimer);
+  saveState.saveTimer = null;
+}
 
 export function markLibrarySynced(): void {
   lastSent.sounds.clear();
@@ -484,20 +519,20 @@ export function markLibrarySynced(): void {
 
 export function save(): void {
   if (saveState.savesSuspended) return;
-  if (saveTimer !== null) window.clearTimeout(saveTimer);
-  saveTimer = window.setTimeout(() => {
-    saveTimer = null;
+  cancelSaveTimer();
+  saveState.saveTimer = window.setTimeout(() => {
+    saveState.saveTimer = null;
     void flushSave();
   }, 220);
 }
 
 export async function flushSave(): Promise<void> {
   if (saveState.savesSuspended) return;
-  if (flushing) {
-    flushAgain = true;
+  if (saveState.flushing) {
+    saveState.flushAgain = true;
     return;
   }
-  flushing = true;
+  saveState.flushing = true;
   try {
     let failures: string[] | null = null;
     const alive = new Set(state.lib.sounds.map((sound) => sound.id));
@@ -535,9 +570,9 @@ export async function flushSave(): Promise<void> {
   } catch (err) {
     toast(`Could not save: ${(err as Error).message}`, true);
   } finally {
-    flushing = false;
-    if (flushAgain) {
-      flushAgain = false;
+    saveState.flushing = false;
+    if (saveState.flushAgain) {
+      saveState.flushAgain = false;
       void flushSave();
     }
   }
@@ -561,10 +596,7 @@ export function flushOnUnload(): void {
 
 /** Let any save that is already running finish before a profile replaces the library. */
 export async function settleSaves(): Promise<void> {
-  if (saveTimer !== null) {
-    window.clearTimeout(saveTimer);
-    saveTimer = null;
-  }
+  cancelSaveTimer();
   await flushSave();
-  while (flushing) await new Promise((resolve) => window.setTimeout(resolve, 25));
+  while (saveState.flushing) await new Promise((resolve) => window.setTimeout(resolve, 25));
 }

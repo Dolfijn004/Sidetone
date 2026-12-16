@@ -52,8 +52,8 @@ import {
   type WaveHit,
   type WaveView,
 } from './editor-wave.js';
-import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, peaks, playLength, save, state, toast, updatePadDuration } from './renderer-core.js';
-import { measureLoudness, renderAll, renderGrid, renderScenes } from './renderer-library.js';
+import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, peaks, playLength, save, state, stopCapture, toast, updatePadDuration } from './renderer-core.js';
+import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryTransient } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
 import { closeBackup, closePack, closeProfile } from './renderer-sharing.js';
@@ -590,7 +590,7 @@ export function closeEditor(): void {
   const returnFocus = ui.returnFocus;
   endEditorSession();
   state.editing = null;
-  state.capturing = null;
+  stopCapture();
   renderEditor();
   const fallback = gridEl.querySelector<HTMLElement>(`.pad[data-id="${id}"] .hit`);
   const target = returnFocus?.isConnected ? returnFocus : fallback;
@@ -635,6 +635,19 @@ export function closePanelsExcept(except: PanelName): void {
   if (except !== 'pack') closePack();
   if (except !== 'profile') closeProfile();
   if (except !== 'backup') closeBackup();
+  resetLibraryTransient();
+}
+
+/** Close all side panels and editor; used after a profile or backup restore. */
+export function closeAllPanels(): void {
+  closeEditor();
+  closeRecord();
+  closeTts();
+  closeLink();
+  closePack();
+  closeProfile();
+  closeBackup();
+  resetLibraryTransient();
 }
 
 export function renderEditor(): void {
@@ -680,12 +693,15 @@ export function renderEditor(): void {
   });
   hotkeyBtn.addEventListener('click', () => {
     if (sound.hotkey && state.capturing !== sound.id) {
+      stopCapture();
       state.capturing = sound.id;
       renderEditor();
       focusEditorHotkey();
       return;
     }
-    state.capturing = state.capturing === sound.id ? null : sound.id;
+    const next = state.capturing === sound.id ? null : sound.id;
+    stopCapture();
+    state.capturing = next;
     renderEditor();
     focusEditorHotkey();
   });
@@ -696,7 +712,7 @@ export function renderEditor(): void {
     onclick: () => {
       sound.hotkey = '';
       recordChange('hotkey', 'Hotkey');
-      state.capturing = null;
+      stopCapture();
       save();
       renderEditor();
       focusEditorHotkey();
@@ -1768,7 +1784,7 @@ export async function deleteSound(sound: Sound): Promise<void> {
   if (state.editing === sound.id) {
     endEditorSession();
     state.editing = null;
-    state.capturing = null;
+    stopCapture();
   }
   renderAll();
   toast(

@@ -329,7 +329,14 @@ export async function disableMic(): Promise<void> {
   updateWarning();
 }
 
-export let deviceChangeTimer: number | null = null;
+/** Cancel pending device work after a profile or backup restore. */
+export function resetRoutingTransient(): void {
+  if (routingState.deviceChangeTimer !== null) {
+    window.clearTimeout(routingState.deviceChangeTimer);
+    routingState.deviceChangeTimer = null;
+  }
+  routingState.lastSideMic = '';
+}
 
 export function handleMicLost(): void {
   if (!state.lib.settings.micPassthrough) return;
@@ -343,9 +350,9 @@ export function handleMicLost(): void {
 }
 
 export async function handleDeviceChange(): Promise<void> {
-  if (deviceChangeTimer !== null) window.clearTimeout(deviceChangeTimer);
-  deviceChangeTimer = window.setTimeout(() => {
-    deviceChangeTimer = null;
+  if (routingState.deviceChangeTimer !== null) window.clearTimeout(routingState.deviceChangeTimer);
+  routingState.deviceChangeTimer = window.setTimeout(() => {
+    routingState.deviceChangeTimer = null;
     void (async () => {
       const beforeMic = effectiveSettings().micDeviceId;
       await refreshDevices();
@@ -366,16 +373,14 @@ export async function handleDeviceChange(): Promise<void> {
   }, 600);
 }
 
-export let lastSideMic = '';
-
 export function renderSideMic(rawLevel: number, active: boolean): void {
   let label = 'Mic off';
   if (active) {
     const db = Math.max(-60, Math.min(0, Math.round(20 * Math.log10(Math.max(rawLevel, 0.000001)))));
     label = `Mic ${db < 0 ? `−${Math.abs(db)}` : '0'} dB`;
   }
-  if (label === lastSideMic) return;
-  lastSideMic = label;
+  if (label === routingState.lastSideMic) return;
+  routingState.lastSideMic = label;
   sideMicStateEl.textContent = label;
   sideMicStateEl.classList.toggle('on', active);
 }

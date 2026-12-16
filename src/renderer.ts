@@ -1,8 +1,8 @@
 import { mountDeck } from './deck.js';
-import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, updateActionBtn, updateState, voicesEl } from './renderer-core.js';
+import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, voicesEl } from './renderer-core.js';
 import { dropFileKind, isExternalFileDrag } from './drop-import.js';
 import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
-import { adoptSound, beginNewCollection, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
+import { adoptSound, beginNewCollection, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, resetLibraryTransient, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
 import { cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
 import { closeRecord, fillRecordSources, openRecord, recording, rememberRecordChannel, rememberRecordSource, startRecording, stopRecording, toggleRecording } from './renderer-recording.js';
 import { applyRouting, cableOutput, disableMic, effectiveSettings, enableMic, handleDeviceChange, handleMicLost, installCable, pumpMicMeter, refreshControls, refreshDevices, selectCable, updateWarning } from './renderer-routing.js';
@@ -35,15 +35,20 @@ function usesNativeUndo(target: EventTarget | null): boolean {
   return type !== 'range' && type !== 'checkbox' && type !== 'radio' && type !== 'color' && type !== 'file';
 }
 
-let fileDragDepth = 0;
+const dropState = { fileDragDepth: 0 };
 
 function internalDragActive(): boolean {
   return Boolean(libraryState.dragging || libraryState.draggingScene);
 }
 
 function resetDropUi(): void {
-  fileDragDepth = 0;
+  dropState.fileDragDepth = 0;
   dropZoneEl.hidden = true;
+}
+
+function resetDragUi(): void {
+  resetDropUi();
+  resetLibraryTransient();
 }
 
 function showDropZone(): void {
@@ -106,21 +111,20 @@ export function bindEvents(): void {
   });
 
   panicBtn.addEventListener('click', () => {
-    state.capturingPanic = !state.capturingPanic;
-    state.capturingShow = false;
-    state.capturingRecord = false;
+    const next = !state.capturingPanic;
+    stopCapture();
+    state.capturingPanic = next;
     refreshControls();
   });
   showHotkeyBtn.addEventListener('click', () => {
-    state.capturingShow = !state.capturingShow;
-    state.capturingPanic = false;
-    state.capturingRecord = false;
-    state.capturing = null;
+    const next = !state.capturingShow;
+    stopCapture();
+    state.capturingShow = next;
     refreshControls();
   });
   showHotkeyClearBtn.addEventListener('click', () => {
     state.lib.settings.showHotkey = '';
-    state.capturingShow = false;
+    stopCapture();
     save();
     refreshControls();
   });
@@ -133,8 +137,8 @@ export function bindEvents(): void {
     save();
   });
   updateActionBtn.addEventListener('click', () => {
-    if (!updateState) return;
-    const action = updateState;
+    if (!update.state) return;
+    const action = update.state;
     void (async () => {
       try {
         if (action.status === 'available') await window.api.downloadUpdate();
@@ -169,7 +173,7 @@ export function bindEvents(): void {
   profileRestoreGoBtn.addEventListener('click', () => void runProfileRestore());
   panicClearBtn.addEventListener('click', () => {
     state.lib.settings.panicHotkey = '';
-    state.capturingPanic = false;
+    stopCapture();
     save();
     refreshControls();
     renderStatus();
@@ -216,15 +220,14 @@ export function bindEvents(): void {
   });
   recordBarStopBtn.addEventListener('click', stopRecording);
   recordHotkeyBtn.addEventListener('click', () => {
-    state.capturingRecord = !state.capturingRecord;
-    state.capturingPanic = false;
-    state.capturingShow = false;
-    state.capturing = null;
+    const next = !state.capturingRecord;
+    stopCapture();
+    state.capturingRecord = next;
     refreshControls();
   });
   recordHotkeyClearBtn.addEventListener('click', () => {
     state.lib.settings.recordHotkey = '';
-    state.capturingRecord = false;
+    stopCapture();
     save();
     refreshControls();
   });
@@ -403,7 +406,7 @@ export function bindEvents(): void {
         event.preventDefault();
         event.stopPropagation();
         if (event.key === 'Escape' && !event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey) {
-          state.capturingPanic = false;
+          stopCapture();
           refreshControls();
           return;
         }
@@ -425,7 +428,7 @@ export function bindEvents(): void {
           return;
         }
         state.lib.settings.panicHotkey = accelerator;
-        state.capturingPanic = false;
+        stopCapture();
         save();
         refreshControls();
         renderStatus();
@@ -437,7 +440,7 @@ export function bindEvents(): void {
         event.preventDefault();
         event.stopPropagation();
         if (event.key === 'Escape') {
-          state.capturingShow = false;
+          stopCapture();
           refreshControls();
           return;
         }
@@ -459,7 +462,7 @@ export function bindEvents(): void {
           return;
         }
         state.lib.settings.showHotkey = accelerator;
-        state.capturingShow = false;
+        stopCapture();
         save();
         refreshControls();
         toast(`Show Sidetone: ${accelerator}`);
@@ -470,7 +473,7 @@ export function bindEvents(): void {
         event.preventDefault();
         event.stopPropagation();
         if (event.key === 'Escape') {
-          state.capturingRecord = false;
+          stopCapture();
           refreshControls();
           return;
         }
@@ -492,7 +495,7 @@ export function bindEvents(): void {
           return;
         }
         state.lib.settings.recordHotkey = accelerator;
-        state.capturingRecord = false;
+        stopCapture();
         save();
         refreshControls();
         toast(`Record hotkey: ${accelerator}`);
@@ -503,7 +506,7 @@ export function bindEvents(): void {
         event.preventDefault();
         event.stopPropagation();
         if (event.key === 'Escape') {
-          state.capturing = null;
+          stopCapture();
           renderEditor();
           focusEditorHotkey();
           return;
@@ -521,7 +524,7 @@ export function bindEvents(): void {
           .map((entry) => ({ id: entry.id, hotkey: entry.hotkey }));
         if (assignHotkey(soundId, accelerator)) {
           recordEditorHotkey(soundId, displaced);
-          state.capturing = null;
+          stopCapture();
           renderEditor();
           focusEditorHotkey();
         }
@@ -611,7 +614,7 @@ export function bindEvents(): void {
   window.addEventListener('dragenter', (event) => {
     if (!isExternalFileDrag(event.dataTransfer, internalDragActive())) return;
     event.preventDefault();
-    fileDragDepth += 1;
+    dropState.fileDragDepth += 1;
     showDropZone();
   });
   window.addEventListener('dragover', (event) => {
@@ -627,7 +630,7 @@ export function bindEvents(): void {
     event.dataTransfer.dropEffect = internalDragActive() ? 'move' : 'copy';
   });
   window.addEventListener('dragleave', (event) => {
-    if (!fileDragDepth) return;
+    if (!dropState.fileDragDepth) return;
     if (
       event.clientX <= 0 ||
       event.clientY <= 0 ||
@@ -637,8 +640,8 @@ export function bindEvents(): void {
       resetDropUi();
       return;
     }
-    fileDragDepth = Math.max(0, fileDragDepth - 1);
-    if (fileDragDepth === 0) dropZoneEl.hidden = true;
+    dropState.fileDragDepth = Math.max(0, dropState.fileDragDepth - 1);
+    if (dropState.fileDragDepth === 0) dropZoneEl.hidden = true;
   });
   window.addEventListener('drop', (event) => {
     event.preventDefault();
@@ -647,8 +650,8 @@ export function bindEvents(): void {
     if (!external) return;
     void importDropped(event);
   });
-  window.addEventListener('dragend', resetDropUi);
-  window.addEventListener('blur', resetDropUi);
+  window.addEventListener('dragend', resetDragUi);
+  window.addEventListener('blur', resetDragUi);
 }
 
 export async function importDropped(event: DragEvent): Promise<void> {

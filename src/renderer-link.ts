@@ -1,15 +1,53 @@
 import { $, formatClock, h, linkDoneButton, linkFormatEl, linkPanelEl, linkPreviewEl, linkPreviewMetaEl, linkPreviewTitleEl, linkStatusEl, linkSuccessEl, linkSuccessMetaEl, linkSuccessTitleEl, linkUrlEl, save, spotifyBlockEl, spotifyCountEl, spotifyCoverEl, spotifyListEl, spotifyMetaEl, spotifyNameEl, state, toast } from './renderer-core.js';
 import { closePanelsExcept } from './renderer-editor.js';
 import { adoptSound, renderAll } from './renderer-library.js';
+import { linkRequestCurrent, nextLinkRequest } from './link-session.js';
 import { fillDuration } from './renderer.js';
 import type { LinkFormat, Sound, SpotifyMatch, SpotifyPreview, SpotifyTrack } from './types.js';
 
 // ------------------------------------------------------------- link importer
 
-export let linkBusy = false;
+export type SpotifyRow = {
+  track: SpotifyTrack;
+  on: boolean;
+  matches: SpotifyMatch[];
+  pick: number;
+  status: string;
+  bad: boolean;
+};
+
+export const linkState: {
+  busy: boolean;
+  spotify: {
+    url: string;
+    preview: SpotifyPreview;
+    rows: SpotifyRow[];
+    phase: 'preview' | 'matches';
+  } | null;
+  request: number;
+} = { busy: false, spotify: null, request: 0 };
+
+function resetLinkControls(): void {
+  const info = $<HTMLButtonElement>('btnLinkInfo');
+  const go = $<HTMLButtonElement>('btnLinkGo');
+  const cancel = $<HTMLButtonElement>('btnLinkCancel');
+  const update = $<HTMLButtonElement>('btnLinkUpdate');
+  info.disabled = false;
+  go.disabled = false;
+  go.textContent = 'Download and add';
+  cancel.hidden = true;
+  update.disabled = false;
+}
+
+function resetLinkRequest(): void {
+  nextLinkRequest(linkState);
+  linkState.busy = false;
+}
 
 export function openLink(): void {
   closePanelsExcept('link');
+  resetLinkRequest();
+  resetLinkControls();
   linkFormatEl.value = state.lib.settings.linkFormat;
   clearLinkPreview();
   linkPanelEl.hidden = false;
@@ -18,7 +56,9 @@ export function openLink(): void {
 
 export function closeLink(): void {
   linkPanelEl.hidden = true;
-  clearLinkSuccess();
+  resetLinkRequest();
+  resetLinkControls();
+  clearLinkPreview();
 }
 
 export function clearLinkSuccess(): void {
@@ -57,7 +97,7 @@ export function formatBytes(bytes: number): string {
 }
 
 export async function inspectLink(): Promise<void> {
-  if (linkBusy) return;
+  if (linkState.busy) return;
   const url = linkUrlEl.value.trim();
   if (!/^https?:\/\//i.test(url)) {
     toast('Paste a full http(s) link.', true);
@@ -71,12 +111,14 @@ export async function inspectLink(): Promise<void> {
   clearLinkSuccess();
   const infoButton = $<HTMLButtonElement>('btnLinkInfo');
   const downloadButton = $<HTMLButtonElement>('btnLinkGo');
-  linkBusy = true;
+  const request = nextLinkRequest(linkState);
+  linkState.busy = true;
   infoButton.disabled = true;
   downloadButton.disabled = true;
   linkStatusEl.textContent = 'Reading link…';
   try {
     const info = await window.api.inspectLink({ url });
+    if (!linkRequestCurrent(linkState, request)) return;
     linkPreviewTitleEl.textContent = info.title;
     const hiddenSize = info.filesize === null;
     const parts = [
@@ -101,18 +143,21 @@ export async function inspectLink(): Promise<void> {
           ? 'This site hides the file size, so the download stops automatically at 60 MB.'
           : 'Preview loaded.';
   } catch (err) {
+    if (!linkRequestCurrent(linkState, request)) return;
     clearLinkPreview();
     linkStatusEl.textContent = '';
     toast(`Could not read link: ${cleanIpcError(err)}`, true);
   } finally {
-    linkBusy = false;
-    infoButton.disabled = false;
-    downloadButton.disabled = false;
+    if (linkRequestCurrent(linkState, request)) {
+      linkState.busy = false;
+      infoButton.disabled = false;
+      downloadButton.disabled = false;
+    }
   }
 }
 
 export async function downloadLink(): Promise<void> {
-  if (linkBusy) return;
+  if (linkState.busy) return;
   const url = linkUrlEl.value.trim();
   if (!/^https?:\/\//i.test(url)) {
     toast('Paste a full http(s) link.', true);
@@ -126,13 +171,15 @@ export async function downloadLink(): Promise<void> {
   const button = $<HTMLButtonElement>('btnLinkGo');
   const cancelButton = $<HTMLButtonElement>('btnLinkCancel');
   const label = button.textContent ?? 'Download and add';
-  linkBusy = true;
+  const request = nextLinkRequest(linkState);
+  linkState.busy = true;
   button.disabled = true;
   button.textContent = 'Working…';
   cancelButton.hidden = false;
   linkStatusEl.textContent = 'Starting…';
   try {
     const sound = await window.api.downloadLink({ url, format: linkFormatEl.value as LinkFormat });
+    if (!linkRequestCurrent(linkState, request)) return;
     adoptSound(sound);
     renderAll();
     void fillDuration(sound);
@@ -143,13 +190,16 @@ export async function downloadLink(): Promise<void> {
     showLinkSuccess(sound);
     linkUrlEl.focus();
   } catch (err) {
+    if (!linkRequestCurrent(linkState, request)) return;
     toast(`Download failed: ${cleanIpcError(err)}`, true);
   } finally {
-    linkBusy = false;
-    button.disabled = false;
-    button.textContent = label;
-    cancelButton.hidden = true;
-    linkStatusEl.textContent = '';
+    if (linkRequestCurrent(linkState, request)) {
+      linkState.busy = false;
+      button.disabled = false;
+      button.textContent = label;
+      cancelButton.hidden = true;
+      linkStatusEl.textContent = '';
+    }
   }
 }
 
@@ -158,28 +208,12 @@ export async function downloadLink(): Promise<void> {
 export const SPOTIFY_LINK_RE =
   /^https?:\/\/open\.spotify\.com\/(?:embed\/)?(?:intl-[a-z]{2,3}(?:-[a-z]{2,4})?\/)?(?:track|album|playlist)\//i;
 
-export type SpotifyRow = {
-  track: SpotifyTrack;
-  on: boolean;
-  matches: SpotifyMatch[];
-  pick: number;
-  status: string;
-  bad: boolean;
-};
-
-export let spotifyState: {
-  url: string;
-  preview: SpotifyPreview;
-  rows: SpotifyRow[];
-  phase: 'preview' | 'matches';
-} | null = null;
-
 export function isSpotifyLink(value: string): boolean {
   return SPOTIFY_LINK_RE.test(value.trim());
 }
 
 export function resetSpotifyPanel(): void {
-  spotifyState = null;
+  linkState.spotify = null;
   spotifyBlockEl.hidden = true;
   spotifyListEl.replaceChildren();
   spotifyNameEl.textContent = '';
@@ -191,26 +225,26 @@ export function resetSpotifyPanel(): void {
 }
 
 export function updateSpotifyCount(): void {
-  if (!spotifyState) {
+  if (!linkState.spotify) {
     spotifyCountEl.textContent = '';
     return;
   }
-  const chosen = spotifyState.rows.filter((row) => row.on).length;
-  spotifyCountEl.textContent = `${chosen} of ${spotifyState.rows.length} selected`;
+  const chosen = linkState.spotify.rows.filter((row) => row.on).length;
+  spotifyCountEl.textContent = `${chosen} of ${linkState.spotify.rows.length} selected`;
 }
 
 export function setSpotifySelection(on: boolean): void {
-  if (!spotifyState) return;
-  for (const row of spotifyState.rows) row.on = on;
+  if (!linkState.spotify) return;
+  for (const row of linkState.spotify.rows) row.on = on;
   renderSpotifyRows();
   updateSpotifyCount();
 }
 
 export function renderSpotifyRows(): void {
-  if (!spotifyState) return;
-  const picking = spotifyState.phase === 'matches';
+  if (!linkState.spotify) return;
+  const picking = linkState.spotify.phase === 'matches';
   spotifyListEl.replaceChildren();
-  for (const row of spotifyState.rows) {
+  for (const row of linkState.spotify.rows) {
     const check = h('input', {
       type: 'checkbox',
       class: 'spotifyCheck',
@@ -261,11 +295,11 @@ export function renderSpotifyRows(): void {
 }
 
 export function renderSpotifyPanel(): void {
-  if (!spotifyState) {
+  if (!linkState.spotify) {
     spotifyBlockEl.hidden = true;
     return;
   }
-  const { preview, rows } = spotifyState;
+  const { preview, rows } = linkState.spotify;
   spotifyBlockEl.hidden = false;
   if (preview.cover) {
     spotifyCoverEl.src = preview.cover;
@@ -282,19 +316,21 @@ export function renderSpotifyPanel(): void {
 }
 
 export async function loadSpotifyPreview(url: string): Promise<void> {
-  if (linkBusy) return;
+  if (linkState.busy) return;
   const button = $<HTMLButtonElement>('btnLinkGo');
   const infoButton = $<HTMLButtonElement>('btnLinkInfo');
   clearLinkSuccess();
   linkPreviewEl.hidden = true;
-  linkBusy = true;
+  const request = nextLinkRequest(linkState);
+  linkState.busy = true;
   infoButton.disabled = true;
   button.disabled = true;
   button.textContent = 'Reading…';
   linkStatusEl.textContent = 'Reading the Spotify link…';
   try {
     const preview = await window.api.inspectSpotify({ url });
-    spotifyState = {
+    if (!linkRequestCurrent(linkState, request)) return;
+    linkState.spotify = {
       url,
       preview,
       rows: preview.tracks.map((track) => ({ track, on: true, matches: [], pick: 0, status: '', bad: false })),
@@ -307,38 +343,44 @@ export async function loadSpotifyPreview(url: string): Promise<void> {
       : 'Spotify listed no tracks for this link. Paste the separate track links instead.';
     if (!preview.tracks.length) spotifyBlockEl.hidden = true;
   } catch (err) {
+    if (!linkRequestCurrent(linkState, request)) return;
     resetSpotifyPanel();
     linkStatusEl.textContent = '';
     toast(`Could not read the Spotify link: ${cleanIpcError(err)}`, true);
   } finally {
-    linkBusy = false;
-    infoButton.disabled = false;
-    button.disabled = false;
+    if (linkRequestCurrent(linkState, request)) {
+      linkState.busy = false;
+      infoButton.disabled = false;
+      button.disabled = false;
+    }
   }
 }
 
 export async function findSpotifyMatches(): Promise<void> {
-  if (!spotifyState || linkBusy) return;
-  const chosen = spotifyState.rows.filter((row) => row.on);
+  if (!linkState.spotify || linkState.busy) return;
+  const chosen = linkState.spotify.rows.filter((row) => row.on);
   if (!chosen.length) {
     toast('Select at least one track.', true);
     return;
   }
-  const stateNow = spotifyState;
+  const stateNow = linkState.spotify;
   const button = $<HTMLButtonElement>('btnLinkGo');
   const cancelButton = $<HTMLButtonElement>('btnLinkCancel');
-  linkBusy = true;
+  const request = nextLinkRequest(linkState);
+  linkState.busy = true;
   button.disabled = true;
   button.textContent = 'Searching…';
   cancelButton.hidden = false;
   try {
     for (const [index, row] of chosen.entries()) {
+      if (!linkRequestCurrent(linkState, request)) return;
       row.status = 'Searching…';
       row.bad = false;
       renderSpotifyRows();
       linkStatusEl.textContent = `Searching ${index + 1} of ${chosen.length}: ${row.track.title}`;
       try {
         const matches = await window.api.searchSpotify({ track: row.track });
+        if (!linkRequestCurrent(linkState, request)) return;
         row.matches = matches;
         row.pick = 0;
         if (matches.length) {
@@ -348,6 +390,7 @@ export async function findSpotifyMatches(): Promise<void> {
           row.status = 'No match found. Add this one by link instead.';
         }
       } catch (err) {
+        if (!linkRequestCurrent(linkState, request)) return;
         row.matches = [];
         row.bad = true;
         row.status = cleanIpcError(err);
@@ -360,15 +403,17 @@ export async function findSpotifyMatches(): Promise<void> {
     linkStatusEl.textContent = `Found a match for ${found} of ${chosen.length} track${chosen.length === 1 ? '' : 's'}. Check the list, then download.`;
     button.textContent = found ? 'Download selected' : 'Find matches';
   } finally {
-    linkBusy = false;
-    button.disabled = false;
-    cancelButton.hidden = true;
+    if (linkRequestCurrent(linkState, request)) {
+      linkState.busy = false;
+      button.disabled = false;
+      cancelButton.hidden = true;
+    }
   }
 }
 
 export async function importSpotifyTracks(): Promise<void> {
-  if (!spotifyState || linkBusy) return;
-  const stateNow = spotifyState;
+  if (!linkState.spotify || linkState.busy) return;
+  const stateNow = linkState.spotify;
   const chosen = stateNow.rows.filter((row) => row.on && row.matches.length);
   if (!chosen.length) {
     toast('No track has a match to download.', true);
@@ -379,12 +424,14 @@ export async function importSpotifyTracks(): Promise<void> {
   const format = linkFormatEl.value as LinkFormat;
   let added = 0;
   const failed: string[] = [];
-  linkBusy = true;
+  const request = nextLinkRequest(linkState);
+  linkState.busy = true;
   button.disabled = true;
   button.textContent = 'Downloading…';
   cancelButton.hidden = false;
   try {
     for (const [index, row] of chosen.entries()) {
+      if (!linkRequestCurrent(linkState, request)) return;
       const match = row.matches[Math.min(row.pick, row.matches.length - 1)];
       row.status = 'Downloading…';
       row.bad = false;
@@ -397,11 +444,13 @@ export async function importSpotifyTracks(): Promise<void> {
           coverFile: stateNow.preview.coverFile,
           format,
         });
+        if (!linkRequestCurrent(linkState, request)) return;
         adoptSound(sound);
         void fillDuration(sound);
         added += 1;
         row.status = 'Added';
       } catch (err) {
+        if (!linkRequestCurrent(linkState, request)) return;
         // A failed track keeps its row, so nothing disappears without a reason.
         const message = cleanIpcError(err);
         row.status = message;
@@ -419,19 +468,21 @@ export async function importSpotifyTracks(): Promise<void> {
     if (added) toast(summary);
     if (failed.length) toast(`${failed.length} track${failed.length === 1 ? '' : 's'} failed. See the list.`, true);
   } finally {
-    linkBusy = false;
-    button.disabled = false;
-    button.textContent = 'Download selected';
-    cancelButton.hidden = true;
+    if (linkRequestCurrent(linkState, request)) {
+      linkState.busy = false;
+      button.disabled = false;
+      button.textContent = 'Download selected';
+      cancelButton.hidden = true;
+    }
   }
 }
 
 export async function spotifyAction(url: string): Promise<void> {
-  if (!spotifyState || spotifyState.url !== url) {
+  if (!linkState.spotify || linkState.spotify.url !== url) {
     await loadSpotifyPreview(url);
     return;
   }
-  if (spotifyState.phase === 'preview') {
+  if (linkState.spotify.phase === 'preview') {
     await findSpotifyMatches();
     return;
   }
@@ -439,17 +490,25 @@ export async function spotifyAction(url: string): Promise<void> {
 }
 
 export async function updateDownloader(): Promise<void> {
+  if (linkState.busy) return;
   const button = $<HTMLButtonElement>('btnLinkUpdate');
+  const request = nextLinkRequest(linkState);
+  linkState.busy = true;
   button.disabled = true;
   linkStatusEl.textContent = 'Updating yt-dlp…';
   try {
     const message = await window.api.updateYtDlp();
+    if (!linkRequestCurrent(linkState, request)) return;
     linkStatusEl.textContent = message;
     toast('yt-dlp is up to date');
   } catch (err) {
+    if (!linkRequestCurrent(linkState, request)) return;
     linkStatusEl.textContent = '';
     toast(`Could not update yt-dlp: ${(err as Error).message}`, true);
   } finally {
-    button.disabled = false;
+    if (linkRequestCurrent(linkState, request)) {
+      linkState.busy = false;
+      button.disabled = false;
+    }
   }
 }

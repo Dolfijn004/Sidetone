@@ -7,12 +7,12 @@ import type { TtsRequest, TtsVoice } from './types.js';
 
 // --------------------------------------------------------------- text to speech
 
-export let ttsVoicesLoaded = false;
+export const ttsState = { voicesLoaded: false, speaking: false };
 
 export const voiceValue = (voice: TtsVoice): string => JSON.stringify([voice.engine, voice.id]);
 
 export async function loadTtsVoices(force = false): Promise<void> {
-  if (ttsVoicesLoaded && !force) return;
+  if (ttsState.voicesLoaded && !force) return;
   try {
     const voices = await window.api.ttsVoices(force);
     ttsVoiceEl.replaceChildren();
@@ -34,7 +34,7 @@ export async function loadTtsVoices(force = false): Promise<void> {
       : undefined;
     const dutch = voices.find((voice) => voice.culture.toLowerCase().startsWith('nl'));
     ttsVoiceEl.value = voiceValue(savedVoice ?? dutch ?? voices[0]);
-    ttsVoicesLoaded = true;
+    ttsState.voicesLoaded = true;
     ttsVoiceHintEl.hidden = !!dutch;
     ttsVoiceHintEl.textContent = dutch
       ? ''
@@ -58,17 +58,15 @@ export function closeTts(): void {
   ttsPanelEl.hidden = true;
 }
 
-export let speaking = false;
-
 export async function speak(previewOnly: boolean): Promise<void> {
-  if (speaking) return;
+  if (ttsState.speaking) return;
   const text = ttsTextEl.value.trim();
   if (!text) {
     toast('Type something for the voice to say.', true);
     ttsTextEl.focus();
     return;
   }
-  speaking = true;
+  ttsState.speaking = true;
   const speakBtn = $<HTMLButtonElement>('btnSay');
   const previewBtn = $<HTMLButtonElement>('btnTtsLocal');
   const label = speakBtn.textContent ?? '▶ Speak';
@@ -94,7 +92,7 @@ export async function speak(previewOnly: boolean): Promise<void> {
   } catch (err) {
     toast(`Text to speech failed: ${(err as Error).message}`, true);
   } finally {
-    speaking = false;
+    ttsState.speaking = false;
     speakBtn.disabled = false;
     previewBtn.disabled = false;
     speakBtn.textContent = label;
@@ -116,14 +114,14 @@ export function currentVoice(): { engine: TtsRequest['engine']; id: string } {
 }
 
 export async function saveSpeak(): Promise<void> {
-  if (speaking) return;
+  if (ttsState.speaking) return;
   const text = ttsTextEl.value.trim();
   if (!text) {
     toast('Type something for the voice to say.', true);
     ttsTextEl.focus();
     return;
   }
-  speaking = true;
+  ttsState.speaking = true;
   const speakBtn = $<HTMLButtonElement>('btnSay');
   const previewBtn = $<HTMLButtonElement>('btnTtsLocal');
   const saveBtn = $<HTMLButtonElement>('btnTtsSave');
@@ -146,7 +144,7 @@ export async function saveSpeak(): Promise<void> {
   } catch (err) {
     toast(`Could not save the voice line: ${cleanIpcError(err)}`, true);
   } finally {
-    speaking = false;
+    ttsState.speaking = false;
     speakBtn.disabled = false;
     previewBtn.disabled = false;
     saveBtn.disabled = false;

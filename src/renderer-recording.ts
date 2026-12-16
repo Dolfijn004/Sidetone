@@ -1,4 +1,4 @@
-import { editorEl, formatClock, h, isWindows, recordBarEl, recordBarSourceEl, recordChannelEl, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordSourceEl, recordSourceHintEl, recordStatusEl, recordTimeEl, save, state, toast } from './renderer-core.js';
+import { editorEl, formatClock, h, isWindows, recordBarEl, recordBarSourceEl, recordChannelEl, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordSourceEl, recordSourceHintEl, recordStatusEl, recordTimeEl, save, state, stopCapture, toast } from './renderer-core.js';
 import { closePanelsExcept, openEditor } from './renderer-editor.js';
 import { adoptSound, renderAll } from './renderer-library.js';
 import { cleanIpcError, formatBytes } from './renderer-link.js';
@@ -159,7 +159,7 @@ export async function openRecord(): Promise<void> {
 export function closeRecord(): void {
   recordPanelEl.hidden = true;
   if (state.capturingRecord) {
-    state.capturingRecord = false;
+    stopCapture();
     refreshControls();
   }
 }
@@ -182,9 +182,24 @@ export function stopRecordClock(): void {
   recording.timer = null;
 }
 
+/** Clear the recording session, including any open streams and clock. */
+export function resetRecording(): void {
+  recording.active = false;
+  recording.starting = false;
+  recording.stream = null;
+  recording.rawStream = null;
+  recording.channelContext = null;
+  recording.recorder = null;
+  recording.chunks = [];
+  recording.startedAt = 0;
+  recording.sourceLabel = '';
+  recording.channelLabel = 'Both channels';
+  stopRecordClock();
+}
+
 export async function startRecording(): Promise<void> {
   if (recording.active || recording.starting) return;
-  state.capturingRecord = false;
+  stopCapture();
   recording.starting = true;
   updateRecordUi();
   recordStatusEl.textContent = 'Starting…';
@@ -273,12 +288,7 @@ export async function startRecording(): Promise<void> {
     stream?.getTracks().forEach((track) => track.stop());
     rawStream?.getTracks().forEach((track) => track.stop());
     if (channelContext) void channelContext.close().catch(() => undefined);
-    recording.stream = null;
-    recording.rawStream = null;
-    recording.channelContext = null;
-    recording.recorder = null;
-    recording.active = false;
-    recording.starting = false;
+    resetRecording();
     recordStatusEl.textContent = '';
     updateRecordUi();
     toast(`Could not start recording: ${(err as Error).message}`, true);
@@ -298,15 +308,7 @@ export function finishRecording(mimeType: string): void {
   const channelContext = recording.channelContext;
   const chunks = recording.chunks;
   const duration = Math.max(0.1, (Date.now() - recording.startedAt) / 1000);
-  recording.active = false;
-  recording.starting = false;
-  recording.stream = null;
-  recording.rawStream = null;
-  recording.channelContext = null;
-  recording.recorder = null;
-  recording.chunks = [];
-  recording.channelLabel = 'Both channels';
-  stopRecordClock();
+  resetRecording();
   stream?.getTracks().forEach((track) => track.stop());
   rawStream?.getTracks().forEach((track) => track.stop());
   if (channelContext) void channelContext.close().catch(() => undefined);

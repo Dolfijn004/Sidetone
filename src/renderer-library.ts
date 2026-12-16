@@ -62,17 +62,35 @@ export function visibleSounds(): Sound[] {
   return buckets.flatMap((bucket) => sortList(bucket, sortBy));
 }
 
-export const measuring = new Set<string>();
-export let preloadTimer: number | null = null;
+/** Drop transient library UI and invalidate pending preload or loudness work. */
+export function resetLibraryTransient(): void {
+  libraryState.dismissPadMenu?.();
+  libraryState.dismissPadMenu = null;
+  libraryState.dragging = null;
+  libraryState.draggingScene = null;
+  libraryState.pendingSceneSound = null;
+  if (libraryState.preloadTimer !== null) {
+    window.clearTimeout(libraryState.preloadTimer);
+    libraryState.preloadTimer = null;
+  }
+  libraryState.preloadGeneration += 1;
+  libraryState.measuring.clear();
+  document.querySelector<HTMLInputElement>('.soundToolbar .sceneInput')?.replaceWith(newCollectionBtn);
+  clearDropMarks();
+  clearSceneDropMarks();
+}
 
 /** Measure each file once, in the background, so loudness matching is ready on first play. */
 export async function measureLoudness(sound: Sound): Promise<void> {
   if (sound.lufs !== undefined && sound.peak !== undefined) return;
-  if (measuring.has(sound.id)) return;
-  measuring.add(sound.id);
+  const generation = libraryState.preloadGeneration;
+  const key = `${generation}:${sound.id}`;
+  if (libraryState.measuring.has(key)) return;
+  libraryState.measuring.add(key);
   try {
     const buffer = await engine.getBuffer(sound, 'board');
     if (!buffer || buffer.duration > 600) return;
+    if (generation !== libraryState.preloadGeneration) return;
     const channels: Float32Array[] = [];
     for (let index = 0; index < buffer.numberOfChannels; index += 1) channels.push(buffer.getChannelData(index));
     const result = analyzeChannels(channels, buffer.sampleRate);
@@ -81,32 +99,35 @@ export async function measureLoudness(sound: Sound): Promise<void> {
     sound.peak = Math.round(result.peak * 10000) / 10000;
     save();
   } finally {
-    measuring.delete(sound.id);
+    libraryState.measuring.delete(key);
   }
 }
 
 export function schedulePreload(): void {
-  if (preloadTimer !== null) window.clearTimeout(preloadTimer);
-  preloadTimer = window.setTimeout(() => {
-    preloadTimer = null;
-    void preloadVisible();
+  if (libraryState.preloadTimer !== null) window.clearTimeout(libraryState.preloadTimer);
+  const generation = libraryState.preloadGeneration;
+  libraryState.preloadTimer = window.setTimeout(() => {
+    libraryState.preloadTimer = null;
+    void preloadVisible(generation);
   }, 350);
 }
 
-export async function preloadVisible(): Promise<void> {
+export async function preloadVisible(generation = libraryState.preloadGeneration): Promise<void> {
   const sounds = visibleSounds().slice(0, 30);
-  if (!sounds.length) return;
+  if (!sounds.length || generation !== libraryState.preloadGeneration) return;
   const started = performance.now();
   let warmed = 0;
   try {
     for (const sound of sounds) {
+      if (generation !== libraryState.preloadGeneration) return;
       warmed += await engine.preload([sound]);
+      if (generation !== libraryState.preloadGeneration) return;
       await measureLoudness(sound);
     }
   } catch {
     /* warm-up is best effort */
   }
-  if (warmed) {
+  if (warmed && generation === libraryState.preloadGeneration) {
     console.log(`preload: warmed ${warmed} of ${sounds.length} visible pads in ${Math.round(performance.now() - started)} ms`);
   }
 }
@@ -897,6 +918,7 @@ export function renderStatus(): void {
 }
 
 export function renderAll(): void {
+  resetLibraryTransient();
   renderScenes();
   renderGrid();
   renderEditor();

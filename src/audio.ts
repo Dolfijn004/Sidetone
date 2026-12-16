@@ -116,6 +116,7 @@ export class AudioEngine {
   private pendingBuffers = new Map<string, Promise<AudioBuffer | null>>();
   private cachedSeconds = { board: 0, monitor: 0 };
   private peaks = new WeakMap<AudioBuffer, number>();
+  private cacheGeneration = 0;
   private voices = new Map<AudioBufferSourceNode, Voice>();
   private settings: Settings | null = null;
   private ducked = false;
@@ -428,6 +429,16 @@ export class AudioEngine {
     this.fadeOutVoices([...this.voices]);
   }
 
+  /** Drop decoded buffers and in-flight decodes after a profile or backup restore. */
+  clearCache(): void {
+    this.stopPreview();
+    this.cacheGeneration += 1;
+    this.buffers.clear();
+    this.pendingBuffers.clear();
+    this.cachedSeconds = { board: 0, monitor: 0 };
+    this.peaks = new WeakMap();
+  }
+
   private fadeOutVoices(targets: [AudioBufferSourceNode, Voice][]): void {
     for (const [source, voice] of targets) {
       try {
@@ -586,12 +597,17 @@ export class AudioEngine {
     const key = `${sound.id}:${kind}`;
     const pending = this.pendingBuffers.get(key);
     if (pending) return pending;
-    const task = this.loadBuffer(sound, kind).finally(() => this.pendingBuffers.delete(key));
+    const generation = this.cacheGeneration;
+    const task = this.loadBuffer(sound, kind, generation);
     this.pendingBuffers.set(key, task);
+    const cleanup = (): void => {
+      if (this.pendingBuffers.get(key) === task) this.pendingBuffers.delete(key);
+    };
+    void task.then(cleanup, cleanup);
     return task;
   }
 
-  private async loadBuffer(sound: Sound, kind: 'board' | 'monitor'): Promise<AudioBuffer | null> {
+  private async loadBuffer(sound: Sound, kind: 'board' | 'monitor', generation: number): Promise<AudioBuffer | null> {
     const ctx = kind === 'board' ? this.board : this.monitor;
     if (!ctx) return null;
 
@@ -602,7 +618,7 @@ export class AudioEngine {
       const bytes = await this.readBytes(sound.file);
       const copy = bytes.slice(0);
       const decoded = await ctx.decodeAudioData(copy);
-      this.cacheBuffer(sound.id, kind, decoded);
+      if (generation === this.cacheGeneration) this.cacheBuffer(sound.id, kind, decoded);
       return decoded;
     } catch (err) {
       this.onNotice?.(`Could not decode "${sound.name}": ${(err as Error).message}`);
