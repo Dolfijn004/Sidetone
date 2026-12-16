@@ -57,7 +57,7 @@ import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInter
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
 import { closeBackup, closePack, closeProfile } from './renderer-sharing.js';
-import { closeTts } from './renderer-tts.js';
+import { closeTts, resetTtsState } from './renderer-tts.js';
 import { fillDuration } from './renderer.js';
 import type { PlaybackMode, Sound, SoundOutput } from './types.js';
 
@@ -647,6 +647,7 @@ export function closeAllPanels(): void {
   closePack();
   closeProfile();
   closeBackup();
+  resetTtsState();
   resetLibraryTransient();
   resetNewCollection();
 }

@@ -9,6 +9,12 @@ import type { TtsRequest, TtsVoice } from './types.js';
 
 export const ttsState = { voicesLoaded: false, speaking: false };
 
+/** Forget cached voices and the speaking guard after the library is replaced. */
+export function resetTtsState(): void {
+  ttsState.voicesLoaded = false;
+  ttsState.speaking = false;
+}
+
 export const voiceValue = (voice: TtsVoice): string => JSON.stringify([voice.engine, voice.id]);
 
 export async function loadTtsVoices(force = false): Promise<void> {
