@@ -75,9 +75,12 @@ export function stopCapture(): void {
 
 export const peaks = new Map<string, Float32Array>();
 export const coverCache = new Map<string, string>();
+/** Changes whenever the library caches are cleared, so late async work can be dropped. */
+export const libraryCacheState = { generation: 0 };
 
 /** Drop the per-library caches after a profile or backup replaces the library. */
 export function clearLibraryCaches(): void {
+  libraryCacheState.generation += 1;
   peaks.clear();
   coverCache.clear();
 }

@@ -52,7 +52,7 @@ import {
   type WaveHit,
   type WaveView,
 } from './editor-wave.js';
-import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, peaks, playLength, save, state, stopCapture, toast, updatePadDuration } from './renderer-core.js';
+import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, updatePadDuration } from './renderer-core.js';
 import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
@@ -1571,8 +1571,9 @@ export async function relinkSound(sound: Sound): Promise<void> {
 
 export async function computePeaks(sound: Sound): Promise<void> {
   if (peaks.has(sound.id)) return;
+  const generation = libraryCacheState.generation;
   const buffer = await engine.getBuffer(sound, 'board');
-  if (!buffer) return;
+  if (!buffer || generation !== libraryCacheState.generation) return;
   if (state.editing === sound.id) wave.waveBuffer = { id: sound.id, buffer };
   peaks.set(sound.id, peaksForRange(buffer.getChannelData(0), 0, 1, 900));
   if (!sound.duration) sound.duration = buffer.duration;
