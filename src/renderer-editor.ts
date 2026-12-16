@@ -14,6 +14,7 @@ import {
   beginPreviewState,
   clearPausedPreview,
   createEditorState,
+  hasEditorSessionState,
   nextPreviewRequest,
   pausePreviewState,
   playheadFractionForPreview,
@@ -655,7 +656,7 @@ export function closeAllPanels(): void {
 export function renderEditor(): void {
   const sound = state.editing ? state.lib.sounds.find((entry) => entry.id === state.editing) : undefined;
   if (!sound) {
-    endEditorSession();
+    if (hasEditorSessionState(editorState) || engine.isPreviewing()) endEditorSession();
     appShellEl.inert = false;
     editorEl.hidden = true;
     editorEl.replaceChildren();

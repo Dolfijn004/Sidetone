@@ -6,6 +6,7 @@ import {
   beginPreviewState,
   clearPausedPreview,
   createEditorState,
+  hasEditorSessionState,
   nextPreviewRequest,
   pausePreviewState,
   playheadFractionForPreview,
@@ -114,6 +115,30 @@ test('discarding a pause clears the pause group but leaves a playing sound id al
   assert.deepEqual(preview.activePreview, {});
   assert.equal(preview.previewStartedAt, 0);
   assert.equal(preview.previewSoundId, 'a', 'the sound id is reset by the caller when nothing plays');
+});
+
+test('an editor session reports work only while preview, history or DOM state is left', () => {
+  const state = createEditorState();
+  assert.equal(hasEditorSessionState(state), false, 'a fresh state has nothing to clear');
+
+  beginPreviewState(state.preview, 'a', { field: 'volume' }, 1000);
+  assert.equal(hasEditorSessionState(state), true, 'an active preview is work');
+  resetPreviewPlayback(state.preview);
+  assert.equal(hasEditorSessionState(state), false);
+
+  state.preview.previewBaseline = { volume: 1 };
+  assert.equal(hasEditorSessionState(state), true, 'a session baseline is work');
+  resetPreviewSession(state.preview);
+  assert.equal(hasEditorSessionState(state), false);
+
+  state.session.editorHistory = { past: [] };
+  assert.equal(hasEditorSessionState(state), true, 'history is work');
+  state.session.editorHistory = null;
+
+  state.ui.compareUi = {};
+  assert.equal(hasEditorSessionState(state), true, 'a DOM reference is work');
+  state.ui.compareUi = null;
+  assert.equal(hasEditorSessionState(state), false);
 });
 
 test('a new session resets preview settings without touching the clipboard', () => {

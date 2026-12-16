@@ -138,6 +138,24 @@ export function resetWaveState(wave: EditorWaveState): void {
 }
 
 /** The one place that decides where the playhead is drawn. */
+/** True when the editor still has preview, history or DOM references to clear. */
+export function hasEditorSessionState(state: EditorState): boolean {
+  return (
+    state.preview.previewBaseline !== null ||
+    state.preview.previewSoundId !== null ||
+    state.preview.pausedFraction !== null ||
+    state.preview.scrubFraction !== null ||
+    state.session.editorHistory !== null ||
+    state.ui.syncCompareDisplay !== null ||
+    state.ui.transportUi !== null ||
+    state.ui.historyUi !== null ||
+    state.ui.actionUi !== null ||
+    state.ui.compareUi !== null ||
+    state.ui.zoomUi !== null ||
+    state.ui.returnFocus !== null
+  );
+}
+
 export function playheadFractionForPreview(
   preview: EditorPreviewState,
   soundId: string,
