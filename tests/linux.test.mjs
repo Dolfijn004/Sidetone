@@ -42,6 +42,19 @@ test('each package kind gets the command of its own package manager', () => {
   assert.equal(packageUpdateCommand('source'), '');
 });
 
+test('an rpm install uses zypper on openSUSE and dnf on Fedora', () => {
+  const leap = 'NAME="openSUSE Leap"\nID="opensuse-leap"\nID_LIKE="suse opensuse"\n';
+  const tumbleweed = 'NAME="openSUSE Tumbleweed"\nID="opensuse-tumbleweed"\nID_LIKE="opensuse suse"\n';
+  const sles = 'NAME="SLES"\nID="sles"\nID_LIKE="suse"\n';
+  const fedora = 'NAME="Fedora Linux"\nID=fedora\nID_LIKE="fedora"\n';
+  assert.equal(packageUpdateCommand('rpm', leap), 'sudo zypper update sidetone');
+  assert.equal(packageUpdateCommand('rpm', tumbleweed), 'sudo zypper update sidetone');
+  assert.equal(packageUpdateCommand('rpm', sles), 'sudo zypper update sidetone');
+  assert.equal(packageUpdateCommand('rpm', fedora), 'sudo dnf upgrade --refresh sidetone');
+  assert.equal(packageUpdateCommand('rpm'), 'sudo dnf upgrade --refresh sidetone', 'no os-release falls back to dnf');
+  assert.equal(packageUpdateCommand('deb', leap), 'sudo apt install --only-upgrade sidetone', 'deb is unchanged');
+});
+
 test('the release file for this copy is picked from the list', () => {
   assert.equal(releaseAssetFor('deb', RELEASE_FILES), 'Sidetone-1.0.9.deb');
   assert.equal(releaseAssetFor('rpm', RELEASE_FILES), 'Sidetone-1.0.9.rpm');

@@ -111,13 +111,18 @@ export function installKind(env: Record<string, string | undefined>, marker: str
   return 'source';
 }
 
+/** True when /etc/os-release describes an openSUSE or SUSE system that uses zypper. */
+export function usesZypper(osRelease: string): boolean {
+  return /^\s*(?:ID|ID_LIKE)=.*\b(?:opensuse|suse|sles)\b/im.test(osRelease);
+}
+
 /** The command that installs the next version with the package manager. */
-export function packageUpdateCommand(kind: InstallKind): string {
+export function packageUpdateCommand(kind: InstallKind, osRelease = ''): string {
   switch (kind) {
     case 'deb':
       return 'sudo apt install --only-upgrade sidetone';
     case 'rpm':
-      return 'sudo dnf upgrade --refresh sidetone';
+      return usesZypper(osRelease) ? 'sudo zypper update sidetone' : 'sudo dnf upgrade --refresh sidetone';
     case 'pacman':
       return 'sudo pacman -Syu sidetone';
     default:

@@ -80,6 +80,9 @@ if (!profileOverride) {
 
 
 
+/** The only permissions the page may use: microphone, speaker picker and screen capture. */
+const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'speaker-selection', 'display-capture']);
+
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -627,7 +630,8 @@ if (!app.requestSingleInstanceLock()) {
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
       const root = path.resolve(rendererRoot());
       const target = path.resolve(path.join(root, relative));
-      if (!target.startsWith(root)) return new Response('Not found', { status: 404 });
+      const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
+      if (target !== root && !target.startsWith(rootPrefix)) return new Response('Not found', { status: 404 });
       try {
         const body = await fsp.readFile(target);
         return new Response(new Uint8Array(body), {
@@ -639,12 +643,11 @@ if (!app.requestSingleInstanceLock()) {
     });
 
     session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-      const name = String(permission);
-      callback(
-        name === 'media' || name === 'audioCapture' || name === 'speaker-selection' || name === 'display-capture',
-      );
+      callback(ALLOWED_PERMISSIONS.has(String(permission)));
     });
-    session.defaultSession.setPermissionCheckHandler(() => true);
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
+      ALLOWED_PERMISSIONS.has(String(permission)),
+    );
 
     // Windows loopback: "System audio" records what the computer plays. The
     // handler picks the primary screen because only its audio is used.
@@ -677,6 +680,9 @@ if (!app.requestSingleInstanceLock()) {
       log,
       beforeInstall: () => {
         quitting = true;
+      },
+      installFailed: () => {
+        quitting = false;
       },
     });
     updaterStateReader = updater.getState;

@@ -418,7 +418,7 @@ How an update arrives depends on how this copy was installed:
 | --- | --- |
 | Windows installer | downloads and replaces itself; this did not change |
 | AppImage | downloads the new AppImage, checks it, and swaps it in when you quit |
-| `.deb`, `.rpm`, pacman | names the new release file and gives the command, for example `sudo apt install --only-upgrade sidetone` |
+| `.deb`, `.rpm`, pacman | names the new release file and gives the command, for example `sudo apt install --only-upgrade sidetone`, `sudo dnf upgrade --refresh sidetone` or `sudo zypper update sidetone` |
 | source run | says that this copy comes from the checkout |
 
 The app knows its own kind from `APPIMAGE` or from `/usr/share/sidetone/installed-by`,
@@ -430,8 +430,8 @@ with the new file before replacing anything, so a half download never overwrites
 app. The old file is kept as `<name>.old` until the new one starts.
 
 A package install only reads the version in the release and the list of files. It never
-downloads or installs anything itself, because `apt`, `dnf` and `pacman` are the only ones
-allowed to change `/opt`.
+downloads or installs anything itself, because `apt`, `dnf`, `zypper` and `pacman` are the only
+ones allowed to change `/opt`.
 
 For a test or a local mirror, `SIDETONE_UPDATE_URL` points the AppImage at another folder
 with the release files and `latest-linux.yml`; `SIDETONE_UPDATE_FEED` points a package

@@ -32,6 +32,8 @@ export type UpdateState = {
 type UpdaterOptions = {
   log: (message: string) => void;
   beforeInstall: () => void;
+  /** Called when the installer could not start, so the app keeps acting normally. */
+  installFailed?: () => void;
 };
 
 /** The marker file the deb, rpm and pacman install scripts write. */
@@ -41,6 +43,15 @@ const RELEASE_API = 'https://api.github.com/repos/Dolfijn004/Sidetone/releases';
 function readInstallMarker(): string {
   try {
     return fs.readFileSync(INSTALL_MARKER, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+/** Which distro family this is, so an rpm install gets the right package manager command. */
+function readOsRelease(): string {
+  try {
+    return fs.readFileSync('/etc/os-release', 'utf8');
   } catch {
     return '';
   }
@@ -209,7 +220,7 @@ export function createUpdater(options: UpdaterOptions) {
         availableVersion: tag,
         progress: 0,
         error: undefined,
-        command: packageUpdateCommand(kind),
+        command: packageUpdateCommand(kind, readOsRelease()),
         asset: releaseAssetFor(kind, files),
         releasePage: String(release.html_url ?? ''),
       });
@@ -270,6 +281,7 @@ export function createUpdater(options: UpdaterOptions) {
     try {
       autoUpdater.quitAndInstall(true, true);
     } catch (error) {
+      options.installFailed?.();
       fail(error);
     }
   }
