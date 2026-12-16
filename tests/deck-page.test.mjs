@@ -418,3 +418,30 @@ test('an external volume change to zero while muted clears the deck mute memory'
   assert.equal(volumes.sounds, 0, 'the deck does not bring back the old 0.8 after an external zero');
   assert.equal(setCalls.length, 0, 'no volume write is needed');
 });
+
+test('destroy clears the page and ignores later deck events', async () => {
+  let sendState = null;
+  let sendAction = null;
+  const board = {
+    ...AJAZZ,
+    last: { label: "Page 'Taunts' deleted", kind: 'change', seq: 1 },
+  };
+  const { root, panel, window, calls } = await openDeck({
+    board,
+    sounds: SOUNDS,
+    api: {
+      onDeckState: (cb) => (sendState = cb),
+      onDeckAction: (cb) => (sendAction = cb),
+    },
+  });
+  const line = byClassOne(root, 'deckUndoBar');
+  assert.equal(line.hidden, false);
+  panel.destroy();
+  assert.equal(line.hidden, true, 'destroy hides the undo line');
+  sendState({ ...board, last: { label: 'Late change', kind: 'change', seq: 2 } });
+  sendAction({ type: 'stopAll' });
+  window.dispatch('keydown', { key: 'z', ctrlKey: true });
+  await settle();
+  assert.equal(line.hidden, true, 'late snapshots are ignored after destroy');
+  assert.equal(calls.undoDeck, undefined, 'the window key listener is gone');
+});

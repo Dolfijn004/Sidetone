@@ -179,6 +179,7 @@ export function bindEvents(): void {
     renderStatus();
   });
 
+  window.addEventListener('beforeunload', () => deckState.panel?.destroy());
   window.addEventListener('beforeunload', flushOnUnload);
   window.api.onStopAll(() => void engine.stopAll());
   $<HTMLButtonElement>('btnCable').addEventListener('click', () => {
