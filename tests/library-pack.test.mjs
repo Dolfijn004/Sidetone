@@ -62,6 +62,41 @@ test('a shared pack round-trips sound metadata, collections and favorites', () =
   assert.deepEqual(parsed.audio.get('airhorn.wav'), Buffer.from('pretend audio'));
 });
 
+test('a shared pack round-trips artist, album and cover art', () => {
+  const audio = new Map([['airhorn.wav', Buffer.from('pretend audio')]]);
+  const covers = new Map([['cover-0123456789ab.jpg', Buffer.from('pretend image')]]);
+  const parsed = parsePack(
+    createPack(
+      packManifest({
+        sounds: [packSound({ artist: 'The Band', album: 'Loud', cover: 'cover-0123456789ab.jpg' })],
+      }),
+      audio,
+      covers,
+    ),
+  );
+  const [sound] = parsed.manifest.sounds;
+  assert.equal(sound.artist, 'The Band');
+  assert.equal(sound.album, 'Loud');
+  assert.equal(sound.cover, 'cover-0123456789ab.jpg');
+  assert.deepEqual(parsed.covers.get('cover-0123456789ab.jpg'), Buffer.from('pretend image'));
+});
+
+test('a pack drops a cover name that is not a plain image file and keeps the shared default colour', () => {
+  const parsed = parsePack(
+    createPack(
+      packManifest({
+        sounds: [packSound({ cover: '../secret.jpg', color: 'not-a-colour' }), packSound({ file: 'other.wav', cover: 'notes.txt' })],
+      }),
+      new Map(),
+    ),
+  );
+  const [first, second] = parsed.manifest.sounds;
+  assert.equal('cover' in first, false, 'a cover with a path is dropped');
+  assert.equal('cover' in second, false, 'a cover that is not an image is dropped');
+  assert.equal(first.color, '#7c5cff', 'the pack default matches the library default');
+  assert.equal(parsed.covers.size, 0);
+});
+
 test('a pack keeps empty collection structure in its manifest', () => {
   const parsed = parsePack(
     createPack(packManifest({ collections: ['Funny', 'Empty but intentional'] }), new Map()),

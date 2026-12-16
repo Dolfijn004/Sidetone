@@ -93,6 +93,25 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   assert.deepEqual(parsed.hotkeyConflicts, []);
 });
 
+test('a profile round-trips artist, album and cover art', () => {
+  const audio = new Map([['airhorn.wav', Buffer.from('full profile audio')]]);
+  const covers = new Map([['cover-0123456789ab.png', Buffer.from('cover image')]]);
+  const parsed = parseProfile(
+    createProfile(
+      profileManifest({
+        sounds: [profileSound({ artist: 'The Band', album: 'Loud', cover: 'cover-0123456789ab.png' })],
+      }),
+      audio,
+      covers,
+    ),
+  );
+  const [sound] = parsed.manifest.sounds;
+  assert.equal(sound.artist, 'The Band');
+  assert.equal(sound.album, 'Loud');
+  assert.equal(sound.cover, 'cover-0123456789ab.png');
+  assert.deepEqual(parsed.covers.get('cover-0123456789ab.png'), Buffer.from('cover image'));
+});
+
 test('profile parsing reports sounds whose audio is missing', () => {
   const parsed = parseProfile(
     createProfile(

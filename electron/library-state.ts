@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
-
-const DEFAULT_COLOR = '#7c5cff';
+import { COVER_FILE_RE, DEFAULT_SOUND_COLOR } from './sound-fields.js';
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
@@ -59,7 +58,7 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Untitled',
     file: typeof raw.file === 'string' ? raw.file : '',
     emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji : '🔊',
-    color: typeof raw.color === 'string' && raw.color ? raw.color : DEFAULT_COLOR,
+    color: typeof raw.color === 'string' && raw.color ? raw.color : DEFAULT_SOUND_COLOR,
     volume: Math.max(0, Math.min(2, num(raw.volume, 1))),
     output: raw.output === 'board' || raw.output === 'monitor' ? raw.output : 'both',
     playback: raw.playback === 'restart' || raw.playback === 'exclusive' ? raw.playback : 'overlap',
@@ -82,9 +81,7 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
     ...(typeof raw.peak === 'number' && Number.isFinite(raw.peak) ? { peak: Math.max(0, raw.peak) } : {}),
     ...(typeof raw.artist === 'string' && raw.artist.trim() ? { artist: raw.artist.trim().slice(0, 120) } : {}),
     ...(typeof raw.album === 'string' && raw.album.trim() ? { album: raw.album.trim().slice(0, 120) } : {}),
-    ...(typeof raw.cover === 'string' && /^[a-z0-9][a-z0-9._-]*\.(?:jpg|jpeg|png|webp)$/i.test(raw.cover)
-      ? { cover: raw.cover }
-      : {}),
+    ...(typeof raw.cover === 'string' && COVER_FILE_RE.test(raw.cover) ? { cover: raw.cover } : {}),
   };
 }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
-import path from 'node:path';
 import { normalizeDeckProfile, type DeckProfile } from './deck-actions.js';
 import { createZip, MAX_PACK_BYTES, readZip, type PackSound } from './library-pack.js';
+import { COVER_FILE_RE, parsePackedSound } from './sound-fields.js';
 import { finite, text } from '../src/shared/helpers.js';
 
 /**
@@ -37,6 +37,8 @@ export type ProfileManifest = {
 export type ParsedProfile = {
   manifest: ProfileManifest;
   audio: Map<string, Buffer>;
+  /** Cover art bytes keyed by the cover file name in the manifest. */
+  covers: Map<string, Buffer>;
   /** Sounds whose audio entry is absent from the archive. */
   missingAudio: string[];
   /** Sound names whose hotkey is duplicated, or is already a global hotkey. */
@@ -71,47 +73,21 @@ function readCollections(raw: unknown): string[] {
 }
 
 function readSound(raw: unknown, usedIds: Set<string>): ProfileSound | null {
-  if (!raw || typeof raw !== 'object') return null;
+  const parsed = parsePackedSound(raw);
+  if (!parsed) return null;
   const sound = raw as Record<string, unknown>;
-  const file = text(sound.file, '');
-  if (!file || path.basename(file) !== file) return null;
-  if (!/\.(mp3|wav|ogg|oga|opus|flac|m4a|aac|webm)$/i.test(file)) return null;
 
   let id = typeof sound.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(sound.id) ? sound.id : '';
   if (!id || usedIds.has(id)) id = randomUUID();
   usedIds.add(id);
 
-  const lufs = finite(sound.lufs, Number.NaN);
-  const peak = finite(sound.peak, Number.NaN);
-  const trimStart = Math.max(0, Math.min(0.98, finite(sound.trimStart, 0)));
-  const trimEnd = Math.max(trimStart + 0.01, Math.min(1, finite(sound.trimEnd, 1)));
-
   return {
+    ...parsed,
     id,
-    file,
-    name: text(sound.name, path.basename(file, path.extname(file)), 80),
-    emoji: text(sound.emoji, '🔊', 16),
-    color: /^#[0-9a-f]{6}$/i.test(text(sound.color, '')) ? text(sound.color, '#7c5cff', 7) : '#7c5cff',
-    volume: Math.max(0, Math.min(2, finite(sound.volume, 1))),
-    output: sound.output === 'board' || sound.output === 'monitor' ? sound.output : 'both',
-    playback: sound.playback === 'restart' || sound.playback === 'exclusive' ? sound.playback : 'overlap',
-    toggle: sound.toggle === true,
     collection: cleanCollection(sound.collection),
     hotkey: text(sound.hotkey, '', 100),
-    trimStart,
-    trimEnd,
-    loop: sound.loop === true,
-    favorite: sound.favorite === true,
-    createdAt: Math.max(0, finite(sound.createdAt, Date.now())),
     order: Math.max(0, Math.floor(finite(sound.order, 0))),
-    duration: Math.max(0, finite(sound.duration, 0)),
     plays: Math.max(0, Math.floor(finite(sound.plays, 0))),
-    speed: Math.max(0.25, Math.min(4, finite(sound.speed, 1))),
-    normalize: sound.normalize === true,
-    fadeIn: Math.max(0, Math.min(5000, finite(sound.fadeIn, 0))),
-    fadeOut: Math.max(0, Math.min(5000, finite(sound.fadeOut, 0))),
-    ...(Number.isFinite(lufs) ? { lufs: Math.max(-70, Math.min(10, lufs)) } : {}),
-    ...(Number.isFinite(peak) ? { peak: Math.max(0, Math.min(4, peak)) } : {}),
   };
 }
 
@@ -212,17 +188,29 @@ function readManifest(raw: unknown): ProfileManifest {
   };
 }
 
-export function createProfile(manifest: ProfileManifest, audio: Map<string, Buffer>): Buffer {
+export function createProfile(
+  manifest: ProfileManifest,
+  audio: Map<string, Buffer>,
+  covers: Map<string, Buffer> = new Map(),
+): Buffer {
   const entries: ZipEntry[] = [
     { name: 'profile.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') },
   ];
   const included = new Set<string>();
+  const includedCovers = new Set<string>();
   for (const sound of manifest.sounds) {
-    if (included.has(sound.file)) continue;
-    const data = audio.get(sound.file);
-    if (!data) continue;
-    included.add(sound.file);
-    entries.push({ name: `sounds/${sound.file}`, data });
+    if (!included.has(sound.file)) {
+      const data = audio.get(sound.file);
+      if (data) {
+        included.add(sound.file);
+        entries.push({ name: `sounds/${sound.file}`, data });
+      }
+    }
+    if (!sound.cover || includedCovers.has(sound.cover) || !COVER_FILE_RE.test(sound.cover)) continue;
+    const cover = covers.get(sound.cover);
+    if (!cover) continue;
+    includedCovers.add(sound.cover);
+    entries.push({ name: `covers/${sound.cover}`, data: cover });
   }
   return createZip(entries);
 }
@@ -248,16 +236,23 @@ export function parseProfile(buffer: Buffer): ParsedProfile {
   const manifest = readManifest(raw);
 
   const audio = new Map<string, Buffer>();
+  const covers = new Map<string, Buffer>();
   for (const [name, data] of files) {
-    if (!name.startsWith('sounds/')) continue;
-    const base = name.slice('sounds/'.length);
-    if (base.includes('/')) continue;
-    audio.set(base, data);
+    if (name.startsWith('sounds/')) {
+      const base = name.slice('sounds/'.length);
+      if (base.includes('/')) continue;
+      audio.set(base, data);
+    } else if (name.startsWith('covers/')) {
+      const base = name.slice('covers/'.length);
+      if (base.includes('/') || !COVER_FILE_RE.test(base)) continue;
+      covers.set(base, data);
+    }
   }
 
   return {
     manifest,
     audio,
+    covers,
     missingAudio: manifest.sounds.filter((sound) => !audio.has(sound.file)).map((sound) => sound.name),
     hotkeyConflicts: hotkeyConflicts(manifest.sounds, manifest.settings),
   };

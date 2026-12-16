@@ -1,6 +1,6 @@
-import path from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { finite, text } from '../src/shared/helpers.js';
+import { COVER_FILE_RE, parsePackedSound, type PackedSound } from './sound-fields.js';
 
 /**
  * A shared soundboard library is a plain ZIP with a `library.json` manifest and
@@ -17,28 +17,8 @@ const MAX_ENTRY_BYTES = 512 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 1536 * 1024 * 1024;
 const MAX_NAME_BYTES = 512;
 
-export type PackSound = {
-  file: string;
-  name: string;
-  emoji: string;
-  color: string;
-  volume: number;
-  output: 'both' | 'board' | 'monitor';
-  playback: 'overlap' | 'restart' | 'exclusive';
-  toggle: boolean;
+export type PackSound = PackedSound & {
   collection: string;
-  trimStart: number;
-  trimEnd: number;
-  loop: boolean;
-  favorite: boolean;
-  createdAt: number;
-  duration: number;
-  speed: number;
-  normalize: boolean;
-  fadeIn: number;
-  fadeOut: number;
-  lufs?: number;
-  peak?: number;
 };
 
 export type PackManifest = {
@@ -54,6 +34,8 @@ export type ParsedPack = {
   manifest: PackManifest;
   /** Audio bytes keyed by the basename used in the manifest. */
   audio: Map<string, Buffer>;
+  /** Cover art bytes keyed by the cover file name in the manifest. */
+  covers: Map<string, Buffer>;
 };
 
 type ZipEntry = { name: string; data: Buffer };
@@ -238,38 +220,12 @@ function readManifest(raw: unknown): PackManifest {
 
   const sounds: PackSound[] = [];
   for (const item of value.sounds) {
-    if (!item || typeof item !== 'object') continue;
+    const parsed = parsePackedSound(item);
+    if (!parsed) continue;
     const sound = item as Record<string, unknown>;
-    const file = text(sound.file, '');
-    if (!file || path.basename(file) !== file) continue;
-    if (!/\.(mp3|wav|ogg|oga|opus|flac|m4a|aac|webm)$/i.test(file)) continue;
-
-    const lufs = finite(sound.lufs, Number.NaN);
-    const peak = finite(sound.peak, Number.NaN);
-    const trimStart = Math.max(0, Math.min(0.98, finite(sound.trimStart, 0)));
-    const trimEnd = Math.max(trimStart + 0.01, Math.min(1, finite(sound.trimEnd, 1)));
     sounds.push({
-      file,
-      name: text(sound.name, path.basename(file, path.extname(file)), 80),
-      emoji: text(sound.emoji, '🔊', 16),
-      color: /^#[0-9a-f]{6}$/i.test(text(sound.color, '')) ? text(sound.color, '#7d5bff', 7) : '#7d5bff',
-      volume: Math.max(0, Math.min(2, finite(sound.volume, 1))),
-      output: sound.output === 'board' || sound.output === 'monitor' ? sound.output : 'both',
-      playback: sound.playback === 'restart' || sound.playback === 'exclusive' ? sound.playback : 'overlap',
-      toggle: sound.toggle === true,
+      ...parsed,
       collection: text(sound.collection, '', 24),
-      trimStart,
-      trimEnd,
-      loop: sound.loop === true,
-      favorite: sound.favorite === true,
-      createdAt: Math.max(0, finite(sound.createdAt, Date.now())),
-      duration: Math.max(0, finite(sound.duration, 0)),
-      speed: Math.max(0.25, Math.min(4, finite(sound.speed, 1))),
-      normalize: sound.normalize === true,
-      fadeIn: Math.max(0, Math.min(5000, finite(sound.fadeIn, 0))),
-      fadeOut: Math.max(0, Math.min(5000, finite(sound.fadeOut, 0))),
-      ...(Number.isFinite(lufs) ? { lufs: Math.max(-70, Math.min(10, lufs)) } : {}),
-      ...(Number.isFinite(peak) ? { peak: Math.max(0, Math.min(4, peak)) } : {}),
     });
   }
 
@@ -283,14 +239,23 @@ function readManifest(raw: unknown): PackManifest {
   };
 }
 
-export function createPack(manifest: PackManifest, audio: Map<string, Buffer>): Buffer {
+export function createPack(
+  manifest: PackManifest,
+  audio: Map<string, Buffer>,
+  covers: Map<string, Buffer> = new Map(),
+): Buffer {
   const entries: ZipEntry[] = [
     { name: 'library.json', data: Buffer.from(JSON.stringify(manifest, null, 2), 'utf8') },
   ];
+  const includedCovers = new Set<string>();
   for (const sound of manifest.sounds) {
     const data = audio.get(sound.file);
-    if (!data) continue;
-    entries.push({ name: `sounds/${sound.file}`, data });
+    if (data) entries.push({ name: `sounds/${sound.file}`, data });
+    if (!sound.cover || includedCovers.has(sound.cover) || !COVER_FILE_RE.test(sound.cover)) continue;
+    const cover = covers.get(sound.cover);
+    if (!cover) continue;
+    includedCovers.add(sound.cover);
+    entries.push({ name: `covers/${sound.cover}`, data: cover });
   }
   return createZip(entries);
 }
@@ -308,11 +273,17 @@ export function parsePack(buffer: Buffer): ParsedPack {
   const manifest = readManifest(raw);
 
   const audio = new Map<string, Buffer>();
+  const covers = new Map<string, Buffer>();
   for (const [name, data] of files) {
-    if (!name.startsWith('sounds/')) continue;
-    const base = name.slice('sounds/'.length);
-    if (base.includes('/')) continue;
-    audio.set(base, data);
+    if (name.startsWith('sounds/')) {
+      const base = name.slice('sounds/'.length);
+      if (base.includes('/')) continue;
+      audio.set(base, data);
+    } else if (name.startsWith('covers/')) {
+      const base = name.slice('covers/'.length);
+      if (base.includes('/') || !COVER_FILE_RE.test(base)) continue;
+      covers.set(base, data);
+    }
   }
-  return { manifest, audio };
+  return { manifest, audio, covers };
 }

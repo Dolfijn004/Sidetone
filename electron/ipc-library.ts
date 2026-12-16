@@ -32,6 +32,7 @@ import { navPlan } from './deck-nav.js';
 import { readStreamDockBoard } from './deck-import.js';
 import { installVbCable } from './vb-cable.js';
 import { isWindows } from './linux.js';
+import { COVER_FILE_RE } from './sound-fields.js';
 
 export const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
 export const AUDIO_EXT_LIST = [...AUDIO_EXT].map((ext) => ext.slice(1));
@@ -244,6 +245,9 @@ function packSoundFrom(sound: Sound): PackSound {
     fadeOut: sound.fadeOut,
     ...(sound.lufs !== undefined ? { lufs: sound.lufs } : {}),
     ...(sound.peak !== undefined ? { peak: sound.peak } : {}),
+    ...(sound.artist ? { artist: sound.artist } : {}),
+    ...(sound.album ? { album: sound.album } : {}),
+    ...(sound.cover ? { cover: sound.cover } : {}),
   };
 }
 
@@ -275,10 +279,44 @@ function profileSoundFrom(sound: Sound): ProfileSound {
   };
 }
 
-type ProfileBundle = { manifest: ProfileManifest; audio: Map<string, Buffer>; missing: number };
+async function addCoverTo(covers: Map<string, Buffer>, cover: string | undefined): Promise<void> {
+  if (!cover || covers.has(cover) || !COVER_FILE_RE.test(cover)) return;
+  try {
+    covers.set(cover, await fsp.readFile(path.join(coversDir(), cover)));
+  } catch {
+    /* a missing cover only leaves the art out of the bundle */
+  }
+}
+
+/** Write the cover files from a pack or profile into the covers folder. */
+async function adoptCovers(covers: Map<string, Buffer>): Promise<Set<string>> {
+  const adopted = new Set<string>();
+  if (!covers.size) return adopted;
+  await fsp.mkdir(coversDir(), { recursive: true });
+  for (const [name, data] of covers) {
+    if (path.basename(name) !== name || !COVER_FILE_RE.test(name)) continue;
+    try {
+      await fsp.writeFile(path.join(coversDir(), name), data);
+      adopted.add(name);
+    } catch (err) {
+      log(`[cover] could not store ${name}: ${(err as Error).message}`);
+    }
+  }
+  return adopted;
+}
+
+/** Only keep a cover reference when its image is actually on disk. */
+function availableCover(cover: string | undefined, adopted: Set<string>): string {
+  if (!cover) return '';
+  if (adopted.has(cover) || (COVER_FILE_RE.test(cover) && fileExists(path.join(coversDir(), cover)))) return cover;
+  return '';
+}
+
+type ProfileBundle = { manifest: ProfileManifest; audio: Map<string, Buffer>; covers: Map<string, Buffer>; missing: number };
 
 async function bundleCurrentProfile(): Promise<ProfileBundle> {
   const audio = new Map<string, Buffer>();
+  const covers = new Map<string, Buffer>();
   const sounds: ProfileSound[] = [];
   let missing = 0;
   for (const sound of library.sounds) {
@@ -293,6 +331,7 @@ async function bundleCurrentProfile(): Promise<ProfileBundle> {
       missing += 1;
       continue;
     }
+    await addCoverTo(covers, sound.cover);
     sounds.push(profileSoundFrom(sound));
   }
   return {
@@ -309,6 +348,7 @@ async function bundleCurrentProfile(): Promise<ProfileBundle> {
       deck: deck?.profile() ?? null,
     },
     audio,
+    covers,
     missing,
   };
 }
@@ -745,6 +785,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     const filePath = /\.sbpack$/i.test(picked.filePath) ? picked.filePath : `${picked.filePath}.sbpack`;
 
     const audio = new Map<string, Buffer>();
+    const covers = new Map<string, Buffer>();
     const sounds: PackSound[] = [];
     let missing = 0;
     for (const sound of exportSounds) {
@@ -759,6 +800,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         missing += 1;
         continue;
       }
+      await addCoverTo(covers, sound.cover);
       sounds.push(packSoundFrom(sound));
     }
 
@@ -771,7 +813,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
       collections: selected ? library.scenes.filter((scene) => usedScenes.has(scene)) : library.scenes,
       sounds,
     };
-    await fsp.writeFile(filePath, createPack(manifest, audio));
+    await fsp.writeFile(filePath, createPack(manifest, audio, covers));
     log(`[pack] exported ${sounds.length} ${selected ? 'selected ' : ''}sounds (${missing} files missing) to ${filePath}`);
     return { path: filePath, count: sounds.length, missing };
   });
@@ -804,7 +846,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     if (!filePath) throw new Error('Choose a library pack to import.');
     const stat = await fsp.stat(filePath).catch(() => null);
     if (!stat || stat.size > MAX_PACK_BYTES) throw new Error('That library pack could not be read.');
-    const { manifest, audio } = parsePack(await fsp.readFile(filePath));
+    const { manifest, audio, covers } = parsePack(await fsp.readFile(filePath));
 
     const mode = value.target?.mode === 'keep' || value.target?.mode === 'collection' ? value.target.mode : 'main';
     let collection = '';
@@ -831,6 +873,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
       return name;
     };
     const targetScene = mode === 'collection' ? ensureScene(collection) : '';
+    const adoptedCovers = await adoptCovers(covers);
 
     let order = library.sounds.reduce((max, sound) => Math.max(max, sound.order ?? 0), -1) + 1;
     const created: Sound[] = [];
@@ -873,6 +916,9 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         fadeOut: entry.fadeOut,
         lufs: entry.lufs,
         peak: entry.peak,
+        ...(entry.artist ? { artist: entry.artist } : {}),
+        ...(entry.album ? { album: entry.album } : {}),
+        cover: availableCover(entry.cover, adoptedCovers),
       });
       order += 1;
       created.push(sound);
@@ -912,7 +958,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
       : `${picked.filePath}.${PROFILE_EXTENSION}`;
 
     const bundle = await bundleCurrentProfile();
-    await fsp.writeFile(filePath, createProfile(bundle.manifest, bundle.audio));
+    await fsp.writeFile(filePath, createProfile(bundle.manifest, bundle.audio, bundle.covers));
     log(
       `[profile] backed up ${bundle.manifest.sounds.length} sounds and all settings (${bundle.missing} files missing) to ${filePath}`,
     );
@@ -1059,7 +1105,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
       sounds,
     };
     return restoreParsedProfile(
-      { manifest, audio, missingAudio: [], hotkeyConflicts: [] },
+      { manifest, audio, covers: new Map(), missingAudio: [], hotkeyConflicts: [] },
       `backup ${path.basename(target)}`,
     );
   }
@@ -1094,6 +1140,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     const stagedFiles: string[] = [];
     let skipped = 0;
     const usedHotkeys = new Set(globalHotkeyKeys(settings));
+    const adoptedCovers = await adoptCovers(parsed.covers);
     try {
       for (const entry of parsed.manifest.sounds) {
         const data = parsed.audio.get(entry.file);
@@ -1125,6 +1172,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
             hotkey,
             order: entry.order,
             plays: entry.plays,
+            cover: availableCover(entry.cover, adoptedCovers),
           }),
         );
       }
