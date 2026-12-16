@@ -31,6 +31,9 @@ export function folderIdOf(value: unknown): string {
   return /^[A-Za-z0-9_-]{1,64}$/.test(id) ? id : '';
 }
 
+/** Longest text-to-speech message the panel accepts and the main process speaks. */
+export const TTS_MAX_TEXT = 600;
+
 export const DEFAULT_REPEAT_MS = 150;
 export const MIN_REPEAT_MS = 80;
 export const MAX_REPEAT_MS = 1000;

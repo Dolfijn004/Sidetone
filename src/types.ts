@@ -1,6 +1,6 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
 
-export { defaultSettings } from './shared/helpers.js';
+export { TTS_MAX_TEXT, defaultSettings } from './shared/helpers.js';
 export type { Library, Settings, Sound } from './shared/helpers.js';
 
 export type SoundOutput = 'both' | 'board' | 'monitor';

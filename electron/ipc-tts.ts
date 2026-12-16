@@ -5,6 +5,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { espeakRate, isWindows, parseEspeakVoices } from './linux.js';
 import { library, log, num, storeBuffer } from './ipc-library.js';
+import { TTS_MAX_TEXT } from '../src/shared/helpers.js';
 
 let trackChild!: <T extends ChildProcess>(child: T) => T;
 let persist!: (register?: boolean) => Promise<string[]>;
@@ -425,7 +426,7 @@ export function registerTtsIpc(deps: TtsIpcDeps): void {
 
   ipcMain.handle('tts:speak', async (_event, request: unknown) => {
     const value = (request ?? {}) as { text?: unknown; voice?: unknown; engine?: unknown; rate?: unknown };
-    const text = typeof value.text === 'string' ? value.text.trim().slice(0, 800) : '';
+    const text = typeof value.text === 'string' ? value.text.trim().slice(0, TTS_MAX_TEXT) : '';
     if (!text) throw new Error('There is no text to speak.');
     const voice = typeof value.voice === 'string' ? value.voice : '';
     const engine = value.engine === 'winrt' ? 'winrt' : value.engine === 'espeak' ? 'espeak' : 'sapi';
@@ -436,7 +437,7 @@ export function registerTtsIpc(deps: TtsIpcDeps): void {
   // Saving a line reuses the same synthesizer and stores the WAV as a normal sound.
   ipcMain.handle('tts:save', async (_event, request: unknown) => {
     const value = (request ?? {}) as { text?: unknown; voice?: unknown; engine?: unknown; rate?: unknown };
-    const text = typeof value.text === 'string' ? value.text.trim().slice(0, 800) : '';
+    const text = typeof value.text === 'string' ? value.text.trim().slice(0, TTS_MAX_TEXT) : '';
     if (!text) throw new Error('There is no text to save.');
     const voice = typeof value.voice === 'string' ? value.voice : '';
     const engine = value.engine === 'winrt' ? 'winrt' : value.engine === 'espeak' ? 'espeak' : 'sapi';

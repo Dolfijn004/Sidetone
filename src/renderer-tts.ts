@@ -3,6 +3,7 @@ import { closePanelsExcept } from './renderer-editor.js';
 import { adoptSound, renderAll } from './renderer-library.js';
 import { cleanIpcError } from './renderer-link.js';
 import { fillDuration } from './renderer.js';
+import { TTS_MAX_TEXT } from './types.js';
 import type { TtsRequest, TtsVoice } from './types.js';
 
 // --------------------------------------------------------------- text to speech
@@ -55,6 +56,7 @@ export async function loadTtsVoices(force = false): Promise<void> {
 
 export function openTts(): void {
   closePanelsExcept('tts');
+  ttsTextEl.maxLength = TTS_MAX_TEXT;
   ttsPanelEl.hidden = false;
   void loadTtsVoices();
   ttsTextEl.focus();
@@ -66,7 +68,7 @@ export function closeTts(): void {
 
 export async function speak(previewOnly: boolean): Promise<void> {
   if (ttsState.speaking) return;
-  const text = ttsTextEl.value.trim();
+  const text = ttsTextEl.value.trim().slice(0, TTS_MAX_TEXT);
   if (!text) {
     toast('Type something for the voice to say.', true);
     ttsTextEl.focus();
@@ -121,7 +123,7 @@ export function currentVoice(): { engine: TtsRequest['engine']; id: string } {
 
 export async function saveSpeak(): Promise<void> {
   if (ttsState.speaking) return;
-  const text = ttsTextEl.value.trim();
+  const text = ttsTextEl.value.trim().slice(0, TTS_MAX_TEXT);
   if (!text) {
     toast('Type something for the voice to say.', true);
     ttsTextEl.focus();
