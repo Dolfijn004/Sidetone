@@ -3,7 +3,8 @@ name: Release checks
 # Checks every change. A push to main, or a v* tag, also publishes a release,
 # but only when the version in package.json is new. Nothing is uploaded by hand.
 # A manual run does the same build and install tests, but publishes nothing.
-# One release holds both installers: the Windows Setup exe and the Linux AppImage.
+# One release holds every file: the Windows Setup exe, the AppImage, the deb,
+# the rpm, the Arch package and the two update feeds.
 # A pull request also builds the AppImage, so a Linux break shows before the merge.
 
 on:
@@ -16,7 +17,7 @@ on:
   workflow_dispatch:
 
 # A second push to the same branch waits for the first run to finish. Then it
-# reads the version, sees the release with both files, and stops. So two merges
+# reads the version, sees the release with all its files, and stops. So two merges
 # cannot publish the same version at once.
 concurrency:
   group: sidetone-${{ github.ref }}
@@ -113,7 +114,7 @@ jobs:
         run: npm run check:linux-paths
 
   # Reads the version, makes the tag, and creates the release with its notes.
-  # The two build jobs below add their own files to that release.
+  # The three build jobs below add their own files to that release.
   prepare:
     # A manual run builds and tests the files, but makes no tag and no release.
     if: startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
@@ -150,10 +151,14 @@ jobs:
           tag="${{ steps.release.outputs.tag }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
           if printf '%s\n' "$assets" | grep -qx 'latest.yml' \
+            && printf '%s\n' "$assets" | grep -qx 'latest-linux.yml' \
             && printf '%s\n' "$assets" | grep -q '\.exe$' \
-            && printf '%s\n' "$assets" | grep -q '\.AppImage$'; then
+            && printf '%s\n' "$assets" | grep -q '\.AppImage$' \
+            && printf '%s\n' "$assets" | grep -q '\.deb$' \
+            && printf '%s\n' "$assets" | grep -q '\.rpm$' \
+            && printf '%s\n' "$assets" | grep -q '\.pkg\.tar\.zst$'; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
-            echo "$tag is already released with both installers. Nothing to do."
+            echo "$tag is already released with all seven files. Nothing to do."
           else
             echo "skip=false" >> "$GITHUB_OUTPUT"
           fi
@@ -195,7 +200,7 @@ jobs:
             gh release create "$tag" --verify-tag --title "$title" --notes-file "$notes" --latest
           fi
 
-  # Both jobs run side by side and upload different files to the same release.
+  # All three jobs run side by side and upload different files to the same release.
   build:
     name: Build ${{ matrix.name }}
     needs: prepare
