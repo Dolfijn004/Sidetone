@@ -4,6 +4,7 @@ import test from 'node:test';
 import {
   beginLinkJob,
   finishLinkJob,
+  invalidateLinkView,
   linkRequestCurrent,
   nextLinkRequest,
 } from '../dist/renderer/link-session.js';
@@ -40,4 +41,13 @@ test('closing the panel keeps a running job busy', () => {
   finishLinkJob(state);
   assert.equal(state.busy, false);
   assert.equal(state.activity, null);
+});
+
+test('editing the URL invalidates the panel view but keeps a running job busy', () => {
+  const state = { request: 0, busy: false, activity: null };
+  const request = beginLinkJob(state, 'download');
+  invalidateLinkView(state);
+  assert.equal(linkRequestCurrent(state, request), false, 'the old panel preview is stale');
+  assert.equal(state.busy, true);
+  assert.equal(state.activity, 'download');
 });

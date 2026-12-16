@@ -22,6 +22,11 @@ export function beginLinkJob<T extends LinkJobState>(state: T, activity: LinkAct
   return request;
 }
 
+/** Invalidate pending panel replies (e.g. after a URL edit) without touching the running job. */
+export function invalidateLinkView(state: LinkJobState): void {
+  nextLinkRequest(state);
+}
+
 /** Release the single main-process link operation. */
 export function finishLinkJob(state: LinkJobState): void {
   state.busy = false;
