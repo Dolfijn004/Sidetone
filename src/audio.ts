@@ -43,6 +43,8 @@ const DEFAULT_PLAY: PlayOptions = {
   trimEnd: 1,
 };
 
+export type MicStartResult = 'started' | 'failed' | 'superseded';
+
 export type PreviewOptions = {
   /** Fraction of the file to start from; defaults to the trim start. */
   from?: number;
@@ -111,6 +113,7 @@ export class AudioEngine {
   private analyserData: Float32Array<ArrayBuffer> | null = null;
   private micStream: MediaStream | null = null;
   private micNode: MediaStreamAudioSourceNode | null = null;
+  private micRequest = 0;
   private duckTimer: number | null = null;
   private buffers = new Map<string, { board?: AudioBuffer; monitor?: AudioBuffer; usedAt: number }>();
   private pendingBuffers = new Map<string, Promise<AudioBuffer | null>>();
@@ -683,9 +686,10 @@ export class AudioEngine {
 
   // -------------------------------------------------------------------- mic
 
-  async startMic(deviceId: string): Promise<boolean> {
-    if (!this.board || !this.micBus) return false;
+  async startMic(deviceId: string): Promise<MicStartResult> {
+    if (!this.board || !this.micBus) return 'failed';
     this.stopMic();
+    const request = this.micRequest;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -697,7 +701,15 @@ export class AudioEngine {
         },
         video: false,
       });
+      if (request !== this.micRequest) {
+        stream.getTracks().forEach((track) => track.stop());
+        return 'superseded';
+      }
       await this.resume();
+      if (request !== this.micRequest) {
+        stream.getTracks().forEach((track) => track.stop());
+        return 'superseded';
+      }
       this.micStream = stream;
       this.micNode = this.board.createMediaStreamSource(stream);
       this.micNode.connect(this.micBus);
@@ -714,14 +726,17 @@ export class AudioEngine {
       this.analyser.connect(this.analyserSink).connect(this.boardLimiter ?? this.board.destination);
 
       if (this.settings?.duckSounds !== false) this.startDuckLoop();
-      return true;
+      return 'started';
     } catch (err) {
+      if (request !== this.micRequest) return 'superseded';
+      this.stopMic();
       this.onNotice?.(`Microphone unavailable: ${(err as Error).message}`);
-      return false;
+      return 'failed';
     }
   }
 
   stopMic(): void {
+    this.micRequest += 1;
     this.stopDuckLoop();
     try {
       this.micNode?.disconnect();

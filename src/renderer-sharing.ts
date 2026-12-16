@@ -383,8 +383,8 @@ export async function applyRestoredLibrary(result: ProfileRestoreResult): Promis
   renderAll();
 
   if (state.lib.settings.micPassthrough) {
-    const ok = await engine.startMic(effectiveSettings().micDeviceId);
-    if (!ok) {
+    const result = await engine.startMic(effectiveSettings().micDeviceId);
+    if (result === 'failed') {
       state.lib.settings.micPassthrough = false;
       refreshControls();
       save();

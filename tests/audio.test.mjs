@@ -383,3 +383,92 @@ test('stopAll also stops the preview', async () => {
   await engine.stopAll();
   assert.equal(engine.isPreviewing(), false);
 });
+
+// -------------------------------------------------------------------- microphone
+
+function micHarness() {
+  const engine = new AudioEngine(async () => new ArrayBuffer(0));
+  engine.settings = { ...defaultSettings(), duckSounds: false };
+  const sink = { connect: () => sink };
+  const analyser = { fftSize: 0, smoothingTimeConstant: 0, connect: () => sink, disconnect() {} };
+  engine.board = {
+    state: 'running',
+    currentTime: 0,
+    destination: {},
+    createMediaStreamSource: () => ({ connect() {}, disconnect() {} }),
+    createAnalyser: () => analyser,
+    createGain: () => ({ gain: { value: 1 }, connect: () => sink, disconnect() {} }),
+  };
+  engine.micBus = { connect() {}, disconnect() {} };
+  return engine;
+}
+
+function fakeMediaStream(label) {
+  const track = {
+    label,
+    stopped: false,
+    onended: null,
+    stop() {
+      this.stopped = true;
+    },
+  };
+  return { tracks: [track], getTracks() { return this.tracks; }, getAudioTracks() { return this.tracks; } };
+}
+
+async function withUserMedia(getUserMedia, run) {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  Object.defineProperty(globalThis, 'navigator', {
+    value: { mediaDevices: { getUserMedia } },
+    configurable: true,
+    writable: true,
+  });
+  try {
+    return await run();
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'navigator', original);
+    else delete globalThis.navigator;
+  }
+}
+
+test('a newer mic start supersedes a pending one and stops its stream', async () => {
+  const pending = [];
+  const getUserMedia = (constraints) =>
+    new Promise((resolve) => pending.push({ constraints, resolve }));
+  await withUserMedia(getUserMedia, async () => {
+    const engine = micHarness();
+    const first = engine.startMic('mic-a');
+    const second = engine.startMic('mic-b');
+    assert.equal(pending.length, 2, 'both requests wait for permission');
+    const oldStream = fakeMediaStream('old');
+    pending[0].resolve(oldStream);
+    assert.equal(await first, 'superseded');
+    assert.equal(oldStream.tracks[0].stopped, true, 'the superseded stream is stopped');
+    assert.equal(engine.micRunning, false, 'no stream is kept for the superseded request');
+    const newStream = fakeMediaStream('new');
+    pending[1].resolve(newStream);
+    assert.equal(await second, 'started');
+    assert.equal(engine.micRunning, true);
+    assert.equal(newStream.tracks[0].stopped, false);
+    engine.stopMic();
+    assert.equal(newStream.tracks[0].stopped, true);
+    assert.equal(engine.micRunning, false);
+  });
+});
+
+test('stopping the mic while it is starting leaves no live stream', async () => {
+  let release = null;
+  const getUserMedia = () =>
+    new Promise((resolve) => {
+      release = resolve;
+    });
+  await withUserMedia(getUserMedia, async () => {
+    const engine = micHarness();
+    const start = engine.startMic('mic-a');
+    engine.stopMic();
+    const stream = fakeMediaStream('late');
+    release(stream);
+    assert.equal(await start, 'superseded');
+    assert.equal(stream.tracks[0].stopped, true);
+    assert.equal(engine.micRunning, false);
+  });
+});

@@ -3,7 +3,7 @@ import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, ad
 import { dropFileKind, isExternalFileDrag } from './drop-import.js';
 import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
 import { adoptSound, beginNewCollection, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, resetLibraryInteraction, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
-import { cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
+import { cancelLink, cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
 import { closeRecord, fillRecordSources, openRecord, recording, rememberRecordChannel, rememberRecordSource, startRecording, stopRecording, toggleRecording } from './renderer-recording.js';
 import { applyRouting, cableOutput, disableMic, effectiveSettings, enableMic, handleDeviceChange, handleMicLost, installCable, pumpMicMeter, refreshControls, refreshDevices, selectCable, updateWarning } from './renderer-routing.js';
 import { assignHotkey, deleteSelected, favoriteSelected, globalHotkeyOwner, moveSelectedToCollection, resetBulkDelete, setSelecting, soundHotkeyOwner, toAccelerator } from './renderer-selection.js';
@@ -278,10 +278,7 @@ export function bindEvents(): void {
   $<HTMLButtonElement>('btnLinkClose').addEventListener('click', closeLink);
   linkDoneButton.addEventListener('click', closeLink);
   $<HTMLButtonElement>('btnLinkGo').addEventListener('click', () => void downloadLink());
-  $<HTMLButtonElement>('btnLinkCancel').addEventListener('click', () => {
-    linkStatusEl.textContent = 'Cancelling…';
-    void window.api.cancelLink();
-  });
+  $<HTMLButtonElement>('btnLinkCancel').addEventListener('click', cancelLink);
   $<HTMLButtonElement>('btnLinkUpdate').addEventListener('click', () => void updateDownloader());
   linkUrlEl.addEventListener('keydown', (event) => {
     if (event.key === 'Enter') {
@@ -900,8 +897,8 @@ export async function boot(): Promise<void> {
   await refreshDevices();
 
   if (state.lib.settings.micPassthrough) {
-    const ok = await engine.startMic(effectiveSettings().micDeviceId);
-    if (!ok) {
+    const result = await engine.startMic(effectiveSettings().micDeviceId);
+    if (result === 'failed') {
       state.lib.settings.micPassthrough = false;
       refreshControls();
       save();

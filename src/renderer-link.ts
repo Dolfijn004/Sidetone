@@ -1,7 +1,7 @@
 import { $, formatClock, h, linkDoneButton, linkFormatEl, linkPanelEl, linkPreviewEl, linkPreviewMetaEl, linkPreviewTitleEl, linkStatusEl, linkSuccessEl, linkSuccessMetaEl, linkSuccessTitleEl, linkUrlEl, save, spotifyBlockEl, spotifyCountEl, spotifyCoverEl, spotifyListEl, spotifyMetaEl, spotifyNameEl, state, toast } from './renderer-core.js';
 import { closePanelsExcept } from './renderer-editor.js';
 import { adoptSound, renderAll } from './renderer-library.js';
-import { beginLinkJob, finishLinkJob, invalidateLinkView, linkRequestCurrent, type LinkActivity } from './link-session.js';
+import { beginLinkJob, cancelLinkJob, finishLinkJob, invalidateLinkView, linkJobCurrent, linkRequestCurrent, type LinkActivity } from './link-session.js';
 import { fillDuration } from './renderer.js';
 import type { LinkFormat, Sound, SpotifyMatch, SpotifyPreview, SpotifyTrack } from './types.js';
 
@@ -19,6 +19,7 @@ export type SpotifyRow = {
 export const linkState: {
   busy: boolean;
   activity: LinkActivity | null;
+  cancelled: boolean;
   spotify: {
     url: string;
     preview: SpotifyPreview;
@@ -26,7 +27,7 @@ export const linkState: {
     phase: 'preview' | 'matches';
   } | null;
   request: number;
-} = { busy: false, activity: null, spotify: null, request: 0 };
+} = { busy: false, activity: null, cancelled: false, spotify: null, request: 0 };
 
 /** The label of the main link button for the panel state that is on screen now. */
 function idleGoLabel(): string {
@@ -49,6 +50,7 @@ function syncLinkControls(): void {
   if (busy) {
     const activity = linkState.activity;
     cancel.hidden = activity !== 'download' && activity !== 'spotify-search' && activity !== 'spotify-import';
+    cancel.disabled = linkState.cancelled;
     if (activity === 'download') go.textContent = 'Working…';
     else if (activity === 'spotify-import') go.textContent = 'Downloading…';
     else if (activity === 'spotify-preview') go.textContent = 'Reading…';
@@ -57,7 +59,16 @@ function syncLinkControls(): void {
     return;
   }
   cancel.hidden = true;
+  cancel.disabled = false;
   go.textContent = idleGoLabel();
+}
+
+/** Stop the running link job: kill the current download and break a Spotify batch. */
+export function cancelLink(): void {
+  if (!cancelLinkJob(linkState)) return;
+  linkStatusEl.textContent = 'Cancelling…';
+  syncLinkControls();
+  void window.api.cancelLink();
 }
 
 export function openLink(): void {
@@ -355,16 +366,27 @@ export async function findSpotifyMatches(): Promise<void> {
   const stateNow = linkState.spotify;
   const request = beginLinkJob(linkState, 'spotify-search');
   syncLinkControls();
+  let stopped = false;
   try {
     for (const [index, row] of chosen.entries()) {
-      if (!linkRequestCurrent(linkState, request)) return;
+      if (!linkJobCurrent(linkState, request)) {
+        stopped = true;
+        break;
+      }
       row.status = 'Searching…';
       row.bad = false;
       renderSpotifyRows();
       linkStatusEl.textContent = `Searching ${index + 1} of ${chosen.length}: ${row.track.title}`;
       try {
         const matches = await window.api.searchSpotify({ track: row.track });
-        if (!linkRequestCurrent(linkState, request)) return;
+        if (!linkJobCurrent(linkState, request)) {
+          if (linkState.cancelled) {
+            row.bad = false;
+            row.status = 'Cancelled';
+          }
+          stopped = true;
+          break;
+        }
         row.matches = matches;
         row.pick = 0;
         if (matches.length) {
@@ -374,12 +396,26 @@ export async function findSpotifyMatches(): Promise<void> {
           row.status = 'No match found. Add this one by link instead.';
         }
       } catch (err) {
-        if (!linkRequestCurrent(linkState, request)) return;
+        if (!linkJobCurrent(linkState, request)) {
+          if (linkState.cancelled) {
+            row.bad = false;
+            row.status = 'Cancelled';
+          }
+          stopped = true;
+          break;
+        }
         row.matches = [];
         row.bad = true;
         row.status = cleanIpcError(err);
       }
       renderSpotifyRows();
+    }
+    if (stopped) {
+      if (linkState.cancelled) {
+        renderSpotifyRows();
+        linkStatusEl.textContent = 'Search cancelled.';
+      }
+      return;
     }
     stateNow.phase = 'matches';
     renderSpotifyRows();
@@ -404,15 +440,18 @@ export async function importSpotifyTracks(): Promise<void> {
   const failed: string[] = [];
   const request = beginLinkJob(linkState, 'spotify-import');
   syncLinkControls();
+  let stopped = false;
   try {
     for (const [index, row] of chosen.entries()) {
-      const match = row.matches[Math.min(row.pick, row.matches.length - 1)];
-      if (linkRequestCurrent(linkState, request)) {
-        row.status = 'Downloading…';
-        row.bad = false;
-        renderSpotifyRows();
-        linkStatusEl.textContent = `Downloading ${index + 1} of ${chosen.length}: ${row.track.title}`;
+      if (!linkJobCurrent(linkState, request)) {
+        stopped = true;
+        break;
       }
+      const match = row.matches[Math.min(row.pick, row.matches.length - 1)];
+      row.status = 'Downloading…';
+      row.bad = false;
+      renderSpotifyRows();
+      linkStatusEl.textContent = `Downloading ${index + 1} of ${chosen.length}: ${row.track.title}`;
       try {
         const sound = await window.api.downloadSpotify({
           track: row.track,
@@ -423,22 +462,43 @@ export async function importSpotifyTracks(): Promise<void> {
         adoptSound(sound);
         void fillDuration(sound);
         added += 1;
-        if (linkRequestCurrent(linkState, request)) row.status = 'Added';
+        row.status = 'Added';
+        if (!linkJobCurrent(linkState, request)) {
+          stopped = true;
+          break;
+        }
       } catch (err) {
         // A failed track keeps its row, so nothing disappears without a reason.
+        if (!linkJobCurrent(linkState, request)) {
+          if (linkState.cancelled) {
+            row.bad = false;
+            row.status = 'Cancelled';
+          }
+          stopped = true;
+          break;
+        }
         const message = cleanIpcError(err);
         failed.push(message);
-        if (linkRequestCurrent(linkState, request)) {
-          row.status = message;
-          row.bad = true;
-        }
+        row.status = message;
+        row.bad = true;
       }
-      if (linkRequestCurrent(linkState, request)) renderSpotifyRows();
+      renderSpotifyRows();
+    }
+    if (stopped) {
+      renderAll();
+      save();
+      if (linkState.cancelled) {
+        renderSpotifyRows();
+        const summary = `${added} track${added === 1 ? '' : 's'} added${failed.length ? `, ${failed.length} failed` : ''}`;
+        linkStatusEl.textContent = `Cancelled. ${summary}.`;
+        if (added) toast(summary);
+      }
+      return;
     }
     renderAll();
     save();
     const summary = `${added} track${added === 1 ? '' : 's'} added${failed.length ? `, ${failed.length} failed` : ''}`;
-    if (linkRequestCurrent(linkState, request)) {
+    if (linkJobCurrent(linkState, request)) {
       linkStatusEl.textContent = failed.length
         ? `${summary}. ${failed.slice(0, 3).join('  ·  ')}${failed.length > 3 ? '  ·  …' : ''}`
         : summary;
@@ -472,7 +532,7 @@ export async function updateDownloader(): Promise<void> {
     const message = await window.api.updateYtDlp();
     if (!linkRequestCurrent(linkState, request)) return;
     linkStatusEl.textContent = message;
-    toast('yt-dlp is up to date');
+    toast(message);
   } catch (err) {
     if (!linkRequestCurrent(linkState, request)) return;
     linkStatusEl.textContent = '';

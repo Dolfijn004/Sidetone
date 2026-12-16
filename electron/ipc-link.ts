@@ -320,8 +320,10 @@ async function downloadWithYtDlp(
   format: LinkFormat,
   meta?: LinkMeta,
 ): Promise<Sound> {
+  if (linkCancelled) throw new Error('Download cancelled.');
   await rejectOversizedDirectSource(url);
   const ffmpegDir = format === 'm4a' ? '' : await ensureFfmpeg();
+  if (linkCancelled) throw new Error('Download cancelled.');
   const workDir = path.join(app.getPath('temp'), 'soundboard-link', randomUUID());
   await fsp.mkdir(workDir, { recursive: true });
   try {
@@ -347,8 +349,8 @@ async function downloadWithYtDlp(
     }
     args.push(url);
 
+    if (linkCancelled) throw new Error('Download cancelled.');
     notifyLink('Fetching the link…');
-    linkCancelled = false;
     linkWorkerPid = null;
     await new Promise<void>((resolve, reject) => {
       // Detached on Linux gives the download its own process group, so a cancel
@@ -555,6 +557,7 @@ async function inspectSpotify(link: SpotifyLink): Promise<SpotifyPreview> {
 /** Ask yt-dlp for the same music, so the user can pick the right result. */
 async function searchSpotifyTrack(track: SpotifyTrack): Promise<SpotifyMatch[]> {
   const exe = await ensureYtDlp();
+  if (linkCancelled) throw new Error('Search cancelled.');
   const query = spotifySearchQuery(track);
   notifyLink(`Searching for “${track.title}”…`);
   const stdout = await new Promise<string>((resolve, reject) => {
@@ -613,10 +616,9 @@ export function registerLinkIpc(deps: LinkIpcDeps): void {
   });
 
   ipcMain.handle('link:cancel', () => {
-    if (!linkChild) return;
     linkCancelled = true;
     killLinkWorker();
-    killTree(linkChild);
+    if (linkChild) killTree(linkChild);
   });
 
   ipcMain.handle('link:update', async () => {

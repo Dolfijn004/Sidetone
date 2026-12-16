@@ -303,8 +303,9 @@ export async function applyRouting(restartMic = false): Promise<void> {
   const effective = effectiveSettings();
   await engine.applySinks(effective);
   engine.setLevels(effective);
-  if (state.lib.settings.micPassthrough) {
-    if (restartMic) await engine.startMic(effective.micDeviceId);
+  if (state.lib.settings.micPassthrough && restartMic) {
+    const result = await engine.startMic(effective.micDeviceId);
+    if (result === 'failed') handleMicLost();
   }
   updateRouteSummary();
   updateWarning();
@@ -312,9 +313,9 @@ export async function applyRouting(restartMic = false): Promise<void> {
 
 export async function enableMic(): Promise<void> {
   engine.setLevels(effectiveSettings());
-  const ok = await engine.startMic(effectiveSettings().micDeviceId);
-  if (ok) state.lib.settings.micPassthrough = true;
-  else state.lib.settings.micPassthrough = false;
+  const result = await engine.startMic(effectiveSettings().micDeviceId);
+  if (result === 'superseded') return;
+  state.lib.settings.micPassthrough = result === 'started';
   ($<HTMLInputElement>('chkPassthrough')).checked = state.lib.settings.micPassthrough;
   save();
   refreshControls();
@@ -361,11 +362,12 @@ export async function handleDeviceChange(): Promise<void> {
         // Only touch the mic stream when the microphone actually changed or died;
         // an output being plugged in used to cause a pointless mic dropout.
         if (afterMic !== beforeMic || !engine.micRunning) {
-          const ok = await engine.startMic(afterMic);
-          if (!ok) {
+          const result = await engine.startMic(afterMic);
+          if (result === 'failed') {
             handleMicLost();
             return;
           }
+          if (result === 'superseded') return;
         }
       }
       await applyRouting(false);
