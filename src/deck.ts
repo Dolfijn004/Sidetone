@@ -1515,6 +1515,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     if (transient.destroyed) return;
     syncExternalVolume();
     const wasConnected = snapshot.status === 'connected';
+    const wasEnabled = snapshot.enabled;
     const previousPage = pageNow();
     const previousFolder = snapshot.openFolder ?? '';
     const nextModel = next.model ?? DEFAULT_MODEL;
@@ -1549,7 +1550,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       shown.clear();
       resetDeckSession();
     }
-    if (!snapshot.enabled) resetDeckSession();
+    if (wasEnabled && !snapshot.enabled) resetDeckSession();
     if (rebuilt || pageChanged || folderChanged) closeTransientUi();
     if (modelChanged || pageChanged || folderChanged) clearUndoState();
     if (!connectedNow) holds.clear();

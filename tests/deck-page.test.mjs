@@ -335,3 +335,38 @@ test('a pick offers one step back with the value the key had before', async () =
   assert.deepEqual(calls.setDeckControl.at(-1), ['key', 0, 's1'], 'it puts the old value back');
   assert.ok(toasts.at(-1).message.includes('Key 1 is back to Air horn'));
 });
+
+test('a pick while the deck is off keeps its one-step undo', async () => {
+  const off = { ...AJAZZ, enabled: false };
+  const { root, document } = await openDeck({ board: off, sounds: SOUNDS });
+  tileOf(root, 'key-0').dispatch('click');
+  menuButton(menuOf(document), 'Bruh').dispatch('click');
+  await settle();
+  const undoOne = byClassOne(root, 'deckUndoBtn');
+  assert.equal(undoOne.hidden, false, 'the one-step undo survives the snapshot of the pick');
+  assert.equal(undoOne.title, 'Put Key 1 back to Air horn');
+});
+
+test('off snapshots after a change leave the undo line in place', async () => {
+  const off = {
+    ...AJAZZ,
+    enabled: false,
+    last: { label: "Page 'Taunts' deleted", kind: 'change', seq: 1 },
+  };
+  const { root, panel } = await openDeck({ board: off, sounds: SOUNDS });
+  const line = byClassOne(root, 'deckUndoBar');
+  assert.equal(line.hidden, false, 'the line is there');
+  panel.applyState({ ...off, message: 'still off' });
+  assert.equal(line.hidden, false, 'a routine off snapshot does not clear the line');
+});
+
+test('turning the deck off clears the one-step undo once', async () => {
+  const { root, panel, document } = await openDeck({ board: AJAZZ, sounds: SOUNDS });
+  tileOf(root, 'key-0').dispatch('click');
+  menuButton(menuOf(document), 'Bruh').dispatch('click');
+  await settle();
+  const undoOne = byClassOne(root, 'deckUndoBtn');
+  assert.equal(undoOne.hidden, false);
+  panel.applyState({ ...AJAZZ, enabled: false });
+  assert.equal(undoOne.hidden, true, 'switching off drops the per-session undo');
+});
