@@ -53,7 +53,7 @@ import {
   type WaveView,
 } from './editor-wave.js';
 import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, peaks, playLength, save, state, stopCapture, toast, updatePadDuration } from './renderer-core.js';
-import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryTransient } from './renderer-library.js';
+import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
 import { closeBackup, closePack, closeProfile } from './renderer-sharing.js';
@@ -648,6 +648,7 @@ export function closeAllPanels(): void {
   closeProfile();
   closeBackup();
   resetLibraryTransient();
+  resetNewCollection();
 }
 
 export function renderEditor(): void {

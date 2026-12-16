@@ -68,16 +68,20 @@ export function resetLibraryTransient(): void {
   libraryState.dismissPadMenu = null;
   libraryState.dragging = null;
   libraryState.draggingScene = null;
-  libraryState.pendingSceneSound = null;
   if (libraryState.preloadTimer !== null) {
     window.clearTimeout(libraryState.preloadTimer);
     libraryState.preloadTimer = null;
   }
   libraryState.preloadGeneration += 1;
   libraryState.measuring.clear();
-  document.querySelector<HTMLInputElement>('.soundToolbar .sceneInput')?.replaceWith(newCollectionBtn);
   clearDropMarks();
   clearSceneDropMarks();
+}
+
+/** Cancel a half-typed new collection, e.g. when another library is loaded. */
+export function resetNewCollection(): void {
+  libraryState.pendingSceneSound = null;
+  document.querySelector<HTMLInputElement>('.soundToolbar .sceneInput')?.replaceWith(newCollectionBtn);
 }
 
 /** Measure each file once, in the background, so loudness matching is ready on first play. */
