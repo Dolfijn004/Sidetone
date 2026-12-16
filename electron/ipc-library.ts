@@ -1276,7 +1276,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
 
   // The GPL lets users find the source from the program, so Settings has a link.
   ipcMain.handle('app:openSource', async () => {
-    await shell.openExternal('https://github.com/Dolfijn004/soundboard');
+    await shell.openExternal('https://github.com/Dolfijn004/Sidetone');
   });
 
   // The VB-CABLE licence asks the app to name the vendor's page.
