@@ -91,8 +91,9 @@ export function clearLibraryCaches(): void {
 export async function loadCover(file: string): Promise<string> {
   const known = coverCache.get(file);
   if (known !== undefined) return known;
+  const generation = libraryCacheState.generation;
   const data = await window.api.readCover(file);
-  coverCache.set(file, data);
+  if (generation === libraryCacheState.generation) coverCache.set(file, data);
   return data;
 }
 
