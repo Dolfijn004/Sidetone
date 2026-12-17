@@ -56,6 +56,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
 
   registerDeckIpc({ getDeck, getLibrary, getWin, persist, ensureDirs, storeBuffer, log });
 
+  // Hotkey and FUSE diagnostics stay in the core: the plan keeps window and
+  // diagnostic handlers here.
   ipcMain.handle('library:hotkeyFailures', () => getLastHotkeyFailures());
   ipcMain.handle('env:fuse', () => linuxFuseReport());
 
@@ -126,6 +128,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     storeBuffer,
   });
 
+  // The window handler stays in the core, as the plan keeps the window here.
   ipcMain.handle('window:show', () => {
     showWindow();
   });
@@ -182,6 +185,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     }
   });
 
+  // The folder shortcut, diagnostics and app links stay in the core with the
+  // window handler; the plan keeps window and diagnostics in this module.
   ipcMain.handle('sounds:openFolder', async () => {
     ensureDirs();
     await shell.openPath(soundsDir());
@@ -206,7 +211,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     await shell.openExternal('https://github.com/Dolfijn004/Sidetone');
   });
 
-  // The VB-CABLE licence asks the app to name the vendor's page.
+  // The VB-CABLE licence asks the app to name the vendor's page. This app link
+  // stays in the core with the other window and diagnostic handlers.
   ipcMain.handle('app:openCableSite', async () => {
     await shell.openExternal('https://vb-cable.com/');
   });
