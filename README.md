@@ -36,7 +36,12 @@ a commercial certificate.
 - **Recording** — capture a microphone, the cable or Windows system audio, including one
   stereo channel, and save straight to a pad.
 - **Sound editor** — volume, hotkey, trim, loop, fade, per-pad overlap/restart/exclusive
-  playback and routing, plus favorites and collections.
+  playback and routing, plus favorites and collections. The preview keeps playing while
+  you change volume, speed, fades or loudness match; trim and loop restart at the same
+  position.
+- **Cover art cards** — sounds with cover art show a blurred, enlarged cover behind a
+  dark fade, with the small cover, title, artist and duration. Cards without cover art
+  keep the standard style.
 - **Library tools** — search, bulk favorite/move, and portable `.sbpack` exports that keep
   their collections.
 - **Profiles and backups** — save sounds, settings and hotkeys to a `.sbprofile`, or restore
