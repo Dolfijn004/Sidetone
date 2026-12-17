@@ -1,5 +1,5 @@
 import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
@@ -33,12 +33,19 @@ import { readStreamDockBoard } from './deck-import.js';
 import { installVbCable } from './vb-cable.js';
 import { isWindows } from './linux.js';
 import { COVER_FILE_RE } from './sound-fields.js';
+import { buildSound, fileExists, hashBytes, prettyName, slug } from './ipc-library-store.js';
+import {
+  cleanCollectionName,
+  packSoundFrom,
+  profileSoundFrom,
+  uniqueCollections,
+} from './ipc-library-pack.js';
+
+export { buildSound, fileExists, prettyName, slug } from './ipc-library-store.js';
+export { cleanCollectionName } from './ipc-library-pack.js';
 
 export const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
 export const AUDIO_EXT_LIST = [...AUDIO_EXT].map((ext) => ext.slice(1));
-const PALETTE = ['#7c5cff', '#22b8cf', '#f76707', '#e64980', '#20c997', '#fab005', '#4c6ef5', '#fa5252', '#7048e8', '#15aabf'];
-const EMOJIS = ['🔊', '🎵', '😂', '💥', '🎺', '🥁', '👏', '🚨', '🐸', '🎉', '📣', '🤖'];
-
 export const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
 export const coversDir = () => path.join(app.getPath('userData'), 'covers');
 export const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
@@ -120,58 +127,6 @@ export function missingSoundIds(): string[] {
     .map((sound) => sound.id);
 }
 
-export function slug(value: string): string {
-  return (
-    value
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, '-')
-      .replace(/^-+|-+$/g, '')
-      .slice(0, 40) || 'sound'
-  );
-}
-
-export function prettyName(filename: string): string {
-  const base = path.basename(filename, path.extname(filename)).replace(/[_-]+/g, ' ').trim();
-  return base ? base.slice(0, 80) : 'Sound';
-}
-
-export function buildSound(id: string, name: string, file: string): Sound {
-  return {
-    id,
-    name,
-    file,
-    emoji: EMOJIS[Math.floor(Math.random() * EMOJIS.length)],
-    color: PALETTE[Math.floor(Math.random() * PALETTE.length)],
-    volume: 1,
-    output: 'both',
-    playback: 'overlap',
-    toggle: false,
-    scene: '',
-    hotkey: '',
-    trimStart: 0,
-    trimEnd: 1,
-    loop: false,
-    favorite: false,
-    createdAt: Date.now(),
-    order: 0,
-    duration: 0,
-    plays: 0,
-    speed: 1,
-    normalize: false,
-    fadeIn: 0,
-    fadeOut: 0,
-  };
-}
-
-export function fileExists(file: string): boolean {
-  try {
-    fs.accessSync(file);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 type StoreResult = { sound: Sound | null; duplicate: Sound | null };
 type DeleteOutcome = { hotkeyFailures: string[]; token: string | null; count: number };
 type PendingDelete = { token: string; items: { sound: Sound; stored: string; index: number }[]; timer: NodeJS.Timeout };
@@ -180,10 +135,6 @@ export const soundHashes = new Map<string, string>();
 const pendingDeletes = new Map<string, PendingDelete>();
 const trashRoot = (): string => path.join(app.getPath('userData'), 'trash');
 const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
-
-function hashBytes(data: Buffer): string {
-  return createHash('sha1').update(data).digest('hex');
-}
 
 /** SHA-1 of every stored file, computed lazily, so the same audio is never added twice. */
 async function findDuplicate(hash: string): Promise<Sound | null> {
@@ -220,63 +171,6 @@ export async function storeBuffer(originalName: string, data: Buffer, allowDupli
   soundHashes.set(filename, hash);
   setTimeout(() => writing.delete(filename), 5000);
   return { sound: buildSound(id, prettyName(originalName), filename), duplicate: null };
-}
-
-function packSoundFrom(sound: Sound): PackSound {
-  return {
-    file: path.basename(sound.file),
-    name: sound.name,
-    emoji: sound.emoji,
-    color: sound.color,
-    volume: sound.volume,
-    output: sound.output,
-    playback: sound.playback,
-    toggle: sound.toggle,
-    collection: sound.scene,
-    trimStart: sound.trimStart,
-    trimEnd: sound.trimEnd,
-    loop: sound.loop,
-    favorite: sound.favorite,
-    createdAt: sound.createdAt,
-    duration: sound.duration,
-    speed: sound.speed,
-    normalize: sound.normalize,
-    fadeIn: sound.fadeIn,
-    fadeOut: sound.fadeOut,
-    ...(sound.lufs !== undefined ? { lufs: sound.lufs } : {}),
-    ...(sound.peak !== undefined ? { peak: sound.peak } : {}),
-    ...(sound.artist ? { artist: sound.artist } : {}),
-    ...(sound.album ? { album: sound.album } : {}),
-    ...(sound.cover ? { cover: sound.cover } : {}),
-  };
-}
-
-export function cleanCollectionName(value: unknown): string {
-  const name = typeof value === 'string' ? value.trim().slice(0, 24) : '';
-  if (!name || /^(all|favorites)$/i.test(name)) return '';
-  return name;
-}
-
-function uniqueCollections(values: unknown[]): string[] {
-  const seen = new Set<string>();
-  const collections: string[] = [];
-  for (const value of values) {
-    const name = cleanCollectionName(value);
-    if (!name || seen.has(name.toLowerCase())) continue;
-    seen.add(name.toLowerCase());
-    collections.push(name);
-  }
-  return collections;
-}
-
-function profileSoundFrom(sound: Sound): ProfileSound {
-  return {
-    ...packSoundFrom(sound),
-    id: sound.id,
-    hotkey: sound.hotkey,
-    order: sound.order,
-    plays: sound.plays,
-  };
 }
 
 async function addCoverTo(covers: Map<string, Buffer>, cover: string | undefined): Promise<void> {
