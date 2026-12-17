@@ -16,10 +16,9 @@ import {
   addCoverTo,
   adoptCovers,
   availableCover,
-  cleanCollectionName,
-  packSoundFrom,
   type CoverIpcContext,
 } from './ipc-library-covers.js';
+import { cleanCollectionName, packSoundFrom } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
 
 export type PackIpcContext = CoverIpcContext & StoreIpcContext;

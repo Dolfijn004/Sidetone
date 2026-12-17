@@ -22,11 +22,10 @@ import {
   addCoverTo,
   adoptCovers,
   availableCover,
-  profileSoundFrom,
-  uniqueCollections,
   type AdoptedCovers,
   type CoverIpcContext,
 } from './ipc-library-covers.js';
+import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
 import { invalidatePendingDeletes } from './ipc-library-delete.js';
 
