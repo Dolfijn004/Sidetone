@@ -293,6 +293,51 @@ test('profile:restore replaces the library with real audio and cover Buffers', a
   }
 });
 
+test('a failed profile restore puts adopted covers back', async () => {
+  const root = freshData();
+  try {
+    const existingCover = 'cover-0123456789ab.png';
+    const newCover = 'cover-ffffffffffff.jpg';
+    const oldCoverBytes = Buffer.from('old cover bytes', 'utf8');
+    await fsp.writeFile(path.join(userData, 'covers', existingCover), oldCoverBytes);
+
+    const base = profileManifest().sounds[0];
+    const manifest = profileManifest({
+      sounds: [
+        { ...base, id: 'first-sound', file: 'first.wav', cover: existingCover },
+        { ...base, id: 'second-sound', file: 'second.wav', cover: newCover },
+      ],
+    });
+    const profile = createProfile(
+      manifest,
+      new Map([
+        ['first.wav', Buffer.from([1, 1, 1])],
+        ['second.wav', Buffer.from([2, 2, 2])],
+      ]),
+      new Map([
+        [existingCover, Buffer.from('new cover bytes', 'utf8')],
+        [newCover, Buffer.from('new jpg bytes', 'utf8')],
+      ]),
+    );
+    const profilePath = path.join(documents, 'broken.sbprofile');
+    await fsp.writeFile(profilePath, profile);
+
+    failNextPersist = true;
+    await assert.rejects(invoke('profile:restore', { path: profilePath }), /simulated write failure/);
+
+    assert.equal(
+      fs.readFileSync(path.join(userData, 'covers', existingCover), 'utf8'),
+      oldCoverBytes.toString('utf8'),
+      'the overwritten cover is back',
+    );
+    assert.equal(fs.existsSync(path.join(userData, 'covers', newCover)), false, 'the new cover is gone');
+    assert.deepEqual((await invoke('library:get')).sounds, [], 'the old library is still in place');
+    assert.deepEqual(fs.readdirSync(path.join(userData, 'sounds')), [], 'the staged sound files are removed');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('an undo token is final after a profile restore', async () => {
   const root = freshData();
   try {

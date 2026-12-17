@@ -188,7 +188,7 @@ export function registerPackIpc(ctx: PackIpcContext): void {
         peak: entry.peak,
         ...(entry.artist ? { artist: entry.artist } : {}),
         ...(entry.album ? { album: entry.album } : {}),
-        cover: availableCover(ctx, entry.cover, adoptedCovers),
+        cover: availableCover(ctx, entry.cover, adoptedCovers.names),
       });
       order += 1;
       created.push(sound);

@@ -81,21 +81,44 @@ export async function addCoverTo(
   }
 }
 
+export type AdoptedCovers = {
+  /** Cover names that were actually written. */
+  names: Set<string>;
+  /** Undo the writes: remove new covers and put overwritten ones back. */
+  rollback(): Promise<void>;
+};
+
 /** Write the cover files from a pack or profile into the covers folder. */
-export async function adoptCovers(ctx: CoverIpcContext, covers: Map<string, Buffer>): Promise<Set<string>> {
-  const adopted = new Set<string>();
-  if (!covers.size) return adopted;
-  await fsp.mkdir(ctx.coversDir(), { recursive: true });
+export async function adoptCovers(ctx: CoverIpcContext, covers: Map<string, Buffer>): Promise<AdoptedCovers> {
+  const names = new Set<string>();
+  const previous = new Map<string, Buffer | null>();
+  if (covers.size) await fsp.mkdir(ctx.coversDir(), { recursive: true });
   for (const [name, data] of covers) {
     if (path.basename(name) !== name || !COVER_FILE_RE.test(name)) continue;
+    const file = path.join(ctx.coversDir(), name);
+    const before = await fsp.readFile(file).catch(() => null);
     try {
-      await fsp.writeFile(path.join(ctx.coversDir(), name), data);
-      adopted.add(name);
+      await fsp.writeFile(file, data);
+      names.add(name);
+      previous.set(name, before);
     } catch (err) {
       ctx.log(`[cover] could not store ${name}: ${(err as Error).message}`);
     }
   }
-  return adopted;
+  return {
+    names,
+    async rollback() {
+      for (const [name, before] of previous) {
+        const file = path.join(ctx.coversDir(), name);
+        try {
+          if (before === null) await fsp.rm(file, { force: true });
+          else await fsp.writeFile(file, before);
+        } catch (err) {
+          ctx.log(`[cover] could not roll back ${name}: ${(err as Error).message}`);
+        }
+      }
+    },
+  };
 }
 
 /** Only keep a cover reference when its image is actually on disk. */

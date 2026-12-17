@@ -24,6 +24,7 @@ import {
   availableCover,
   profileSoundFrom,
   uniqueCollections,
+  type AdoptedCovers,
   type CoverIpcContext,
 } from './ipc-library-covers.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
@@ -285,8 +286,9 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     const stagedFiles: string[] = [];
     let skipped = 0;
     const usedHotkeys = new Set(globalHotkeyKeys(settings));
-    const adoptedCovers = await adoptCovers(ctx, parsed.covers);
+    let adoptedCovers: AdoptedCovers | null = null;
     try {
+      adoptedCovers = await adoptCovers(ctx, parsed.covers);
       for (const entry of parsed.manifest.sounds) {
         const data = parsed.audio.get(entry.file);
         if (!data) {
@@ -317,7 +319,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
             hotkey,
             order: entry.order,
             plays: entry.plays,
-            cover: availableCover(ctx, entry.cover, adoptedCovers),
+            cover: availableCover(ctx, entry.cover, adoptedCovers.names),
           }),
         );
       }
@@ -335,6 +337,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         ctx.soundHashes.delete(file);
         await fsp.rm(path.join(ctx.soundsDir(), path.basename(file)), { force: true }).catch(() => undefined);
       }
+      await adoptedCovers?.rollback();
       throw err;
     }
 
