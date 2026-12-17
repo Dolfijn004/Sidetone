@@ -23,14 +23,14 @@ import {
   AUDIO_EXT,
   coversDir,
   fileExists,
-  library,
+  getLibrary,
+  getWin,
   log,
   slug,
   soundHashes,
   soundsDir,
   storeBuffer,
-  win,
-} from './ipc-library.js';
+} from './ipc-library-store.js';
 
 let trackChild!: <T extends ChildProcess>(child: T) => T;
 let killTree!: (child: ChildProcess) => void;
@@ -112,7 +112,7 @@ function killLinkWorker(): void {
 const binDir = (): string => path.join(app.getPath('userData'), 'bin');
 
 function notifyLink(message: string): void {
-  win?.webContents.send('link:status', message);
+  getWin()?.webContents.send('link:status', message);
 }
 
 
@@ -460,7 +460,7 @@ async function downloadWithYtDlp(
         }
       }
     }
-    library.sounds.push(sound);
+    getLibrary().sounds.push(sound);
     await persist(false);
     notifyLink('Added to the library.');
     return sound;

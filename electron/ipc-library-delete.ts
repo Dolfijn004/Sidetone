@@ -48,12 +48,11 @@ export async function purgeTrash(): Promise<void> {
 
 export function registerDeleteIpc(ctx: DeleteIpcContext): void {
   async function deleteSoundsById(ids: string[]): Promise<DeleteOutcome> {
-    const library = ctx.getLibrary();
     const wanted = new Set(ids);
-    const removed = library.sounds.filter((sound) => wanted.has(sound.id));
+    const removed = ctx.getLibrary().sounds.filter((sound) => wanted.has(sound.id));
     if (!removed.length) return { hotkeyFailures: ctx.getLastHotkeyFailures(), token: null, count: 0 };
 
-    const indexes = new Map(library.sounds.map((sound, index) => [sound.id, index] as const));
+    const indexes = new Map(ctx.getLibrary().sounds.map((sound, index) => [sound.id, index] as const));
     const token = randomUUID();
     const dir = path.join(trashRoot(), token);
     if (removed.some((sound) => sound.file)) await fsp.mkdir(dir, { recursive: true }).catch(() => undefined);
@@ -62,7 +61,7 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
     // Windows Recycle Bin. Undo is therefore a rename, not a re-download.
     const items: PendingDelete['items'] = [];
     for (const sound of removed) {
-      const index = indexes.get(sound.id) ?? library.sounds.length;
+      const index = indexes.get(sound.id) ?? ctx.getLibrary().sounds.length;
       const stored = sound.file ? path.basename(sound.file) : '';
       if (!stored) {
         items.push({ sound, stored: '', index });
@@ -78,7 +77,7 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
       ctx.soundHashes.delete(stored);
     }
 
-    library.sounds = library.sounds.filter((sound) => !wanted.has(sound.id));
+    ctx.getLibrary().sounds = ctx.getLibrary().sounds.filter((sound) => !wanted.has(sound.id));
     const timer = setTimeout(() => void finalizeDelete(token), UNDO_WINDOW_MS);
     timer.unref();
     pendingDeletes.set(token, { token, items, timer });
@@ -93,7 +92,6 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
     hotkeyFailures: string[];
     restored: { sound: Sound; index: number }[];
   }> {
-    const library = ctx.getLibrary();
     const pending = pendingDeletes.get(token);
     if (!pending) return { hotkeyFailures: ctx.getLastHotkeyFailures(), restored: [] };
     pendingDeletes.delete(pending.token);
@@ -104,8 +102,8 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
       if (item.stored) {
         await fsp.rename(path.join(dir, item.stored), path.join(ctx.soundsDir(), item.stored)).catch(() => undefined);
       }
-      const index = Math.min(Math.max(0, item.index), library.sounds.length);
-      library.sounds.splice(index, 0, item.sound);
+      const index = Math.min(Math.max(0, item.index), ctx.getLibrary().sounds.length);
+      ctx.getLibrary().sounds.splice(index, 0, item.sound);
       restored.push({ sound: item.sound, index });
     }
     await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);

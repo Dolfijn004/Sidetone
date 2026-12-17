@@ -1,146 +1,51 @@
-import { app, clipboard, ipcMain, shell, type BrowserWindow } from 'electron';
-import { randomUUID } from 'node:crypto';
+import { app, clipboard, ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { normalizeLibrary, normalizeSettings, normalizeSound } from './library-state.js';
-import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
-import type { DeckController, DeckFolderChange, DeckPageChange, DeckSnapshot } from './deck.js';
+import { normalizeSettings, normalizeSound } from './library-state.js';
+import type { Settings, Sound } from '../src/shared/helpers.js';
+import type { DeckFolderChange, DeckPageChange, DeckSnapshot } from './deck.js';
 import { navPlan } from './deck-nav.js';
 import { readStreamDockBoard } from './deck-import.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeleteIpc } from './ipc-library-delete.js';
 import { registerProfileIpc } from './ipc-library-profile.js';
-import { buildSound, fileExists, hashBytes, prettyName, slug } from './ipc-library-store.js';
 import { registerPackIpc } from './ipc-library-pack.js';
+import {
+  AUDIO_EXT,
+  coversDir,
+  ensureDirs,
+  getDeck,
+  getLastHotkeyFailures,
+  getLibrary,
+  getWin,
+  log,
+  logPath,
+  missingSoundIds,
+  setLibrary,
+  soundHashes,
+  soundsDir,
+  storeBuffer,
+  writeLibrarySync,
+} from './ipc-library-store.js';
 
-export { buildSound, fileExists, prettyName, slug } from './ipc-library-store.js';
-export { cleanCollectionName } from './ipc-library-pack.js';
+export {
+  AUDIO_EXT,
+  backupPath,
+  buildSound,
+  ensureDirs,
+  libraryPath,
+  loadLibrary,
+  log,
+  logPath,
+  missingSoundIds,
+  prettyName,
+  soundsDir,
+} from './ipc-library-store.js';
 export { purgeTrash } from './ipc-library-delete.js';
-
-export const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
-export const AUDIO_EXT_LIST = [...AUDIO_EXT].map((ext) => ext.slice(1));
-export const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
-export const coversDir = () => path.join(app.getPath('userData'), 'covers');
-export const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
-export const backupPath = () => `${libraryPath()}.bak`;
-export const logPath = () => path.join(app.getPath('userData'), 'sidetone.log');
-
-export function log(message: string): void {
-  console.log(message);
-  try {
-    fs.mkdirSync(path.dirname(logPath()), { recursive: true });
-    if (fs.existsSync(logPath()) && fs.statSync(logPath()).size > 2 * 1024 * 1024) {
-      fs.copyFileSync(logPath(), `${logPath()}.1`);
-      fs.writeFileSync(logPath(), '');
-    }
-    fs.appendFileSync(logPath(), `${new Date().toISOString()} ${message}\n`);
-  } catch {
-    /* logging must never break the app */
-  }
-}
 
 export const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-
-export let library: Library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
-export let deck: DeckController | null = null;
-export let win: BrowserWindow | null = null;
-
-export function setDeck(next: DeckController | null): void {
-  deck = next;
-}
-
-export function setWin(next: BrowserWindow | null): void {
-  win = next;
-}
-
-export function setLastHotkeyFailures(next: string[]): void {
-  lastHotkeyFailures = next;
-}
-
-export const writing = new Set<string>();
-
-export function ensureDirs(): void {
-  fs.mkdirSync(soundsDir(), { recursive: true });
-  fs.mkdirSync(coversDir(), { recursive: true });
-}
-
-export function loadLibrary(): void {
-  for (const candidate of [libraryPath(), backupPath()]) {
-    try {
-      library = normalizeLibrary(JSON.parse(fs.readFileSync(candidate, 'utf8')));
-      if (candidate !== libraryPath()) log(`[library] recovered from ${path.basename(candidate)}`);
-      return;
-    } catch {
-      /* try the backup next */
-    }
-  }
-  library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
-}
-
-export let lastHotkeyFailures: string[] = [];
-
-function writeLibrarySync(): void {
-  ensureDirs();
-  const file = libraryPath();
-  const temp = `${file}.tmp`;
-  fs.writeFileSync(temp, JSON.stringify(library, null, 2), 'utf8');
-  try {
-    fs.copyFileSync(file, backupPath());
-  } catch {
-    /* first save */
-  }
-  fs.renameSync(temp, file);
-}
-
-
-export function missingSoundIds(): string[] {
-  return library.sounds
-    .filter((sound) => sound.file && !fileExists(path.join(soundsDir(), path.basename(sound.file))))
-    .map((sound) => sound.id);
-}
-
-type StoreResult = { sound: Sound | null; duplicate: Sound | null };
-
-export const soundHashes = new Map<string, string>();
-
-/** SHA-1 of every stored file, computed lazily, so the same audio is never added twice. */
-async function findDuplicate(hash: string): Promise<Sound | null> {
-  for (const sound of library.sounds) {
-    if (!sound.file) continue;
-    const name = path.basename(sound.file);
-    let known = soundHashes.get(name);
-    if (!known) {
-      try {
-        known = hashBytes(await fsp.readFile(path.join(soundsDir(), name)));
-      } catch {
-        continue;
-      }
-      soundHashes.set(name, known);
-    }
-    if (known === hash) return sound;
-  }
-  return null;
-}
-
-export async function storeBuffer(originalName: string, data: Buffer, allowDuplicate = false): Promise<StoreResult> {
-  const ext = path.extname(originalName).toLowerCase();
-  if (!AUDIO_EXT.has(ext)) return { sound: null, duplicate: null };
-  const hash = hashBytes(data);
-  if (!allowDuplicate) {
-    const duplicate = await findDuplicate(hash);
-    if (duplicate) return { sound: null, duplicate };
-  }
-  ensureDirs();
-  const id = randomUUID();
-  const filename = `${slug(path.basename(originalName, ext))}-${id.slice(0, 8)}${ext}`;
-  writing.add(filename);
-  await fsp.writeFile(path.join(soundsDir(), filename), data);
-  soundHashes.set(filename, hash);
-  setTimeout(() => writing.delete(filename), 5000);
-  return { sound: buildSound(id, prettyName(originalName), filename), duplicate: null };
-}
 
 export type LibraryIpcDeps = {
   persist(register?: boolean): Promise<string[]>;
@@ -165,12 +70,12 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     scanSoundsFolder,
   } = deps;
 
-  ipcMain.handle('library:get', () => library);
+  ipcMain.handle('library:get', () => getLibrary());
 
   // The deck lives in this process: the window only asks for its state and hands
   // over the images it draws. Every handler stays harmless while it is off.
   const deckSnapshot = (): DeckSnapshot =>
-    deck?.snapshot() ?? {
+    getDeck()?.snapshot() ?? {
       enabled: false,
       status: 'off',
       message: 'The deck is off.',
@@ -193,10 +98,12 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     };
   ipcMain.handle('deck:get', () => deckSnapshot());
   ipcMain.handle('deck:setEnabled', (_event, enabled: unknown) => {
+    const deck = getDeck();
     if (!deck) return deckSnapshot();
     return deck.setEnabled(enabled === true);
   });
   ipcMain.handle('deck:setControl', (_event, payload: unknown) => {
+    const deck = getDeck();
     if (!deck) return deckSnapshot();
     const value = (payload ?? {}) as { kind?: unknown; index?: unknown; soundId?: unknown };
     if (value.kind !== 'key' && value.kind !== 'side' && value.kind !== 'encoder') return deckSnapshot();
@@ -206,15 +113,23 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   // Undo and redo of the changes a user regrets: a deleted page or folder, a
   // cleared key, a renamed page, a board brought over. The list lives in the
   // main process, so the window only asks for the board it gets back.
-  ipcMain.handle('deck:undo', () => (deck ? deck.undo() : deckSnapshot()));
-  ipcMain.handle('deck:redo', () => (deck ? deck.redo() : deckSnapshot()));
+  ipcMain.handle('deck:undo', () => {
+    const deck = getDeck();
+    return deck ? deck.undo() : deckSnapshot();
+  });
+  ipcMain.handle('deck:redo', () => {
+    const deck = getDeck();
+    return deck ? deck.redo() : deckSnapshot();
+  });
   ipcMain.handle('deck:select', (_event, slot: unknown) => {
+    const deck = getDeck();
     if (!deck) return deckSnapshot();
     return deck.selectSlot(Number(slot));
   });
   // The pages of the board: the window turns them, picks one, adds one, removes
   // one or renames the one it shows. The deck itself turns them from its side keys.
   ipcMain.handle('deck:page', (_event, payload: unknown) => {
+    const deck = getDeck();
     if (!deck) return deckSnapshot();
     const value = (payload ?? {}) as {
       type?: unknown;
@@ -249,6 +164,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   // Folders: make one, give it a name, put it on a key, open it, or delete it.
   // A deleted folder leaves its sounds in the library, where a key can hold them.
   ipcMain.handle('deck:folder', (_event, payload: unknown) => {
+    const deck = getDeck();
     if (!deck) return deckSnapshot();
     const value = (payload ?? {}) as { type?: unknown; id?: unknown; name?: unknown; slot?: unknown };
     const type = value.type;
@@ -299,7 +215,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
           stored.sound.name = entry.label;
           if (entry.color) stored.sound.color = entry.color;
           stored.sound.emoji = '🔊';
-          library.sounds.push(stored.sound);
+          getLibrary().sounds.push(stored.sound);
           created.push(stored.sound);
         }
         ids.set(entry.id, sound.id);
@@ -309,9 +225,9 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         name: page.name,
         keys: page.keys.map((id) => ids.get(id) ?? ''),
       }));
-      deck?.setPages(pages);
+      getDeck()?.setPages(pages);
       // One message for the whole board: fifty pads do not need fifty toasts.
-      if (created.length) win?.webContents.send('sounds:imported', created);
+      if (created.length) getWin()?.webContents.send('sounds:imported', created);
       log(
         `[deck] brought over ${created.length} sound${created.length === 1 ? '' : 's'} ` +
           `and ${pages.length} page${pages.length === 1 ? '' : 's'} from ${board.profile}`,
@@ -335,6 +251,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     // report through the same decoder, and it exists only when the variable is
     // set, so a normal run has no such channel.
     ipcMain.handle('deck:inject', (_event, payload: unknown) => {
+      const deck = getDeck();
       if (!deck || !Array.isArray(payload)) return false;
       deck.receive(Buffer.from(payload.map((byte) => Number(byte) & 0xff)));
       return true;
@@ -344,6 +261,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   // recognised: the HID devices, the model that was chosen and the first
   // reports in hex. It goes to the clipboard, like the app diagnostics.
   ipcMain.handle('deck:report', () => {
+    const deck = getDeck();
     if (!deck) return '';
     const text = deck.report();
     clipboard.writeText(text);
@@ -351,6 +269,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     return text;
   });
   ipcMain.handle('deck:images', (_event, payload: unknown) => {
+    const deck = getDeck();
     if (!deck || !Array.isArray(payload)) return;
     for (const entry of payload) {
       const value = (entry ?? {}) as { slot?: unknown; data?: unknown };
@@ -358,7 +277,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
       deck.pushImage(Number(value.slot), value.data);
     }
   });
-  ipcMain.handle('library:hotkeyFailures', () => lastHotkeyFailures);
+  ipcMain.handle('library:hotkeyFailures', () => getLastHotkeyFailures());
   ipcMain.handle('env:fuse', () => linuxFuseReport());
 
   registerCableIpc({ ensureLinuxSink, log });
@@ -372,8 +291,9 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   // overwritten by a stale snapshot.
   ipcMain.handle('library:patchSound', async (_event, incoming: unknown) => {
     const sound = normalizeSound((incoming ?? {}) as Partial<Sound>);
+    const library = getLibrary();
     const index = library.sounds.findIndex((entry) => entry.id === sound.id);
-    if (index < 0) return { hotkeyFailures: lastHotkeyFailures };
+    if (index < 0) return { hotkeyFailures: getLastHotkeyFailures() };
     const previous = library.sounds[index];
     library.sounds[index] = sound;
     return { hotkeyFailures: await persist(previous.hotkey !== sound.hotkey) };
@@ -381,6 +301,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
 
   ipcMain.handle('library:patchSettings', async (_event, incoming: unknown) => {
     const next = normalizeSettings((incoming ?? {}) as Partial<Settings>);
+    const library = getLibrary();
     const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
     const showChanged = next.showHotkey !== library.settings.showHotkey;
     const recordChanged = next.recordHotkey !== library.settings.recordHotkey;
@@ -392,6 +313,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   ipcMain.handle('library:setScenes', async (_event, incoming: unknown) => {
+    const library = getLibrary();
     library.scenes = Array.isArray(incoming)
       ? incoming.filter((scene): scene is string => typeof scene === 'string')
       : [];
@@ -399,8 +321,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   registerPackIpc({
-    getLibrary: () => library,
-    getWin: () => win,
+    getLibrary,
+    getWin,
     persist,
     soundsDir,
     coversDir,
@@ -409,13 +331,11 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   registerProfileIpc({
-    getLibrary: () => library,
-    setLibrary: (next) => {
-      library = next;
-    },
-    getWin: () => win,
-    getDeck: () => deck,
-    getLastHotkeyFailures: () => lastHotkeyFailures,
+    getLibrary,
+    setLibrary,
+    getWin,
+    getDeck,
+    getLastHotkeyFailures,
     persist,
     applyLoginItem,
     updateTrayMenu,
@@ -432,8 +352,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   registerDeleteIpc({
-    getLibrary: () => library,
-    getLastHotkeyFailures: () => lastHotkeyFailures,
+    getLibrary,
+    getLastHotkeyFailures,
     persist,
     soundHashes,
     soundsDir,
@@ -448,6 +368,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         settings?: unknown;
         scenes?: unknown;
       };
+      const library = getLibrary();
       if (Array.isArray(value.deletedIds)) {
         const ids = new Set(value.deletedIds.map((id) => String(id)));
         for (const sound of library.sounds) {

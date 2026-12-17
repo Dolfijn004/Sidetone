@@ -4,7 +4,8 @@ import { randomUUID } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { espeakRate, isWindows, parseEspeakVoices } from './linux.js';
-import { library, log, num, storeBuffer } from './ipc-library.js';
+import { getLibrary, log, storeBuffer } from './ipc-library-store.js';
+import { num } from './ipc-library.js';
 import { TTS_MAX_TEXT } from '../src/shared/helpers.js';
 
 let trackChild!: <T extends ChildProcess>(child: T) => T;
@@ -447,7 +448,7 @@ export function registerTtsIpc(deps: TtsIpcDeps): void {
     const stored = await storeBuffer(`${label}.wav`, Buffer.from(wav), true);
     if (!stored.sound) throw new Error('Could not save that voice line as audio.');
     stored.sound.name = label;
-    library.sounds.push(stored.sound);
+    getLibrary().sounds.push(stored.sound);
     await persist(false);
     return stored.sound;
   });

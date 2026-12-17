@@ -19,13 +19,20 @@ import { createUpdater, type UpdateState } from './updater.js';
 import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js';
 import { createDeck } from './deck.js';
 import {
+  getDeck,
+  getLastHotkeyFailures,
+  getLibrary,
+  getWin,
+  setDeck,
+  setLastHotkeyFailures,
+  setWin,
+  writing,
+} from './ipc-library-store.js';
+import {
   AUDIO_EXT,
   backupPath,
   buildSound,
-  deck,
   ensureDirs,
-  lastHotkeyFailures,
-  library,
   libraryPath,
   loadLibrary,
   log,
@@ -34,12 +41,7 @@ import {
   prettyName,
   purgeTrash,
   registerLibraryIpc,
-  setDeck,
-  setLastHotkeyFailures,
-  setWin,
   soundsDir,
-  win,
-  writing,
 } from './ipc-library.js';
 import { registerTtsIpc, ttsDir } from './ipc-tts.js';
 import { registerLinkIpc } from './ipc-link.js';
@@ -102,6 +104,7 @@ let tray: Tray | null = null;
 let quitting = false;
 
 function showWindow(): void {
+  const win = getWin();
   if (!win || win.isDestroyed()) {
     createWindow();
     return;
@@ -119,14 +122,14 @@ function applyLoginItem(): void {
     // The AppImage runs from a temporary mount, so point at the AppImage file.
     const exec = process.env.APPIMAGE || process.execPath;
     const args = process.env.APPIMAGE || app.isPackaged ? [] : [app.getAppPath()];
-    void setLinuxAutostart(library.settings.openAtLogin, exec, args).catch((err) => {
+    void setLinuxAutostart(getLibrary().settings.openAtLogin, exec, args).catch((err) => {
       log(`[login] could not update the startup entry: ${(err as Error).message}`);
     });
     return;
   }
   try {
     app.setLoginItemSettings({
-      openAtLogin: library.settings.openAtLogin,
+      openAtLogin: getLibrary().settings.openAtLogin,
       path: process.execPath,
       args: app.isPackaged ? [] : [app.getAppPath()],
       // Pin the registry value name instead of relying on the AUMID default,
@@ -140,25 +143,25 @@ function applyLoginItem(): void {
 
 function updateTrayMenu(): void {
   if (!tray) return;
-  const show = library.settings.showHotkey
-    ? `Show Sidetone (${library.settings.showHotkey})`
+  const show = getLibrary().settings.showHotkey
+    ? `Show Sidetone (${getLibrary().settings.showHotkey})`
     : 'Show Sidetone';
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: show, click: () => showWindow() },
-      { label: 'Stop all sounds', click: () => win?.webContents.send('sound:stop') },
-      { label: 'Start/stop recording', click: () => win?.webContents.send('record:toggle') },
+      { label: 'Stop all sounds', click: () => getWin()?.webContents.send('sound:stop') },
+      { label: 'Start/stop recording', click: () => getWin()?.webContents.send('record:toggle') },
       { type: 'separator' },
       {
         label: isWindows ? 'Start with Windows' : 'Start at login',
         type: 'checkbox',
-        checked: library.settings.openAtLogin,
+        checked: getLibrary().settings.openAtLogin,
         click: (item) => {
-          library.settings.openAtLogin = item.checked;
+          getLibrary().settings.openAtLogin = item.checked;
           applyLoginItem();
           void persist(false);
           updateTrayMenu();
-          win?.webContents.send('settings:changed', library.settings);
+          getWin()?.webContents.send('settings:changed', getLibrary().settings);
         },
       },
       { type: 'separator' },
@@ -258,6 +261,7 @@ function createTray(): void {
     }
     tray = new Tray(image.resize({ width: 16, height: 16 }));
     tray.on('click', () => {
+      const win = getWin();
       if (win?.isVisible()) win.hide();
       else showWindow();
     });
@@ -326,11 +330,12 @@ function reconcileHotkeys(): string[] {
     desired.set(key, { accel: trimmed, target, action, label });
   };
 
+  const library = getLibrary();
   if (library.settings.panicHotkey) {
     want(
       library.settings.panicHotkey,
       'panic',
-      () => win?.webContents.send('sound:stop'),
+      () => getWin()?.webContents.send('sound:stop'),
       `Stop everything (${library.settings.panicHotkey})`,
     );
   }
@@ -346,13 +351,13 @@ function reconcileHotkeys(): string[] {
     want(
       library.settings.recordHotkey,
       'record',
-      () => win?.webContents.send('record:toggle'),
+      () => getWin()?.webContents.send('record:toggle'),
       `Record (${library.settings.recordHotkey})`,
     );
   }
   for (const sound of library.sounds) {
     if (!sound.hotkey) continue;
-    want(sound.hotkey, sound.id, () => win?.webContents.send('sound:trigger', sound.id), `${sound.name} (${sound.hotkey})`);
+    want(sound.hotkey, sound.id, () => getWin()?.webContents.send('sound:trigger', sound.id), `${sound.name} (${sound.hotkey})`);
   }
 
   for (const [key, entry] of [...registeredHotkeys]) {
@@ -389,7 +394,7 @@ function persist(register = false): Promise<string[]> {
     ensureDirs();
     const file = libraryPath();
     const temp = `${file}.tmp`;
-    await fsp.writeFile(temp, JSON.stringify(library, null, 2), 'utf8');
+    await fsp.writeFile(temp, JSON.stringify(getLibrary(), null, 2), 'utf8');
     try {
       await fsp.copyFile(file, backupPath());
     } catch {
@@ -397,7 +402,7 @@ function persist(register = false): Promise<string[]> {
     }
     await fsp.rename(temp, file);
     if (register) setLastHotkeyFailures(reconcileHotkeys());
-    return lastHotkeyFailures;
+    return getLastHotkeyFailures();
   });
   writeChain = task.then(
     () => {},
@@ -410,12 +415,12 @@ function persist(register = false): Promise<string[]> {
 /** Pick up audio files that were dropped into the sounds folder while the app was closed. */
 async function scanSoundsFolder(): Promise<Sound[]> {
   ensureDirs();
-  const known = new Set(library.sounds.map((sound) => sound.file));
+  const known = new Set(getLibrary().sounds.map((sound) => sound.file));
   const created: Sound[] = [];
   for (const name of await fsp.readdir(soundsDir())) {
     if (!AUDIO_EXT.has(path.extname(name).toLowerCase()) || known.has(name)) continue;
     const sound = buildSound(randomUUID(), prettyName(name), name);
-    library.sounds.push(sound);
+    getLibrary().sounds.push(sound);
     created.push(sound);
   }
   if (created.length) {
@@ -448,14 +453,14 @@ function createWindow(): void {
   });
 
   setWin(created);
-  created.once('ready-to-show', () => win?.show());
+  created.once('ready-to-show', () => getWin()?.show());
   created.on('closed', () => {
     setWin(null);
   });
   created.on('close', (event) => {
-    if (quitting || !tray || !library.settings.closeToTray) return;
+    if (quitting || !tray || !getLibrary().settings.closeToTray) return;
     event.preventDefault();
-    win?.hide();
+    getWin()?.hide();
   });
 
   created.webContents.on('did-fail-load', (_event, code, description, url) => {
@@ -465,10 +470,12 @@ function createWindow(): void {
   created.webContents.on('render-process-gone', (_event, details) => {
     log(`[renderer-gone] ${details.reason}`);
     killChildren();
-    if (reloading || details.reason === 'clean-exit' || !win || win.isDestroyed()) return;
+    const current = getWin();
+    if (reloading || details.reason === 'clean-exit' || !current || current.isDestroyed()) return;
     reloading = true;
     setTimeout(() => {
       reloading = false;
+      const win = getWin();
       if (win && !win.isDestroyed()) win.reload();
     }, 600);
   });
@@ -495,16 +502,16 @@ function watchSoundsFolder(): void {
     const ext = path.extname(name).toLowerCase();
     if (!AUDIO_EXT.has(ext)) return;
     if (writing.has(name) || queued.has(name)) return;
-    if (library.sounds.some((sound) => sound.file === name)) return;
+    if (getLibrary().sounds.some((sound) => sound.file === name)) return;
 
     queued.add(name);
     setTimeout(() => {
       queued.delete(name);
       if (!fs.existsSync(path.join(dir, name))) return;
-      if (library.sounds.some((sound) => sound.file === name)) return;
+      if (getLibrary().sounds.some((sound) => sound.file === name)) return;
       const sound = buildSound(randomUUID(), prettyName(name), name);
-      library.sounds.push(sound);
-      void persist(false).then(() => win?.webContents.send('sounds:watched', sound));
+      getLibrary().sounds.push(sound);
+      void persist(false).then(() => getWin()?.webContents.send('sounds:watched', sound));
       log(`[watcher] picked up ${name}`);
     }, 500);
   });
@@ -558,7 +565,7 @@ function deviceLines(raw: unknown): string[] {
 /** A plain-text support report for the "Copy diagnostics" button. */
 function diagnosticsReport(devices: unknown): string {
   const update = updaterStateReader?.();
-  const settings = library.settings;
+  const settings = getLibrary().settings;
   const count = Array.isArray(devices) ? devices.length : 0;
   const updateLine = update
     ? `Update: ${update.status}, current ${update.currentVersion}, available ${
@@ -573,7 +580,7 @@ function diagnosticsReport(devices: unknown): string {
     `Electron: ${process.versions.electron} / Chromium ${process.versions.chrome}`,
     updateLine,
     `Update error: ${update?.error ?? 'none'}`,
-    `Sounds: ${library.sounds.length} | Scenes: ${library.scenes.length} | Missing files: ${
+    `Sounds: ${getLibrary().sounds.length} | Scenes: ${getLibrary().scenes.length} | Missing files: ${
       missingSoundIds().length
     }`,
     `Routing: board "${settings.boardDeviceLabel || 'system default'}", monitor "${
@@ -693,15 +700,16 @@ if (!app.requestSingleInstanceLock()) {
         userData: app.getPath('userData'),
         appVersion: app.getVersion(),
         log,
-        onState: (snapshot) => win?.webContents.send('deck:state', snapshot),
-        onAction: (action) => win?.webContents.send('deck:action', action),
+        onState: (snapshot) => getWin()?.webContents.send('deck:state', snapshot),
+        onAction: (action) => getWin()?.webContents.send('deck:action', action),
       }),
     );
     createWindow();
     createTray();
     updater.start();
     watchSoundsFolder();
-    if (lastHotkeyFailures.length) log(`[hotkeys] unavailable: ${lastHotkeyFailures.join(', ')}`);
+    const hotkeyFailures = getLastHotkeyFailures();
+    if (hotkeyFailures.length) log(`[hotkeys] unavailable: ${hotkeyFailures.join(', ')}`);
 
     app.on('activate', () => {
       showWindow();
@@ -714,7 +722,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('will-quit', () => {
-    deck?.shutdown();
+    getDeck()?.shutdown();
     setDeck(null);
     killChildren();
     tray?.destroy();

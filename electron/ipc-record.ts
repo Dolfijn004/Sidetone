@@ -2,17 +2,17 @@ import { dialog, ipcMain } from 'electron';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Sound } from '../src/shared/helpers.js';
+import { cleanCollectionName } from './ipc-library-pack.js';
 import {
   AUDIO_EXT_LIST,
-  cleanCollectionName,
   coversDir,
-  library,
+  getLibrary,
+  getWin,
   log,
   slug,
   soundsDir,
   storeBuffer,
-  win,
-} from './ipc-library.js';
+} from './ipc-library-store.js';
 
 export type RecordIpcDeps = {
   persist: (register?: boolean) => Promise<string[]>;
@@ -22,6 +22,7 @@ export function registerRecordIpc(deps: RecordIpcDeps): void {
   const { persist } = deps;
 
   ipcMain.handle('sounds:import', async () => {
+    const win = getWin();
     if (!win) return { created: [], skipped: 0 };
     const result = await dialog.showOpenDialog(win, {
       title: 'Add sounds',
@@ -44,7 +45,7 @@ export function registerRecordIpc(deps: RecordIpcDeps): void {
         log(`[import] ${filePath}: ${(err as Error).message}`);
       }
     }
-    library.sounds.push(...created);
+    getLibrary().sounds.push(...created);
     await persist(false);
     return { created, skipped };
   });
@@ -61,6 +62,7 @@ export function registerRecordIpc(deps: RecordIpcDeps): void {
     if (!stored.sound) throw new Error('That recording is not a supported audio format.');
     stored.sound.name = name;
     stored.sound.scene = scene;
+    const library = getLibrary();
     stored.sound.order = library.sounds.reduce((max, sound) => Math.max(max, sound.order ?? 0), -1) + 1;
     library.sounds.push(stored.sound);
     if (scene && !library.scenes.some((entry) => entry.toLowerCase() === scene.toLowerCase())) {
@@ -82,7 +84,7 @@ export function registerRecordIpc(deps: RecordIpcDeps): void {
         log(`[import-buffer] ${item.name}: ${(err as Error).message}`);
       }
     }
-    library.sounds.push(...created);
+    getLibrary().sounds.push(...created);
     await persist(false);
     return { created, skipped };
   });
@@ -107,8 +109,9 @@ export function registerRecordIpc(deps: RecordIpcDeps): void {
   });
 
   ipcMain.handle('sounds:relink', async (_event, id: unknown) => {
-    const sound = library.sounds.find((entry) => entry.id === String(id));
+    const sound = getLibrary().sounds.find((entry) => entry.id === String(id));
     if (!sound) throw new Error('That sound no longer exists.');
+    const win = getWin();
     if (!win) return null;
     const result = await dialog.showOpenDialog(win, {
       title: `Locate the audio for "${sound.name}"`,

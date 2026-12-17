@@ -1,10 +1,113 @@
-import { createHash } from 'node:crypto';
+import { app, type BrowserWindow } from 'electron';
+import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
+import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import type { Sound } from '../src/shared/helpers.js';
+import { normalizeLibrary } from './library-state.js';
+import { defaultSettings, type Library, type Sound } from '../src/shared/helpers.js';
+import type { DeckController } from './deck.js';
 
+export const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
+export const AUDIO_EXT_LIST = [...AUDIO_EXT].map((ext) => ext.slice(1));
 const PALETTE = ['#7c5cff', '#22b8cf', '#f76707', '#e64980', '#20c997', '#fab005', '#4c6ef5', '#fa5252', '#7048e8', '#15aabf'];
 const EMOJIS = ['🔊', '🎵', '😂', '💥', '🎺', '🥁', '👏', '🚨', '🐸', '🎉', '📣', '🤖'];
+
+export const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
+export const coversDir = () => path.join(app.getPath('userData'), 'covers');
+export const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
+export const backupPath = () => `${libraryPath()}.bak`;
+export const logPath = () => path.join(app.getPath('userData'), 'sidetone.log');
+
+export function log(message: string): void {
+  console.log(message);
+  try {
+    fs.mkdirSync(path.dirname(logPath()), { recursive: true });
+    if (fs.existsSync(logPath()) && fs.statSync(logPath()).size > 2 * 1024 * 1024) {
+      fs.copyFileSync(logPath(), `${logPath()}.1`);
+      fs.writeFileSync(logPath(), '');
+    }
+    fs.appendFileSync(logPath(), `${new Date().toISOString()} ${message}\n`);
+  } catch {
+    /* logging must never break the app */
+  }
+}
+
+export function ensureDirs(): void {
+  fs.mkdirSync(soundsDir(), { recursive: true });
+  fs.mkdirSync(coversDir(), { recursive: true });
+}
+
+let library: Library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+let deck: DeckController | null = null;
+let win: BrowserWindow | null = null;
+let lastHotkeyFailures: string[] = [];
+
+export const writing = new Set<string>();
+export const soundHashes = new Map<string, string>();
+
+export function getLibrary(): Library {
+  return library;
+}
+
+export function setLibrary(next: Library): void {
+  library = next;
+}
+
+export function getDeck(): DeckController | null {
+  return deck;
+}
+
+export function setDeck(next: DeckController | null): void {
+  deck = next;
+}
+
+export function getWin(): BrowserWindow | null {
+  return win;
+}
+
+export function setWin(next: BrowserWindow | null): void {
+  win = next;
+}
+
+export function getLastHotkeyFailures(): string[] {
+  return lastHotkeyFailures;
+}
+
+export function setLastHotkeyFailures(next: string[]): void {
+  lastHotkeyFailures = next;
+}
+
+export function loadLibrary(): void {
+  for (const candidate of [libraryPath(), backupPath()]) {
+    try {
+      library = normalizeLibrary(JSON.parse(fs.readFileSync(candidate, 'utf8')));
+      if (candidate !== libraryPath()) log(`[library] recovered from ${path.basename(candidate)}`);
+      return;
+    } catch {
+      /* try the backup next */
+    }
+  }
+  library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+}
+
+export function writeLibrarySync(): void {
+  ensureDirs();
+  const file = libraryPath();
+  const temp = `${file}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(library, null, 2), 'utf8');
+  try {
+    fs.copyFileSync(file, backupPath());
+  } catch {
+    /* first save */
+  }
+  fs.renameSync(temp, file);
+}
+
+export function missingSoundIds(): string[] {
+  return library.sounds
+    .filter((sound) => sound.file && !fileExists(path.join(soundsDir(), path.basename(sound.file))))
+    .map((sound) => sound.id);
+}
 
 export function slug(value: string): string {
   return (
@@ -58,6 +161,45 @@ export function fileExists(file: string): boolean {
   }
 }
 
-export function hashBytes(data: Buffer): string {
+function hashBytes(data: Buffer): string {
   return createHash('sha1').update(data).digest('hex');
+}
+
+type StoreResult = { sound: Sound | null; duplicate: Sound | null };
+
+/** SHA-1 of every stored file, computed lazily, so the same audio is never added twice. */
+async function findDuplicate(hash: string): Promise<Sound | null> {
+  for (const sound of library.sounds) {
+    if (!sound.file) continue;
+    const name = path.basename(sound.file);
+    let known = soundHashes.get(name);
+    if (!known) {
+      try {
+        known = hashBytes(await fsp.readFile(path.join(soundsDir(), name)));
+      } catch {
+        continue;
+      }
+      soundHashes.set(name, known);
+    }
+    if (known === hash) return sound;
+  }
+  return null;
+}
+
+export async function storeBuffer(originalName: string, data: Buffer, allowDuplicate = false): Promise<StoreResult> {
+  const ext = path.extname(originalName).toLowerCase();
+  if (!AUDIO_EXT.has(ext)) return { sound: null, duplicate: null };
+  const hash = hashBytes(data);
+  if (!allowDuplicate) {
+    const duplicate = await findDuplicate(hash);
+    if (duplicate) return { sound: null, duplicate };
+  }
+  ensureDirs();
+  const id = randomUUID();
+  const filename = `${slug(path.basename(originalName, ext))}-${id.slice(0, 8)}${ext}`;
+  writing.add(filename);
+  await fsp.writeFile(path.join(soundsDir(), filename), data);
+  soundHashes.set(filename, hash);
+  setTimeout(() => writing.delete(filename), 5000);
+  return { sound: buildSound(id, prettyName(originalName), filename), duplicate: null };
 }
