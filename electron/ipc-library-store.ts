@@ -40,6 +40,7 @@ export function ensureDirs(): void {
 }
 
 let library: Library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+let libraryRevision = 0;
 let deck: DeckController | null = null;
 let win: BrowserWindow | null = null;
 let lastHotkeyFailures: string[] = [];
@@ -62,8 +63,13 @@ export function getLibrary(): Library {
   return library;
 }
 
+export function getLibraryRevision(): number {
+  return libraryRevision;
+}
+
 export function setLibrary(next: Library): void {
   library = next;
+  libraryRevision += 1;
 }
 
 export function getDeck(): DeckController | null {

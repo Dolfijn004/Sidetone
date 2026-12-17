@@ -53,7 +53,7 @@ import {
   type WaveHit,
   type WaveView,
 } from './editor-wave.js';
-import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, updatePadDuration } from './renderer-core.js';
+import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, undoState, updatePadDuration } from './renderer-core.js';
 import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
@@ -1745,9 +1745,14 @@ export function loudnessPeak(sound: Sound): string {
   return sound.peak !== undefined && sound.peak > 0 ? `${(20 * Math.log10(sound.peak)).toFixed(1)} dBFS` : '—';
 }
 
-export async function undoDelete(token: string): Promise<void> {
+export async function undoDelete(token: string, generation?: number): Promise<void> {
+  if (generation !== undefined && generation !== undoState.generation) {
+    toast('That delete can no longer be undone — the library was replaced.', true);
+    return;
+  }
   try {
     const result = await window.api.undoDelete(token);
+    if (generation !== undefined && generation !== undoState.generation) return;
     state.hotkeyFailures = result.hotkeyFailures;
     if (!result.restored.length) {
       toast('That delete can no longer be undone — the file is already in the Recycle Bin.', true);
@@ -1791,9 +1796,21 @@ export async function deleteSound(sound: Sound): Promise<void> {
     stopCapture();
   }
   renderAll();
+  const generation = undoState.generation;
   toast(
     `Deleted “${sound.name}”`,
     false,
-    token ? { label: 'Undo', run: () => void undoDelete(token as string) } : undefined,
+    token
+      ? {
+          label: 'Undo',
+          run: () => {
+            if (generation !== undoState.generation) {
+              toast('That delete can no longer be undone — the library was replaced.', true);
+              return;
+            }
+            void undoDelete(token as string, generation);
+          },
+        }
+      : undefined,
   );
 }

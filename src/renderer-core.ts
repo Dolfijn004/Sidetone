@@ -77,6 +77,8 @@ export const peaks = new Map<string, Float32Array>();
 export const coverCache = new Map<string, string>();
 /** Changes whenever the library caches are cleared, so late async work can be dropped. */
 export const libraryCacheState = { generation: 0 };
+/** Changes when a restore replaces the library, so old delete toasts can no longer undo. */
+export const undoState = { generation: 0 };
 
 /** Drop the per-library caches after a profile or backup replaces the library. */
 export function clearLibraryCaches(): void {
@@ -443,6 +445,14 @@ export function toast(message: string, bad = false, action?: { label: string; ru
   }
   toastsEl.append(node);
   window.setTimeout(() => node.remove(), action ? 9000 : bad ? 6000 : 3200);
+}
+
+/** Drop open undo toasts after a restore; their delete token belongs to the old library. */
+export function invalidateUndoToasts(): void {
+  undoState.generation += 1;
+  for (const node of [...toastsEl.querySelectorAll('.toast')]) {
+    if (node.querySelector('.toastAction')) node.remove();
+  }
 }
 
 export const emojiSegmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });

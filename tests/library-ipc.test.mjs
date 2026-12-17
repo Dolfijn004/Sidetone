@@ -168,6 +168,21 @@ function profileManifest(overrides = {}) {
   };
 }
 
+async function restoredProfilePath(fileName = 'restored.sbprofile') {
+  const coverName = 'cover-abcdefabcdef.webp';
+  const manifest = profileManifest({
+    sounds: [{ ...profileManifest().sounds[0], file: 'restored.wav', cover: coverName }],
+  });
+  const profile = createProfile(
+    manifest,
+    new Map([['restored.wav', Buffer.from([1, 4, 9, 16])]]),
+    new Map([[coverName, Buffer.from('profile cover bytes', 'utf8')]]),
+  );
+  const filePath = path.join(documents, fileName);
+  await fsp.writeFile(filePath, profile);
+  return filePath;
+}
+
 test('library:get, delete and undo run through the registered handlers with real files', async () => {
   const root = freshData();
   try {
@@ -273,6 +288,67 @@ test('profile:restore replaces the library with real audio and cover Buffers', a
     const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
     assert.equal(onDisk.sounds[0].id, 'restored-sound');
     assert.equal(fs.existsSync(path.join(userData, 'backups')), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an undo token is final after a profile restore', async () => {
+  const root = freshData();
+  try {
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'Old horn.wav', data: new Uint8Array([7, 7, 7]) },
+    ]);
+    const [oldSound] = imported.created;
+    const oldFile = path.join(userData, 'sounds', oldSound.file);
+    const deleted = await invoke('library:deleteSound', oldSound.id);
+    assert.ok(deleted.token);
+    const trashDir = path.join(userData, 'trash', deleted.token);
+    const pendingFile = path.join(trashDir, oldSound.file);
+    assert.equal(fs.existsSync(pendingFile), true, 'the file waits in the undo folder');
+
+    const profilePath = await restoredProfilePath();
+    await invoke('profile:restore', { path: profilePath });
+
+    assert.equal(fs.existsSync(trashDir), false, 'the restore closed the pending delete');
+    assert.equal(trashed.includes(pendingFile), true, 'the pending file went to the Recycle Bin');
+    assert.equal(fs.existsSync(oldFile), false);
+
+    const undone = await invoke('library:undoDelete', deleted.token);
+    assert.deepEqual(undone.restored, []);
+    const library = await invoke('library:get');
+    assert.deepEqual(library.sounds.map((entry) => entry.id), ['restored-sound']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an undo token is final after a backup restore', async () => {
+  const root = freshData();
+  try {
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'Old horn.wav', data: new Uint8Array([8, 8, 8]) },
+    ]);
+    const [oldSound] = imported.created;
+    const deleted = await invoke('library:deleteSound', oldSound.id);
+    assert.ok(deleted.token);
+    const pendingFile = path.join(userData, 'trash', deleted.token, oldSound.file);
+    assert.equal(fs.existsSync(pendingFile), true);
+
+    const backupDir = path.join(userData, 'backups', 'restore-manual');
+    await fsp.mkdir(path.join(backupDir, 'sounds'), { recursive: true });
+    await fsp.writeFile(
+      path.join(backupDir, 'library.json'),
+      JSON.stringify(normalizeLibrary({ sounds: [] }), null, 2),
+      'utf8',
+    );
+    await invoke('backup:restore', { path: backupDir });
+
+    assert.equal(fs.existsSync(pendingFile), false);
+    assert.equal(trashed.includes(pendingFile), true);
+    const undone = await invoke('library:undoDelete', deleted.token);
+    assert.deepEqual(undone.restored, []);
+    assert.deepEqual((await invoke('library:get')).sounds, []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

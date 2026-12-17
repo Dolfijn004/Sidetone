@@ -1,4 +1,4 @@
-import { backupListEl, backupPanelEl, backupStatusEl, clearLibraryCaches, engine, h, markLibrarySynced, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packStatusEl, packSummaryEl, packTargetEl, packTargetRowEl, profileBackupBtn, profilePanelEl, profileRestoreGoBtn, profileStatusEl, profileSummaryEl, profileWarningsEl, save, saveState, searchInput, settleSaves, state, stopCapture, toast } from './renderer-core.js';
+import { backupListEl, backupPanelEl, backupStatusEl, clearLibraryCaches, engine, h, invalidateUndoToasts, markLibrarySynced, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packStatusEl, packSummaryEl, packTargetEl, packTargetRowEl, profileBackupBtn, profilePanelEl, profileRestoreGoBtn, profileStatusEl, profileSummaryEl, profileWarningsEl, save, saveState, searchInput, settleSaves, state, stopCapture, toast } from './renderer-core.js';
 import { closeAllPanels, closePanelsExcept, endEditorSession } from './renderer-editor.js';
 import { adoptSound, renderAll } from './renderer-library.js';
 import { cleanIpcError, formatBytes } from './renderer-link.js';
@@ -373,6 +373,7 @@ export async function applyRestoredLibrary(result: ProfileRestoreResult): Promis
   closeAllPanels();
   resetRoutingTransient();
   setSelecting(false);
+  invalidateUndoToasts();
   clearLibraryCaches();
   engine.clearCache();
   markLibrarySynced();

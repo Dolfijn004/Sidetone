@@ -27,6 +27,7 @@ import {
   type CoverIpcContext,
 } from './ipc-library-covers.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
+import { invalidatePendingDeletes } from './ipc-library-delete.js';
 
 const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
 
@@ -337,6 +338,9 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       throw err;
     }
 
+    // A restore replaces the library: open delete tokens are final now, and their
+    // files go to the Recycle Bin instead of reappearing in the restored library.
+    await invalidatePendingDeletes();
     ctx.applyLoginItem();
     ctx.updateTrayMenu();
     if (parsed.manifest.deck) ctx.getDeck()?.setProfile(parsed.manifest.deck);

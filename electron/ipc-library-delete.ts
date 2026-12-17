@@ -5,7 +5,12 @@ import * as path from 'node:path';
 import type { Library, Sound } from '../src/shared/helpers.js';
 
 type DeleteOutcome = { hotkeyFailures: string[]; token: string | null; count: number };
-type PendingDelete = { token: string; items: { sound: Sound; stored: string; index: number }[]; timer: NodeJS.Timeout };
+type PendingDelete = {
+  token: string;
+  items: { sound: Sound; stored: string; index: number }[];
+  timer: NodeJS.Timeout;
+  revision: number;
+};
 
 const pendingDeletes = new Map<string, PendingDelete>();
 const trashRoot = (): string => path.join(app.getPath('userData'), 'trash');
@@ -13,6 +18,7 @@ const UNDO_WINDOW_MS = 30_000;
 
 export type DeleteIpcContext = {
   getLibrary(): Library;
+  getLibraryRevision(): number;
   getLastHotkeyFailures(): string[];
   persist(register?: boolean): Promise<string[]>;
   soundHashes: Map<string, string>;
@@ -46,12 +52,37 @@ export async function purgeTrash(): Promise<void> {
   }
 }
 
+/** Move a pending delete to the OS Recycle Bin once the undo window has passed. */
+async function finalizeDelete(token: string): Promise<void> {
+  const pending = pendingDeletes.get(token);
+  if (!pending) return;
+  pendingDeletes.delete(token);
+  clearTimeout(pending.timer);
+  const dir = path.join(trashRoot(), token);
+  for (const item of pending.items) {
+    if (!item.stored) continue;
+    const file = path.join(dir, item.stored);
+    try {
+      await shell.trashItem(file);
+    } catch {
+      await fsp.unlink(file).catch(() => undefined);
+    }
+  }
+  await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
+/** A profile or backup restore replaces the library, so old delete tokens are final. */
+export async function invalidatePendingDeletes(): Promise<void> {
+  for (const token of [...pendingDeletes.keys()]) await finalizeDelete(token);
+}
+
 export function registerDeleteIpc(ctx: DeleteIpcContext): void {
   async function deleteSoundsById(ids: string[]): Promise<DeleteOutcome> {
     const wanted = new Set(ids);
     const removed = ctx.getLibrary().sounds.filter((sound) => wanted.has(sound.id));
     if (!removed.length) return { hotkeyFailures: ctx.getLastHotkeyFailures(), token: null, count: 0 };
 
+    const revision = ctx.getLibraryRevision();
     const indexes = new Map(ctx.getLibrary().sounds.map((sound, index) => [sound.id, index] as const));
     const token = randomUUID();
     const dir = path.join(trashRoot(), token);
@@ -80,7 +111,7 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
     ctx.getLibrary().sounds = ctx.getLibrary().sounds.filter((sound) => !wanted.has(sound.id));
     const timer = setTimeout(() => void finalizeDelete(token), UNDO_WINDOW_MS);
     timer.unref();
-    pendingDeletes.set(token, { token, items, timer });
+    pendingDeletes.set(token, { token, items, timer, revision });
     return {
       hotkeyFailures: await ctx.persist(removed.some((sound) => sound.hotkey)),
       token,
@@ -94,6 +125,11 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
   }> {
     const pending = pendingDeletes.get(token);
     if (!pending) return { hotkeyFailures: ctx.getLastHotkeyFailures(), restored: [] };
+    // A restore swaps the library: a token from before that swap is final.
+    if (pending.revision !== ctx.getLibraryRevision()) {
+      await finalizeDelete(pending.token);
+      return { hotkeyFailures: ctx.getLastHotkeyFailures(), restored: [] };
+    }
     pendingDeletes.delete(pending.token);
     clearTimeout(pending.timer);
     const dir = path.join(trashRoot(), pending.token);
@@ -111,25 +147,6 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
       hotkeyFailures: await ctx.persist(restored.some((entry) => entry.sound.hotkey)),
       restored,
     };
-  }
-
-  /** Move a pending delete to the OS Recycle Bin once the undo window has passed. */
-  async function finalizeDelete(token: string): Promise<void> {
-    const pending = pendingDeletes.get(token);
-    if (!pending) return;
-    pendingDeletes.delete(token);
-    clearTimeout(pending.timer);
-    const dir = path.join(trashRoot(), token);
-    for (const item of pending.items) {
-      if (!item.stored) continue;
-      const file = path.join(dir, item.stored);
-      try {
-        await shell.trashItem(file);
-      } catch {
-        await fsp.unlink(file).catch(() => undefined);
-      }
-    }
-    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
   }
 
   ipcMain.handle('library:deleteSound', async (_event, id: unknown) => deleteSoundsById([String(id)]));

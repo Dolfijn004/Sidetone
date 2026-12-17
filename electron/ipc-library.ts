@@ -15,6 +15,7 @@ import {
   getDeck,
   getLastHotkeyFailures,
   getLibrary,
+  getLibraryRevision,
   getWin,
   log,
   logPath,
@@ -132,6 +133,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
 
   registerDeleteIpc({
     getLibrary,
+    getLibraryRevision,
     getLastHotkeyFailures,
     persist,
     soundHashes,
