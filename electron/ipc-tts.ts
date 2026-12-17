@@ -4,8 +4,7 @@ import { randomUUID } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { espeakRate, isWindows, parseEspeakVoices } from './linux.js';
-import { getLibrary, log, storeBuffer } from './ipc-library-store.js';
-import { num } from './ipc-library.js';
+import { getLibrary, log, num, storeBuffer } from './ipc-library-store.js';
 import { TTS_MAX_TEXT } from '../src/shared/helpers.js';
 
 let trackChild!: <T extends ChildProcess>(child: T) => T;

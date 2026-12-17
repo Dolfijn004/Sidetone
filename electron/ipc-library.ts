@@ -26,9 +26,6 @@ import {
   writeLibrarySync,
 } from './ipc-library-store.js';
 
-export const num = (value: unknown, fallback: number): number =>
-  typeof value === 'number' && Number.isFinite(value) ? value : fallback;
-
 export type LibraryIpcDeps = {
   persist(register?: boolean): Promise<string[]>;
   applyLoginItem(): void;
