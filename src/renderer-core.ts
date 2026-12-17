@@ -80,7 +80,7 @@ export const libraryCacheState = { generation: 0 };
 /** Changes when a restore replaces the library, so old delete toasts can no longer undo. */
 export const undoState = { generation: 0 };
 
-/** Drop the per-library caches after a profile or backup replaces the library. */
+/** Drop the per-library caches after a restore or a pack import. */
 export function clearLibraryCaches(): void {
   libraryCacheState.generation += 1;
   peaks.clear();

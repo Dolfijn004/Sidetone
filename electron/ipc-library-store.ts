@@ -67,9 +67,18 @@ export function getLibraryRevision(): number {
   return libraryRevision;
 }
 
+/** Mark a successful library replacement, so pending deletes reject old tokens. */
+export function bumpLibraryRevision(): void {
+  libraryRevision += 1;
+}
+
+/** Restore the old revision when a failed restore rolls the library back. */
+export function setLibraryRevision(revision: number): void {
+  libraryRevision = revision;
+}
+
 export function setLibrary(next: Library): void {
   library = next;
-  libraryRevision += 1;
 }
 
 export function getDeck(): DeckController | null {

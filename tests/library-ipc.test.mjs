@@ -7,7 +7,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import test from 'node:test';
+import test, { after } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const { normalizeLibrary } = require('../dist/electron/library-state.js');
@@ -71,7 +71,11 @@ require.cache[electronEntry] = {
 // Run the cable handler on its Linux branch, so a Windows test machine never
 // starts the VB-CABLE download or setup. node:path is already loaded above and
 // keeps its native path rules.
+const originalPlatform = Object.getOwnPropertyDescriptor(process, 'platform');
 Object.defineProperty(process, 'platform', { value: 'linux' });
+after(() => {
+  if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
+});
 
 const { getLibrary, setLibrary, soundHashes } = require('../dist/electron/ipc-library-store.js');
 const { registerLibraryIpc } = require('../dist/electron/ipc-library.js');
@@ -293,9 +297,18 @@ test('profile:restore replaces the library with real audio and cover Buffers', a
   }
 });
 
-test('a failed profile restore puts adopted covers back', async () => {
+test('a failed profile restore puts adopted covers back and keeps undo valid', async () => {
   const root = freshData();
   try {
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'Keep me.wav', data: new Uint8Array([5, 5, 5]) },
+    ]);
+    const [deletedSound] = imported.created;
+    const deleted = await invoke('library:deleteSound', deletedSound.id);
+    assert.ok(deleted.token);
+    const pendingTrash = path.join(userData, 'trash', deleted.token);
+    assert.equal(fs.existsSync(pendingTrash), true);
+
     const existingCover = 'cover-0123456789ab.png';
     const newCover = 'cover-ffffffffffff.jpg';
     const oldCoverBytes = Buffer.from('old cover bytes', 'utf8');
@@ -333,6 +346,15 @@ test('a failed profile restore puts adopted covers back', async () => {
     assert.equal(fs.existsSync(path.join(userData, 'covers', newCover)), false, 'the new cover is gone');
     assert.deepEqual((await invoke('library:get')).sounds, [], 'the old library is still in place');
     assert.deepEqual(fs.readdirSync(path.join(userData, 'sounds')), [], 'the staged sound files are removed');
+    assert.equal(fs.existsSync(pendingTrash), true, 'a failed restore keeps the pending delete');
+    const undone = await invoke('library:undoDelete', deleted.token);
+    assert.equal(undone.restored.length, 1);
+    assert.equal(undone.restored[0].sound.id, deletedSound.id);
+    assert.deepEqual(
+      [...fs.readFileSync(path.join(userData, 'sounds', deletedSound.file))],
+      [5, 5, 5],
+      'the old sound is still undoable after the failed restore',
+    );
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

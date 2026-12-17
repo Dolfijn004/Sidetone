@@ -27,6 +27,7 @@ import {
 } from './ipc-library-covers.js';
 import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
+import { bumpLibraryRevision, getLibraryRevision, setLibraryRevision } from './ipc-library-store.js';
 import { invalidatePendingDeletes } from './ipc-library-delete.js';
 
 const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
@@ -257,6 +258,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
 
   async function restoreParsedProfile(parsed: ParsedProfile, source: string) {
     const previous = ctx.getLibrary();
+    const previousRevision = getLibraryRevision();
     const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
     const normalizedSettings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
     const deduped = dedupeGlobalHotkeys(normalizedSettings);
@@ -329,9 +331,13 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         scenes: sceneNames,
         settings,
       });
+      // Bump before the write so an undo cannot splice an old sound into the new
+      // library while persist() is running. A failed restore puts the revision back.
+      bumpLibraryRevision();
       await ctx.persist(true);
     } catch (err) {
       ctx.setLibrary(previous);
+      setLibraryRevision(previousRevision);
       for (const file of stagedFiles) {
         ctx.soundHashes.delete(file);
         await fsp.rm(path.join(ctx.soundsDir(), path.basename(file)), { force: true }).catch(() => undefined);
