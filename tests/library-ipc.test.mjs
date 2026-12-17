@@ -1,0 +1,307 @@
+// Registers the real library IPC handlers against a narrow Electron mock and a
+// temporary userData folder, so handler arguments, return values and files are
+// checked without starting Electron.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+
+const require = createRequire(import.meta.url);
+const { normalizeLibrary } = require('../dist/electron/library-state.js');
+const { createPack, PACK_FORMAT, PACK_VERSION } = require('../dist/electron/library-pack.js');
+const { createProfile, PROFILE_FORMAT, PROFILE_VERSION } = require('../dist/electron/profile-pack.js');
+const { defaultSettings } = require('../dist/src/shared/helpers.js');
+
+let userData = '';
+let documents = '';
+const handlers = new Map();
+const trashed = [];
+
+const electronMock = {
+  app: {
+    getPath(name) {
+      if (name === 'userData') return userData;
+      if (name === 'documents') return documents;
+      if (name === 'temp') return os.tmpdir();
+      return userData;
+    },
+    getVersion: () => '1.0.22',
+    getAppPath: () => process.cwd(),
+    isPackaged: false,
+  },
+  ipcMain: {
+    handle(channel, handler) {
+      if (handlers.has(channel)) throw new Error(`duplicate handler: ${channel}`);
+      handlers.set(channel, handler);
+    },
+    on(channel, handler) {
+      if (handlers.has(channel)) throw new Error(`duplicate handler: ${channel}`);
+      handlers.set(channel, handler);
+    },
+  },
+  shell: {
+    async trashItem(file) {
+      trashed.push(file);
+      await fsp.rm(file, { force: true });
+    },
+    openPath: async () => '',
+    showItemInFolder() {},
+    openExternal: async () => {},
+  },
+  clipboard: { writeText() {} },
+  dialog: {
+    showSaveDialog: async () => ({ canceled: true }),
+    showOpenDialog: async () => ({ canceled: true, filePaths: [] }),
+  },
+};
+
+const electronEntry = require.resolve('electron');
+require.cache[electronEntry] = {
+  id: electronEntry,
+  filename: electronEntry,
+  loaded: true,
+  children: [],
+  paths: [],
+  exports: electronMock,
+};
+
+// Run the cable handler on its Linux branch, so a Windows test machine never
+// starts the VB-CABLE download or setup. node:path is already loaded above and
+// keeps its native path rules.
+Object.defineProperty(process, 'platform', { value: 'linux' });
+
+const { getLibrary, setLibrary, soundHashes } = require('../dist/electron/ipc-library-store.js');
+const { registerLibraryIpc } = require('../dist/electron/ipc-library.js');
+const { registerRecordIpc } = require('../dist/electron/ipc-record.js');
+
+let failNextPersist = false;
+async function persist() {
+  if (failNextPersist) {
+    failNextPersist = false;
+    throw new Error('simulated write failure');
+  }
+  await fsp.mkdir(userData, { recursive: true });
+  const file = path.join(userData, 'library.json');
+  const temp = `${file}.tmp`;
+  await fsp.writeFile(temp, JSON.stringify(getLibrary(), null, 2), 'utf8');
+  await fsp.rename(temp, file);
+  return [];
+}
+
+registerLibraryIpc({
+  persist,
+  applyLoginItem() {},
+  updateTrayMenu() {},
+  showWindow() {},
+  ensureLinuxSink: async () => '',
+  linuxFuseReport: async () => ({ present: true, hint: '' }),
+  diagnosticsReport: () => '',
+  scanSoundsFolder: async () => [],
+});
+registerRecordIpc({ persist });
+
+async function invoke(channel, ...args) {
+  const handler = handlers.get(channel);
+  assert.ok(handler, `handler registered: ${channel}`);
+  return handler({ sender: { isDestroyed: () => true, send() {} } }, ...args);
+}
+
+function freshData() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-ipc-'));
+  userData = path.join(root, 'userData');
+  documents = path.join(root, 'documents');
+  fs.mkdirSync(path.join(userData, 'sounds'), { recursive: true });
+  fs.mkdirSync(path.join(userData, 'covers'), { recursive: true });
+  fs.mkdirSync(documents, { recursive: true });
+  setLibrary(normalizeLibrary({}));
+  soundHashes.clear();
+  trashed.length = 0;
+  return root;
+}
+
+function packSound(overrides = {}) {
+  return {
+    file: 'pack-horn.wav',
+    name: 'Pack horn',
+    emoji: '📣',
+    color: '#22b8cf',
+    volume: 1,
+    output: 'both',
+    playback: 'overlap',
+    toggle: false,
+    collection: 'Packed',
+    trimStart: 0,
+    trimEnd: 1,
+    loop: false,
+    favorite: false,
+    createdAt: 1700000000000,
+    duration: 1,
+    speed: 1,
+    normalize: false,
+    fadeIn: 0,
+    fadeOut: 0,
+    ...overrides,
+  };
+}
+
+function profileManifest(overrides = {}) {
+  return {
+    format: PROFILE_FORMAT,
+    version: PROFILE_VERSION,
+    app: 'Sidetone',
+    exportedAt: '2026-12-17T12:00:00.000Z',
+    settings: { ...defaultSettings(), masterVolume: 0.5 },
+    collections: ['Restored'],
+    sounds: [
+      {
+        id: 'restored-sound',
+        ...packSound({ file: 'restored.wav', name: 'Restored horn', collection: 'Restored' }),
+        hotkey: '',
+        order: 0,
+        plays: 3,
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test('library:get, delete and undo run through the registered handlers with real files', async () => {
+  const root = freshData();
+  try {
+    assert.deepEqual((await invoke('library:get')).sounds, []);
+
+    const bytes = new Uint8Array([0, 1, 2, 250, 255]);
+    const imported = await invoke('sounds:importBuffers', [{ name: 'Air horn.wav', data: bytes }]);
+    assert.equal(imported.created.length, 1);
+    assert.equal(imported.skipped, 0);
+    const [sound] = imported.created;
+    const stored = path.join(userData, 'sounds', sound.file);
+    assert.deepEqual([...fs.readFileSync(stored)], [...bytes]);
+
+    const library = await invoke('library:get');
+    assert.deepEqual(library.sounds.map((entry) => entry.id), [sound.id]);
+
+    const deleted = await invoke('library:deleteSound', sound.id);
+    assert.equal(deleted.count, 1);
+    assert.ok(deleted.token);
+    assert.equal(fs.existsSync(stored), false, 'the file left the sounds folder');
+    assert.equal((await invoke('library:get')).sounds.length, 0);
+
+    const undone = await invoke('library:undoDelete', deleted.token);
+    assert.equal(undone.restored.length, 1);
+    assert.equal(undone.restored[0].sound.id, sound.id);
+    assert.deepEqual([...fs.readFileSync(stored)], [...bytes], 'the file came back byte for byte');
+    assert.deepEqual((await invoke('library:get')).sounds.map((entry) => entry.id), [sound.id]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('library:importPack reads real Buffers and stores audio and covers', async () => {
+  const root = freshData();
+  try {
+    const audio = Buffer.from([10, 20, 30, 40]);
+    const cover = Buffer.from('fake png cover', 'utf8');
+    const coverName = 'cover-0123456789ab.png';
+    const pack = createPack(
+      {
+        format: PACK_FORMAT,
+        version: PACK_VERSION,
+        app: 'Sidetone',
+        exportedAt: '2026-12-17T12:00:00.000Z',
+        collections: ['Packed'],
+        sounds: [packSound({ cover: coverName })],
+      },
+      new Map([['pack-horn.wav', audio]]),
+      new Map([[coverName, cover]]),
+    );
+    const packPath = path.join(documents, 'test.sbpack');
+    await fsp.writeFile(packPath, pack);
+
+    const result = await invoke('library:importPack', {
+      path: packPath,
+      target: { mode: 'collection', collection: 'Shared' },
+    });
+    assert.equal(result.created.length, 1);
+    assert.equal(result.skipped, 0);
+    assert.deepEqual(result.collections, ['Shared']);
+    const [created] = result.created;
+    assert.equal(created.scene, 'Shared');
+    assert.equal(created.cover, coverName);
+    assert.deepEqual([...fs.readFileSync(path.join(userData, 'sounds', created.file))], [...audio]);
+    assert.deepEqual([...fs.readFileSync(path.join(userData, 'covers', coverName))], [...cover]);
+    const library = await invoke('library:get');
+    assert.deepEqual(library.scenes, ['Shared']);
+    assert.equal(library.sounds.length, 1);
+    assert.equal(library.sounds[0].id, created.id);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('profile:restore replaces the library with real audio and cover Buffers', async () => {
+  const root = freshData();
+  try {
+    const audio = Buffer.from([1, 4, 9, 16]);
+    const cover = Buffer.from('profile cover bytes', 'utf8');
+    const coverName = 'cover-abcdefabcdef.webp';
+    const manifest = profileManifest({
+      sounds: [{ ...profileManifest().sounds[0], file: 'restored.wav', cover: coverName }],
+    });
+    const profile = createProfile(
+      manifest,
+      new Map([['restored.wav', audio]]),
+      new Map([[coverName, cover]]),
+    );
+    const profilePath = path.join(documents, 'test.sbprofile');
+    await fsp.writeFile(profilePath, profile);
+
+    const result = await invoke('profile:restore', { path: profilePath });
+    assert.equal(result.restored, 1);
+    assert.equal(result.skipped, 0);
+    assert.equal(result.library.sounds.length, 1);
+    const [sound] = result.library.sounds;
+    assert.equal(sound.id, 'restored-sound');
+    assert.deepEqual(result.library.scenes, ['Restored']);
+    assert.equal(result.library.settings.masterVolume, 0.5);
+    assert.equal(sound.cover, coverName);
+    assert.deepEqual([...fs.readFileSync(path.join(userData, 'sounds', sound.file))], [...audio]);
+    assert.deepEqual([...fs.readFileSync(path.join(userData, 'covers', coverName))], [...cover]);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.equal(onDisk.sounds[0].id, 'restored-sound');
+    assert.equal(fs.existsSync(path.join(userData, 'backups')), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('deck:get without a deck returns the harmless off snapshot', async () => {
+  const root = freshData();
+  try {
+    const snapshot = await invoke('deck:get');
+    assert.equal(snapshot.enabled, false);
+    assert.equal(snapshot.status, 'off');
+    assert.equal(snapshot.device, null);
+    assert.equal(snapshot.pages.length, 1);
+    assert.equal(snapshot.pages[0].keys.length, 36);
+    assert.equal(snapshot.slots.length, 36);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('cable:install reports the Linux message without starting a driver install', async () => {
+  const root = freshData();
+  try {
+    const result = await invoke('cable:install');
+    assert.deepEqual(result, {
+      ok: false,
+      message: 'VB-CABLE is for Windows. On Linux Sidetone makes its own sink.',
+    });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
