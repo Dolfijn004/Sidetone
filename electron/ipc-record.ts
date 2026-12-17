@@ -2,7 +2,7 @@ import { dialog, ipcMain } from 'electron';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Sound } from '../src/shared/helpers.js';
-import { cleanCollectionName } from './ipc-library-pack.js';
+import { cleanCollectionName } from './ipc-library-covers.js';
 import {
   AUDIO_EXT_LIST,
   coversDir,

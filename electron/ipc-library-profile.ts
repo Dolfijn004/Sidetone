@@ -25,7 +25,7 @@ import {
   profileSoundFrom,
   uniqueCollections,
   type CoverIpcContext,
-} from './ipc-library-pack.js';
+} from './ipc-library-covers.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
 
 const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
