@@ -1744,14 +1744,14 @@ export function loudnessPeak(sound: Sound): string {
   return sound.peak !== undefined && sound.peak > 0 ? `${(20 * Math.log10(sound.peak)).toFixed(1)} dBFS` : '—';
 }
 
-export async function undoDelete(token: string, generation?: number): Promise<void> {
-  if (generation !== undefined && generation !== undoState.generation) {
+export async function undoDelete(token: string, generation: number): Promise<void> {
+  if (generation !== undoState.generation) {
     toast('That delete can no longer be undone — the library was replaced.', true);
     return;
   }
   try {
     const result = await window.api.undoDelete(token);
-    if (generation !== undefined && generation !== undoState.generation) return;
+    if (generation !== undoState.generation) return;
     state.hotkeyFailures = result.hotkeyFailures;
     if (!result.restored.length) {
       toast('That delete can no longer be undone — the file is already in the Recycle Bin.', true);
@@ -1795,21 +1795,11 @@ export async function deleteSound(sound: Sound): Promise<void> {
     stopCapture();
   }
   renderAll();
+  const undoToken = token;
   const generation = undoState.generation;
   toast(
     `Deleted “${sound.name}”`,
     false,
-    token
-      ? {
-          label: 'Undo',
-          run: () => {
-            if (generation !== undoState.generation) {
-              toast('That delete can no longer be undone — the library was replaced.', true);
-              return;
-            }
-            void undoDelete(token as string, generation);
-          },
-        }
-      : undefined,
+    undoToken ? { label: 'Undo', run: () => void undoDelete(undoToken, generation) } : undefined,
   );
 }

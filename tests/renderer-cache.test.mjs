@@ -44,6 +44,11 @@ function makeElement(tag = 'div') {
       listeners.get(type).push(fn);
     },
     removeEventListener() {},
+    click() {
+      for (const fn of listeners.get('click') ?? []) {
+        fn({ target: element, currentTarget: element, preventDefault() {}, stopPropagation() {} });
+      }
+    },
     setAttribute(name, value) {
       element.attributes[name] = String(value);
     },
@@ -185,6 +190,8 @@ after(() => {
 });
 
 const core = await import('../dist/renderer/renderer-core.js');
+const editor = await import('../dist/renderer/renderer-editor.js');
+const selection = await import('../dist/renderer/renderer-selection.js');
 const sharing = await import('../dist/renderer/renderer-sharing.js');
 
 test('loadCover does not cache a cover that arrives after a cache clear', async () => {
@@ -228,6 +235,62 @@ test('a restore removes old undo toasts', async () => {
   assert.equal(core.toastsEl.children.length, 1, 'only the undo toast is removed');
   assert.equal(core.toastsEl.children[0].querySelector('.toastAction'), null, 'the plain toast stays');
   assert.equal(core.toastsEl.children[0].children[0].textContent, 'Saved');
+});
+
+test('an undo from before a restore cannot run after it', async () => {
+  core.toastsEl.replaceChildren();
+  core.state.lib.sounds = [];
+  core.state.lib.scenes = [];
+  core.state.scene = 'all';
+  core.state.query = '';
+  core.state.editing = null;
+  let undoCalls = 0;
+  windowMock.api.undoDelete = async () => {
+    undoCalls += 1;
+    return { restored: [], hotkeyFailures: [] };
+  };
+  windowMock.api.deleteSound = async () => ({ token: 'old-token', hotkeyFailures: [] });
+
+  await editor.deleteSound({ id: 'old-1', name: 'Old horn' });
+  const undoButton = core.toastsEl.children[0]?.querySelector('.toastAction');
+  assert.ok(undoButton, 'the delete toast has an Undo button');
+  core.invalidateUndoToasts();
+  undoButton.click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(undoCalls, 0, 'the old undo never reaches the backend');
+  assert.match(core.toastsEl.children[0].children[0].textContent, /no longer be undone/);
+  core.toastsEl.replaceChildren();
+});
+
+test('a bulk undo from before a restore cannot run after it', async () => {
+  core.toastsEl.replaceChildren();
+  core.state.lib.sounds = [
+    { id: 'old-1', name: 'Old horn' },
+    { id: 'old-2', name: 'Old bell' },
+  ];
+  core.state.selected = new Set(['old-1', 'old-2']);
+  core.state.selecting = true;
+  core.state.editing = null;
+  let undoCalls = 0;
+  windowMock.api.undoDelete = async () => {
+    undoCalls += 1;
+    return { restored: [], hotkeyFailures: [] };
+  };
+  windowMock.api.deleteSounds = async () => ({ token: 'bulk-token', hotkeyFailures: [] });
+
+  await selection.deleteSelected();
+  const undoButton = core.toastsEl.children[0]?.querySelector('.toastAction');
+  assert.ok(undoButton, 'the bulk delete toast has an Undo button');
+  core.invalidateUndoToasts();
+  undoButton.click();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.equal(undoCalls, 0, 'the old bulk undo never reaches the backend');
+  assert.match(core.toastsEl.children[0].children[0].textContent, /no longer be undone/);
+  core.toastsEl.replaceChildren();
+  core.state.selected.clear();
+  core.state.selecting = false;
 });
 
 test('a pack import clears the cover cache before renderAll', async () => {

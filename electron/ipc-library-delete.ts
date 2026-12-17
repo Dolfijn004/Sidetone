@@ -6,7 +6,6 @@ import type { Library, Sound } from '../src/shared/helpers.js';
 
 type DeleteOutcome = { hotkeyFailures: string[]; token: string | null; count: number };
 type PendingDelete = {
-  token: string;
   items: { sound: Sound; stored: string; index: number }[];
   timer: NodeJS.Timeout;
   revision: number;
@@ -25,6 +24,18 @@ export type DeleteIpcContext = {
   soundsDir(): string;
 };
 
+async function discardTrashDir(dir: string, files: string[]): Promise<void> {
+  for (const file of files) {
+    const target = path.join(dir, file);
+    try {
+      await shell.trashItem(target);
+    } catch {
+      await fsp.unlink(target).catch(() => undefined);
+    }
+  }
+  await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+}
+
 /** Leftovers from a crash or a quit during an undo window still end up in the Recycle Bin. */
 export async function purgeTrash(): Promise<void> {
   let entries: string[] = [];
@@ -41,14 +52,7 @@ export async function purgeTrash(): Promise<void> {
     } catch {
       continue;
     }
-    for (const file of files) {
-      try {
-        await shell.trashItem(path.join(dir, file));
-      } catch {
-        await fsp.unlink(path.join(dir, file)).catch(() => undefined);
-      }
-    }
-    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+    await discardTrashDir(dir, files);
   }
 }
 
@@ -58,17 +62,10 @@ async function finalizeDelete(token: string): Promise<void> {
   if (!pending) return;
   pendingDeletes.delete(token);
   clearTimeout(pending.timer);
-  const dir = path.join(trashRoot(), token);
-  for (const item of pending.items) {
-    if (!item.stored) continue;
-    const file = path.join(dir, item.stored);
-    try {
-      await shell.trashItem(file);
-    } catch {
-      await fsp.unlink(file).catch(() => undefined);
-    }
-  }
-  await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
+  await discardTrashDir(
+    path.join(trashRoot(), token),
+    pending.items.map((item) => item.stored).filter((stored) => stored !== ''),
+  );
 }
 
 /** A profile or backup restore replaces the library, so old delete tokens are final. */
@@ -111,7 +108,7 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
     ctx.getLibrary().sounds = ctx.getLibrary().sounds.filter((sound) => !wanted.has(sound.id));
     const timer = setTimeout(() => void finalizeDelete(token), UNDO_WINDOW_MS);
     timer.unref();
-    pendingDeletes.set(token, { token, items, timer, revision });
+    pendingDeletes.set(token, { items, timer, revision });
     return {
       hotkeyFailures: await ctx.persist(removed.some((sound) => sound.hotkey)),
       token,
@@ -127,12 +124,12 @@ export function registerDeleteIpc(ctx: DeleteIpcContext): void {
     if (!pending) return { hotkeyFailures: ctx.getLastHotkeyFailures(), restored: [] };
     // A restore swaps the library: a token from before that swap is final.
     if (pending.revision !== ctx.getLibraryRevision()) {
-      await finalizeDelete(pending.token);
+      await finalizeDelete(token);
       return { hotkeyFailures: ctx.getLastHotkeyFailures(), restored: [] };
     }
-    pendingDeletes.delete(pending.token);
+    pendingDeletes.delete(token);
     clearTimeout(pending.timer);
-    const dir = path.join(trashRoot(), pending.token);
+    const dir = path.join(trashRoot(), token);
     const restored: { sound: Sound; index: number }[] = [];
     for (const item of [...pending.items].sort((a, b) => a.index - b.index)) {
       if (item.stored) {

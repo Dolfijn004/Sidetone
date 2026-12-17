@@ -1,4 +1,4 @@
-import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, stopCapture, toast } from './renderer-core.js';
+import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, stopCapture, toast, undoState } from './renderer-core.js';
 import { endEditorSession, renderEditor, undoDelete } from './renderer-editor.js';
 import { renderAll, renderGrid } from './renderer-library.js';
 
@@ -111,10 +111,12 @@ export async function deleteSelected(): Promise<void> {
   }
   setSelecting(false);
   renderAll();
+  const undoToken = token;
+  const generation = undoState.generation;
   toast(
     `Deleted ${ids.length} sound${ids.length === 1 ? '' : 's'}`,
     false,
-    token ? { label: 'Undo', run: () => void undoDelete(token as string) } : undefined,
+    undoToken ? { label: 'Undo', run: () => void undoDelete(undoToken, generation) } : undefined,
   );
 }
 

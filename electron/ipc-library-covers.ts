@@ -36,7 +36,16 @@ export async function adoptCovers(ctx: CoverIpcContext, covers: Map<string, Buff
   for (const [name, data] of covers) {
     if (path.basename(name) !== name || !COVER_FILE_RE.test(name)) continue;
     const file = path.join(ctx.coversDir(), name);
-    const before = await fsp.readFile(file).catch(() => null);
+    let before: Buffer | null;
+    try {
+      before = await fsp.readFile(file);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        ctx.log(`[cover] could not read ${name}: ${(err as Error).message}`);
+        continue;
+      }
+      before = null;
+    }
     try {
       await fsp.writeFile(file, data);
       names.add(name);
