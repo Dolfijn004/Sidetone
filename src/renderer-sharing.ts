@@ -1,10 +1,9 @@
 import { backupListEl, backupPanelEl, backupStatusEl, clearLibraryCaches, engine, h, invalidateUndoToasts, markLibrarySynced, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packStatusEl, packSummaryEl, packTargetEl, packTargetRowEl, profileBackupBtn, profilePanelEl, profileRestoreGoBtn, profileStatusEl, profileSummaryEl, profileWarningsEl, save, saveState, searchInput, settleSaves, state, stopCapture, toast } from './renderer-core.js';
 import { closeAllPanels, closePanelsExcept, endEditorSession } from './renderer-editor.js';
-import { adoptSound, renderAll } from './renderer-library.js';
+import { adoptSound, fillDuration, renderAll } from './renderer-library.js';
 import { cleanIpcError, formatBytes } from './renderer-link.js';
 import { effectiveSettings, refreshControls, refreshDevices, resetRoutingTransient } from './renderer-routing.js';
 import { setSelecting } from './renderer-selection.js';
-import { fillDuration } from './renderer.js';
 import type { BackupInfo, LibraryImportTarget, ProfileRestoreResult, Settings } from './types.js';
 
 // ---------------------------------------------------------- library sharing

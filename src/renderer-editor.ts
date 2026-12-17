@@ -54,12 +54,11 @@ import {
   type WaveView,
 } from './editor-wave.js';
 import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, undoState, updatePadDuration } from './renderer-core.js';
-import { measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
+import { fillDuration, measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
 import { closeBackup, closePack, closeProfile } from './renderer-sharing.js';
 import { closeTts, resetTtsState } from './renderer-tts.js';
-import { fillDuration } from './renderer.js';
 import type { PlaybackMode, Sound, SoundOutput } from './types.js';
 
 // ------------------------------------------------------------------- editor

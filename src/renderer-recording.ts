@@ -1,9 +1,8 @@
 import { editorEl, formatClock, h, isWindows, recordBarEl, recordBarSourceEl, recordChannelEl, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordSourceEl, recordSourceHintEl, recordStatusEl, recordTimeEl, save, state, stopCapture, toast } from './renderer-core.js';
 import { closePanelsExcept, openEditor } from './renderer-editor.js';
-import { adoptSound, renderAll } from './renderer-library.js';
+import { adoptSound, fillDuration, renderAll } from './renderer-library.js';
 import { cleanIpcError, formatBytes } from './renderer-link.js';
 import { refreshControls, refreshDevices } from './renderer-routing.js';
-import { fillDuration } from './renderer.js';
 import type { RecordChannel } from './types.js';
 
 // ---------------------------------------------------------------- recording

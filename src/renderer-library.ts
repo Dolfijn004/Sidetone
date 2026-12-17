@@ -88,6 +88,18 @@ export function resetLibraryTransient(): void {
   resetLibraryPreload();
 }
 
+/** Fill in a missing duration after a file was added without metadata. */
+export async function fillDuration(sound: Sound): Promise<void> {
+  if (sound.duration) return;
+  const buffer = await engine.getBuffer(sound, 'board');
+  if (buffer && !sound.duration) {
+    sound.duration = buffer.duration;
+    save();
+    renderGrid();
+    if (state.editing === sound.id) renderEditor();
+  }
+}
+
 /** Cancel a half-typed new collection, e.g. when another library is loaded. */
 export function resetNewCollection(): void {
   libraryState.pendingSceneSound = null;

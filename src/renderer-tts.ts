@@ -1,8 +1,7 @@
 import { $, TTS_LINUX_HINT, engine, h, isWindows, save, state, toast, ttsPanelEl, ttsRateEl, ttsTextEl, ttsVoiceEl, ttsVoiceHintEl } from './renderer-core.js';
 import { closePanelsExcept } from './renderer-editor.js';
-import { adoptSound, renderAll } from './renderer-library.js';
+import { adoptSound, fillDuration, renderAll } from './renderer-library.js';
 import { cleanIpcError } from './renderer-link.js';
-import { fillDuration } from './renderer.js';
 import { TTS_MAX_TEXT } from './types.js';
 import type { TtsRequest, TtsVoice } from './types.js';
 

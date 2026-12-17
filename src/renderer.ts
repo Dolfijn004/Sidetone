@@ -2,7 +2,7 @@ import { mountDeck } from './deck.js';
 import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearLibraryCaches, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, voicesEl } from './renderer-core.js';
 import { dropFileKind, isExternalFileDrag } from './drop-import.js';
 import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
-import { adoptSound, beginNewCollection, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, resetLibraryInteraction, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
+import { adoptSound, beginNewCollection, fillDuration, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, resetLibraryInteraction, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
 import { cancelLink, cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
 import { closeRecord, fillRecordSources, openRecord, recording, rememberRecordChannel, rememberRecordSource, startRecording, stopRecording, toggleRecording } from './renderer-recording.js';
 import { applyRouting, cableOutput, disableMic, effectiveSettings, enableMic, handleDeviceChange, handleMicLost, installCable, pumpMicMeter, refreshControls, refreshDevices, selectCable, updateWarning } from './renderer-routing.js';
@@ -10,7 +10,7 @@ import { assignHotkey, deleteSelected, favoriteSelected, globalHotkeyOwner, move
 import { closeBackup, closePack, closeProfile, exportLibrary, exportProfile, inspectLibraryPack, inspectProfile, openBackups, runPackImport, runProfileRestore } from './renderer-sharing.js';
 import { closeTts, loadTtsVoices, openTts, saveSpeak, speak } from './renderer-tts.js';
 import { defaultSettings } from './types.js';
-import type { ImportResult, LinkFormat, SortBy, Sound } from './types.js';
+import type { ImportResult, LinkFormat, SortBy } from './types.js';
 
 // ------------------------------------------------------------------- events
 
@@ -790,17 +790,6 @@ export async function refreshFromDisk(announce: boolean): Promise<void> {
     }
   } catch {
     /* the sounds folder may be temporarily unavailable */
-  }
-}
-
-export async function fillDuration(sound: Sound): Promise<void> {
-  if (sound.duration) return;
-  const buffer = await engine.getBuffer(sound, 'board');
-  if (buffer && !sound.duration) {
-    sound.duration = buffer.duration;
-    save();
-    renderGrid();
-    if (state.editing === sound.id) renderEditor();
   }
 }
 

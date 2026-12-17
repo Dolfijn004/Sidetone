@@ -1,8 +1,7 @@
 import { $, formatClock, h, linkDoneButton, linkFormatEl, linkPanelEl, linkPreviewEl, linkPreviewMetaEl, linkPreviewTitleEl, linkStatusEl, linkSuccessEl, linkSuccessMetaEl, linkSuccessTitleEl, linkUrlEl, save, spotifyBlockEl, spotifyCountEl, spotifyCoverEl, spotifyListEl, spotifyMetaEl, spotifyNameEl, state, toast } from './renderer-core.js';
 import { closePanelsExcept } from './renderer-editor.js';
-import { adoptSound, renderAll } from './renderer-library.js';
+import { adoptSound, fillDuration, renderAll } from './renderer-library.js';
 import { beginLinkJob, cancelLinkJob, finishLinkJob, invalidateLinkView, linkJobCurrent, linkRequestCurrent, type LinkActivity } from './link-session.js';
-import { fillDuration } from './renderer.js';
 import type { LinkFormat, Sound, SpotifyMatch, SpotifyPreview, SpotifyTrack } from './types.js';
 
 // ------------------------------------------------------------- link importer
