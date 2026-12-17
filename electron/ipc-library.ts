@@ -33,6 +33,7 @@ import { readStreamDockBoard } from './deck-import.js';
 import { installVbCable } from './vb-cable.js';
 import { isWindows } from './linux.js';
 import { COVER_FILE_RE } from './sound-fields.js';
+import { registerDeleteIpc } from './ipc-library-delete.js';
 import { buildSound, fileExists, hashBytes, prettyName, slug } from './ipc-library-store.js';
 import {
   cleanCollectionName,
@@ -43,6 +44,7 @@ import {
 
 export { buildSound, fileExists, prettyName, slug } from './ipc-library-store.js';
 export { cleanCollectionName } from './ipc-library-pack.js';
+export { purgeTrash } from './ipc-library-delete.js';
 
 export const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.oga', '.opus', '.flac', '.m4a', '.aac', '.webm']);
 export const AUDIO_EXT_LIST = [...AUDIO_EXT].map((ext) => ext.slice(1));
@@ -128,12 +130,8 @@ export function missingSoundIds(): string[] {
 }
 
 type StoreResult = { sound: Sound | null; duplicate: Sound | null };
-type DeleteOutcome = { hotkeyFailures: string[]; token: string | null; count: number };
-type PendingDelete = { token: string; items: { sound: Sound; stored: string; index: number }[]; timer: NodeJS.Timeout };
 
 export const soundHashes = new Map<string, string>();
-const pendingDeletes = new Map<string, PendingDelete>();
-const trashRoot = (): string => path.join(app.getPath('userData'), 'trash');
 const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
 
 /** SHA-1 of every stored file, computed lazily, so the same audio is never added twice. */
@@ -251,34 +249,6 @@ function backupStamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-');
 }
 
-export async function purgeTrash(): Promise<void> {
-  let entries: string[] = [];
-  try {
-    entries = await fsp.readdir(trashRoot());
-  } catch {
-    return;
-  }
-  for (const entry of entries) {
-    const dir = path.join(trashRoot(), entry);
-    let files: string[] = [];
-    try {
-      files = await fsp.readdir(dir);
-    } catch {
-      continue;
-    }
-    for (const file of files) {
-      try {
-        await shell.trashItem(path.join(dir, file));
-      } catch {
-        await fsp.unlink(path.join(dir, file)).catch(() => undefined);
-      }
-    }
-    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-  }
-}
-
-const UNDO_WINDOW_MS = 30_000;
-
 export type LibraryIpcDeps = {
   persist(register?: boolean): Promise<string[]>;
   applyLoginItem(): void;
@@ -301,93 +271,6 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     diagnosticsReport,
     scanSoundsFolder,
   } = deps;
-
-  async function deleteSoundsById(ids: string[]): Promise<DeleteOutcome> {
-    const wanted = new Set(ids);
-    const removed = library.sounds.filter((sound) => wanted.has(sound.id));
-    if (!removed.length) return { hotkeyFailures: lastHotkeyFailures, token: null, count: 0 };
-
-    const indexes = new Map(library.sounds.map((sound, index) => [sound.id, index] as const));
-    const token = randomUUID();
-    const dir = path.join(trashRoot(), token);
-    if (removed.some((sound) => sound.file)) await fsp.mkdir(dir, { recursive: true }).catch(() => undefined);
-
-    // The files wait in an app-side trash folder for the undo window, then move to the
-    // Windows Recycle Bin. Undo is therefore a rename, not a re-download.
-    const items: PendingDelete['items'] = [];
-    for (const sound of removed) {
-      const index = indexes.get(sound.id) ?? library.sounds.length;
-      const stored = sound.file ? path.basename(sound.file) : '';
-      if (!stored) {
-        items.push({ sound, stored: '', index });
-        continue;
-      }
-      try {
-        await fsp.rename(path.join(soundsDir(), stored), path.join(dir, stored));
-        items.push({ sound, stored, index });
-      } catch {
-        // The file was already gone; the library entry can still be restored.
-        items.push({ sound, stored: '', index });
-      }
-      soundHashes.delete(stored);
-    }
-
-    library.sounds = library.sounds.filter((sound) => !wanted.has(sound.id));
-    const timer = setTimeout(() => void finalizeDelete(token), UNDO_WINDOW_MS);
-    timer.unref();
-    pendingDeletes.set(token, { token, items, timer });
-    return {
-      hotkeyFailures: await persist(removed.some((sound) => sound.hotkey)),
-      token,
-      count: removed.length,
-    };
-  }
-
-  async function undoDeleteById(token: string): Promise<{
-    hotkeyFailures: string[];
-    restored: { sound: Sound; index: number }[];
-  }> {
-    const pending = pendingDeletes.get(token);
-    if (!pending) return { hotkeyFailures: lastHotkeyFailures, restored: [] };
-    pendingDeletes.delete(pending.token);
-    clearTimeout(pending.timer);
-    const dir = path.join(trashRoot(), pending.token);
-    const restored: { sound: Sound; index: number }[] = [];
-    for (const item of [...pending.items].sort((a, b) => a.index - b.index)) {
-      if (item.stored) {
-        await fsp.rename(path.join(dir, item.stored), path.join(soundsDir(), item.stored)).catch(() => undefined);
-      }
-      const index = Math.min(Math.max(0, item.index), library.sounds.length);
-      library.sounds.splice(index, 0, item.sound);
-      restored.push({ sound: item.sound, index });
-    }
-    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-    return {
-      hotkeyFailures: await persist(restored.some((entry) => entry.sound.hotkey)),
-      restored,
-    };
-  }
-
-  /** Move a pending delete to the OS Recycle Bin once the undo window has passed. */
-  async function finalizeDelete(token: string): Promise<void> {
-    const pending = pendingDeletes.get(token);
-    if (!pending) return;
-    pendingDeletes.delete(token);
-    clearTimeout(pending.timer);
-    const dir = path.join(trashRoot(), token);
-    for (const item of pending.items) {
-      if (!item.stored) continue;
-      const file = path.join(dir, item.stored);
-      try {
-        await shell.trashItem(file);
-      } catch {
-        await fsp.unlink(file).catch(() => undefined);
-      }
-    }
-    await fsp.rm(dir, { recursive: true, force: true }).catch(() => undefined);
-  }
-
-  /** Leftovers from a crash or a quit during an undo window still end up in the Recycle Bin. */
 
   ipcMain.handle('library:get', () => library);
 
@@ -1146,13 +1029,13 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     showWindow();
   });
 
-  ipcMain.handle('library:deleteSound', async (_event, id: unknown) => deleteSoundsById([String(id)]));
-
-  ipcMain.handle('library:deleteSounds', async (_event, ids: unknown) =>
-    deleteSoundsById(Array.isArray(ids) ? ids.map((id) => String(id)) : []),
-  );
-
-  ipcMain.handle('library:undoDelete', async (_event, token: unknown) => undoDeleteById(String(token)));
+  registerDeleteIpc({
+    getLibrary: () => library,
+    getLastHotkeyFailures: () => lastHotkeyFailures,
+    persist,
+    soundHashes,
+    soundsDir,
+  });
 
   // Last-chance save on window close: sendSync because the renderer is unloading.
   ipcMain.on('library:flushSync', (event, payload: unknown) => {
