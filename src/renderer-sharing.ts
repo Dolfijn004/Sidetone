@@ -217,6 +217,7 @@ export async function runPackImport(): Promise<void> {
         : 'Nothing could be imported from that pack.';
       return;
     }
+    clearLibraryCaches();
     renderAll();
     for (const sound of result.created) void fillDuration(sound);
     save();
