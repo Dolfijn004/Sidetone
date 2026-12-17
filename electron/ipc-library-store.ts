@@ -42,6 +42,17 @@ let deck: DeckController | null = null;
 let win: BrowserWindow | null = null;
 let lastHotkeyFailures: string[] = [];
 
+export type StoreResult = { sound: Sound | null; duplicate: Sound | null };
+
+/** Shared fields for the IPC groups that read and store library data. */
+export type StoreIpcContext = {
+  getLibrary(): Library;
+  getWin(): BrowserWindow | null;
+  persist(register?: boolean): Promise<string[]>;
+  soundsDir(): string;
+  storeBuffer(originalName: string, data: Buffer, allowDuplicate?: boolean): Promise<StoreResult>;
+};
+
 export const writing = new Set<string>();
 export const soundHashes = new Map<string, string>();
 
@@ -164,8 +175,6 @@ export function fileExists(file: string): boolean {
 function hashBytes(data: Buffer): string {
   return createHash('sha1').update(data).digest('hex');
 }
-
-type StoreResult = { sound: Sound | null; duplicate: Sound | null };
 
 /** SHA-1 of every stored file, computed lazily, so the same audio is never added twice. */
 async function findDuplicate(hash: string): Promise<Sound | null> {

@@ -1,4 +1,4 @@
-import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron';
+import { app, dialog, ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
@@ -26,6 +26,7 @@ import {
   uniqueCollections,
   type CoverIpcContext,
 } from './ipc-library-pack.js';
+import type { StoreIpcContext } from './ipc-library-store.js';
 
 const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
 
@@ -74,23 +75,14 @@ function backupStamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-');
 }
 
-export type ProfileIpcContext = CoverIpcContext & {
-  getLibrary(): Library;
+export type ProfileIpcContext = CoverIpcContext & StoreIpcContext & {
   setLibrary(next: Library): void;
-  getWin(): BrowserWindow | null;
   getDeck(): DeckController | null;
   getLastHotkeyFailures(): string[];
-  persist(register?: boolean): Promise<string[]>;
   applyLoginItem(): void;
   updateTrayMenu(): void;
-  soundsDir(): string;
   audioExt: Set<string>;
   soundHashes: Map<string, string>;
-  storeBuffer(
-    originalName: string,
-    data: Buffer,
-    allowDuplicate?: boolean,
-  ): Promise<{ sound: Sound | null; duplicate: Sound | null }>;
 };
 
 export function registerProfileIpc(ctx: ProfileIpcContext): void {

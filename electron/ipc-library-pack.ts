@@ -1,7 +1,7 @@
-import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
+import { app, dialog, ipcMain } from 'electron';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import type { Library, Sound } from '../src/shared/helpers.js';
+import type { Sound } from '../src/shared/helpers.js';
 import {
   createPack,
   MAX_PACK_BYTES,
@@ -14,7 +14,7 @@ import {
 import type { ProfileSound } from './profile-pack.js';
 import { normalizeSound } from './library-state.js';
 import { COVER_FILE_RE } from './sound-fields.js';
-import { fileExists } from './ipc-library-store.js';
+import { fileExists, type StoreIpcContext } from './ipc-library-store.js';
 
 export function packSoundFrom(sound: Sound): PackSound {
   return {
@@ -115,17 +115,7 @@ export function availableCover(ctx: CoverIpcContext, cover: string | undefined, 
   return '';
 }
 
-export type PackIpcContext = CoverIpcContext & {
-  getLibrary(): Library;
-  getWin(): BrowserWindow | null;
-  persist(register?: boolean): Promise<string[]>;
-  soundsDir(): string;
-  storeBuffer(
-    originalName: string,
-    data: Buffer,
-    allowDuplicate?: boolean,
-  ): Promise<{ sound: Sound | null; duplicate: Sound | null }>;
-};
+export type PackIpcContext = CoverIpcContext & StoreIpcContext;
 
 export function registerPackIpc(ctx: PackIpcContext): void {
   ipcMain.handle('library:export', async (_event, payload: unknown) => {
