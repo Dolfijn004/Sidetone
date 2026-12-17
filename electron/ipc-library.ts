@@ -29,21 +29,6 @@ import {
   writeLibrarySync,
 } from './ipc-library-store.js';
 
-export {
-  AUDIO_EXT,
-  backupPath,
-  buildSound,
-  ensureDirs,
-  libraryPath,
-  loadLibrary,
-  log,
-  logPath,
-  missingSoundIds,
-  prettyName,
-  soundsDir,
-} from './ipc-library-store.js';
-export { purgeTrash } from './ipc-library-delete.js';
-
 export const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 

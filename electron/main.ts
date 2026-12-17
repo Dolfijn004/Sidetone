@@ -19,30 +19,28 @@ import { createUpdater, type UpdateState } from './updater.js';
 import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js';
 import { createDeck } from './deck.js';
 import {
-  getDeck,
-  getLastHotkeyFailures,
-  getLibrary,
-  getWin,
-  setDeck,
-  setLastHotkeyFailures,
-  setWin,
-  writing,
-} from './ipc-library-store.js';
-import {
   AUDIO_EXT,
   backupPath,
   buildSound,
   ensureDirs,
+  getDeck,
+  getLastHotkeyFailures,
+  getLibrary,
+  getWin,
   libraryPath,
   loadLibrary,
   log,
   logPath,
   missingSoundIds,
   prettyName,
-  purgeTrash,
-  registerLibraryIpc,
+  setDeck,
+  setLastHotkeyFailures,
+  setWin,
   soundsDir,
-} from './ipc-library.js';
+  writing,
+} from './ipc-library-store.js';
+import { purgeTrash } from './ipc-library-delete.js';
+import { registerLibraryIpc } from './ipc-library.js';
 import { registerTtsIpc, ttsDir } from './ipc-tts.js';
 import { registerLinkIpc } from './ipc-link.js';
 import { registerRecordIpc } from './ipc-record.js';
