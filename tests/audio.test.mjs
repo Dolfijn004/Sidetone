@@ -9,6 +9,7 @@ if (!globalThis.window) globalThis.window = { setTimeout: (fn) => setTimeout(fn,
 
 const close = (actual, expected, epsilon = 1e-9) =>
   assert.ok(Math.abs(actual - expected) <= epsilon, `${actual} is not within ${epsilon} of ${expected}`);
+const eventTime = (event) => (event[0] === 'cancel' ? event[1] : event[2]);
 
 function engineWith(settings, { ducked = false } = {}) {
   const engine = new AudioEngine(async () => new ArrayBuffer(0));
@@ -322,6 +323,149 @@ test('a looping preview wraps inside the trimmed region', async () => {
   close(engine.previewFraction(), 0.55);
   ctx.currentTime = 7;
   close(engine.previewFraction(), 0.45, 1e-9);
+});
+
+test('updating volume changes the preview gain in place and keeps the playhead', async () => {
+  const { engine, ctx, sources, gains } = previewHarness();
+  await engine.preview(previewTestSound({ volume: 1 }), { from: 0.2 });
+  const [source] = sources;
+  const gain = gains[0];
+  ctx.currentTime = 3;
+  close(engine.previewFraction(), 0.5);
+
+  assert.equal(engine.updatePreview(previewTestSound({ volume: 0.4 })), true);
+  assert.equal(sources.length, 1, 'no new source is made');
+  assert.equal(source.stopped, null, 'the playing source is not stopped');
+  assert.equal(engine.isPreviewing(), true);
+  close(engine.previewFraction(), 0.5);
+  const events = gain.gain.events.filter((event) => eventTime(event) >= 3);
+  assert.deepEqual(events.slice(0, 3), [
+    ['cancel', 3],
+    ['set', 1, 3],
+    ['ramp', 0.4, 3.02],
+  ], 'the gain starts at its current value and moves smoothly to the new volume');
+  ctx.currentTime = 4;
+  close(engine.previewFraction(), 0.6, 1e-9, 'the playhead keeps moving from the same position');
+});
+
+test('rapid preview updates hold the real gain when the browser supports cancelAndHoldAtTime', async () => {
+  const { engine, ctx, sources, gains } = previewHarness();
+  await engine.preview(previewTestSound({ volume: 1 }), { from: 0.2 });
+  const [source] = sources;
+  const gain = gains[0];
+  gain.gain.cancelAndHoldAtTime = (time) => gain.gain.events.push(['hold', time]);
+  ctx.currentTime = 3;
+  gain.gain.events.length = 0;
+
+  assert.equal(engine.updatePreview(previewTestSound({ volume: 0.4 })), true);
+  assert.equal(sources.length, 1, 'no new source is made');
+  assert.equal(source.stopped, null, 'the playing source is not stopped');
+  assert.deepEqual(
+    gain.gain.events,
+    [
+      ['hold', 3],
+      ['ramp', 0.4, 3.02],
+    ],
+    'the held gain ramps to the new volume instead of jumping back to the old target',
+  );
+
+  ctx.currentTime = 3.016;
+  gain.gain.events.length = 0;
+  assert.equal(engine.updatePreview(previewTestSound({ volume: 0.2 })), true);
+  assert.deepEqual(gain.gain.events, [
+    ['hold', 3.016],
+    ['ramp', 0.2, 3.036],
+  ], 'a second update in the middle of the ramp holds again');
+});
+
+test('updating speed keeps the source and continues from the same position at the new rate', async () => {
+  const { engine, ctx, sources } = previewHarness();
+  await engine.preview(previewTestSound({ speed: 1 }), { from: 0.2 });
+  const [source] = sources;
+  ctx.currentTime = 2;
+  close(engine.previewFraction(), 0.4);
+
+  assert.equal(engine.updatePreview(previewTestSound({ speed: 2 })), true);
+  assert.equal(sources.length, 1, 'no new source is made');
+  assert.equal(source.stopped, null, 'the playing source is not stopped');
+  assert.equal(source.playbackRate.value, 2);
+  close(engine.previewFraction(), 0.4);
+  ctx.currentTime = 3;
+  close(engine.previewFraction(), 0.6, 1e-9, 'one wall second at 2x advances two source seconds');
+});
+
+test('updating loudness matching changes the preview gain in place', async () => {
+  const { engine, ctx, sources, gains } = previewHarness();
+  const measured = { lufs: -22, peak: 0.5 };
+  await engine.preview(previewTestSound({ ...measured, normalize: true, volume: 1 }), { from: 0.2 });
+  const gain = gains[0];
+  const startLevel = gain.gain.events.find((event) => event[0] === 'set')[1];
+  assert.ok(startLevel > 1, 'loudness matching adds gain');
+  ctx.currentTime = 3;
+
+  assert.equal(engine.updatePreview(previewTestSound({ ...measured, normalize: false, volume: 1 })), true);
+  assert.equal(sources.length, 1, 'no new source is made');
+  const events = gain.gain.events.filter((event) => eventTime(event) >= 3);
+  assert.deepEqual(events.slice(0, 3), [
+    ['cancel', 3],
+    ['set', startLevel, 3],
+    ['ramp', 1, 3.02],
+  ]);
+});
+
+test('updating fades rewrites only the remaining preview envelope', async () => {
+  const { engine, ctx, sources, gains } = previewHarness();
+  await engine.preview(previewTestSound({ volume: 0.8 }), { from: 0.2 });
+  const gain = gains[0];
+  ctx.currentTime = 3;
+
+  assert.equal(engine.updatePreview(previewTestSound({ volume: 0.8, fadeIn: 1000, fadeOut: 2000 })), true);
+  assert.equal(sources.length, 1);
+  const scheduled = gain.gain.events.filter((event) => eventTime(event) >= 3);
+  assert.deepEqual(scheduled, [
+    ['cancel', 3],
+    ['set', 0.8, 3],
+    ['ramp', 0.8, 3.02],
+    ['set', 0.8, 6],
+    ['ramp', 0.0001, 8],
+  ], 'the fade-out lands at the trim end from the current position');
+
+  ctx.currentTime = 7;
+  gain.gain.events.length = 0;
+  assert.equal(engine.updatePreview(previewTestSound({ volume: 0.5, fadeIn: 1000, fadeOut: 4000 })), true);
+  const fadeOutEvents = gain.gain.events.filter((event) => eventTime(event) >= 7);
+  assert.equal(fadeOutEvents[0][0], 'cancel');
+  assert.ok(
+    fadeOutEvents.some((event) => event[0] === 'ramp' && Math.abs(event[1] - 0.125) < 1e-9),
+    'an active fade-out follows the new fade length and volume',
+  );
+  assert.ok(
+    fadeOutEvents.some((event) => event[0] === 'ramp' && event[1] === 0.0001 && Math.abs(event[2] - 8) < 1e-9),
+    'it still ends at the trim end',
+  );
+});
+
+test('updating a looping preview keeps its loop position', async () => {
+  const { engine, ctx, sources } = previewHarness();
+  const looped = { trimStart: 0.25, trimEnd: 0.75, loop: true };
+  await engine.preview(previewTestSound(looped), {});
+  ctx.currentTime = 3;
+  close(engine.previewFraction(), 0.55);
+
+  assert.equal(engine.updatePreview(previewTestSound({ ...looped, speed: 2 })), true);
+  assert.equal(sources.length, 1);
+  close(engine.previewFraction(), 0.55);
+  ctx.currentTime = 3.5;
+  close(engine.previewFraction(), 0.65);
+});
+
+test('an update for another sound or without a preview is ignored', async () => {
+  const { engine } = previewHarness();
+  assert.equal(engine.updatePreview(previewTestSound()), false, 'nothing is playing');
+  await engine.preview(previewTestSound(), {});
+  assert.equal(engine.updatePreview(previewTestSound({ id: 'other' })), false, 'another sound does not touch this preview');
+  engine.stopPreview();
+  assert.equal(engine.updatePreview(previewTestSound()), false, 'a stopped preview is gone');
 });
 
 test('an automatic preview stops after its short limit', async () => {

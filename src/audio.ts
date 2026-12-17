@@ -58,12 +58,16 @@ type PreviewState = {
   source: AudioBufferSourceNode;
   gain: GainNode;
   ctx: DeviceContext;
+  buffer: AudioBuffer;
   startedAt: number;
   begin: number;
   loopStart: number;
   loopEnd: number;
   loop: boolean;
   speed: number;
+  level: number;
+  fadeIn: number;
+  fadeOut: number;
   duration: number;
   soundId: string;
   token: number;
@@ -76,6 +80,9 @@ type PlaybackVoice = {
   begin: number;
   endAt: number;
   speed: number;
+  level: number;
+  fadeIn: number;
+  fadeOut: number;
 };
 
 function playOptions(sound: Sound): PlayOptions {
@@ -90,6 +97,40 @@ function playOptions(sound: Sound): PlayOptions {
     trimStart: sound.trimStart,
     trimEnd: sound.trimEnd,
   };
+}
+
+const clampSpeed = (value: number): number =>
+  Math.max(0.25, Math.min(4, Number.isFinite(value) && value > 0 ? value : 1));
+const clampFade = (value: number): number =>
+  Math.max(0, Math.min(5, Number.isFinite(value) ? value : 0));
+
+type EnvelopeGeometry = {
+  totalWall: number;
+  offsetWall: number;
+  remainingWall: number;
+  fadeInSeconds: number;
+  fadeOutStart: number;
+  fadeOutAt: number;
+};
+
+/** Fade positions in wall-clock seconds for one source position in a trimmed clip. */
+function envelopeGeometry(
+  trimBegin: number,
+  endAt: number,
+  speed: number,
+  fadeIn: number,
+  fadeOut: number,
+  loop: boolean,
+  pos: number,
+): EnvelopeGeometry {
+  const totalWall = Math.max(0.02, (endAt - trimBegin) / speed);
+  const bounded = Math.max(trimBegin, Math.min(endAt, pos));
+  const offsetWall = Math.max(0, (bounded - trimBegin) / speed);
+  const remainingWall = Math.max(0.02, (endAt - bounded) / speed);
+  const fadeInSeconds = fadeIn > 0 ? Math.min(fadeIn, totalWall * 0.9) : 0;
+  const fadeOutEnabled = !loop && fadeOut > 0 && totalWall > 0.08;
+  const fadeOutStart = fadeOutEnabled ? Math.max(fadeInSeconds, totalWall - fadeOut) : Number.POSITIVE_INFINITY;
+  return { totalWall, offsetWall, remainingWall, fadeInSeconds, fadeOutStart, fadeOutAt: fadeOutStart - offsetWall };
 }
 
 /**
@@ -305,19 +346,128 @@ export class AudioEngine {
     return this.previewState !== null;
   }
 
-  /** The preview position as a fraction of the file, or null when nothing previews. */
-  previewFraction(): number | null {
-    const state = this.previewState;
-    if (!state) return null;
-    const elapsed = Math.max(0, state.ctx.currentTime - state.startedAt) * state.speed;
+  private previewPosition(state: PreviewState, now = state.ctx.currentTime): number {
+    const elapsed = Math.max(0, now - state.startedAt) * state.speed;
     let pos = state.begin + elapsed;
     if (state.loop) {
       const span = Math.max(0.02, state.loopEnd - state.loopStart);
       if (pos >= state.loopEnd) pos = state.loopStart + ((pos - state.loopStart) % span);
-    } else if (pos >= state.loopEnd) {
-      return null;
     }
+    return pos;
+  }
+
+  /** The preview position as a fraction of the file, or null when nothing previews. */
+  previewFraction(): number | null {
+    const state = this.previewState;
+    if (!state) return null;
+    const pos = this.previewPosition(state);
+    if (!state.loop && pos >= state.loopEnd) return null;
     return Math.max(0, Math.min(1, pos / Math.max(0.001, state.duration)));
+  }
+
+  /** The gain the current envelope gives at a source position, in buffer seconds. */
+  private previewGainAt(state: PreviewState, pos: number): number {
+    const geo = envelopeGeometry(state.loopStart, state.loopEnd, state.speed, state.fadeIn, state.fadeOut, state.loop, pos);
+    let value = state.level;
+    if (geo.fadeInSeconds > 0 && geo.offsetWall < geo.fadeInSeconds) {
+      value = Math.max(0.0001, Math.min(state.level, state.level * (geo.offsetWall / geo.fadeInSeconds)));
+    }
+    if (geo.fadeOutAt <= 0) {
+      const left = Math.max(0, geo.totalWall - geo.offsetWall);
+      const span = Math.max(0.001, geo.totalWall - geo.fadeOutStart);
+      value = Math.min(value, Math.max(0.0001, state.level * Math.min(1, left / span)));
+    }
+    return Math.max(0.0001, value);
+  }
+
+  /** Rebuild the remaining fade envelope from the current position without a new source. */
+  private reschedulePreviewGain(state: PreviewState, pos: number, currentGain: number, now: number): void {
+    const param = state.gain.gain;
+    const holdParam = param as AudioParam & { cancelAndHoldAtTime?: (time: number) => void };
+    const geo = envelopeGeometry(state.loopStart, state.loopEnd, state.speed, state.fadeIn, state.fadeOut, state.loop, pos);
+    const fadeInLeft = Math.max(0, geo.fadeInSeconds - geo.offsetWall);
+    let held = false;
+    try {
+      if (typeof holdParam.cancelAndHoldAtTime === 'function') {
+        holdParam.cancelAndHoldAtTime(now);
+        held = true;
+      } else {
+        param.cancelScheduledValues(now);
+      }
+    } catch {
+      try {
+        param.cancelScheduledValues(now);
+      } catch {
+        /* ignore */
+      }
+    }
+    if (!held) param.setValueAtTime(currentGain, now);
+    if (fadeInLeft > 0) {
+      param.linearRampToValueAtTime(state.level, now + fadeInLeft);
+      if (geo.fadeOutAt < geo.remainingWall) {
+        if (geo.fadeOutAt > fadeInLeft) param.setValueAtTime(state.level, now + geo.fadeOutAt);
+        param.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
+      }
+      return;
+    }
+    if (geo.fadeOutAt < geo.remainingWall) {
+      if (geo.fadeOutAt <= 0) {
+        const span = Math.max(0.001, geo.totalWall - geo.fadeOutStart);
+        const left = Math.max(0, geo.totalWall - geo.offsetWall);
+        const target = Math.max(0.0001, state.level * Math.min(1, left / span));
+        const smooth = Math.min(0.02, Math.max(0.001, geo.remainingWall * 0.5));
+        if (held || Math.abs(currentGain - target) > 0.0001) {
+          param.linearRampToValueAtTime(target, now + smooth);
+        }
+        param.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
+      } else {
+        const smooth = Math.min(0.02, geo.fadeOutAt);
+        param.linearRampToValueAtTime(state.level, now + smooth);
+        if (geo.fadeOutAt > smooth) param.setValueAtTime(state.level, now + geo.fadeOutAt);
+        param.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
+      }
+      return;
+    }
+    if (held || Math.abs(currentGain - state.level) > 0.0001) {
+      param.linearRampToValueAtTime(state.level, now + 0.02);
+    }
+  }
+
+  private playLevel(options: PlayOptions, buffer: AudioBuffer): number {
+    const level = Math.max(0, Math.min(2, options.volume));
+    const boost = options.normalize ? (options.loudnessGain ?? this.normalizationGain(buffer)) : 1;
+    return Math.max(0.0001, Math.min(4, level * boost));
+  }
+
+  /**
+   * Change volume, loudness matching, fades or speed of the running preview in
+   * place. The source keeps playing and the playhead stays at the same position.
+   * Trim and loop changes need a fresh preview instead.
+   */
+  updatePreview(sound: Sound): boolean {
+    const state = this.previewState;
+    if (!state || state.soundId !== sound.id) return false;
+    const now = state.ctx.currentTime;
+    const pos = this.previewPosition(state, now);
+    if (!state.loop && pos >= state.loopEnd) return false;
+    const options = playOptions(sound);
+    const speed = clampSpeed(options.speed);
+    const level = this.playLevel(options, state.buffer);
+    const fadeIn = clampFade(options.fadeIn);
+    const fadeOut = clampFade(options.fadeOut);
+    if (speed === state.speed && level === state.level && fadeIn === state.fadeIn && fadeOut === state.fadeOut) {
+      return true;
+    }
+    const currentGain = this.previewGainAt(state, pos);
+    if (speed !== state.speed) state.source.playbackRate.value = speed;
+    state.startedAt = now;
+    state.begin = pos;
+    state.speed = speed;
+    state.level = level;
+    state.fadeIn = fadeIn;
+    state.fadeOut = fadeOut;
+    this.reschedulePreviewGain(state, pos, currentGain, now);
+    return true;
   }
 
   /**
@@ -340,7 +490,7 @@ export class AudioEngine {
     const loop = options.loop === undefined ? base.loop : options.loop;
     const voice = this.beginPlayback(ctx, bus, buffer, { ...base, loop }, options.from);
     const token = (this.previewSeq += 1);
-    const { source, gain, begin, endAt, trimBegin, speed } = voice;
+    const { source, gain, begin, endAt, trimBegin, speed, level, fadeIn, fadeOut } = voice;
     if (options.maxSeconds && options.maxSeconds > 0) {
       const wall = loop ? options.maxSeconds : Math.min(options.maxSeconds, Math.max(0, (endAt - begin) / speed));
       if (wall > 0) source.stop(ctx.currentTime + wall);
@@ -358,12 +508,16 @@ export class AudioEngine {
       source,
       gain,
       ctx,
+      buffer,
       startedAt: ctx.currentTime,
       begin,
       loopStart: trimBegin,
       loopEnd: endAt,
       loop,
       speed,
+      level,
+      fadeIn,
+      fadeOut,
       duration: buffer.duration,
       soundId: sound.id,
       token,
@@ -509,7 +663,7 @@ export class AudioEngine {
     const source = ctx.createBufferSource();
     source.buffer = buffer;
 
-    const speed = Math.max(0.25, Math.min(4, Number.isFinite(options.speed) && options.speed > 0 ? options.speed : 1));
+    const speed = clampSpeed(options.speed);
     source.playbackRate.value = speed;
 
     const duration = buffer.duration;
@@ -521,44 +675,31 @@ export class AudioEngine {
       fromFraction === undefined
         ? trimBegin
         : Math.max(trimBegin, Math.min(endAt - 0.02, duration * Math.max(0, Math.min(1, fromFraction))));
-    const level = Math.max(0, Math.min(2, options.volume));
-    const boost = options.normalize ? (options.loudnessGain ?? this.normalizationGain(buffer)) : 1;
-    const volume = Math.max(0.0001, Math.min(4, level * boost));
-
-    const totalWall = Math.max(0.02, (endAt - trimBegin) / speed);
-    const offsetWall = Math.max(0, (begin - trimBegin) / speed);
-    const remainingWall = Math.max(0.02, (endAt - begin) / speed);
-    const fadeIn = Math.max(0, Math.min(5, options.fadeIn));
-    const fadeOut = Math.max(0, Math.min(5, options.fadeOut));
-    const fadeInSeconds = fadeIn > 0 ? Math.min(fadeIn, totalWall * 0.9) : 0;
+    const volume = this.playLevel(options, buffer);
+    const fadeIn = clampFade(options.fadeIn);
+    const fadeOut = clampFade(options.fadeOut);
+    const geo = envelopeGeometry(trimBegin, endAt, speed, fadeIn, fadeOut, options.loop, begin);
 
     const gain = ctx.createGain();
     const now = ctx.currentTime;
     let startLevel = volume;
     let fadeInLeft = 0;
-    if (fadeInSeconds > 0 && offsetWall < fadeInSeconds) {
-      fadeInLeft = fadeInSeconds - offsetWall;
-      startLevel = Math.max(0.0001, Math.min(volume, volume * (offsetWall / fadeInSeconds)));
+    if (geo.fadeInSeconds > 0 && geo.offsetWall < geo.fadeInSeconds) {
+      fadeInLeft = geo.fadeInSeconds - geo.offsetWall;
+      startLevel = Math.max(0.0001, Math.min(volume, volume * (geo.offsetWall / geo.fadeInSeconds)));
     }
-    let fadeOutAt = Number.POSITIVE_INFINITY;
-    if (!options.loop && fadeOut > 0 && totalWall > 0.08) {
-      const fadeOutStart = Math.max(fadeInSeconds, totalWall - fadeOut);
-      if (offsetWall >= fadeOutStart) {
-        const left = Math.max(0, totalWall - offsetWall);
-        const span = Math.max(0.001, totalWall - fadeOutStart);
-        startLevel = Math.min(startLevel, Math.max(0.0001, volume * Math.min(1, left / span)));
-        fadeOutAt = 0;
-      } else {
-        fadeOutAt = fadeOutStart - offsetWall;
-      }
+    if (geo.fadeOutAt <= 0) {
+      const left = Math.max(0, geo.totalWall - geo.offsetWall);
+      const span = Math.max(0.001, geo.totalWall - geo.fadeOutStart);
+      startLevel = Math.min(startLevel, Math.max(0.0001, volume * Math.min(1, left / span)));
     }
     gain.gain.setValueAtTime(startLevel, now);
     if (fadeInLeft > 0) gain.gain.linearRampToValueAtTime(volume, now + fadeInLeft);
-    if (fadeOutAt === 0) {
-      gain.gain.linearRampToValueAtTime(0.0001, now + remainingWall);
-    } else if (Number.isFinite(fadeOutAt) && fadeOutAt < remainingWall) {
-      gain.gain.setValueAtTime(volume, now + fadeOutAt);
-      gain.gain.linearRampToValueAtTime(0.0001, now + remainingWall);
+    if (geo.fadeOutAt <= 0) {
+      gain.gain.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
+    } else if (geo.fadeOutAt < geo.remainingWall) {
+      gain.gain.setValueAtTime(volume, now + geo.fadeOutAt);
+      gain.gain.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
     }
 
     source.connect(gain).connect(bus);
@@ -571,7 +712,7 @@ export class AudioEngine {
     } else {
       source.start(0, begin, Math.max(0.02, endAt - begin));
     }
-    return { source, gain, trimBegin, begin, endAt, speed };
+    return { source, gain, trimBegin, begin, endAt, speed, level: volume, fadeIn, fadeOut };
   }
 
   /** 0.95 / peak, capped at 4x, so quiet clips are lifted and clipped ones are not pushed further. */

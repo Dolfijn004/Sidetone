@@ -9,7 +9,7 @@ import {
   undoLabel,
   type DisplacedHotkey,
 } from './editor-history.js';
-import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewSound, remainingPreviewSeconds, type PreviewField } from './editor-preview.js';
+import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewChangeMode, previewSound, remainingPreviewSeconds, type PreviewField } from './editor-preview.js';
 import {
   beginPreviewState,
   clearPausedPreview,
@@ -144,12 +144,12 @@ function refreshCompareButton(sound: Sound): void {
       : 'Now: the sound with your changes. Click to hear Before.';
 }
 
-function recordEditor(sound: Sound, key: string, label: string, displaced?: DisplacedHotkey[]): void {
+function recordEditor(sound: Sound, key: string, label: string, displaced?: DisplacedHotkey[], keepPreview = false): void {
   if (!session.editorHistory) session.editorHistory = createHistory(editorFields(sound));
   recordHistory(session.editorHistory, editorFields(sound), { key, label, at: Date.now(), displaced });
   const wasBefore = preview.previewTone === 'before';
   preview.previewTone = 'now';
-  if (wasBefore && (engine.isPreviewing() || preview.previewSoundId !== null || preview.pausedFraction !== null)) {
+  if (wasBefore && !keepPreview && (engine.isPreviewing() || preview.previewSoundId !== null || preview.pausedFraction !== null)) {
     stopPreview(false);
   } else {
     discardPausedPreview();
@@ -318,6 +318,7 @@ async function beginPreview(
     redrawWaveIfEditing();
     return;
   }
+  syncPreviewChange(sound, 'start');
   redrawWaveIfEditing();
   refreshTransportUi();
   startPreviewLoop();
@@ -381,15 +382,53 @@ export function pauseEditorPreview(): void {
   redrawWaveIfEditing();
 }
 
+/** One route for every edit made while a preview is running. */
+function syncPreviewChange(sound: Sound, field: PreviewField | 'loop'): void {
+  if (!engine.isPreviewing() || preview.previewSoundId !== sound.id) return;
+  if (previewChangeMode(field) === 'restart') {
+    void restartPreviewAtCurrentPosition(sound);
+    return;
+  }
+  const source = previewSound(sound, preview.previewBaseline, preview.previewTone);
+  engine.updatePreview(source);
+}
+
+/** Trim and loop change the source boundaries, so restart at the same playhead. */
+async function restartPreviewAtCurrentPosition(sound: Sound): Promise<void> {
+  if (!engine.isPreviewing() || preview.previewSoundId !== sound.id) return;
+  const source = previewSound(sound, preview.previewBaseline, preview.previewTone);
+  const fraction = engine.previewFraction() ?? source.trimStart;
+  const active = preview.activePreview;
+  let maxSeconds = active.maxSeconds;
+  if (maxSeconds !== undefined) {
+    const elapsed = Math.max(0, (performance.now() - preview.previewStartedAt) / 1000);
+    maxSeconds = remainingPreviewSeconds(maxSeconds, elapsed);
+    if (maxSeconds <= 0.02) {
+      stopPreview();
+      return;
+    }
+  }
+  const loop = active.compare || active.field ? false : source.loop;
+  await beginPreview(
+    sound,
+    { field: active.field, compare: active.compare },
+    clampPreviewFrom(source, fraction),
+    loop,
+    maxSeconds,
+  );
+}
+
 function autoPreview(field: PreviewField): void {
   if (!preview.previewOnChange) return;
   const sound = editingSound();
   if (!sound || state.missing.has(sound.id)) return;
+  if (engine.isPreviewing() && preview.previewSoundId === sound.id) return;
   cancelAutoPreviewTimer();
   preview.autoPreviewTimer = window.setTimeout(() => {
     preview.autoPreviewTimer = 0;
     const current = editingSound();
     if (!current) return;
+    if (engine.isPreviewing() && preview.previewSoundId === current.id) return;
     void playPreview(current, { field });
   }, 180);
 }
@@ -667,7 +706,8 @@ export function renderEditor(): void {
   editorEl.replaceChildren();
 
   const missing = state.missing.has(sound.id);
-  const recordChange = (key: string, label: string): void => recordEditor(sound, key, label);
+  const recordChange = (key: string, label: string, keepPreview = false): void =>
+    recordEditor(sound, key, label, undefined, keepPreview);
 
   const nameInput = h('input', {
     class: 'edName',
@@ -805,7 +845,8 @@ export function renderEditor(): void {
     if (kind && !isBeforeView(sound)) {
       drag = { pointerId: event.pointerId, kind, moved: false };
       canvas.setPointerCapture?.(event.pointerId);
-      stopPreview();
+      if (engine.isPreviewing()) cancelAutoPreviewTimer();
+      else stopPreview();
       event.preventDefault();
       return;
     }
@@ -893,7 +934,8 @@ export function renderEditor(): void {
     refreshMeta();
     drawWave(canvas, sound);
     drawOverview(overview, sound);
-    recordChange(drag.kind, WAVE_LABELS[drag.kind]);
+    recordChange(drag.kind, WAVE_LABELS[drag.kind], true);
+    if (drag.kind === 'fadeIn' || drag.kind === 'fadeOut') syncPreviewChange(sound, drag.kind);
     save();
     updatePadDuration(sound);
   });
@@ -918,7 +960,10 @@ export function renderEditor(): void {
       const { kind, moved } = drag;
       drag = null;
       if (canvas.hasPointerCapture?.(event.pointerId)) canvas.releasePointerCapture?.(event.pointerId);
-      if (moved) autoPreview(kind);
+      if (moved) {
+        if (previewChangeMode(kind) === 'restart' && engine.isPreviewing()) syncPreviewChange(sound, kind);
+        else autoPreview(kind);
+      }
       return;
     }
     if (!wavePan || wavePan.pointerId !== event.pointerId) return;
@@ -976,10 +1021,16 @@ export function renderEditor(): void {
     refreshMeta();
     drawWave(canvas, sound);
     drawOverview(overview, sound);
-    recordChange(kind, WAVE_LABELS[kind]);
+    recordChange(kind, WAVE_LABELS[kind], true);
     save();
     updatePadDuration(sound);
-    autoPreview(kind);
+    if (previewChangeMode(kind) === 'restart') {
+      if (engine.isPreviewing()) syncPreviewChange(sound, kind);
+      else autoPreview(kind);
+    } else {
+      syncPreviewChange(sound, kind);
+      autoPreview(kind);
+    }
   });
 
   let panDrag: { pointerId: number; grabOffset: number } | null = null;
@@ -1022,7 +1073,8 @@ export function renderEditor(): void {
   volumeRange.addEventListener('input', () => {
     sound.volume = Number(volumeRange.value) / 100;
     volumeOut.textContent = `${volumeRange.value}%`;
-    recordChange('volume', 'Volume');
+    recordChange('volume', 'Volume', true);
+    syncPreviewChange(sound, 'volume');
     save();
   });
   volumeRange.addEventListener('change', () => autoPreview('volume'));
@@ -1040,7 +1092,8 @@ export function renderEditor(): void {
     sound.speed = Number(speedRange.value) / 100;
     speedOut.textContent = `${speedRange.value}%`;
     refreshMeta();
-    recordChange('speed', 'Speed / pitch');
+    recordChange('speed', 'Speed / pitch', true);
+    syncPreviewChange(sound, 'speed');
     save();
     updatePadDuration(sound);
   });
@@ -1059,7 +1112,8 @@ export function renderEditor(): void {
     sound.fadeIn = Number(fadeInRange.value);
     fadeInOut.textContent = `${fadeInRange.value} ms`;
     drawWave(canvas, sound);
-    recordChange('fadeIn', 'Fade in');
+    recordChange('fadeIn', 'Fade in', true);
+    syncPreviewChange(sound, 'fadeIn');
     save();
   });
   fadeInRange.addEventListener('change', () => autoPreview('fadeIn'));
@@ -1077,7 +1131,8 @@ export function renderEditor(): void {
     sound.fadeOut = Number(fadeOutRange.value);
     fadeOutOut.textContent = `${fadeOutRange.value} ms`;
     drawWave(canvas, sound);
-    recordChange('fadeOut', 'Fade out');
+    recordChange('fadeOut', 'Fade out', true);
+    syncPreviewChange(sound, 'fadeOut');
     save();
   });
   fadeOutRange.addEventListener('change', () => autoPreview('fadeOut'));
@@ -1086,12 +1141,15 @@ export function renderEditor(): void {
   normalizeInput.checked = sound.normalize === true;
   normalizeInput.addEventListener('change', () => {
     sound.normalize = normalizeInput.checked;
-    recordChange('normalize', 'Match loudness');
+    recordChange('normalize', 'Match loudness', true);
+    syncPreviewChange(sound, 'normalize');
     save();
     if (needsLoudnessForNormalize(sound, normalizeInput.checked)) {
       void measureLoudness(sound).then(() => {
         refreshLoudness();
-        if (state.editing === sound.id) autoPreview('normalize');
+        if (state.editing !== sound.id) return;
+        syncPreviewChange(sound, 'normalize');
+        autoPreview('normalize');
       });
     } else {
       autoPreview('normalize');
@@ -1133,8 +1191,9 @@ export function renderEditor(): void {
   loopInput.checked = sound.loop;
   loopInput.addEventListener('change', () => {
     sound.loop = loopInput.checked;
-    recordChange('loop', 'Loop');
+    recordChange('loop', 'Loop', true);
     save();
+    syncPreviewChange(sound, 'loop');
   });
 
   const outputSelect = h(
@@ -1297,7 +1356,10 @@ export function renderEditor(): void {
           sound.peak = undefined;
           save();
           refreshLoudness();
-          void measureLoudness(sound).then(refreshLoudness);
+          void measureLoudness(sound).then(() => {
+            refreshLoudness();
+            if (state.editing === sound.id) syncPreviewChange(sound, 'normalize');
+          });
         },
       }),
     ),

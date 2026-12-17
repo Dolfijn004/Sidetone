@@ -12,6 +12,12 @@ export type PreviewField =
   | 'start';
 
 export type PreviewTone = 'now' | 'before';
+export type PreviewChange = 'live' | 'restart';
+
+/** Which sound controls can change a running preview in place. */
+export function previewChangeMode(field: PreviewField | 'loop'): PreviewChange {
+  return field === 'trimStart' || field === 'trimEnd' || field === 'loop' ? 'restart' : 'live';
+}
 
 export type PreviewRange = { from: number; maxSeconds: number };
 

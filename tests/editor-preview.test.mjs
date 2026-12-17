@@ -1,7 +1,7 @@
 // Preview ranges and A/B copies for the sound editor, without a DOM or audio device.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewSound, remainingPreviewSeconds } from '../dist/renderer/editor-preview.js';
+import { autoPreviewRange, clampPreviewFrom, needsLoudnessForNormalize, previewChangeMode, previewSound, remainingPreviewSeconds } from '../dist/renderer/editor-preview.js';
 import { soundSettings } from '../dist/renderer/editor-settings.js';
 
 const close = (actual, expected, epsilon = 1e-9) =>
@@ -97,6 +97,15 @@ test('an unknown duration does not produce a broken range', () => {
   assert.equal(range.from, 0.3);
   assert.equal(range.maxSeconds, 4);
   assert.ok(Number.isFinite(range.from) && Number.isFinite(range.maxSeconds));
+});
+
+test('volume, speed, fades and loudness update live; trim and loop restart at the same position', () => {
+  for (const field of ['volume', 'speed', 'fadeIn', 'fadeOut', 'normalize']) {
+    assert.equal(previewChangeMode(field), 'live', field);
+  }
+  for (const field of ['trimStart', 'trimEnd', 'loop']) {
+    assert.equal(previewChangeMode(field), 'restart', field);
+  }
 });
 
 test('the before version uses the settings saved when the editor opened', () => {
