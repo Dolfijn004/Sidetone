@@ -781,11 +781,17 @@ export function padFor(sound: Sound): HTMLElement {
     }),
   );
 
-  const art = sound.cover ? h('img', { class: 'padArt', alt: '', loading: 'lazy' }) : null;
-  if (art && sound.cover) {
-    void loadCover(sound.cover)
+  const cover = sound.cover;
+  const art = cover ? h('img', { class: 'padArt', alt: '', loading: 'lazy' }) : null;
+  if (cover && art) {
+    void loadCover(cover)
       .then((src) => {
-        if (src) art.src = src;
+        if (!src) return;
+        art.src = src;
+        const backdropArt = h('img', { alt: '', draggable: 'false' });
+        backdropArt.src = src;
+        pad.append(h('div', { class: 'padBackdrop', 'aria-hidden': 'true' }, backdropArt));
+        pad.classList.add('hasCover');
       })
       .catch(() => undefined);
   }
