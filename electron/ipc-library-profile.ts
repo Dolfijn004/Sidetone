@@ -11,6 +11,7 @@ import {
   PROFILE_EXTENSION,
   PROFILE_FORMAT,
   PROFILE_VERSION,
+  readProfileManifestFromFile,
   type ParsedProfile,
   type ProfileManifest,
   type ProfileSound,
@@ -18,60 +19,32 @@ import {
 import { normalizeLibrary, normalizeSettings, normalizeSound } from './library-state.js';
 import type { DeckController } from './deck.js';
 import type { Library, Settings, Sound } from '../src/shared/helpers.js';
-import {
-  addCoverTo,
-  adoptCovers,
-  availableCover,
-  type AdoptedCovers,
-  type CoverIpcContext,
-} from './ipc-library-covers.js';
+import { adoptCovers, availableCover, type AdoptedCovers, type CoverIpcContext } from './ipc-library-covers.js';
 import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
-import { bumpLibraryRevision, getLibraryRevision, setLibraryRevision } from './ipc-library-store.js';
+import {
+  autoBackupsDir,
+  backupsDir,
+  bumpLibraryRevision,
+  getLibraryRevision,
+  setLibraryRevision,
+} from './ipc-library-store.js';
+import { autoBackupTime, rememberRestoredAutoBackup } from './auto-backup.js';
+import { bundleCurrentProfile } from './profile-bundle.js';
 import { invalidatePendingDeletes } from './ipc-library-delete.js';
 
-const backupsDir = (): string => path.join(app.getPath('userData'), 'backups');
-
-type ProfileBundle = { manifest: ProfileManifest; audio: Map<string, Buffer>; covers: Map<string, Buffer>; missing: number };
-
-async function bundleCurrentProfile(ctx: ProfileIpcContext): Promise<ProfileBundle> {
-  const audio = new Map<string, Buffer>();
-  const covers = new Map<string, Buffer>();
-  const sounds: ProfileSound[] = [];
-  let missing = 0;
-  for (const sound of ctx.getLibrary().sounds) {
-    if (!sound.file) {
-      missing += 1;
-      continue;
-    }
-    const name = path.basename(sound.file);
-    try {
-      audio.set(name, await fsp.readFile(path.join(ctx.soundsDir(), name)));
-    } catch {
-      missing += 1;
-      continue;
-    }
-    await addCoverTo(ctx, covers, sound.cover);
-    sounds.push(profileSoundFrom(sound));
-  }
-  return {
-    manifest: {
-      format: PROFILE_FORMAT,
-      version: PROFILE_VERSION,
-      app: 'Sidetone',
-      exportedAt: new Date().toISOString(),
-      settings: ctx.getLibrary().settings as unknown as Record<string, unknown>,
-      collections: [...ctx.getLibrary().scenes],
-      sounds,
-      // The pages and folders of the deck travel with the profile, so a board
-      // comes back on another PC with the same keys, names and folders.
-      deck: ctx.getDeck()?.profile() ?? null,
-    },
-    audio,
-    covers,
-    missing,
-  };
-}
+/** One entry in the backups folder: an automatic backup or a safety copy of a restore. */
+type BackupEntry = {
+  path: string;
+  name: string;
+  kind: 'auto' | 'restore';
+  createdAt: string;
+  soundCount: number;
+  audioCount: number;
+  collections: string[];
+  bytes: number;
+  missingAudio: string[];
+};
 
 function backupStamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-');
@@ -83,6 +56,7 @@ export type ProfileIpcContext = CoverIpcContext & StoreIpcContext & {
   getLastHotkeyFailures(): string[];
   applyLoginItem(): void;
   updateTrayMenu(): void;
+  autoBackupsDir(): string;
   audioExt: Set<string>;
   soundHashes: Map<string, string>;
 };
@@ -142,7 +116,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     };
   });
 
-  async function listRestoreBackups() {
+  async function listRestoreBackups(): Promise<BackupEntry[]> {
     const root = backupsDir();
     let entries: fs.Dirent[];
     try {
@@ -150,16 +124,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     } catch {
       return [];
     }
-    const backups: {
-      path: string;
-      name: string;
-      createdAt: string;
-      soundCount: number;
-      audioCount: number;
-      collections: string[];
-      bytes: number;
-      missingAudio: string[];
-    }[] = [];
+    const backups: BackupEntry[] = [];
     for (const entry of entries) {
       if (!entry.isDirectory() || !entry.name.startsWith('restore-')) continue;
       const dir = path.join(root, entry.name);
@@ -201,6 +166,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       backups.push({
         path: dir,
         name: entry.name,
+        kind: 'restore',
         createdAt: created.toISOString(),
         soundCount: backupLibrary.sounds.length,
         audioCount: audioNames.size,
@@ -210,6 +176,46 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       });
     }
     backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    return backups;
+  }
+
+  /** Automatic backups are single `.sbprofile` files in a Documents folder. */
+  async function listAutoBackups(): Promise<BackupEntry[]> {
+    const root = autoBackupsDir();
+    let entries: fs.Dirent[];
+    try {
+      entries = await fsp.readdir(root, { withFileTypes: true });
+    } catch {
+      return [];
+    }
+    const backups: BackupEntry[] = [];
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      const time = autoBackupTime(entry.name);
+      if (time === null) continue;
+      const file = path.join(root, entry.name);
+      const stat = await fsp.stat(file).catch(() => null);
+      if (!stat || stat.size > MAX_PROFILE_BYTES) continue;
+      let manifest: ProfileManifest;
+      try {
+        manifest = await readProfileManifestFromFile(file);
+      } catch {
+        /* a damaged automatic backup is left out of the list */
+        continue;
+      }
+      const exported = Date.parse(manifest.exportedAt);
+      backups.push({
+        path: file,
+        name: entry.name,
+        kind: 'auto',
+        createdAt: Number.isNaN(exported) ? new Date(time).toISOString() : new Date(exported).toISOString(),
+        soundCount: manifest.sounds.length,
+        audioCount: manifest.sounds.length,
+        collections: [...manifest.collections],
+        bytes: stat.size,
+        missingAudio: [],
+      });
+    }
     return backups;
   }
 
@@ -390,17 +396,51 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     return restoreProfileFromPath(filePath);
   });
 
-  ipcMain.handle('backup:list', () => listRestoreBackups());
+  ipcMain.handle('backup:list', async () => {
+    const [automatic, restores] = await Promise.all([listAutoBackups(), listRestoreBackups()]);
+    return [...automatic, ...restores].sort(
+      (a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.name.localeCompare(a.name),
+    );
+  });
 
   ipcMain.handle('backup:restore', async (_event, payload: unknown) => {
     const value = (payload ?? {}) as { path?: unknown };
     const dir = typeof value.path === 'string' ? value.path : '';
     if (!dir) throw new Error('Choose a backup to restore.');
-    return restoreBackupFromDir(dir);
+    const root = path.resolve(backupsDir());
+    const autoRoot = path.resolve(autoBackupsDir());
+    const target = path.resolve(dir);
+    const inside = (folder: string) => target === folder || target.startsWith(`${folder}${path.sep}`);
+    if (!inside(root) && !inside(autoRoot)) {
+      throw new Error('That backup is outside the Sidetone backups folder.');
+    }
+    const stat = await fsp.stat(target).catch(() => null);
+    if (!stat) throw new Error('That backup could not be found.');
+    if (stat.isFile()) {
+      if (!inside(autoRoot) || autoBackupTime(path.basename(target)) === null) {
+        throw new Error('That is not an automatic Sidetone backup.');
+      }
+      // An automatic backup is a full profile, so it brings back covers,
+      // settings, hotkeys and the Deck pages as well as the sounds.
+      const restored = await restoreProfileFromPath(target);
+      // The restored sound files get new names, so without this note the next
+      // check would copy the same library again.
+      await rememberRestoredAutoBackup(ctx, path.basename(target)).catch((err) => {
+        ctx.log(`[backup] could not update the automatic backup state after a restore: ${(err as Error).message}`);
+      });
+      return restored;
+    }
+    return restoreBackupFromDir(target);
   });
 
   ipcMain.handle('backup:openFolder', async () => {
     await fsp.mkdir(backupsDir(), { recursive: true });
     await shell.openPath(backupsDir());
+  });
+
+  ipcMain.handle('backup:openAutoFolder', async () => {
+    const dir = autoBackupsDir();
+    await fsp.mkdir(dir, { recursive: true });
+    await shell.openPath(dir);
   });
 }

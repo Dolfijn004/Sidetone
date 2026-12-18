@@ -1,3 +1,4 @@
+import * as fsp from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { finite, text } from '../src/shared/helpers.js';
 import { COVER_FILE_RE, parsePackedSound, type PackedSound } from './sound-fields.js';
@@ -139,7 +140,18 @@ export function createZip(entries: ZipEntry[]): Buffer {
   return Buffer.concat([...locals, ...centrals, end]);
 }
 
-export function readZip(buffer: Buffer): Map<string, Buffer> {
+type ZipRecord = {
+  name: string;
+  flags: number;
+  method: number;
+  crc: number;
+  compressedSize: number;
+  uncompressedSize: number;
+  localOffset: number;
+};
+
+/** Read every entry name and its sizes from the central directory. */
+function readCentralDirectory(buffer: Buffer): ZipRecord[] {
   if (buffer.length < 22) throw new Error('That file is not a soundboard library.');
 
   let eocd = -1;
@@ -160,50 +172,148 @@ export function readZip(buffer: Buffer): Map<string, Buffer> {
   const centralOffset = buffer.readUInt32LE(eocd + 16);
   if (centralOffset + centralSize > eocd) throw new Error('That library pack is damaged.');
 
-  const files = new Map<string, Buffer>();
-  let total = 0;
+  const records: ZipRecord[] = [];
   let at = centralOffset;
   for (let index = 0; index < count; index += 1) {
     if (at + 46 > buffer.length || buffer.readUInt32LE(at) !== 0x02014b50) {
       throw new Error('That library pack is damaged.');
     }
-    const flags = buffer.readUInt16LE(at + 8);
-    const method = buffer.readUInt16LE(at + 10);
-    const crc = buffer.readUInt32LE(at + 16);
-    const compressedSize = buffer.readUInt32LE(at + 20);
-    const uncompressedSize = buffer.readUInt32LE(at + 24);
     const nameLength = buffer.readUInt16LE(at + 28);
     const extraLength = buffer.readUInt16LE(at + 30);
     const commentLength = buffer.readUInt16LE(at + 32);
-    const localOffset = buffer.readUInt32LE(at + 42);
-    const name = safeEntryName(buffer.subarray(at + 46, at + 46 + nameLength).toString('utf8'));
-
-    if (flags & 0x0001) throw new Error('Encrypted library packs are not supported.');
-    if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
-      throw new Error('That library pack is damaged.');
-    }
-    const localNameLength = buffer.readUInt16LE(localOffset + 26);
-    const localExtraLength = buffer.readUInt16LE(localOffset + 28);
-    const dataStart = localOffset + 30 + localNameLength + localExtraLength;
-    if (dataStart + compressedSize > buffer.length) throw new Error('That library pack is damaged.');
-    if (uncompressedSize > MAX_ENTRY_BYTES) throw new Error(`"${name}" is too large to import.`);
-
-    const raw = buffer.subarray(dataStart, dataStart + compressedSize);
-    let data: Buffer;
-    if (method === 0) data = Buffer.from(raw);
-    else if (method === 8) data = inflateRawSync(raw);
-    else throw new Error(`Unsupported compression in "${name}".`);
-
-    if (data.length !== uncompressedSize) throw new Error('That library pack is damaged.');
-    if (crc32(data) !== crc) throw new Error(`"${name}" failed its integrity check.`);
-
-    total += data.length;
-    if (total > MAX_TOTAL_BYTES) throw new Error('That library pack is too large to import.');
-    files.set(name, data);
-
+    if (at + 46 + nameLength > buffer.length) throw new Error('That library pack is damaged.');
+    records.push({
+      name: safeEntryName(buffer.subarray(at + 46, at + 46 + nameLength).toString('utf8')),
+      flags: buffer.readUInt16LE(at + 8),
+      method: buffer.readUInt16LE(at + 10),
+      crc: buffer.readUInt32LE(at + 16),
+      compressedSize: buffer.readUInt32LE(at + 20),
+      uncompressedSize: buffer.readUInt32LE(at + 24),
+      localOffset: buffer.readUInt32LE(at + 42),
+    });
     at += 46 + nameLength + extraLength + commentLength;
   }
+  return records;
+}
+
+function readZipData(buffer: Buffer, record: ZipRecord): Buffer {
+  const { name, flags, method, crc, compressedSize, uncompressedSize, localOffset } = record;
+  if (flags & 0x0001) throw new Error('Encrypted library packs are not supported.');
+  if (localOffset + 30 > buffer.length || buffer.readUInt32LE(localOffset) !== 0x04034b50) {
+    throw new Error('That library pack is damaged.');
+  }
+  const localNameLength = buffer.readUInt16LE(localOffset + 26);
+  const localExtraLength = buffer.readUInt16LE(localOffset + 28);
+  const dataStart = localOffset + 30 + localNameLength + localExtraLength;
+  if (dataStart + compressedSize > buffer.length) throw new Error('That library pack is damaged.');
+  if (uncompressedSize > MAX_ENTRY_BYTES) throw new Error(`"${name}" is too large to import.`);
+
+  const raw = buffer.subarray(dataStart, dataStart + compressedSize);
+  let data: Buffer;
+  if (method === 0) data = Buffer.from(raw);
+  else if (method === 8) data = inflateRawSync(raw);
+  else throw new Error(`Unsupported compression in "${name}".`);
+
+  if (data.length !== uncompressedSize) throw new Error('That library pack is damaged.');
+  if (crc32(data) !== crc) throw new Error(`"${name}" failed its integrity check.`);
+  return data;
+}
+
+export function readZip(buffer: Buffer): Map<string, Buffer> {
+  const files = new Map<string, Buffer>();
+  let total = 0;
+  for (const record of readCentralDirectory(buffer)) {
+    const data = readZipData(buffer, record);
+    total += data.length;
+    if (total > MAX_TOTAL_BYTES) throw new Error('That library pack is too large to import.');
+    files.set(record.name, data);
+  }
   return files;
+}
+
+async function readAt(handle: fsp.FileHandle, position: number, length: number): Promise<Buffer> {
+  const buffer = Buffer.alloc(length);
+  let got = 0;
+  while (got < length) {
+    const { bytesRead } = await handle.read(buffer, got, length - got, position + got);
+    if (bytesRead <= 0) break;
+    got += bytesRead;
+  }
+  if (got < length) throw new Error('That library pack is damaged.');
+  return buffer;
+}
+
+/**
+ * Read one entry straight from disk without loading the rest of the archive.
+ * Listing a folder of large backups then reads the tail, the central directory
+ * and that one entry, never the audio.
+ */
+export async function readZipEntryFromFile(filePath: string, wanted: string): Promise<Buffer | null> {
+  const handle = await fsp.open(filePath, 'r');
+  try {
+    const size = (await handle.stat()).size;
+    if (size < 22) throw new Error('That file is not a soundboard library.');
+    const tailSize = Math.min(size, 22 + 0xffff);
+    const tail = await readAt(handle, size - tailSize, tailSize);
+    let eocd = -1;
+    for (let at = tail.length - 22; at >= 0; at -= 1) {
+      if (tail.readUInt32LE(at) !== 0x06054b50) continue;
+      if (tail.readUInt16LE(at + 20) === tail.length - 22 - at) {
+        eocd = at;
+        break;
+      }
+    }
+    if (eocd < 0) throw new Error('That file is not a soundboard library.');
+    const count = tail.readUInt16LE(eocd + 10);
+    if (count > MAX_ENTRIES) throw new Error('That library pack has too many files.');
+    const centralSize = tail.readUInt32LE(eocd + 12);
+    const centralOffset = tail.readUInt32LE(eocd + 16);
+    if (centralOffset + centralSize > size - tailSize + eocd) throw new Error('That library pack is damaged.');
+    const central = await readAt(handle, centralOffset, centralSize);
+
+    let at = 0;
+    for (let index = 0; index < count; index += 1) {
+      if (at + 46 > central.length || central.readUInt32LE(at) !== 0x02014b50) {
+        throw new Error('That library pack is damaged.');
+      }
+      const nameLength = central.readUInt16LE(at + 28);
+      const extraLength = central.readUInt16LE(at + 30);
+      const commentLength = central.readUInt16LE(at + 32);
+      if (at + 46 + nameLength > central.length) throw new Error('That library pack is damaged.');
+      const name = safeEntryName(central.subarray(at + 46, at + 46 + nameLength).toString('utf8'));
+      if (name === wanted) {
+        const record: ZipRecord = {
+          name,
+          flags: central.readUInt16LE(at + 8),
+          method: central.readUInt16LE(at + 10),
+          crc: central.readUInt32LE(at + 16),
+          compressedSize: central.readUInt32LE(at + 20),
+          uncompressedSize: central.readUInt32LE(at + 24),
+          localOffset: central.readUInt32LE(at + 42),
+        };
+        if (record.flags & 0x0001) throw new Error('Encrypted library packs are not supported.');
+        const localHead = await readAt(handle, record.localOffset, 30);
+        if (localHead.readUInt32LE(0) !== 0x04034b50) throw new Error('That library pack is damaged.');
+        const localNameLength = localHead.readUInt16LE(26);
+        const localExtraLength = localHead.readUInt16LE(28);
+        const dataStart = record.localOffset + 30 + localNameLength + localExtraLength;
+        if (dataStart + record.compressedSize > size) throw new Error('That library pack is damaged.');
+        if (record.uncompressedSize > MAX_ENTRY_BYTES) throw new Error(`"${name}" is too large to import.`);
+        const raw = await readAt(handle, dataStart, record.compressedSize);
+        let data: Buffer;
+        if (record.method === 0) data = raw;
+        else if (record.method === 8) data = inflateRawSync(raw);
+        else throw new Error(`Unsupported compression in "${name}".`);
+        if (data.length !== record.uncompressedSize) throw new Error('That library pack is damaged.');
+        if (crc32(data) !== record.crc) throw new Error(`"${name}" failed its integrity check.`);
+        return data;
+      }
+      at += 46 + nameLength + extraLength + commentLength;
+    }
+    return null;
+  } finally {
+    await handle.close();
+  }
 }
 
 /** Validate the manifest; anything unknown is dropped and every number is clamped. */

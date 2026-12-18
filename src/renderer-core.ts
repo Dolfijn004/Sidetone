@@ -210,6 +210,7 @@ export const backupStatusEl = $<HTMLElement>('backupStatus');
 export const backupsBtn = $<HTMLButtonElement>('btnBackups');
 export const backupCloseBtn = $<HTMLButtonElement>('btnBackupClose');
 export const backupFolderBtn = $<HTMLButtonElement>('btnBackupFolder');
+export const backupAutoFolderBtn = $<HTMLButtonElement>('btnBackupAutoFolder');
 export const profilePanelEl = $<HTMLElement>('profilePanel');
 export const profileSummaryEl = $<HTMLElement>('profileSummary');
 export const profileWarningsEl = $<HTMLElement>('profileWarnings');

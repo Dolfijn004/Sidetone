@@ -10,6 +10,7 @@ import { registerProfileIpc } from './ipc-library-profile.js';
 import { registerPackIpc } from './ipc-library-pack.js';
 import {
   AUDIO_EXT,
+  autoBackupsDir,
   coversDir,
   ensureDirs,
   getDeck,
@@ -118,6 +119,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     persist,
     applyLoginItem,
     updateTrayMenu,
+    autoBackupsDir,
     soundsDir,
     coversDir,
     log,

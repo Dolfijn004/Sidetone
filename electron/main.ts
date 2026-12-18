@@ -20,8 +20,10 @@ import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js'
 import { createDeck } from './deck.js';
 import {
   AUDIO_EXT,
+  autoBackupsDir,
   backupPath,
   buildSound,
+  coversDir,
   ensureDirs,
   getDeck,
   getLastHotkeyFailures,
@@ -40,6 +42,7 @@ import {
   writing,
 } from './ipc-library-store.js';
 import { purgeTrash } from './ipc-library-delete.js';
+import { createAutoBackupRunner, type AutoBackupRunner } from './auto-backup.js';
 import { registerLibraryIpc } from './ipc-library.js';
 import { registerTtsIpc, ttsDir } from './ipc-tts.js';
 import { registerLinkIpc } from './ipc-link.js';
@@ -100,6 +103,7 @@ const LOG_TAIL_LINES = 120;
 
 let tray: Tray | null = null;
 let quitting = false;
+let autoBackups: AutoBackupRunner | null = null;
 
 function showWindow(): void {
   const win = getWin();
@@ -706,6 +710,15 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     updater.start();
     watchSoundsFolder();
+    autoBackups = createAutoBackupRunner({
+      getLibrary,
+      getDeck,
+      soundsDir,
+      coversDir,
+      autoBackupsDir,
+      log,
+    });
+    autoBackups.start();
     const hotkeyFailures = getLastHotkeyFailures();
     if (hotkeyFailures.length) log(`[hotkeys] unavailable: ${hotkeyFailures.join(', ')}`);
 
@@ -720,6 +733,8 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   app.on('will-quit', () => {
+    autoBackups?.stop();
+    autoBackups = null;
     getDeck()?.shutdown();
     setDeck(null);
     killChildren();

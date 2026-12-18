@@ -104,10 +104,12 @@ export type ProfileRestoreResult = {
   backupPath: string;
 };
 
-/** One automatic safety copy written before a profile restore. */
+/** One entry in the backups folder: an automatic backup or a safety copy written before a restore. */
 export type BackupInfo = {
   path: string;
   name: string;
+  /** `auto` is a full backup made by Sidetone itself; `restore` is a copy made before a restore. */
+  kind: 'auto' | 'restore';
   createdAt: string;
   soundCount: number;
   audioCount: number;
@@ -387,6 +389,7 @@ export interface Api {
   listBackups(): Promise<BackupInfo[]>;
   restoreBackup(path: string): Promise<ProfileRestoreResult>;
   openBackupsFolder(): Promise<void>;
+  openAutoBackupsFolder(): Promise<void>;
   onSettingsChanged(cb: (settings: Settings) => void): void;
   onLinkStatus(cb: (message: string) => void): void;
   onTrigger(cb: (id: string) => void): void;

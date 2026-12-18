@@ -1,9 +1,19 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
-const { createPack, PACK_FORMAT, PACK_VERSION, parsePack } = require('../dist/electron/library-pack.js');
+const {
+  createPack,
+  createZip,
+  PACK_FORMAT,
+  PACK_VERSION,
+  parsePack,
+  readZipEntryFromFile,
+} = require('../dist/electron/library-pack.js');
 
 function packSound(overrides = {}) {
   return {
@@ -122,6 +132,27 @@ test('a pack skips unsafe or unsupported manifest sounds', () => {
   assert.equal(parsed.manifest.sounds[0].file, 'good.ogg');
   assert.equal(parsed.manifest.sounds[0].collection, '');
   assert.equal(parsed.audio.has('good.ogg'), true);
+});
+
+test('readZipEntryFromFile reads one entry straight from disk', async () => {
+  const pack = createPack(packManifest(), new Map([['airhorn.wav', Buffer.from('pretend audio')]]));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-zip-'));
+  try {
+    const file = path.join(dir, 'pack.sbpack');
+    fs.writeFileSync(file, pack);
+    assert.equal((await readZipEntryFromFile(file, 'sounds/airhorn.wav')).toString('utf8'), 'pretend audio');
+    const manifest = JSON.parse((await readZipEntryFromFile(file, 'library.json')).toString('utf8'));
+    assert.equal(manifest.sounds[0].name, 'Airhorn');
+    assert.equal(await readZipEntryFromFile(file, 'missing.txt'), null);
+    const plain = path.join(dir, 'plain.zip');
+    fs.writeFileSync(plain, createZip([{ name: 'hello.txt', data: Buffer.from('hi') }]));
+    assert.equal((await readZipEntryFromFile(plain, 'hello.txt')).toString('utf8'), 'hi');
+    await assert.rejects(readZipEntryFromFile(path.join(dir, 'missing.sbpack'), 'x'));
+    fs.writeFileSync(path.join(dir, 'tiny.bin'), 'x');
+    await assert.rejects(readZipEntryFromFile(path.join(dir, 'tiny.bin'), 'x'), /not a soundboard library/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a damaged pack is rejected', () => {

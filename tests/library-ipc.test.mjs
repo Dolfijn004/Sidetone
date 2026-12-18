@@ -12,13 +12,14 @@ import test, { after } from 'node:test';
 const require = createRequire(import.meta.url);
 const { normalizeLibrary } = require('../dist/electron/library-state.js');
 const { createPack, PACK_FORMAT, PACK_VERSION } = require('../dist/electron/library-pack.js');
-const { createProfile, PROFILE_FORMAT, PROFILE_VERSION } = require('../dist/electron/profile-pack.js');
+const { createProfile, parseProfile, PROFILE_FORMAT, PROFILE_VERSION } = require('../dist/electron/profile-pack.js');
 const { defaultSettings } = require('../dist/src/shared/helpers.js');
 
 let userData = '';
 let documents = '';
 const handlers = new Map();
 const trashed = [];
+const opened = [];
 
 const electronMock = {
   app: {
@@ -47,7 +48,10 @@ const electronMock = {
       trashed.push(file);
       await fsp.rm(file, { force: true });
     },
-    openPath: async () => '',
+    openPath: async (target) => {
+      opened.push(target);
+      return '';
+    },
     showItemInFolder() {},
     openExternal: async () => {},
   },
@@ -77,7 +81,18 @@ after(() => {
   if (originalPlatform) Object.defineProperty(process, 'platform', originalPlatform);
 });
 
-const { getLibrary, setLibrary, soundHashes } = require('../dist/electron/ipc-library-store.js');
+const {
+  autoBackupsDir,
+  backupsDir,
+  coversDir,
+  getDeck,
+  getLibrary,
+  setDeck,
+  setLibrary,
+  soundHashes,
+  soundsDir,
+} = require('../dist/electron/ipc-library-store.js');
+const { autoBackupTime, createAutoBackupRunner } = require('../dist/electron/auto-backup.js');
 const { registerLibraryIpc } = require('../dist/electron/ipc-library.js');
 const { registerRecordIpc } = require('../dist/electron/ipc-record.js');
 
@@ -123,6 +138,7 @@ function freshData() {
   setLibrary(normalizeLibrary({}));
   soundHashes.clear();
   trashed.length = 0;
+  opened.length = 0;
   return root;
 }
 
@@ -416,6 +432,247 @@ test('an undo token is final after a backup restore', async () => {
     const undone = await invoke('library:undoDelete', deleted.token);
     assert.deepEqual(undone.restored, []);
     assert.deepEqual((await invoke('library:get')).sounds, []);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('automatic backups save the whole library, rotate, list and restore', async () => {
+  const root = freshData();
+  try {
+    const clock = { value: new Date('2026-12-18T10:00:00.000Z') };
+    const logs = [];
+    const autoDir = autoBackupsDir();
+    let currentDeck = null;
+    const restoredDecks = [];
+    setDeck({
+      profile: () => currentDeck,
+      setProfile: (next) => {
+        restoredDecks.push(next);
+        currentDeck = next;
+      },
+    });
+    const runner = createAutoBackupRunner(
+      { getLibrary, getDeck, soundsDir, coversDir, autoBackupsDir, log: (line) => logs.push(line) },
+      { now: () => clock.value },
+    );
+
+    assert.equal(await runner.check(), 'skipped', 'an empty library makes no backup');
+    assert.equal(fs.existsSync(autoDir), false);
+
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'Air horn.wav', data: new Uint8Array([1, 2, 3, 4]) },
+    ]);
+    const [sound] = imported.created;
+    const coverName = 'cover-0123456789ab.png';
+    await fsp.writeFile(path.join(userData, 'covers', coverName), Buffer.from('cover bytes', 'utf8'));
+    await invoke('library:patchSound', {
+      ...sound,
+      name: 'Air horn',
+      scene: 'Taunts',
+      hotkey: 'Control+Alt+7',
+      favorite: true,
+      cover: coverName,
+    });
+    await invoke('library:setScenes', ['Taunts']);
+    currentDeck = {
+      page: 1,
+      pages: [{ name: 'MAIN', keys: [sound.id] }, { name: 'SECOND', keys: [] }],
+      folders: [{ id: 'folder-1', name: 'Taunts', sounds: [sound.id] }],
+      openFolder: '',
+    };
+
+    assert.equal(await runner.check(), 'created');
+    const firstFiles = fs.readdirSync(autoDir).filter((name) => autoBackupTime(name) !== null);
+    assert.equal(firstFiles.length, 1);
+    assert.equal(fs.existsSync(backupsDir()), false, 'automatic backups stay out of the live data folder');
+    const parsed = parseProfile(fs.readFileSync(path.join(autoDir, firstFiles[0])));
+    assert.equal(parsed.manifest.sounds.length, 1);
+    assert.equal(parsed.manifest.sounds[0].hotkey, 'Control+Alt+7');
+    assert.equal(parsed.manifest.sounds[0].cover, coverName);
+    assert.deepEqual(parsed.covers.get(coverName), Buffer.from('cover bytes', 'utf8'));
+    assert.deepEqual(parsed.manifest.collections, ['Taunts']);
+    assert.deepEqual(
+      parsed.manifest.deck.pages.slice(0, 2).map((page) => page.name),
+      ['MAIN', 'SECOND'],
+    );
+    assert.equal(parsed.manifest.deck.folders[0].name, 'Taunts');
+    assert.deepEqual(parsed.audio.get(parsed.manifest.sounds[0].file), Buffer.from([1, 2, 3, 4]));
+    assert.ok(logs.some((line) => line.includes('automatic backup')), 'the backup is written to the log');
+
+    clock.value = new Date('2026-12-19T12:00:00.000Z');
+    const staleTmp = path.join(autoDir, 'auto-2026-12-17T10-00-00-000Z.sbprofile.tmp');
+    await fsp.writeFile(staleTmp, 'half-written backup');
+    assert.equal(await runner.check(), 'skipped', 'an unchanged library makes no second copy');
+    assert.equal(fs.existsSync(staleTmp), false, 'a leftover half-written file is cleaned up');
+    assert.equal(fs.readdirSync(autoDir).filter((name) => autoBackupTime(name) !== null).length, 1);
+
+    for (let day = 0; day < 4; day += 1) {
+      clock.value = new Date(clock.value.getTime() + 24 * 60 * 60 * 1000);
+      getLibrary().sounds[0].name = `Air horn ${day + 1}`;
+      assert.equal(await runner.check(), 'created');
+    }
+    const files = fs.readdirSync(autoDir).filter((name) => autoBackupTime(name) !== null).sort();
+    assert.equal(files.length, 3, 'only the newest three automatic backups stay');
+
+    const listed = await invoke('backup:list');
+    const automatic = listed.filter((entry) => entry.kind === 'auto');
+    assert.equal(automatic.length, 3);
+    assert.equal(automatic[0].soundCount, 1);
+    assert.deepEqual(automatic[0].collections, ['Taunts']);
+    assert.deepEqual(automatic[0].missingAudio, []);
+    assert.ok(automatic[0].bytes > 0);
+
+    await invoke('sounds:importBuffers', [{ name: 'Extra.wav', data: new Uint8Array([9, 9]) }]);
+    assert.equal(getLibrary().sounds.length, 2);
+    currentDeck = { page: 0, pages: [{ name: 'OTHER', keys: [] }], folders: [], openFolder: '' };
+    const restored = await invoke('backup:restore', { path: automatic[0].path });
+    assert.equal(restored.restored, 1);
+    assert.equal(getLibrary().sounds.length, 1);
+    assert.equal(getLibrary().sounds[0].name, 'Air horn 4');
+    assert.equal(getLibrary().sounds[0].hotkey, 'Control+Alt+7');
+    assert.equal(getLibrary().sounds[0].cover, coverName);
+    assert.equal(getLibrary().sounds[0].favorite, true);
+    assert.deepEqual(getLibrary().scenes, ['Taunts']);
+    assert.deepEqual(fs.readFileSync(path.join(userData, 'covers', coverName)), Buffer.from('cover bytes', 'utf8'));
+    assert.equal(restoredDecks.length, 1, 'the Deck pages came back with the backup');
+    assert.deepEqual(
+      restoredDecks[0].pages.slice(0, 2).map((page) => page.name),
+      ['MAIN', 'SECOND'],
+    );
+    assert.equal(restoredDecks[0].folders[0].name, 'Taunts');
+
+    clock.value = new Date(clock.value.getTime() + 3 * 24 * 60 * 60 * 1000);
+    assert.equal(await runner.check(), 'skipped', 'the restored backup is not copied again');
+    assert.equal(fs.readdirSync(autoDir).filter((name) => autoBackupTime(name) !== null).length, 3);
+
+    const after = await invoke('backup:list');
+    const safety = after.find((entry) => entry.kind === 'restore');
+    assert.ok(safety, 'the restore wrote a safety copy of what it replaced');
+    assert.equal(safety.soundCount, 2);
+    assert.equal(fs.readdirSync(backupsDir()).some((name) => name.startsWith('restore-')), true);
+  } finally {
+    setDeck(null);
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed automatic backup is logged and the next check tries again', async () => {
+  const root = freshData();
+  try {
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'Horn.wav', data: new Uint8Array([1, 2]) },
+    ]);
+    assert.equal(imported.created.length, 1);
+    const logs = [];
+    const runner = createAutoBackupRunner(
+      { getLibrary, getDeck, soundsDir, coversDir, autoBackupsDir, log: (line) => logs.push(line) },
+      { now: () => new Date('2026-12-18T10:00:00.000Z') },
+    );
+    // A file where the folder should be makes the backup fail.
+    fs.writeFileSync(autoBackupsDir(), 'in the way');
+    assert.equal(await runner.check(), 'failed');
+    assert.ok(logs.some((line) => line.includes('automatic backup failed')));
+    assert.equal(getLibrary().sounds.length, 1, 'the library is untouched');
+
+    fs.rmSync(autoBackupsDir(), { force: true });
+    assert.equal(await runner.check(), 'created');
+    assert.equal(fs.readdirSync(autoBackupsDir()).filter((name) => autoBackupTime(name) !== null).length, 1);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an automatic backup is dropped when the library changes while it reads', async () => {
+  const root = freshData();
+  try {
+    await invoke('sounds:importBuffers', [
+      { name: 'One.wav', data: new Uint8Array([1]) },
+      { name: 'Two.wav', data: new Uint8Array([2]) },
+    ]);
+    assert.equal(getLibrary().sounds.length, 2);
+    const logs = [];
+    let reads = 0;
+    const runner = createAutoBackupRunner(
+      {
+        getLibrary,
+        getDeck,
+        soundsDir: () => {
+          reads += 1;
+          if (reads === 2) {
+            // A restore lands between the two file reads.
+            setLibrary(normalizeLibrary({ sounds: [{ id: 'new', name: 'New', file: 'new.wav' }] }));
+          }
+          return soundsDir();
+        },
+        coversDir,
+        autoBackupsDir,
+        log: (line) => logs.push(line),
+      },
+      { now: () => new Date('2026-12-18T10:00:00.000Z') },
+    );
+
+    assert.equal(await runner.check(), 'skipped');
+    assert.ok(logs.some((line) => line.includes('library changed during the automatic backup')));
+    assert.equal(fs.existsSync(autoBackupsDir()), false, 'no partial backup file is left behind');
+    assert.equal((await invoke('backup:list')).length, 0);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('automatic backups fall back to the data folder when Documents is not usable', () => {
+  const root = freshData();
+  const saved = documents;
+  try {
+    assert.equal(autoBackupsDir(), path.join(documents, 'Sidetone Backups'));
+    documents = '';
+    assert.equal(autoBackupsDir(), path.join(userData, 'backups', 'auto'));
+    documents = 'relative';
+    assert.equal(autoBackupsDir(), path.join(userData, 'backups', 'auto'));
+  } finally {
+    documents = saved;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('backup:openAutoFolder creates and opens the automatic backups folder', async () => {
+  const root = freshData();
+  try {
+    await invoke('backup:openAutoFolder');
+    assert.equal(fs.existsSync(autoBackupsDir()), true);
+    assert.deepEqual(opened, [autoBackupsDir()]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a damaged automatic backup stays out of the list and cannot be restored', async () => {
+  const root = freshData();
+  try {
+    await fsp.mkdir(autoBackupsDir(), { recursive: true });
+    const bad = path.join(autoBackupsDir(), 'auto-2026-12-01T10-00-00-000Z.sbprofile');
+    await fsp.writeFile(bad, Buffer.from('not a zip at all'));
+    assert.deepEqual(await invoke('backup:list'), []);
+    await assert.rejects(invoke('backup:restore', { path: bad }), /not a Sidetone profile/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('backup:restore refuses a path outside the backups folders and files that are not automatic backups', async () => {
+  const root = freshData();
+  try {
+    const outside = path.join(documents, 'auto-2026-12-18T10-00-00-000Z.sbprofile');
+    await fsp.writeFile(outside, Buffer.from('x'));
+    await assert.rejects(
+      invoke('backup:restore', { path: outside }),
+      /outside the Sidetone backups folder/,
+    );
+    const other = path.join(autoBackupsDir(), 'notes.txt');
+    await fsp.mkdir(autoBackupsDir(), { recursive: true });
+    await fsp.writeFile(other, 'hello');
+    await assert.rejects(invoke('backup:restore', { path: other }), /not an automatic Sidetone backup/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

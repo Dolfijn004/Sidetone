@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { normalizeDeckProfile, type DeckProfile } from './deck-actions.js';
-import { createZip, MAX_PACK_BYTES, readZip, type PackSound } from './library-pack.js';
+import { createZip, MAX_PACK_BYTES, readZip, readZipEntryFromFile, type PackSound } from './library-pack.js';
 import { COVER_FILE_RE, parsePackedSound } from './sound-fields.js';
 import { finite, text } from '../src/shared/helpers.js';
 
@@ -215,6 +215,37 @@ export function createProfile(
   return createZip(entries);
 }
 
+function readManifestBytes(manifestBytes: Buffer): ProfileManifest {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(manifestBytes.toString('utf8'));
+  } catch {
+    throw new Error('That profile has an unreadable profile.json.');
+  }
+  return readManifest(raw);
+}
+
+function manifestOrThrow(manifestBytes: Buffer | null, hasLibrary: boolean): ProfileManifest {
+  if (!manifestBytes && hasLibrary) {
+    throw new Error('That is a shared .sbpack, not a private Sidetone profile. Use Import library instead.');
+  }
+  if (!manifestBytes) throw new Error('That profile has no profile.json.');
+  return readManifestBytes(manifestBytes);
+}
+
+/** Read only the manifest of a profile on disk, without loading its audio. */
+export async function readProfileManifestFromFile(filePath: string): Promise<ProfileManifest> {
+  let manifestBytes: Buffer | null;
+  let hasLibrary = false;
+  try {
+    manifestBytes = await readZipEntryFromFile(filePath, 'profile.json');
+    if (!manifestBytes) hasLibrary = (await readZipEntryFromFile(filePath, 'library.json')) !== null;
+  } catch {
+    throw new Error('That file is not a Sidetone profile.');
+  }
+  return manifestOrThrow(manifestBytes, hasLibrary);
+}
+
 export function parseProfile(buffer: Buffer): ParsedProfile {
   let files: Map<string, Buffer>;
   try {
@@ -227,13 +258,7 @@ export function parseProfile(buffer: Buffer): ParsedProfile {
     throw new Error('That is a shared .sbpack, not a private Sidetone profile. Use Import library instead.');
   }
   if (!manifestBytes) throw new Error('That profile has no profile.json.');
-  let raw: unknown;
-  try {
-    raw = JSON.parse(manifestBytes.toString('utf8'));
-  } catch {
-    throw new Error('That profile has an unreadable profile.json.');
-  }
-  const manifest = readManifest(raw);
+  const manifest = readManifestBytes(manifestBytes);
 
   const audio = new Map<string, Buffer>();
   const covers = new Map<string, Buffer>();

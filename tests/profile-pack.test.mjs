@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import os from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 
 const require = createRequire(import.meta.url);
@@ -10,8 +13,9 @@ const {
   PROFILE_FORMAT,
   PROFILE_VERSION,
   parseProfile,
+  readProfileManifestFromFile,
 } = require('../dist/electron/profile-pack.js');
-const { createPack, PACK_FORMAT, PACK_VERSION } = require('../dist/electron/library-pack.js');
+const { createPack, createZip, PACK_FORMAT, PACK_VERSION } = require('../dist/electron/library-pack.js');
 
 function profileSound(overrides = {}) {
   return {
@@ -181,6 +185,43 @@ test('profile parsing repairs duplicate sound ids and adds referenced collection
   assert.equal(parsed.manifest.sounds[0].id, 'same-id');
   assert.notEqual(parsed.manifest.sounds[1].id, 'same-id');
   assert.deepEqual(parsed.manifest.collections, ['Surprise']);
+});
+
+test('readProfileManifestFromFile reads only the manifest and rejects other archives', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-profile-'));
+  try {
+    const file = path.join(dir, 'backup.sbprofile');
+    fs.writeFileSync(file, createProfile(profileManifest(), new Map([['airhorn.wav', Buffer.from('audio')]])));
+    const manifest = await readProfileManifestFromFile(file);
+    assert.equal(manifest.sounds.length, 1);
+    assert.equal(manifest.sounds[0].hotkey, 'Control+Alt+1');
+    assert.equal(manifest.collections[0], 'Funny');
+
+    const packFile = path.join(dir, 'pack.sbpack');
+    fs.writeFileSync(
+      packFile,
+      createPack(
+        {
+          format: PACK_FORMAT,
+          version: PACK_VERSION,
+          app: 'Soundboard',
+          exportedAt: '2026-12-06T12:00:00.000Z',
+          collections: [],
+          sounds: [],
+        },
+        new Map(),
+      ),
+    );
+    await assert.rejects(readProfileManifestFromFile(packFile), /shared \.sbpack, not a private Sidetone profile/i);
+    const other = path.join(dir, 'other.zip');
+    fs.writeFileSync(other, createZip([{ name: 'hello.txt', data: Buffer.from('hi') }]));
+    await assert.rejects(readProfileManifestFromFile(other), /no profile\.json/i);
+    const broken = path.join(dir, 'broken.sbprofile');
+    fs.writeFileSync(broken, 'not a zip');
+    await assert.rejects(readProfileManifestFromFile(broken), /not a Sidetone profile/i);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('a shared .sbpack cannot be opened as a private profile', () => {

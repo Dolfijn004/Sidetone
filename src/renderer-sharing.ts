@@ -30,12 +30,16 @@ export function backupDate(info: BackupInfo): string {
   return Number.isNaN(date.getTime()) ? info.name : date.toLocaleString();
 }
 
+export function backupKindLabel(info: BackupInfo): string {
+  return info.kind === 'auto' ? 'Automatic backup' : 'Safety copy';
+}
+
 export function renderBackupList(): void {
   if (!state.backups.length) {
     backupListEl.replaceChildren(
       h('div', {
         class: 'backupEmpty',
-        text: 'No safety copies yet. One is made automatically before each profile or backup restore.',
+        text: 'No backups yet. Sidetone makes an automatic full backup at most once a day when your library has sounds, and a safety copy before each restore.',
       }),
     );
     return;
@@ -54,7 +58,7 @@ export function renderBackupList(): void {
         h(
           'div',
           {},
-          h('div', { class: 'linkPreviewTitle', text: backupDate(info) }),
+          h('div', { class: 'linkPreviewTitle', text: `${backupKindLabel(info)} · ${backupDate(info)}` }),
           h('div', {
             class: 'linkPreviewMeta',
             text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${missing}`,
@@ -90,9 +94,14 @@ export function confirmBackupRestore(info: BackupInfo): void {
   const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': 'Restore backup' });
   const title = h('h2', { text: 'Restore this backup?' });
   const body = h('p', {
-    text: `This replaces your current library, collections and settings with the copy from ${backupDate(
-      info,
-    )}. A fresh safety copy is written first.`,
+    text:
+      info.kind === 'auto'
+        ? `This replaces your current library, collections, settings, hotkeys and Deck pages with the automatic backup from ${backupDate(
+            info,
+          )}. Cover art comes along. A fresh safety copy is written first.`
+        : `This replaces your current library, collections and settings with the safety copy from ${backupDate(
+            info,
+          )}. A fresh safety copy is written first.`,
   });
   const actions = h('div', { class: 'confirmActions' });
   const cancel = h('button', { class: 'btn ghost', text: 'Cancel' });
@@ -430,7 +439,8 @@ export async function runProfileRestore(): Promise<void> {
 export async function runBackupRestore(info: BackupInfo): Promise<void> {
   if (saveState.profileBusy) return;
   saveState.profileBusy = true;
-  backupStatusEl.textContent = `Restoring the backup from ${backupDate(info)}…`;
+  const label = info.kind === 'auto' ? 'automatic backup' : 'safety copy';
+  backupStatusEl.textContent = `Restoring the ${label} from ${backupDate(info)}…`;
   backupListEl.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
     button.disabled = true;
   });
@@ -445,7 +455,7 @@ export async function runBackupRestore(info: BackupInfo): Promise<void> {
       const cleared = result.hotkeysCleared
         ? ` · ${result.hotkeysCleared} conflicting hotkey${result.hotkeysCleared === 1 ? '' : 's'} cleared`
         : '';
-      toast(`Restored the backup from ${backupDate(info)}${skipped}${cleared}`);
+      toast(`Restored the ${label} from ${backupDate(info)}${skipped}${cleared}`);
       closeBackup();
     } catch (err) {
       toast(`The backup was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);

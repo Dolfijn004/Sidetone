@@ -16,6 +16,18 @@ const EMOJIS = ['🔊', '🎵', '😂', '💥', '🎺', '🥁', '👏', '🚨', 
 
 export const soundsDir = () => path.join(app.getPath('userData'), 'sounds');
 export const coversDir = () => path.join(app.getPath('userData'), 'covers');
+export const backupsDir = () => path.join(app.getPath('userData'), 'backups');
+/** Automatic backups live in Documents, apart from the live data folder. */
+export const autoBackupsDir = (): string => {
+  try {
+    const documents = app.getPath('documents');
+    if (documents && path.isAbsolute(documents)) return path.join(documents, 'Sidetone Backups');
+  } catch {
+    /* no Documents folder is known */
+  }
+  // Never fall back to a relative path: keep the backups with the data folder.
+  return path.join(app.getPath('userData'), 'backups', 'auto');
+};
 export const libraryPath = () => path.join(app.getPath('userData'), 'library.json');
 export const backupPath = () => `${libraryPath()}.bak`;
 export const logPath = () => path.join(app.getPath('userData'), 'sidetone.log');

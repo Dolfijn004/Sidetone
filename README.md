@@ -45,7 +45,10 @@ a commercial certificate.
 - **Library tools** — search, bulk favorite/move, and portable `.sbpack` exports that keep
   their collections.
 - **Profiles and backups** — save sounds, settings and hotkeys to a `.sbprofile`, or restore
-  a profile or an automatic pre-restore backup after a conflict check.
+  a profile or a backup after a conflict check. Sidetone also keeps an automatic full backup
+  of your library, covers, settings and Deck pages in a `Sidetone Backups` folder in your
+  Documents: at most one a day, only when something changed, with the newest three kept.
+  **Settings → Backups** lists them, next to the safety copies made before a restore.
 - **Desktop behavior** — close to tray, Start with Windows (start at login on Linux), and
   in-app updates from 1.0.1 onward. The installer and the AppImage update themselves; a
   distro package names the command for its package manager.
@@ -342,12 +345,14 @@ selection works for stereo sources.
 
 ## Your data
 
-Everything lives in `%APPDATA%\Sidetone` on Windows and `~/.config/Sidetone` on Linux. An
-update from an older version moves the old `%APPDATA%\Soundboard` folder here once, and
-then removes it. The folder holds `library.json` plus the `sounds` folder, and a backup of
-the library is written automatically. **Back up profile** saves sounds, settings
-and hotkeys to one `.sbprofile` file — keep that file private. Uninstalling keeps your
-library, so reinstalling later picks it up again.
+Everything lives in `%APPDATA%\Sidetone` on Windows and `~/.config/Sidetone` on Linux. The
+automatic backups are the exception: they sit in a `Sidetone Backups` folder in your
+Documents, apart from the live files. An update from an older version moves the old
+`%APPDATA%\Soundboard` folder here once, and then removes it. The folder holds
+`library.json` plus the `sounds` folder, and a backup of the library is written
+automatically. **Back up profile** saves sounds, settings and hotkeys to one `.sbprofile`
+file — keep that file private. Uninstalling keeps your library, so reinstalling later picks
+it up again.
 
 ## If something doesn't work
 

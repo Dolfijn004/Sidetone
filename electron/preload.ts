@@ -89,6 +89,7 @@ const api = {
   listBackups: () => ipcRenderer.invoke('backup:list'),
   restoreBackup: (filePath: string) => ipcRenderer.invoke('backup:restore', { path: filePath }),
   openBackupsFolder: () => ipcRenderer.invoke('backup:openFolder'),
+  openAutoBackupsFolder: () => ipcRenderer.invoke('backup:openAutoFolder'),
   onSettingsChanged: (cb: (settings: unknown) => void) => {
     ipcRenderer.on('settings:changed', (_event, settings: unknown) => cb(settings));
   },
