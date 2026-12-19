@@ -37,6 +37,21 @@ function targetWords(count: number): string {
   return count === 1 ? 'this sound' : `${count} selected sounds`;
 }
 
+/** The status line after taking a tag off some or all of the selected sounds. */
+function removalMessage(tag: string, removed: number, total: number): string {
+  if (total === 1) return `Removed “${tag}” from this sound.`;
+  if (removed >= total) return `Removed “${tag}” from ${total} selected sounds.`;
+  return `Removed “${tag}” from ${removed} of ${total} selected sounds.`;
+}
+
+/** The screen reader name of a tag checkbox for the current selection. */
+function toggleLabel(tag: string, all: boolean, mixed: boolean, count: number, total: number): string {
+  if (total === 1) return all ? `Tag “${tag}” is on this sound` : `Tag “${tag}” is not on this sound`;
+  if (all) return `Tag “${tag}” is on all ${total} selected sounds`;
+  if (mixed) return `Tag “${tag}” is on ${count} of ${total} selected sounds`;
+  return `Tag “${tag}” is not on any of the ${total} selected sounds`;
+}
+
 function setStatus(message: string, bad = false): void {
   if (!dialogState) return;
   dialogState.statusEl.className = bad ? 'tagStatus bad' : 'tagStatus';
@@ -178,12 +193,14 @@ function renderTagList(): void {
   }
   const list = dialogState.listEl;
   list.replaceChildren();
-  const tags = libraryTags(targets);
+  // Show every tag in the library, sorted exactly like the filter menu, so a
+  // tag made on another sound can be checked here without typing it again.
+  const tags = libraryTags(state.lib.sounds);
   if (!tags.length) {
     list.append(
       h('p', {
         class: 'hint tagEmpty',
-        text: 'No tags yet. Type a name above to add the first one.',
+        text: 'No tags in your library yet. Type a name above to add the first one.',
       }),
     );
     return;
@@ -266,28 +283,21 @@ function renderTagList(): void {
     const all = count === targets.length;
     const mixed = count > 0 && !all;
 
-    const toggle = h('button', {
-      class: 'tagToggle',
-      type: 'button',
-      role: 'checkbox',
-      'aria-checked': all ? 'true' : mixed ? 'mixed' : 'false',
-      'aria-label': all
-        ? `Tag “${tag}” is on ${targetWords(targets.length)}`
-        : `Tag “${tag}” is on ${count} of ${targets.length} selected sounds`,
-      text: all ? '✓' : mixed ? '–' : '',
-    }) as HTMLButtonElement;
-    toggle.addEventListener('click', () => {
+    const toggleTag = (): void => {
       if (!dialogState) return;
       const current = targetSounds();
-      if (all) {
+      if (!current.length) return;
+      const have = current.filter((sound) => soundHasTag(sound.tags, tag)).length;
+      if (have === current.length) {
         const removed = removeTagFromTargets(tag, current);
-        if (removed) {
-          setStatus(`Removed “${tag}” from ${targetWords(current.length)}.`);
-        }
+        if (removed) setStatus(removalMessage(tag, removed, current.length));
       } else {
         const result = addTagToTargets(tag, current);
         if (result.added) {
-          let message = `Added “${tag}” to ${result.added} sound${result.added === 1 ? '' : 's'}.`;
+          let message =
+            current.length === 1
+              ? `Added “${result.canonical}” to this sound.`
+              : `Added “${result.canonical}” to ${result.added} sound${result.added === 1 ? '' : 's'}.`;
           if (result.limit) message += ` ${result.limit} reached the limit of ${MAX_TAGS_PER_SOUND} tags.`;
           setStatus(message, result.limit > 0);
         } else if (result.limit) {
@@ -297,9 +307,39 @@ function renderTagList(): void {
       renderGrid();
       renderTagList();
       if (!dialogState) return;
-      const stillPresent = libraryTags(targetSounds()).some((entry) => tagKey(entry) === key);
+      const stillPresent = libraryTags(state.lib.sounds).some((entry) => tagKey(entry) === key);
       if (stillPresent) focusTagRow(key);
       else dialogState.input.focus({ preventScroll: true });
+    };
+
+    const toggle = h('input', {
+      class: 'tagToggle',
+      type: 'checkbox',
+      'aria-label': toggleLabel(tag, all, mixed, count, targets.length),
+    }) as HTMLInputElement;
+    toggle.checked = all;
+    toggle.indeterminate = mixed;
+    toggle.addEventListener('click', (event) => {
+      // Handle the checkbox click here only; the row label below forwards to it.
+      event.stopPropagation();
+      toggleTag();
+    });
+
+    const rowMain = h(
+      'label',
+      { class: 'tagRowMain' },
+      toggle,
+      h('span', { class: 'tagRowName', text: tag }),
+      targets.length > 1
+        ? h('span', { class: 'tagRowCount', text: all ? 'all' : `${count} of ${targets.length}` })
+        : null,
+    ) as HTMLLabelElement;
+    rowMain.addEventListener('click', (event) => {
+      // A click on the checkbox itself is already handled by its own listener.
+      if (event.target === toggle) return;
+      // Stop the label from forwarding the click a second time.
+      event.preventDefault();
+      toggle.click();
     });
 
     const renameBtn = h('button', {
@@ -316,22 +356,40 @@ function renderTagList(): void {
       renderTagList();
     });
 
+    // A library tag that none of the selected sounds have cannot be removed.
     const removeBtn = h('button', {
       class: 'tagRowBtn danger',
       type: 'button',
       text: 'Remove',
-      title: `Remove “${tag}” from ${targetWords(targets.length)}`,
-      'aria-label': `Remove tag “${tag}” from ${targetWords(targets.length)}`,
+      disabled: count === 0 ? true : undefined,
+      title:
+        count === 0
+          ? targets.length === 1
+            ? `This sound does not have “${tag}”`
+            : `None of the ${targets.length} selected sounds have “${tag}”`
+          : `Remove “${tag}” from ${targetWords(targets.length)}`,
+      'aria-label':
+        count === 0
+          ? targets.length === 1
+            ? `Remove tag “${tag}” (not on this sound)`
+            : `Remove tag “${tag}” (not on any of the ${targets.length} selected sounds)`
+          : `Remove tag “${tag}” from ${targetWords(targets.length)}`,
     }) as HTMLButtonElement;
     removeBtn.addEventListener('click', () => {
       if (!dialogState) return;
       const current = targetSounds();
-      const rowAt = libraryTags(current).findIndex((entry) => tagKey(entry) === key);
+      const rowAt = libraryTags(state.lib.sounds).findIndex((entry) => tagKey(entry) === key);
       const removed = removeTagFromTargets(tag, current);
-      if (removed) setStatus(`Removed “${tag}” from ${targetWords(current.length)}.`);
+      if (removed) setStatus(removalMessage(tag, removed, current.length));
       renderGrid();
       renderTagList();
       if (!dialogState) return;
+      const stillPresent = libraryTags(state.lib.sounds).some((entry) => tagKey(entry) === key);
+      if (stillPresent) {
+        // The tag is still used by other sounds: stay on its row.
+        focusTagRow(key);
+        return;
+      }
       // Move focus to the next row (or the new last row), not back to the top.
       const rows = [...dialogState.listEl.querySelectorAll('.tagRow')];
       const nextToggle = rows.length
@@ -345,11 +403,7 @@ function renderTagList(): void {
       h(
         'div',
         { class: 'tagRow', 'data-tag-key': key },
-        toggle,
-        h('span', { class: 'tagRowName', text: tag }),
-        targets.length > 1
-          ? h('span', { class: 'tagRowCount', text: all ? 'all' : `${count} of ${targets.length}` })
-          : null,
+        rowMain,
         renameBtn,
         removeBtn,
       ),
@@ -447,7 +501,7 @@ export function openTagEditor(
   const addRow = h('div', { class: 'tagAddRow' }, input, addBtn);
   const addHint = h('p', {
     class: 'hint tagDialogHint',
-    text: `Add one tag at a time. Up to ${MAX_TAGS_PER_SOUND} tags per sound, ${TAG_MAX_LENGTH} characters each. Click a mixed tag to add it to all selected sounds.`,
+    text: `Check a tag to put it on the selected sounds and uncheck it to take it off. A dash means only some of them have it. Type a name above to make a new tag. Up to ${MAX_TAGS_PER_SOUND} tags per sound, ${TAG_MAX_LENGTH} characters each.`,
   });
   const listEl = h('div', { class: 'tagList' });
   const renameHint = h('p', {
