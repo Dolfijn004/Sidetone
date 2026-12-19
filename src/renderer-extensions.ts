@@ -1,4 +1,4 @@
-import { $, h, toast, viewHooks } from './renderer-core.js';
+import { $, h, state, toast, viewHooks } from './renderer-core.js';
 import {
   EXTENSION_PERMISSION_LABELS,
   extensionError,
@@ -598,6 +598,9 @@ function removeOpenDialog(): void {
 }
 
 export function closeExtensionDetail(): void {
+  // Commit an edit that still has focus before the dialog goes away.
+  const active = document.activeElement as HTMLElement | null;
+  if (active && active !== document.body && typeof active.blur === 'function') active.blur();
   extensionsState.selectedId = null;
   removeOpenDialog();
 }
@@ -699,9 +702,9 @@ function buildSettingControl(
   field: ExtensionSettingField,
   value: unknown,
   hasValue: boolean,
-  index: number,
+  id: string,
+  dataAttr: 'data-setting-key' | 'data-choice-key' = 'data-setting-key',
 ): { node: HTMLElement; control: FormControl } {
-  const id = `extSetting_${index}`;
   const labelText = `${field.title}${field.required ? ' *' : ''}`;
   const group = h('div', { class: 'extensionField', 'data-field-kind': field.kind, 'data-field-key': field.key });
   const control: FormControl = { field, hadValue: hasValue, originalValue: value };
@@ -712,7 +715,7 @@ function buildSettingControl(
       id,
       name: field.key,
       type: 'checkbox',
-      'data-setting-key': field.key,
+      [dataAttr]: field.key,
     }) as HTMLInputElement;
     input.checked = value === true;
     const copy = h('span', { class: 'extensionFieldCopy' }, h('strong', { text: labelText }));
@@ -742,7 +745,7 @@ function buildSettingControl(
       id,
       name: field.key,
       type: 'text',
-      'data-setting-key': field.key,
+      [dataAttr]: field.key,
       value: typeof value === 'string' ? value : '',
     };
     if (field.minLength !== undefined) attrs.minlength = String(field.minLength);
@@ -755,7 +758,7 @@ function buildSettingControl(
       name: field.key,
       type: 'number',
       inputmode: field.kind === 'integer' ? 'numeric' : 'decimal',
-      'data-setting-key': field.key,
+      [dataAttr]: field.key,
       value: typeof value === 'number' && Number.isFinite(value) ? String(value) : '',
       step: field.step !== undefined ? String(field.step) : field.kind === 'integer' ? '1' : 'any',
     };
@@ -767,7 +770,7 @@ function buildSettingControl(
       class: 'edSelect extensionSettingInput',
       id,
       name: field.key,
-      'data-setting-key': field.key,
+      [dataAttr]: field.key,
     }) as HTMLSelectElement;
     let selected = field.enumValues.findIndex((entry) => sameJsonValue(entry, value));
     if (selected < 0 && field.hasDefault) {
@@ -799,7 +802,7 @@ function buildSettingsSection(manifest: ExtensionManifest, entry: InstalledExten
   const controls: FormControl[] = [];
   fields.forEach((field, index) => {
     const hasValue = Object.prototype.hasOwnProperty.call(values, field.key);
-    const built = buildSettingControl(field, values[field.key], hasValue, index);
+    const built = buildSettingControl(field, values[field.key], hasValue, `extSetting_${index}`);
     controls.push(built.control);
     form.append(built.node);
   });
@@ -916,6 +919,201 @@ async function saveSettingsFromDialog(id: string): Promise<void> {
     paintDialogStatus();
     renderExtensionsPage();
   }
+}
+
+function isChoiceObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function setChoiceStatus(
+  ownerDialog: DialogState | null,
+  statusEl: HTMLElement,
+  text: string,
+  bad = false,
+): void {
+  if (!ownerDialog || dialogState !== ownerDialog) return;
+  statusEl.textContent = text;
+  statusEl.className = bad
+    ? 'extensionChoiceStatus extensionChoiceStatusBad'
+    : 'extensionChoiceStatus extensionChoiceStatusOk';
+}
+
+function buildSoundSection(manifest: ExtensionManifest, entry: InstalledExtension): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionSoundSection' });
+  section.append(h('h3', { text: 'Per sound' }));
+  const withSettings = manifest.soundSettings !== undefined;
+  const fields = withSettings ? extensionSettingsFields(manifest.soundSettings) : [];
+  section.append(
+    h('p', {
+      class: 'hint',
+      text: 'Choose for which sounds this extension acts. The extension still receives signals for its sounds and decides itself what to do when a sound has no choice.',
+    }),
+  );
+
+  const librarySounds = Array.isArray(state.lib?.sounds) ? state.lib.sounds : [];
+  const allowed =
+    manifest.sounds === 'any' ? null : new Set<string>(Array.isArray(manifest.sounds) ? manifest.sounds : []);
+  const sounds = allowed ? librarySounds.filter((sound) => allowed.has(sound.id)) : librarySounds;
+  if (sounds.length === 0) {
+    section.append(
+      h('p', { class: 'hint extensionNoSounds', text: 'No sounds in the library match this extension.' }),
+    );
+    return section;
+  }
+
+  const ownerDialog = dialogState;
+  const list = h('div', { class: 'extensionSoundList' });
+
+  sounds.forEach((sound, soundIndex) => {
+    const hasChoice =
+      Object.prototype.hasOwnProperty.call(entry.choices, sound.id) && isChoiceObject(entry.choices[sound.id]);
+    const saved = hasChoice ? entry.choices[sound.id] : null;
+    const checkboxId = `extChoice_${soundIndex}_use`;
+    const checkbox = h('input', {
+      class: 'switch extensionChoiceToggle',
+      id: checkboxId,
+      type: 'checkbox',
+      'data-extension-action': 'choice-toggle',
+      'data-sound-id': sound.id,
+    }) as HTMLInputElement;
+    checkbox.checked = hasChoice;
+    const useLabel = h(
+      'label',
+      { class: 'extensionSoundUse', for: checkboxId },
+      checkbox,
+      h('span', { text: 'Use for this sound' }),
+    );
+    const row = h(
+      'div',
+      { class: 'extensionSoundRow', 'data-sound-id': sound.id },
+      h(
+        'div',
+        { class: 'extensionSoundHead' },
+        h('strong', { class: 'extensionSoundName', text: sound.name || sound.id }),
+        useLabel,
+      ),
+    );
+
+    const controls: FormControl[] = [];
+    let fieldsWrap: HTMLElement | null = null;
+    if (withSettings) {
+      fieldsWrap = h('div', { class: 'extensionSoundFields' });
+      fieldsWrap.hidden = !hasChoice;
+      if (fields.length === 0) {
+        fieldsWrap.append(
+          h('p', { class: 'hint extensionNoSoundSettings', text: 'This extension has no per-sound settings.' }),
+        );
+      } else {
+        const values = extensionSettingsForHost(manifest.soundSettings, saved ?? {});
+        fields.forEach((field, fieldIndex) => {
+          const hasValue = Object.prototype.hasOwnProperty.call(values, field.key);
+          const built = buildSettingControl(
+            field,
+            values[field.key],
+            hasValue,
+            `extChoice_${soundIndex}_${fieldIndex}`,
+            'data-choice-key',
+          );
+          controls.push(built.control);
+          fieldsWrap?.append(built.node);
+        });
+      }
+      row.append(fieldsWrap);
+    }
+    const rowStatusEl = h('p', { class: 'extensionChoiceStatus', role: 'status' });
+    row.append(rowStatusEl);
+
+    let rowBusy = false;
+    const persist = async (desiredChecked: boolean, previousChecked: boolean) => {
+      if (rowBusy) return;
+      let choice: Record<string, unknown> | null;
+      if (desiredChecked) {
+        if (withSettings) {
+          const collected = collectFormSettings(controls, manifest.soundSettings);
+          if (!collected.ok) {
+            if (fieldsWrap) fieldsWrap.hidden = false;
+            setChoiceStatus(ownerDialog, rowStatusEl, `Could not save ${sound.name}: ${collected.message}`, true);
+            return;
+          }
+          choice = collected.value;
+        } else {
+          choice = {};
+        }
+      } else {
+        choice = null;
+      }
+
+      const busyKey = `choice:${entry.id}:${sound.id}`;
+      if (extensionsState.busy.has(busyKey)) {
+        if (dialogState === ownerDialog) checkbox.checked = previousChecked;
+        return;
+      }
+      rowBusy = true;
+      extensionsState.busy.add(busyKey);
+      checkbox.disabled = true;
+      for (const control of controls) if (control.input) control.input.disabled = true;
+      setChoiceStatus(ownerDialog, rowStatusEl, 'Saving…');
+      try {
+        const result = await window.api.saveExtensionChoice(entry.id, sound.id, choice);
+        // A late reply must not bring back an extension that was removed or replaced meanwhile.
+        const sameInstall = installedById(entry.id)?.installedAt === entry.installedAt;
+        if (sameInstall && result.extension) {
+          upsertInstalled(result.extension);
+          updateDetailExtension(result.extension);
+        }
+        const sameDialog = dialogState === ownerDialog;
+        if (result.ok) {
+          if (sameDialog) {
+            checkbox.checked = desiredChecked;
+            if (fieldsWrap) fieldsWrap.hidden = !desiredChecked;
+          }
+          setChoiceStatus(ownerDialog, rowStatusEl, 'Saved.');
+        } else {
+          if (sameDialog) {
+            checkbox.checked = previousChecked;
+            if (fieldsWrap) fieldsWrap.hidden = !previousChecked;
+          }
+          const message = result.error.message;
+          setChoiceStatus(ownerDialog, rowStatusEl, `Could not save ${sound.name}: ${message}`, true);
+          if (sameInstall) toast(`Could not save the choice for ${sound.name}: ${message}`, true);
+        }
+      } catch (err) {
+        if (dialogState === ownerDialog) {
+          checkbox.checked = previousChecked;
+          if (fieldsWrap) fieldsWrap.hidden = !previousChecked;
+        }
+        const message = extensionErrorMessage(err);
+        setChoiceStatus(ownerDialog, rowStatusEl, `Could not save ${sound.name}: ${message}`, true);
+        if (installedById(entry.id)?.installedAt === entry.installedAt) {
+          toast(`Could not save the choice for ${sound.name}: ${message}`, true);
+        }
+      } finally {
+        rowBusy = false;
+        extensionsState.busy.delete(busyKey);
+        if (dialogState === ownerDialog) {
+          checkbox.disabled = false;
+          for (const control of controls) if (control.input) control.input.disabled = false;
+          paintDialogStatus();
+        }
+        renderExtensionsPage();
+      }
+    };
+
+    checkbox.addEventListener('change', () => {
+      const desired = checkbox.checked;
+      void persist(desired, !desired);
+    });
+    for (const control of controls) {
+      if (!control.input) continue;
+      control.input.addEventListener('change', () => {
+        if (!checkbox.checked) return;
+        void persist(true, true);
+      });
+    }
+    list.append(row);
+  });
+  section.append(list);
+  return section;
 }
 
 function buildTestSection(entry: InstalledExtension): HTMLElement {
@@ -1183,6 +1381,7 @@ function buildDetailDialog(id: string): void {
     if (detail) {
       dialog.append(permissionsSection(detail.manifest));
       dialog.append(buildSettingsSection(detail.manifest, entry));
+      dialog.append(buildSoundSection(detail.manifest, entry));
     }
     if (isActiveInstalled(entry)) dialog.append(buildTestSection(entry));
     dialog.append(buildRemoveSection(entry));

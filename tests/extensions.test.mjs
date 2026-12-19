@@ -162,6 +162,38 @@ test('a complete manifest with permission objects and sound ids is valid', () =>
   assert.equal(validateExtensionManifest({ ...validManifest, sounds: [] }).ok, true);
 });
 
+test('soundSettings is an optional JSON Schema object for per-sound settings', () => {
+  const soundSettings = {
+    type: 'object',
+    properties: {
+      label: { type: 'string', title: 'Label', default: 'Hello' },
+      loud: { type: 'boolean', title: 'Loud' },
+    },
+    required: ['label'],
+    additionalProperties: false,
+  };
+  const result = validateExtensionManifest({ ...validManifest, soundSettings });
+  assert.equal(result.ok, true, result.ok ? '' : result.errors.join('; '));
+  assert.deepEqual(result.value.soundSettings, soundSettings);
+  assert.equal(validateExtensionManifest(validManifest).ok, true, 'soundSettings may be omitted');
+
+  for (const [soundSettings, pattern] of [
+    [null, /soundSettings must be a JSON Schema object with type "object"/],
+    [[], /soundSettings must be a JSON Schema object with type "object"/],
+    ['object', /soundSettings must be a JSON Schema object with type "object"/],
+    [{}, /soundSettings must be a JSON Schema object with type "object"/],
+    [{ properties: {} }, /soundSettings must be a JSON Schema object with type "object"/],
+    [{ type: 'array' }, /soundSettings must be a JSON Schema object with type "object"/],
+    [{ type: 'object', properties: [] }, /soundSettings must be a JSON Schema object with type "object"/],
+    [
+      { type: 'object', properties: { note: { type: 'banana' } } },
+      /soundSettings must be a JSON Schema object with type "object"/,
+    ],
+  ]) {
+    assert.match(manifestErrors({ soundSettings }), pattern, JSON.stringify(soundSettings));
+  }
+});
+
 test('semver versions are checked strictly', () => {
   for (const value of ['0.0.0', '1.2.3', '0.1.0-beta.1', '0.1.0+build.5', '1.0.0-rc.1+exp.sha']) {
     assert.equal(isSemver(value), true, value);
@@ -397,6 +429,9 @@ test('the test extension fixture has a valid manifest, entry and PNG icon', () =
   assert.deepEqual(manifest.permissions, []);
   assert.deepEqual(manifest.triggers, ['sound.play']);
   assert.equal(manifest.sounds, 'any');
+  assert.equal(manifest.soundSettings.type, 'object');
+  assert.deepEqual(Object.keys(manifest.soundSettings.properties), ['label', 'loud', 'mode']);
+  assert.equal(manifest.soundSettings.required.includes('label'), true);
 
   const icon = extensionFile(manifest.icon);
   assert.deepEqual([...icon.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'the icon is a PNG');
@@ -443,11 +478,16 @@ test('the test extension logs only sound.play signals to the console', async () 
     assert.match(logs[2], /abc123/);
     assert.match(logs[2], /Flashbang/);
     assert.match(logs[2], /"source":"deck"/);
+    assert.match(logs[2], / choice null$/);
+
+    assert.equal(extension.onSignal(validSignal, { choice: { label: 'Saved', loud: true, mode: 'long' } }), true);
+    assert.equal(logs.length, 4);
+    assert.match(logs[3], / choice \{"label":"Saved","loud":true,"mode":"long"\}$/);
 
     assert.equal(extension.onSignal({ ...validSignal, type: 'sound.stop' }), false);
     assert.equal(extension.onSignal(null), false);
     assert.equal(extension.onSignal({}), false);
-    assert.equal(logs.length, 3, 'signals other than sound.play are ignored');
+    assert.equal(logs.length, 4, 'signals other than sound.play are ignored');
   } finally {
     console.log = original;
   }
@@ -539,7 +579,7 @@ test('the main-process and page copies of the extension validators agree', () =>
     validateExtensionError: validError,
   };
   const invalidSamples = {
-    validateExtensionManifest: { ...validManifest, id: 'Bad' },
+    validateExtensionManifest: { ...validManifest, id: 'Bad', soundSettings: null },
     validateExtensionIndex: { ...validIndex, schemaVersion: 2 },
     validateSoundPlaySignal: { ...validSignal, volume: 2 },
     validateExtensionError: { ...validError, code: 'NOPE' },

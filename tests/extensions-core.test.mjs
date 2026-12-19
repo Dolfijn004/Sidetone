@@ -1341,6 +1341,11 @@ test('the host calls onEnable, optional onSignal and onDisable and rejects entri
     assert.ok(signalLine);
     assert.match(signalLine, /"name":"Flashbang"/);
     assert.match(signalLine, /"source":"deck"/);
+    assert.match(signalLine, / choice null$/);
+
+    assert.deepEqual(host.emitSignal(testId, validSignal, { label: 'Chosen' }), { ok: true });
+    const chosenLine = consoleLines.filter((entry) => entry.includes('] sound.play ')).pop();
+    assert.match(chosenLine, / choice \{"label":"Chosen"\}$/);
 
     const disabled = await host.disable(testId);
     assert.equal(disabled.ok, true);
@@ -1395,7 +1400,7 @@ function fetchForPackages(packages) {
   for (const pkg of packages) {
     const version = pkg.version ?? '0.1.0';
     const name = pkg.name ?? pkg.id;
-    const manifestOverrides = { id: pkg.id, name, version };
+    const manifestOverrides = { id: pkg.id, name, version, ...(pkg.manifestOverrides ?? {}) };
     const zip = buildPackage({ manifestOverrides, main: pkg.main });
     const asset = `${pkg.id}-${version}.zip`;
     const entry = {
@@ -1426,6 +1431,17 @@ function signalLogger(tag) {
 
 function loggedSignals(consoleLines, tag) {
   const marker = `] signal `;
+  return consoleLines
+    .filter((line) => line.startsWith(`[${tag}${marker}`))
+    .map((line) => JSON.parse(line.slice(line.indexOf(marker) + marker.length)));
+}
+
+function choiceLogger(tag) {
+  return `export function onSignal(signal, context) {\n  console.log("[${tag}] choice-event " + JSON.stringify({ signal, choice: context ? context.choice : "missing" }));\n  return true;\n}\n`;
+}
+
+function loggedChoiceEvents(consoleLines, tag) {
+  const marker = `] choice-event `;
   return consoleLines
     .filter((line) => line.startsWith(`[${tag}${marker}`))
     .map((line) => JSON.parse(line.slice(line.indexOf(marker) + marker.length)));
@@ -1649,6 +1665,275 @@ test('the Test signal has the fixed payload, waits for the handler and reports e
     assert.match(storedPending.error.message, /timed out after 40 ms/);
     assert.equal(loggedSignals(lines, 'good').length, 1, 'other tests do not signal the good extension');
   } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('per-sound choices filter signals, reach onSignal with schema values and validate input', async () => {
+  const root = tempDir();
+  const schema = {
+    type: 'object',
+    properties: {
+      label: { type: 'string', title: 'Label', default: 'Hello', maxLength: 20 },
+      count: { type: 'integer', title: 'Count', minimum: 1, maximum: 5, default: 1 },
+    },
+    required: ['label'],
+    additionalProperties: false,
+  };
+  const packages = [
+    {
+      id: 'choice-extension',
+      name: 'Choice Extension',
+      main: choiceLogger('choice'),
+      manifestOverrides: { sounds: ['sound-1'], soundSettings: schema },
+    },
+    {
+      id: 'onoff-extension',
+      name: 'On Off Extension',
+      main: choiceLogger('onoff'),
+      manifestOverrides: { sounds: 'any', soundSettings: undefined },
+    },
+  ];
+  const logs = [];
+  const manager = managerFor(root, fetchForPackages(packages), logs);
+  const soundOne = { ...validSignal, soundId: 'sound-1', name: 'Sound One' };
+  const soundTwo = { ...validSignal, soundId: 'sound-2', name: 'Sound Two' };
+  try {
+    await manager.start();
+    for (const pkg of packages) {
+      assert.equal((await manager.install(pkg.id)).ok, true);
+      const enabled = await manager.enable(pkg.id);
+      assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    }
+
+    const saved = await manager.saveChoice('choice-extension', 'sound-1', { count: 3 });
+    assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+    assert.deepEqual(saved.extension.choices, { 'sound-1': { label: 'Hello', count: 3 } });
+    assert.deepEqual(readDiskState(root).choicesByExtensionId['choice-extension'], {
+      'sound-1': { label: 'Hello', count: 3 },
+    });
+
+    const rejectedSound = await manager.saveChoice('choice-extension', 'sound-2', { label: 'Nope' });
+    assert.equal(rejectedSound.ok, false);
+    assert.equal(rejectedSound.error.code, 'INVALID_CONFIG');
+    assert.match(rejectedSound.error.message, /not in the sound list/);
+    for (const [soundId, choice, pattern] of [
+      ['', {}, /sound id is not valid/],
+      [' sound-1', {}, /sound id is not valid/],
+      [42, {}, /sound id is not valid/],
+      ['sound-1', [], /must be an object or null/],
+      ['sound-1', undefined, /must be an object or null/],
+      ['sound-1', { label: '' }, /label is required/],
+      ['sound-1', { label: 'Hi', count: 9 }, /count must be at most 5/],
+      ['sound-1', { label: 'Hi', extra: true }, /extra is not a setting/],
+    ]) {
+      const result = await manager.saveChoice('choice-extension', soundId, choice);
+      assert.equal(result.ok, false, JSON.stringify([soundId, choice]));
+      assert.equal(result.error.code, 'INVALID_CONFIG');
+      assert.match(result.error.message, pattern);
+    }
+    assert.deepEqual(readDiskState(root).choicesByExtensionId['choice-extension'], {
+      'sound-1': { label: 'Hello', count: 3 },
+    }, 'invalid saves change nothing');
+    assert.equal((await manager.saveChoice('choice-extension', 'sound-3', {})).ok, false);
+    assert.equal((await manager.saveChoice('missing-extension', 'sound-1', {})).error.code, 'EXTENSION_NOT_FOUND');
+    assert.equal((await manager.saveChoice('Bad Id', 'sound-1', {})).error.code, 'EXTENSION_NOT_FOUND');
+
+    const noSchemaChoice = await manager.saveChoice('onoff-extension', 'sound-2', { label: 'Nope' });
+    assert.equal(noSchemaChoice.ok, false);
+    assert.equal(noSchemaChoice.error.code, 'INVALID_CONFIG');
+    assert.match(noSchemaChoice.error.message, /has no sound settings/);
+    const onoffSaved = await manager.saveChoice('onoff-extension', 'sound-2', {});
+    assert.equal(onoffSaved.ok, true);
+    assert.deepEqual(onoffSaved.extension.choices, { 'sound-2': {} });
+
+    await captureLogs(async (consoleLines) => {
+      const sent = await manager.emitSignal(soundOne);
+      assert.deepEqual(sent, { ok: true, delivered: 2 });
+      await waitForCondition(
+        () =>
+          loggedChoiceEvents(consoleLines, 'choice').length === 1 &&
+          loggedChoiceEvents(consoleLines, 'onoff').length === 1,
+        'the signal with choices',
+      );
+      const [choiceEvent] = loggedChoiceEvents(consoleLines, 'choice');
+      assert.deepEqual(choiceEvent.signal, soundOne);
+      assert.deepEqual(choiceEvent.choice, { label: 'Hello', count: 3 });
+      assert.deepEqual(loggedChoiceEvents(consoleLines, 'onoff')[0].choice, null, 'no choice arrives as null');
+    });
+
+    await captureLogs(async (consoleLines) => {
+      const sent = await manager.emitSignal(soundTwo);
+      assert.deepEqual(sent, { ok: true, delivered: 1 }, 'an extension gets no signal for a sound outside sounds');
+      await waitForCondition(() => loggedChoiceEvents(consoleLines, 'onoff').length === 1, 'the onoff signal');
+      await delay(20);
+      assert.deepEqual(loggedChoiceEvents(consoleLines, 'choice'), [], 'the filtered sound did not reach onSignal');
+      assert.deepEqual(loggedChoiceEvents(consoleLines, 'onoff')[0].choice, {}, 'an on/off choice is an empty object');
+    });
+
+    const cleared = await manager.saveChoice('choice-extension', 'sound-1', null);
+    assert.equal(cleared.ok, true);
+    assert.deepEqual(cleared.extension.choices, {});
+    await captureLogs(async (consoleLines) => {
+      const sent = await manager.emitSignal(soundOne);
+      assert.deepEqual(sent, { ok: true, delivered: 2 });
+      await waitForCondition(() => loggedChoiceEvents(consoleLines, 'choice').length === 1, 'the cleared choice signal');
+      assert.deepEqual(loggedChoiceEvents(consoleLines, 'choice')[0].choice, null);
+    });
+
+    await captureLogs(async (consoleLines) => {
+      const tested = await manager.testSignal('choice-extension');
+      assert.equal(tested.ok, true, tested.ok ? '' : tested.error.message);
+      const events = loggedChoiceEvents(consoleLines, 'choice');
+      assert.equal(events.length, 1, 'the test signal bypasses the sounds filter');
+      assert.equal(events[0].signal.soundId, 'test');
+      assert.equal(events[0].choice, null, 'the test signal always has choice null');
+    });
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('per-sound choices survive off, restart, remove and reinstall', async () => {
+  const root = tempDir();
+  const schema = {
+    type: 'object',
+    properties: {
+      label: { type: 'string', title: 'Label', default: 'Hello', maxLength: 20 },
+      count: { type: 'integer', title: 'Count', minimum: 1, maximum: 5, default: 1 },
+    },
+    required: ['label'],
+    additionalProperties: false,
+  };
+  const packages = [
+    {
+      id: 'choice-extension',
+      name: 'Choice Extension',
+      main: choiceLogger('persist'),
+      manifestOverrides: { sounds: ['sound-1'], soundSettings: schema },
+    },
+  ];
+  const fetch = fetchForPackages(packages);
+  const logs = [];
+  const manager = managerFor(root, fetch, logs);
+  const soundOne = { ...validSignal, soundId: 'sound-1', name: 'Sound One' };
+  let restarted;
+  let reinstallManager;
+  try {
+    await manager.start();
+    assert.equal((await manager.install('choice-extension')).ok, true);
+    assert.equal((await manager.enable('choice-extension')).ok, true);
+    const saved = await manager.saveChoice('choice-extension', 'sound-1', { label: 'Kept', count: 2 });
+    assert.equal(saved.ok, true);
+    assert.deepEqual(saved.extension.choices, { 'sound-1': { label: 'Kept', count: 2 } });
+
+    const disabled = await manager.disable('choice-extension');
+    assert.equal(disabled.ok, true);
+    assert.deepEqual(disabled.extension.choices, { 'sound-1': { label: 'Kept', count: 2 } });
+    const whileOff = await manager.saveChoice('choice-extension', 'sound-1', { label: 'While off', count: 4 });
+    assert.equal(whileOff.ok, true, 'choices can be changed while the extension is off');
+    assert.deepEqual(whileOff.extension.choices, { 'sound-1': { label: 'While off', count: 4 } });
+    assert.equal((await manager.enable('choice-extension')).ok, true);
+    await captureLogs(async (consoleLines) => {
+      const sent = await manager.emitSignal(soundOne);
+      assert.deepEqual(sent, { ok: true, delivered: 1 });
+      await waitForCondition(() => loggedChoiceEvents(consoleLines, 'persist').length === 1, 'the choice signal');
+      assert.deepEqual(loggedChoiceEvents(consoleLines, 'persist')[0].choice, { label: 'While off', count: 4 });
+    });
+
+    await manager.shutdown();
+    const offline = offlineFetch();
+    restarted = managerFor(root, offline);
+    await restarted.start();
+    assert.deepEqual(offline.calls, [], 'restart needs no network');
+    assert.deepEqual(restarted.listInstalled()[0].choices, {
+      'sound-1': { label: 'While off', count: 4 },
+    });
+    await captureLogs(async (consoleLines) => {
+      const sent = await restarted.emitSignal(soundOne);
+      assert.deepEqual(sent, { ok: true, delivered: 1 });
+      await waitForCondition(() => loggedChoiceEvents(consoleLines, 'persist').length === 1, 'the restarted signal');
+      assert.deepEqual(loggedChoiceEvents(consoleLines, 'persist')[0].choice, { label: 'While off', count: 4 });
+    });
+
+    const removed = await restarted.removeExtension('choice-extension');
+    assert.equal(removed.ok, true, removed.ok ? '' : removed.error.message);
+    const afterRemove = readDiskState(root);
+    assert.deepEqual(afterRemove.extensions, []);
+    assert.deepEqual(afterRemove.choicesByExtensionId['choice-extension'], {
+      'sound-1': { label: 'While off', count: 4 },
+    });
+    await restarted.shutdown();
+
+    reinstallManager = managerFor(root, fetch);
+    await reinstallManager.start();
+    const reinstalled = await reinstallManager.install('choice-extension');
+    assert.equal(reinstalled.ok, true, reinstalled.ok ? '' : reinstalled.error.message);
+    assert.deepEqual(reinstalled.extension.choices, {
+      'sound-1': { label: 'While off', count: 4 },
+    });
+    assert.equal((await reinstallManager.enable('choice-extension')).ok, true);
+    await captureLogs(async (consoleLines) => {
+      const sent = await reinstallManager.emitSignal(soundOne);
+      assert.deepEqual(sent, { ok: true, delivered: 1 });
+      await waitForCondition(() => loggedChoiceEvents(consoleLines, 'persist').length === 1, 'the reinstalled signal');
+      assert.deepEqual(loggedChoiceEvents(consoleLines, 'persist')[0].choice, { label: 'While off', count: 4 });
+    });
+  } finally {
+    if (reinstallManager) await reinstallManager.shutdown();
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed choice save rolls back the record and top-level choices and keeps the disk state', async () => {
+  const root = tempDir();
+  const manager = managerFor(root, fetchFor(), []);
+  const tempPath = `${extensionsFilePath(root)}.tmp`;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    const first = { label: 'Before', loud: false, mode: 'short' };
+    assert.equal((await manager.saveChoice(testId, 'sound-1', first)).ok, true);
+    const before = readDiskState(root);
+
+    fs.mkdirSync(tempPath);
+    const failedSave = await manager.saveChoice(testId, 'sound-1', { label: 'After', loud: true, mode: 'long' });
+    assert.equal(failedSave.ok, false);
+    assert.equal(failedSave.error.code, 'INSTALL_FAILED');
+    assert.equal(validateExtensionError(failedSave.error).ok, true);
+    assert.match(failedSave.error.message, /Could not save the extension state/);
+    assert.deepEqual(failedSave.extension.choices, { 'sound-1': first });
+    assert.deepEqual(manager.listInstalled()[0].choices, { 'sound-1': first });
+    assert.deepEqual(readExtensionsFile(extensionsFilePath(root)).choicesByExtensionId[testId], {
+      'sound-1': first,
+    });
+    assert.deepEqual(readDiskState(root), before, 'a failed save leaves the file untouched');
+
+    const failedClear = await manager.saveChoice(testId, 'sound-1', null);
+    assert.equal(failedClear.ok, false);
+    assert.equal(failedClear.error.code, 'INSTALL_FAILED');
+    assert.deepEqual(failedClear.extension.choices, { 'sound-1': first });
+    assert.deepEqual(manager.listInstalled()[0].choices, { 'sound-1': first });
+    assert.deepEqual(readExtensionsFile(extensionsFilePath(root)).choicesByExtensionId[testId], {
+      'sound-1': first,
+    });
+    assert.deepEqual(readDiskState(root), before);
+
+    fs.rmSync(tempPath, { recursive: true, force: true });
+    const retried = await manager.saveChoice(testId, 'sound-1', { label: 'After', loud: true, mode: 'long' });
+    assert.equal(retried.ok, true, retried.ok ? '' : retried.error.message);
+    assert.deepEqual(retried.extension.choices, {
+      'sound-1': { label: 'After', loud: true, mode: 'long' },
+    });
+    assert.deepEqual(readDiskState(root).choicesByExtensionId[testId], {
+      'sound-1': { label: 'After', loud: true, mode: 'long' },
+    });
+  } finally {
+    fs.rmSync(tempPath, { recursive: true, force: true });
     await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }

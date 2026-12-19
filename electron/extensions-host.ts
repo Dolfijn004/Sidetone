@@ -15,10 +15,14 @@ export type ExtensionEnableContext = {
   settings: Record<string, unknown>;
 };
 
+export type ExtensionSignalContext = {
+  choice: Record<string, unknown> | null;
+};
+
 type ExtensionModule = {
   onEnable?: (context: ExtensionEnableContext) => unknown;
   onDisable?: () => unknown;
-  onSignal?: (signal: unknown) => unknown;
+  onSignal?: (signal: unknown, context: ExtensionSignalContext) => unknown;
 };
 
 export type ExtensionHostResult = { ok: true } | { ok: false; error: ExtensionError };
@@ -32,8 +36,12 @@ export type ExtensionHost = {
   }): Promise<ExtensionHostResult>;
   disable(id: string): Promise<ExtensionHostResult>;
   isActive(id: string): boolean;
-  /** Calls onSignal once. A synchronous throw is returned at once; a promise settles later. */
-  emitSignal(id: string, signal: unknown): ExtensionHostResult | Promise<ExtensionHostResult>;
+  /** Calls onSignal once with its per-sound choice. A synchronous throw is returned at once; a promise settles later. */
+  emitSignal(
+    id: string,
+    signal: unknown,
+    choice?: Record<string, unknown> | null,
+  ): ExtensionHostResult | Promise<ExtensionHostResult>;
   stopAll(): Promise<void>;
 };
 
@@ -97,7 +105,8 @@ function withTimeout<T>(value: T | PromiseLike<T>, timeoutMs: number, label: str
  * Host for installed first-party extensions. Each enable imports the entry as
  * a fresh ES module, calls onEnable if present and keeps the module active
  * until disable or stopAll. Extension modules have no imports from this file;
- * they only receive the fixed API: onEnable(context), onDisable(), onSignal(signal).
+ * they only receive the fixed API: onEnable(context), onDisable(),
+ * onSignal(signal, { choice }).
  * A lifecycle function that never settles is stopped by a timeout and fails
  * with LOAD_FAILED, so a broken extension cannot hang startup or toggle.
  */
@@ -182,7 +191,10 @@ export function createExtensionHost(
           ? (exports.onEnable as (context: ExtensionEnableContext) => unknown)
           : undefined,
       onDisable: typeof exports.onDisable === 'function' ? (exports.onDisable as () => unknown) : undefined,
-      onSignal: typeof exports.onSignal === 'function' ? (exports.onSignal as (signal: unknown) => unknown) : undefined,
+      onSignal:
+        typeof exports.onSignal === 'function'
+          ? (exports.onSignal as (signal: unknown, context: ExtensionSignalContext) => unknown)
+          : undefined,
     };
 
     const onEnable = module.onEnable;
@@ -237,16 +249,17 @@ export function createExtensionHost(
     enable,
     disable,
     isActive: (id) => active.has(id),
-    emitSignal(id, signal) {
+    emitSignal(id, signal, choice = null) {
       const module = active.get(id);
       if (!module) {
         return { ok: false, error: extensionError('LOAD_FAILED', `Extension "${id}" is not loaded.`) };
       }
       const onSignal = module.onSignal;
       if (!onSignal) return { ok: true };
+      const context: ExtensionSignalContext = { choice: choice ?? null };
       let result: unknown;
       try {
-        result = onSignal(signal);
+        result = onSignal(signal, context);
       } catch (err) {
         return {
           ok: false,

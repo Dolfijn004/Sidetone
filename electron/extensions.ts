@@ -5,10 +5,12 @@ import {
   extensionError,
   extensionErrorMessage,
   isExtensionId,
+  isSoundId,
   type ExtensionActionResult,
   type ExtensionDetailsResult,
   type ExtensionError,
   type ExtensionIndexResult,
+  type ExtensionManifest,
   type ExtensionRemoveResult,
   type ExtensionSignalResult,
   type ExtensionTestSignalResult,
@@ -64,6 +66,8 @@ export type ExtensionsManager = {
   disable(id: string): Promise<ExtensionActionResult>;
   /** Validate and save the settings form values in extensions.json. */
   saveSettings(id: string, settings: unknown): Promise<ExtensionActionResult>;
+  /** Validate and save one sound choice in extensions.json, or clear it with null. */
+  saveChoice(id: string, soundId: unknown, choice: unknown): Promise<ExtensionActionResult>;
   /** Stop the host, delete the extension folder and remove its record. Keeps per-sound choices. */
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
   /** Send one sound.play signal to every active, ready extension without waiting for handlers. */
@@ -89,6 +93,14 @@ function copyError(error: ExtensionError): ExtensionError {
   return { ...error };
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
 type ActivationOutcome = {
   error: ExtensionError | null;
   settings: Record<string, unknown> | null;
@@ -111,6 +123,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       fsp.rm(directory, { recursive: true, force: false, maxRetries: 3, retryDelay: 100 }));
 
   let file: ExtensionsFile = emptyExtensionsFile();
+  const manifests = new Map<string, ExtensionManifest>();
   let queue: Promise<unknown> = Promise.resolve();
   let writeChain: Promise<void> = Promise.resolve();
   let startPromise: Promise<void> | null = null;
@@ -126,6 +139,31 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
   function findRecord(id: string): InstalledExtension | undefined {
     return file.extensions.find((entry) => entry.id === id);
+  }
+
+  function manifestForRecord(record: InstalledExtension): ExtensionManifest | null {
+    const cached = manifests.get(record.id);
+    if (cached) return cached;
+    const loaded = readInstalledExtension(installFolder(record.id), record.id, record.version);
+    if (!loaded.ok) {
+      manifests.delete(record.id);
+      return null;
+    }
+    manifests.set(record.id, loaded.manifest);
+    return loaded.manifest;
+  }
+
+  function soundAllowed(manifest: ExtensionManifest, soundId: string): boolean {
+    return manifest.sounds === 'any' || manifest.sounds.includes(soundId);
+  }
+
+  function storedChoiceFor(record: InstalledExtension, soundId: string): Record<string, unknown> | null {
+    const saved = Object.prototype.hasOwnProperty.call(file.choicesByExtensionId, record.id)
+      ? file.choicesByExtensionId[record.id]
+      : record.choices;
+    if (!isRecord(saved) || !Object.prototype.hasOwnProperty.call(saved, soundId)) return null;
+    const value = saved[soundId];
+    return isRecord(value) ? cloneChoices(value) : null;
   }
 
   function keepChoicesFor(record: InstalledExtension): void {
@@ -229,11 +267,14 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     let delivered = 0;
     for (const record of file.extensions) {
       if (!acceptsSignals(record)) continue;
+      const manifest = manifestForRecord(record);
+      if (!manifest || !soundAllowed(manifest, signal.soundId)) continue;
       delivered += 1;
       const copy: SoundPlaySignal = { ...signal, tags: [...signal.tags] };
+      const choice = storedChoiceFor(record, signal.soundId);
       let outcome: ExtensionHostResult | Promise<ExtensionHostResult>;
       try {
-        outcome = host.emitSignal(record.id, copy);
+        outcome = host.emitSignal(record.id, copy, choice);
       } catch (err) {
         outcome = {
           ok: false,
@@ -280,7 +321,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
     let outcome: ExtensionHostResult;
     try {
-      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal()), id);
+      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), null), id);
     } catch (err) {
       outcome = {
         ok: false,
@@ -314,7 +355,11 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
   async function activateRecordFromDisk(record: InstalledExtension): Promise<ActivationOutcome> {
     const loaded = readInstalledExtension(installFolder(record.id), record.id, record.version);
-    if (!loaded.ok) return { error: loaded.error, settings: null };
+    if (!loaded.ok) {
+      manifests.delete(record.id);
+      return { error: loaded.error, settings: null };
+    }
+    manifests.set(record.id, loaded.manifest);
     const settings = extensionSettingsForHost(loaded.manifest.settings, record.settings);
     const result = await host.enable({
       manifest: loaded.manifest,
@@ -380,6 +425,8 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
     const previousIndex = file.extensions.findIndex((item) => item.id === id);
     const previous = previousIndex >= 0 ? file.extensions[previousIndex] : null;
+    const previousManifest = manifests.get(id);
+    manifests.set(id, installed.manifest);
     if (previous?.enabled) {
       const stopped = await host.disable(id);
       if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
@@ -403,8 +450,14 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
     const saveError = await saveState();
     if (saveError) {
-      if (previousIndex >= 0 && previous) file.extensions[previousIndex] = previous;
-      else file.extensions = file.extensions.filter((item) => item.id !== id);
+      if (previousIndex >= 0 && previous) {
+        file.extensions[previousIndex] = previous;
+        if (previousManifest) manifests.set(id, previousManifest);
+        else manifests.delete(id);
+      } else {
+        file.extensions = file.extensions.filter((item) => item.id !== id);
+        manifests.delete(id);
+      }
       return { ok: false, error: saveError };
     }
     log(`[extensions] installed ${id} ${record.version}`);
@@ -478,6 +531,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
     const loaded = readInstalledExtension(installFolder(id), id, record.version);
     if (!loaded.ok) return { ok: false, extension: cloneInstalledExtension(record), error: loaded.error };
+    manifests.set(id, loaded.manifest);
     const checked = validateExtensionSettings(loaded.manifest.settings, rawSettings);
     if (!checked.ok) {
       return {
@@ -531,6 +585,109 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     if (activationError) {
       return { ok: false, extension: cloneInstalledExtension(record), error: copyError(activationError) };
     }
+    return { ok: true, extension: cloneInstalledExtension(record) };
+  }
+
+  async function saveChoiceInner(
+    rawId: string,
+    rawSoundId: unknown,
+    rawChoice: unknown,
+  ): Promise<ExtensionActionResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    const record = findRecord(id);
+    if (!record) return notFound(`Extension "${id}" is not installed.`);
+    const soundId = typeof rawSoundId === 'string' ? rawSoundId : '';
+    if (!isSoundId(soundId)) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError('INVALID_CONFIG', 'The sound id is not valid.'),
+      };
+    }
+    let manifest = manifests.get(id);
+    if (!manifest) {
+      const loaded = readInstalledExtension(installFolder(id), id, record.version);
+      if (!loaded.ok) return { ok: false, extension: cloneInstalledExtension(record), error: loaded.error };
+      manifest = loaded.manifest;
+      manifests.set(id, manifest);
+    }
+    if (!soundAllowed(manifest, soundId)) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError(
+          'INVALID_CONFIG',
+          `Sound "${soundId}" is not in the sound list of extension "${id}".`,
+        ),
+      };
+    }
+
+    let value: Record<string, unknown> | null = null;
+    if (rawChoice !== null) {
+      if (!isRecord(rawChoice)) {
+        return {
+          ok: false,
+          extension: cloneInstalledExtension(record),
+          error: extensionError(
+            'INVALID_CONFIG',
+            `The choice for extension "${id}" must be an object or null.`,
+          ),
+        };
+      }
+      if (!manifest.soundSettings) {
+        if (Object.keys(rawChoice).length > 0) {
+          return {
+            ok: false,
+            extension: cloneInstalledExtension(record),
+            error: extensionError(
+              'INVALID_CONFIG',
+              `Extension "${id}" has no sound settings; the choice must be {}.`,
+            ),
+          };
+        }
+        value = {};
+      } else {
+        const checked = validateExtensionSettings(manifest.soundSettings, rawChoice);
+        if (!checked.ok) {
+          return {
+            ok: false,
+            extension: cloneInstalledExtension(record),
+            error: extensionError(
+              'INVALID_CONFIG',
+              `The choice for extension "${id}" on sound "${soundId}" is invalid: ${checked.errors.join('; ')}.`,
+            ),
+          };
+        }
+        value = checked.value;
+      }
+    }
+
+    const hadTop = Object.prototype.hasOwnProperty.call(file.choicesByExtensionId, id);
+    const previousTop = hadTop ? cloneChoices(file.choicesByExtensionId[id]) : null;
+    const previousRecordChoices = cloneChoices(record.choices);
+    const nextTop = cloneChoices(hadTop ? file.choicesByExtensionId[id] : {});
+    if (value === null) {
+      delete nextTop[soundId];
+      delete record.choices[soundId];
+    } else {
+      setOwn(nextTop, soundId, cloneChoices(value));
+      setOwn(record.choices, soundId, cloneChoices(value));
+    }
+    setOwn(file.choicesByExtensionId, id, nextTop);
+
+    const saveError = await saveState();
+    if (saveError) {
+      if (hadTop && previousTop) setOwn(file.choicesByExtensionId, id, previousTop);
+      else delete file.choicesByExtensionId[id];
+      record.choices = previousRecordChoices;
+      return { ok: false, extension: cloneInstalledExtension(record), error: saveError };
+    }
+    log(
+      `[extensions] ${value === null ? 'cleared' : 'saved'} choice for ${id} on sound ${soundId}`,
+    );
     return { ok: true, extension: cloneInstalledExtension(record) };
   }
 
@@ -610,6 +767,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
 
     file.extensions.splice(index, 1);
+    manifests.delete(id);
     const saveError = await saveState();
     if (saveError) {
       // The files are gone, so the record must not come back as on and ready.
@@ -639,6 +797,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
     const loaded = readInstalledExtension(installFolder(id), id, record.version);
     if (!loaded.ok) return { ok: false, extension: cloneInstalledExtension(record), error: loaded.error };
+    manifests.set(id, loaded.manifest);
     const extension = cloneInstalledExtension(record);
     extension.settings = extensionSettingsForHost(loaded.manifest.settings, record.settings);
     let icon: string | undefined;
@@ -681,6 +840,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     enable: (id) => runExclusive(() => enableInner(id)),
     disable: (id) => runExclusive(() => disableInner(id)),
     saveSettings: (id, settings) => runExclusive(() => saveSettingsInner(id, settings)),
+    saveChoice: (id, soundId, choice) => runExclusive(() => saveChoiceInner(id, soundId, choice)),
     removeExtension: (id) => runExclusive(() => removeExtensionInner(id)),
     emitSignal: (signal) => emitSignalInner(signal),
     testSignal: (id) => testSignalInner(id),

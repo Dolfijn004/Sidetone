@@ -1,9 +1,8 @@
 # Sidetone extensions
 
-This is the extension contract through step 3, including removing an installed
-extension. It fixes the format, the host context, the Extensions page, the
-settings form and the local test mode. Sidetone's normal soundboard behavior is
-unchanged.
+This is the extension contract through step 6, including per-sound choices. It
+fixes the format, the host context, the Extensions page, the settings forms and
+the local test mode. Sidetone's normal soundboard behavior is unchanged.
 
 Only first-party extensions come first. Third-party extensions need a sandbox
 and come later. `GekkeTovie/sidetone-camera-fx` is private and must not be in
@@ -30,6 +29,7 @@ the root of the release zip.
 | `triggers` | List of signal types. May be empty. The only known type now is `sound.play`. |
 | `sounds` | `"any"` or a list of sound ids. |
 | `settings` | JSON Schema object for the simple settings form. `type` must be `object`. |
+| `soundSettings` | Optional JSON Schema object for the settings of one sound. `type` must be `object`. Without it a sound only has an on/off choice. |
 
 A permission is an object with a `name` and a `reason`:
 
@@ -51,7 +51,10 @@ The settings form reads `settings.properties` in declared order. It supports
 `description`, `required`, `default`, `minimum`, `maximum`, `minLength`,
 `maxLength`, `step` and `additionalProperties: false`. Other field types stay
 as saved and are shown as unsupported. An empty `properties` object shows a
-plain message that the extension has no settings.
+plain message that the extension has no settings. The optional `soundSettings`
+field uses the same JSON Schema shape and field rules for the form on each
+sound row. Without `soundSettings` a sound row shows only `Use for this sound`,
+and its saved choice is `{}`.
 
 Example extension file:
 
@@ -72,6 +75,11 @@ Example extension file:
     "type": "object",
     "properties": { "scene": { "type": "string", "title": "Scene" } },
     "required": ["scene"],
+    "additionalProperties": false
+  },
+  "soundSettings": {
+    "type": "object",
+    "properties": { "note": { "type": "string", "title": "Note" } },
     "additionalProperties": false
   }
 }
@@ -158,9 +166,12 @@ file (`0.1.0` and tag `v0.1.0`).
 - `timestamp` is a whole number of milliseconds since the Unix epoch.
 
 The app sends one signal for each sound start to every extension that is on and
-ready. An extension that is off, in `error` or not loaded gets no signal. The
-signal is sent at the start of playback; the audio waits for no extension, and
-each extension gets its own copy of the signal.
+ready and whose `sounds` field matches the sound id. An extension that is off,
+in `error` or not loaded gets no signal. A sound without a choice still sends
+the signal to an extension that matches it; the extension gets `choice: null`
+and decides itself whether to act. The signal is sent at the start of playback;
+the audio waits for no extension, and each extension gets its own copy of the
+signal and its choice.
 
 ## Status
 
@@ -210,11 +221,13 @@ all three are optional, so an extension without them is valid:
   filled in, as a fresh copy. Invalid or unknown saved values are ignored so a
 damaged file cannot stop the extension from loading.
 - `export async function onDisable()` runs when the extension is turned off.
-- `export function onSignal(signal)` receives a signal such as `sound.play`.
-  It may return a promise. A synchronous throw or a rejected promise becomes
-  the last `error` of that extension, but the extension stays on and `ready`
-  and keeps receiving signals. Other extensions and the sound are not blocked;
-  an asynchronous handler runs in the background.
+- `export function onSignal(signal, { choice })` receives a signal such as
+  `sound.play`. `choice` is the saved object for that sound, or `null` when the
+  sound has no choice. It is a fresh copy. It may return a promise. A
+  synchronous throw or a rejected promise becomes the last `error` of that
+  extension, but the extension stays on and `ready` and keeps receiving
+  signals. Other extensions and the sound are not blocked; an asynchronous
+  handler runs in the background.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
 with an error object above, and the toggle goes back to off (`enabled: false`).
@@ -235,9 +248,11 @@ the extension is turned off or enabled again.
 The detail view of an installed extension that is on and `ready` has a `Test`
 button. It sends one test signal to that extension only: `type` is `sound.play`,
 `soundId` is `test`, `name` is `Test`, `tags` is `[]`, `volume` is `0.8`,
-`source` is `ui`, and `timestamp` is the current time. The button shows briefly
-whether the signal was delivered or which error came back. It waits at most
-5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last error.
+`source` is `ui`, and `timestamp` is the current time. The test signal uses
+`choice: null` and is sent even when `sounds` does not list `test`. The button
+shows briefly whether the signal was delivered or which error came back. It
+waits at most 5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last
+error.
 
 ## Storage and behavior
 
@@ -271,9 +286,15 @@ whether the signal was delivered or which error came back. It waits at most
   only stores the values.
 - Installed files are unpacked under `extensions/<id>/` in the user data folder.
 - Per-sound choices are never stored in a soundpack. Secrets stay local.
+- A choice is an object with the values from `soundSettings`; an empty choice is
+  `{}`. Saving checks the sound id against `sounds` and the choice against
+  `soundSettings`, fills defaults and rejects invalid input with
+  `INVALID_CONFIG` without changing the stored choices. Without
+  `soundSettings` only `{}` is accepted. Sending `null` clears the choice.
 - Choices stay when an extension is off or removed, until the user clears the
-  extension data. A sound without a choice does nothing. Reinstalling an
-  extension finds its old choices again by extension id.
+  extension data. A sound without a choice has no action, but the extension
+  still receives its signal with `choice: null` when the sound matches `sounds`.
+  Reinstalling an extension finds its old choices again by extension id.
 - On means the extension is active and receives its signals. Off means no
   connection, no triggers and no effect on the core app. Turning an extension
   off stops its connections and running actions at once.
@@ -292,7 +313,11 @@ description, version when known, a status in plain words (`Off`, `Ready`,
 `Needs setup`, `Error`), the last error when there is one, and either an
 `Install` button or an on/off toggle. The `Details` view shows the icon, name,
 version, description, permissions in plain words with their reasons, the last
-error and the settings form. Installed icons come from the extension manifest
+error, the settings form and a `Per sound` section. The `Per sound` section lists
+only library sounds that match the manifest `sounds` field. Each row has a
+`Use for this sound` checkbox and, when `soundSettings` exists, a form built
+from that schema. Changes save to `extensions.json` directly; a sound without a
+choice stays in the list and has no action. Installed icons come from the extension manifest
 (PNG, at most 2 MB); cards without an installed manifest use a placeholder.
 The ZIP manifest is not downloaded before install, so the detail view of an
 uninstalled index entry shows the index data, `Off` and the `Install` button; the
@@ -325,11 +350,12 @@ folder to test with a clean profile. Packaged apps ignore test mode.
 
 `tests/fixtures/extensions/sidetone-test-extension/` holds a test extension for
 this contract. Its `sidetone-extension.json` is valid, with no permissions, the
-`sound.play` trigger and a settings schema with a string, number, integer,
-boolean and enum field. Its `main.mjs` exports `onEnable`, `onDisable` and
-`onSignal` and prints only lifecycle lines (including the context settings it
-receives) and `sound.play` signals to the console. It does not use OBS, a
-network or a port.
+`sound.play` trigger, a settings schema with a string, number, integer, boolean
+and enum field and a `soundSettings` schema with a string, boolean and enum
+field. Its `main.mjs` exports `onEnable`, `onDisable` and `onSignal` and prints
+only lifecycle lines (including the context settings it receives) and
+`sound.play` signals with their per-sound choice to the console. It does not
+use OBS, a network or a port.
 
 `tests/fixtures/extensions/test-index.json` is a test index with this extension.
 The matching `sidetone-test-extension-0.1.0.zip` and `.sha256` show the release

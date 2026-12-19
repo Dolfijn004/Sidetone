@@ -313,6 +313,12 @@ export interface Api {
   enableExtension(id: string): Promise<ExtensionActionResult>;
   disableExtension(id: string): Promise<ExtensionActionResult>;
   saveExtensionSettings(id: string, settings: Record<string, unknown>): Promise<ExtensionActionResult>;
+  /** Saves the settings for one sound, or clears them with null. */
+  saveExtensionChoice(
+    id: string,
+    soundId: string,
+    choice: Record<string, unknown> | null,
+  ): Promise<ExtensionActionResult>;
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
   emitExtensionSignal(signal: unknown): Promise<ExtensionSignalResult>;
   testExtensionSignal(id: string): Promise<ExtensionTestSignalResult>;

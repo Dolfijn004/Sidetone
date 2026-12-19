@@ -94,6 +94,10 @@ test('extension IPC registers list, install, enable and disable handlers', async
       calls.push(['removeExtension', id]);
       return { ok: false, error };
     },
+    async saveChoice(id, soundId, choice) {
+      calls.push(['saveChoice', id, soundId, choice]);
+      return { ok: false, error };
+    },
     async emitSignal(signal) {
       calls.push(['emitSignal', signal]);
       return { ok: true, delivered: 0 };
@@ -115,6 +119,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
       'extensions:listAvailable',
       'extensions:listInstalled',
       'extensions:remove',
+      'extensions:saveChoice',
       'extensions:saveSettings',
       'extensions:signal',
       'extensions:testSignal',
@@ -138,6 +143,10 @@ test('extension IPC registers list, install, enable and disable handlers', async
     false,
   );
   assert.equal((await invoke('extensions:remove', 'sidetone-test-extension')).ok, false);
+  assert.equal(
+    (await invoke('extensions:saveChoice', 'sidetone-test-extension', 'sound-1', { label: 'Hi' })).ok,
+    false,
+  );
   const signal = { type: 'sound.play', soundId: 'test', name: 'Test', tags: [], volume: 0.8, source: 'ui', timestamp: 1 };
   assert.deepEqual(await invoke('extensions:signal', signal), { ok: true, delivered: 0 });
   assert.equal((await invoke('extensions:testSignal', 'sidetone-test-extension')).ok, false);
@@ -150,6 +159,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['disable', 'sidetone-test-extension'],
     ['saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
     ['removeExtension', 'sidetone-test-extension'],
+    ['saveChoice', 'sidetone-test-extension', 'sound-1', { label: 'Hi' }],
     ['emitSignal', signal],
     ['testSignal', 'sidetone-test-extension'],
   ]);
@@ -161,6 +171,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   await invoke('extensions:disable', { id: 'x' });
   await invoke('extensions:saveSettings', null, { label: 'x' });
   await invoke('extensions:remove', 42);
+  await invoke('extensions:saveChoice', 42, 7, { label: 'x' });
   await invoke('extensions:testSignal', 42);
   await invoke('extensions:signal', { type: 'bad' });
   assert.deepEqual(calls, [
@@ -170,6 +181,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['disable', ''],
     ['saveSettings', '', { label: 'x' }],
     ['removeExtension', ''],
+    ['saveChoice', '', 7, { label: 'x' }],
     ['testSignal', ''],
     ['emitSignal', { type: 'bad' }],
   ]);
@@ -186,6 +198,7 @@ test('the preload API exposes the extension methods and invokes the right channe
     'enableExtension',
     'disableExtension',
     'saveExtensionSettings',
+    'saveExtensionChoice',
     'removeExtension',
     'emitExtensionSignal',
     'testExtensionSignal',
@@ -202,7 +215,9 @@ test('the preload API exposes the extension methods and invokes the right channe
   await api.enableExtension('sidetone-test-extension');
   await api.disableExtension('sidetone-test-extension');
   await api.saveExtensionSettings('sidetone-test-extension', { label: 'Hi' });
+  await api.saveExtensionChoice('sidetone-test-extension', 'sound-1', { label: 'Hi' });
   await api.removeExtension('sidetone-test-extension');
+  await api.saveExtensionChoice('sidetone-test-extension', 'sound-1', null);
   await api.emitExtensionSignal(signal);
   await api.testExtensionSignal('sidetone-test-extension');
   assert.deepEqual(invoked, [
@@ -213,7 +228,9 @@ test('the preload API exposes the extension methods and invokes the right channe
     ['extensions:enable', 'sidetone-test-extension'],
     ['extensions:disable', 'sidetone-test-extension'],
     ['extensions:saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
+    ['extensions:saveChoice', 'sidetone-test-extension', 'sound-1', { label: 'Hi' }],
     ['extensions:remove', 'sidetone-test-extension'],
+    ['extensions:saveChoice', 'sidetone-test-extension', 'sound-1', null],
     ['extensions:signal', signal],
     ['extensions:testSignal', 'sidetone-test-extension'],
   ]);

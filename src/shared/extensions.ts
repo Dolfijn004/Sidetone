@@ -69,6 +69,8 @@ export type ExtensionManifest = {
   sounds: 'any' | string[];
   /** JSON Schema for the simple settings form. */
   settings: Record<string, unknown>;
+  /** Optional JSON Schema for the settings of one sound. */
+  soundSettings?: Record<string, unknown>;
 };
 
 export type ExtensionIndexEntry = {
@@ -210,7 +212,7 @@ function isBoundedText(value: unknown, max: number): value is string {
   return typeof value === 'string' && value.trim().length > 0 && value.length <= max;
 }
 
-function isSoundId(value: unknown): value is string {
+export function isSoundId(value: unknown): value is string {
   return (
     typeof value === 'string' &&
     value.length > 0 &&
@@ -327,7 +329,19 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
   const errors: string[] = [];
   rejectUnknown(
     value,
-    ['id', 'name', 'version', 'description', 'icon', 'entry', 'permissions', 'triggers', 'sounds', 'settings'],
+    [
+      'id',
+      'name',
+      'version',
+      'description',
+      'icon',
+      'entry',
+      'permissions',
+      'triggers',
+      'sounds',
+      'settings',
+      'soundSettings',
+    ],
     '',
     errors,
   );
@@ -409,6 +423,9 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
 
   if (!isSettingsSchema(value.settings)) {
     errors.push('settings must be a JSON Schema object with type "object"');
+  }
+  if ('soundSettings' in value && !isSettingsSchema(value.soundSettings)) {
+    errors.push('soundSettings must be a JSON Schema object with type "object"');
   }
 
   return errors.length ? failed(errors) : { ok: true, value: value as unknown as ExtensionManifest };

@@ -29,6 +29,7 @@ const plainManifest = {
   description: 'A simple extension without settings.',
   permissions: [],
   settings: { type: 'object', properties: {} },
+  soundSettings: undefined,
 };
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
@@ -53,6 +54,7 @@ const backend = {
   enableCalls: [],
   disableCalls: [],
   saveCalls: [],
+  choiceCalls: [],
   detailCalls: [],
   removeCalls: [],
   testCalls: [],
@@ -60,6 +62,7 @@ const backend = {
   failInstall: new Map(),
   failRemove: new Map(),
   failTest: new Map(),
+  failChoice: new Map(),
 };
 
 function installedRecord(overrides = {}) {
@@ -177,6 +180,41 @@ const dom = installAppDom({
       putInstalled(next);
       return { ok: true, extension: clone(next) };
     },
+    saveExtensionChoice: async (id, soundId, choice) => {
+      backend.choiceCalls.push({ id, soundId, choice: clone(choice) });
+      const record = backend.installed.find((entry) => entry.id === id);
+      if (!record) return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'Missing extension.') };
+      const failed = backend.failChoice.get(`${id}:${soundId}`);
+      if (failed) return { ok: false, extension: clone(record), error: failed };
+      const manifest = manifestFor(id);
+      let nextChoice = null;
+      if (choice !== null) {
+        if (!manifest.soundSettings) {
+          if (Object.keys(choice).length > 0) {
+            return {
+              ok: false,
+              error: extensionError('INVALID_CONFIG', 'This extension has no sound settings; the choice must be {}.',),
+            };
+          }
+          nextChoice = {};
+        } else {
+          const checked = validateExtensionSettings(manifest.soundSettings, choice);
+          if (!checked.ok) {
+            return {
+              ok: false,
+              error: extensionError('INVALID_CONFIG', checked.errors.join('; ')),
+            };
+          }
+          nextChoice = checked.value;
+        }
+      }
+      const choices = clone(record.choices);
+      if (nextChoice === null) delete choices[soundId];
+      else choices[soundId] = nextChoice;
+      const next = { ...record, choices };
+      putInstalled(next);
+      return { ok: true, extension: clone(next) };
+    },
     removeExtension: async (id) => {
       backend.removeCalls.push(id);
       const record = backend.installed.find((entry) => entry.id === id);
@@ -234,6 +272,7 @@ function resetBackend() {
   backend.enableCalls.length = 0;
   backend.disableCalls.length = 0;
   backend.saveCalls.length = 0;
+  backend.choiceCalls.length = 0;
   backend.detailCalls.length = 0;
   backend.removeCalls.length = 0;
   backend.testCalls.length = 0;
@@ -241,6 +280,7 @@ function resetBackend() {
   backend.failInstall = new Map();
   backend.failRemove = new Map();
   backend.failTest = new Map();
+  backend.failChoice = new Map();
 }
 
 function resetUi() {
@@ -261,7 +301,25 @@ function resetUi() {
   state.selectedId = null;
   state.refreshPromise = null;
   state.generation = 0;
+  core.state.lib.sounds = [];
   dom.get('extensionsBody').replaceChildren();
+}
+
+function setLibrarySounds() {
+  core.state.lib.sounds = [
+    { id: 'sound-1', name: 'Air Horn' },
+    { id: 'sound-2', name: 'Drumroll' },
+    { id: 'sound-3', name: 'Elsewhere' },
+  ];
+}
+
+async function waitForChoiceSaved(count) {
+  await waitFor(() => backend.choiceCalls.length === count, `choice call ${count}`);
+  await waitFor(() => extensions.extensionsState.busy.size === 0, `choice call ${count} to finish`);
+  await waitFor(
+    () => dialogPart('.extensionChoiceStatus')?.textContent === 'Saved.',
+    `saved choice ${count}`,
+  );
 }
 
 beforeEach(() => {
@@ -905,4 +963,273 @@ test('a late Test result does not bring back an extension removed while the test
   } finally {
     dom.api.testExtensionSignal = original;
   }
+});
+
+test('the Per sound section lists matching library sounds with a form per row', async () => {
+  setLibrarySounds();
+  backend.manifests.set(testId, clone({ ...fixtureManifest, sounds: ['sound-1', 'missing-sound'] }));
+  putInstalled(
+    installedRecord({
+      choices: { 'sound-1': { label: 'Saved', loud: true, mode: 'long' } },
+    }),
+  );
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  assert.ok(dialogPart('.extensionSoundSection'));
+  assert.equal(dialogPart('.extensionSoundSection h3').textContent, 'Per sound');
+  const rows = dialogPart('.extensionSoundList').querySelectorAll('.extensionSoundRow');
+  assert.equal(rows.length, 1, 'only library sounds that match sounds are listed');
+  const row = rows[0];
+  assert.equal(row.getAttribute('data-sound-id'), 'sound-1');
+  assert.equal(row.querySelector('.extensionSoundName').textContent, 'Air Horn');
+  assert.match(row.querySelector('.extensionSoundUse').textContent, /Use for this sound/);
+  const toggle = row.querySelector('[data-extension-action="choice-toggle"]');
+  assert.equal(toggle.checked, true, 'a saved choice checks the row');
+  assert.equal(row.querySelector('[data-choice-key="label"]').value, 'Saved');
+  assert.equal(row.querySelector('[data-choice-key="loud"]').checked, true);
+  assert.equal(row.querySelector('[data-choice-key="mode"]').value, '1');
+  assert.equal(row.querySelector('.extensionSoundFields').hidden, false, 'a used row shows its form');
+  assert.equal(
+    dialogPart('.extensionSoundRow[data-sound-id="sound-2"]'),
+    null,
+    'sounds outside the manifest list stay hidden',
+  );
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  setLibrarySounds();
+  backend.manifests.set(testId, clone(fixtureManifest));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const allRows = dialogPart('.extensionSoundList').querySelectorAll('.extensionSoundRow');
+  assert.deepEqual(
+    allRows.map((entry) => entry.getAttribute('data-sound-id')),
+    ['sound-1', 'sound-2', 'sound-3'],
+    'sounds "any" lists every library sound',
+  );
+  const row2 = dialogPart('.extensionSoundRow[data-sound-id="sound-2"]');
+  assert.equal(row2.querySelector('[data-extension-action="choice-toggle"]').checked, false);
+  assert.equal(row2.querySelector('[data-choice-key="label"]').value, 'Hello');
+  assert.equal(row2.querySelector('[data-choice-key="loud"]').checked, false);
+  assert.equal(row2.querySelector('[data-choice-key="mode"]').value, '0');
+  assert.equal(row2.querySelector('.extensionSoundFields').hidden, true, 'an unused row keeps its form closed');
+  const controlIds = dialogPart('.extensionSoundSection')
+    .querySelectorAll('[data-choice-key="label"]')
+    .map((input) => input.getAttribute('id'));
+  assert.equal(controlIds.length, 3);
+  assert.equal(new Set(controlIds).size, controlIds.length, 'every row has unique control ids');
+});
+
+test('an extension without soundSettings shows only an on/off checkbox per sound', async () => {
+  setLibrarySounds();
+  backend.manifests.set(plainId, clone(plainManifest));
+  backend.icons.delete(plainId);
+  backend.available = { ok: true, extensions: [] };
+  putInstalled(
+    installedRecord({
+      id: plainId,
+      name: plainManifest.name,
+      description: plainManifest.description,
+      settings: {},
+      choices: {},
+    }),
+  );
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(plainId);
+
+  const rows = dialogPart('.extensionSoundList').querySelectorAll('.extensionSoundRow');
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    assert.ok(row.querySelector('[data-extension-action="choice-toggle"]'));
+    assert.match(row.querySelector('.extensionSoundUse').textContent, /Use for this sound/);
+    assert.equal(row.querySelector('.extensionSoundFields'), null);
+    assert.equal(row.querySelector('[data-choice-key]'), null);
+  }
+
+  const row = dialogPart('.extensionSoundRow[data-sound-id="sound-1"]');
+  const toggle = row.querySelector('[data-extension-action="choice-toggle"]');
+  toggle.checked = true;
+  toggle.dispatch('change');
+  await waitForChoiceSaved(1);
+  assert.deepEqual(backend.choiceCalls[0], { id: plainId, soundId: 'sound-1', choice: {} });
+  assert.deepEqual(backend.installed[0].choices, { 'sound-1': {} });
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  setLibrarySounds();
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(plainId);
+  const reloaded = dialogPart('.extensionSoundRow[data-sound-id="sound-1"]');
+  assert.equal(reloaded.querySelector('[data-extension-action="choice-toggle"]').checked, true);
+});
+
+test('per-sound choices save automatically, validate, clear and reload from extensions.json', async () => {
+  setLibrarySounds();
+  putInstalled(installedRecord());
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const row1 = () => dialogPart('.extensionSoundRow[data-sound-id="sound-1"]');
+  const row2 = () => dialogPart('.extensionSoundRow[data-sound-id="sound-2"]');
+  assert.equal(row1().querySelector('.extensionSoundFields').hidden, true, 'unused rows start compact');
+  const toggle1 = row1().querySelector('[data-extension-action="choice-toggle"]');
+  toggle1.checked = true;
+  toggle1.dispatch('change');
+  await waitForChoiceSaved(1);
+  assert.equal(row1().querySelector('.extensionSoundFields').hidden, false, 'using a row opens its form');
+  assert.deepEqual(backend.choiceCalls[0], {
+    id: testId,
+    soundId: 'sound-1',
+    choice: { label: 'Hello', loud: false, mode: 'short' },
+  });
+  assert.deepEqual(backend.installed[0].choices, {
+    'sound-1': { label: 'Hello', loud: false, mode: 'short' },
+  });
+
+  const label = row1().querySelector('[data-choice-key="label"]');
+  const loud = row1().querySelector('[data-choice-key="loud"]');
+  const mode = row1().querySelector('[data-choice-key="mode"]');
+  label.value = 'Saved label';
+  loud.checked = true;
+  mode.value = '1';
+  mode.dispatch('change');
+  await waitForChoiceSaved(2);
+  assert.deepEqual(backend.choiceCalls[1], {
+    id: testId,
+    soundId: 'sound-1',
+    choice: { label: 'Saved label', loud: true, mode: 'long' },
+  });
+  assert.deepEqual(backend.installed[0].choices['sound-1'], {
+    label: 'Saved label',
+    loud: true,
+    mode: 'long',
+  });
+
+  label.value = '   ';
+  label.dispatch('change');
+  assert.equal(backend.choiceCalls.length, 2, 'invalid input never reaches the backend');
+  assert.match(dialogPart('.extensionChoiceStatus').textContent, /label is required/);
+  assert.match(dialogPart('.extensionChoiceStatus').className, /extensionChoiceStatusBad/);
+  assert.equal(toggle1.checked, true, 'the checkbox stays on so the user can fix the values');
+  assert.equal(backend.installed[0].choices['sound-1'].label, 'Saved label');
+
+  label.value = 'Fixed';
+  label.dispatch('change');
+  await waitForChoiceSaved(3);
+  assert.deepEqual(backend.installed[0].choices['sound-1'], {
+    label: 'Fixed',
+    loud: true,
+    mode: 'long',
+  });
+
+  const toggle2 = row2().querySelector('[data-extension-action="choice-toggle"]');
+  toggle2.checked = true;
+  toggle2.dispatch('change');
+  await waitForChoiceSaved(4);
+  assert.deepEqual(backend.choiceCalls[3], {
+    id: testId,
+    soundId: 'sound-2',
+    choice: { label: 'Hello', loud: false, mode: 'short' },
+  });
+  assert.deepEqual(Object.keys(backend.installed[0].choices).sort(), ['sound-1', 'sound-2']);
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  setLibrarySounds();
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(row1().querySelector('[data-extension-action="choice-toggle"]').checked, true);
+  assert.equal(row1().querySelector('[data-choice-key="label"]').value, 'Fixed');
+  assert.equal(row1().querySelector('[data-choice-key="loud"]').checked, true);
+  assert.equal(row1().querySelector('[data-choice-key="mode"]').value, '1');
+  assert.equal(row2().querySelector('[data-extension-action="choice-toggle"]').checked, true);
+
+  const reloadedToggle1 = row1().querySelector('[data-extension-action="choice-toggle"]');
+  reloadedToggle1.checked = false;
+  reloadedToggle1.dispatch('change');
+  await waitForChoiceSaved(5);
+  assert.equal(backend.choiceCalls[4].choice, null, 'unchecking clears the choice');
+  assert.equal(row1().querySelector('.extensionSoundFields').hidden, true, 'clearing a choice closes its form');
+  assert.deepEqual(backend.installed[0].choices, {
+    'sound-2': { label: 'Hello', loud: false, mode: 'short' },
+  });
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  setLibrarySounds();
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(row1().querySelector('[data-extension-action="choice-toggle"]').checked, false);
+  assert.equal(row1().querySelector('.extensionSoundFields').hidden, true, 'a cleared row stays compact after reload');
+  assert.equal(row1().querySelector('[data-choice-key="label"]').value, 'Hello');
+  assert.equal(row2().querySelector('[data-extension-action="choice-toggle"]').checked, true);
+  assert.equal(row2().querySelector('.extensionSoundFields').hidden, false);
+
+  backend.failChoice.set(`${testId}:sound-2`, extensionError('INSTALL_FAILED', 'backend exploded'));
+  const failingToggle = row2().querySelector('[data-extension-action="choice-toggle"]');
+  failingToggle.checked = false;
+  failingToggle.dispatch('change');
+  await waitFor(() => backend.choiceCalls.length === 6, 'the failed choice save');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the failed choice save to finish');
+  const row2Status = row2().querySelector('.extensionChoiceStatus');
+  assert.match(row2Status.textContent, /backend exploded/);
+  assert.match(row2Status.className, /extensionChoiceStatusBad/);
+  assert.equal(failingToggle.checked, true, 'a failed clear keeps the checkbox on');
+  assert.equal(row2().querySelector('.extensionSoundFields').hidden, false, 'a failed clear keeps the form open');
+  assert.equal('sound-2' in backend.installed[0].choices, true, 'a failed clear keeps the saved choice');
+});
+
+test('an extension with an empty soundSettings schema shows its form area when used', async () => {
+  setLibrarySounds();
+  backend.manifests.set(
+    plainId,
+    clone({ ...plainManifest, soundSettings: { type: 'object', properties: {} } }),
+  );
+  backend.icons.delete(plainId);
+  backend.available = { ok: true, extensions: [] };
+  putInstalled(
+    installedRecord({
+      id: plainId,
+      name: plainManifest.name,
+      description: plainManifest.description,
+      settings: {},
+      choices: {},
+    }),
+  );
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(plainId);
+  const row = dialogPart('.extensionSoundRow[data-sound-id="sound-1"]');
+  const fields = row.querySelector('.extensionSoundFields');
+  assert.ok(fields);
+  assert.equal(fields.hidden, true);
+  assert.match(fields.querySelector('.extensionNoSoundSettings').textContent, /no per-sound settings/);
+  const toggle = row.querySelector('[data-extension-action="choice-toggle"]');
+  toggle.checked = true;
+  toggle.dispatch('change');
+  await waitForChoiceSaved(1);
+  assert.equal(fields.hidden, false);
+  assert.deepEqual(backend.choiceCalls[0], { id: plainId, soundId: 'sound-1', choice: {} });
+});
+
+test('per-sound rows follow the manifest sounds filter and show a hint when none match', async () => {
+  setLibrarySounds();
+  backend.manifests.set(testId, clone({ ...fixtureManifest, sounds: ['sound-2', 'not-in-library'] }));
+  putInstalled(installedRecord());
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const rows = dialogPart('.extensionSoundList').querySelectorAll('.extensionSoundRow');
+  assert.deepEqual(
+    rows.map((entry) => entry.getAttribute('data-sound-id')),
+    ['sound-2'],
+  );
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  setLibrarySounds();
+  backend.manifests.set(testId, clone({ ...fixtureManifest, sounds: [] }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionSoundRow'), null);
+  assert.match(dialogPart('.extensionNoSounds').textContent, /No sounds in the library match this extension/);
 });

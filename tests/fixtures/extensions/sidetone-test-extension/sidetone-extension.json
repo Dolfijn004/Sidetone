@@ -50,5 +50,31 @@
     },
     "required": ["label"],
     "additionalProperties": false
+  },
+  "soundSettings": {
+    "type": "object",
+    "properties": {
+      "label": {
+        "type": "string",
+        "title": "Signal label",
+        "description": "Text the test extension logs for this sound.",
+        "default": "Hello",
+        "maxLength": 40
+      },
+      "loud": {
+        "type": "boolean",
+        "title": "Loud logging",
+        "description": "Mark this sound as loud in the log.",
+        "default": false
+      },
+      "mode": {
+        "type": "string",
+        "title": "Mode",
+        "enum": ["short", "long"],
+        "default": "short"
+      }
+    },
+    "required": ["label"],
+    "additionalProperties": false
   }
 }
