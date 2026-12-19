@@ -82,6 +82,9 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
     ...(typeof raw.artist === 'string' && raw.artist.trim() ? { artist: raw.artist.trim().slice(0, 120) } : {}),
     ...(typeof raw.album === 'string' && raw.album.trim() ? { album: raw.album.trim().slice(0, 120) } : {}),
     ...(typeof raw.cover === 'string' && COVER_FILE_RE.test(raw.cover) ? { cover: raw.cover } : {}),
+    ...(typeof raw.sourceUrl === 'string' && /^https?:\/\//i.test(raw.sourceUrl.trim())
+      ? { sourceUrl: raw.sourceUrl.trim().slice(0, 500) }
+      : {}),
   };
 }
 

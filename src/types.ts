@@ -358,6 +358,8 @@ export interface Api {
   searchSpotify(request: { track: SpotifyTrack }): Promise<SpotifyMatch[]>;
   downloadSpotify(request: { track: SpotifyTrack; url: string; coverFile: string; format: LinkFormat }): Promise<Sound>;
   readCover(file: string): Promise<string>;
+  /** Fetches covers for linked tracks that have none yet; returns the changed sounds. */
+  fetchArtwork(): Promise<Sound[]>;
   cancelLink(): Promise<void>;
   updateYtDlp(): Promise<string>;
   exportLibrary(ids?: string[]): Promise<LibraryExportResult | null>;

@@ -816,6 +816,22 @@ export async function grantAccess(): Promise<void> {
 
 // --------------------------------------------------------------------- boot
 
+/** Linked tracks without a cover get the site's image; effects keep their icon. */
+async function fetchMissingArtwork(): Promise<void> {
+  try {
+    const updated = await window.api.fetchArtwork();
+    if (!updated.length) return;
+    for (const entry of updated) {
+      const sound = state.lib.sounds.find((item) => item.id === entry.id);
+      if (sound && entry.cover) sound.cover = entry.cover;
+    }
+    renderAll();
+    deckState.panel?.render();
+  } catch {
+    /* artwork is optional; the plain icon and card stay */
+  }
+}
+
 export async function boot(): Promise<void> {
   try {
     state.lib = await window.api.getLibrary();
@@ -900,6 +916,7 @@ export async function boot(): Promise<void> {
   updateWarning();
   window.requestAnimationFrame(pumpMicMeter);
   void backfillDurations();
+  void fetchMissingArtwork();
 
   window.api.onTrigger((id) => {
     const sound = state.lib.sounds.find((entry) => entry.id === id);

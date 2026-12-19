@@ -101,6 +101,8 @@ export type DeckContext = {
   volume(target: 'sounds' | 'master'): number;
   setVolume(target: 'sounds' | 'master', value: number): void;
   toast(message: string, bad?: boolean): void;
+  /** Loads one stored cover for a deck key; tests can supply a plain stand-in. */
+  coverArt?(file: string): Promise<CanvasImageSource | null>;
 };
 
 export type DeckPanel = {
@@ -163,10 +165,51 @@ function wrapName(name: string, ctx: CanvasRenderingContext2D, maxWidth: number)
   });
 }
 
+function artSize(art: CanvasImageSource): { width: number; height: number } {
+  const source = art as {
+    naturalWidth?: number;
+    naturalHeight?: number;
+    videoWidth?: number;
+    videoHeight?: number;
+    width?: number | SVGAnimatedLength;
+    height?: number | SVGAnimatedLength;
+  };
+  const width =
+    source.naturalWidth || source.videoWidth || (typeof source.width === 'number' ? source.width : 0);
+  const height =
+    source.naturalHeight || source.videoHeight || (typeof source.height === 'number' ? source.height : 0);
+  return { width, height };
+}
+
+/** Draw an album cover across the key, cropped to a centred square. */
+function drawCover(ctx: CanvasRenderingContext2D, art: CanvasImageSource): boolean {
+  const { width, height } = artSize(art);
+  let sx = 0;
+  let sy = 0;
+  let sw = width;
+  let sh = height;
+  if (width > 0 && height > 0 && width !== height) {
+    const side = Math.min(width, height);
+    sx = (width - side) / 2;
+    sy = (height - side) / 2;
+    sw = side;
+    sh = side;
+  }
+  try {
+    if (sw > 0 && sh > 0) ctx.drawImage(art, sx, sy, sw, sh, 0, 0, KEY_SIZE, KEY_SIZE);
+    else ctx.drawImage(art, 0, 0, KEY_SIZE, KEY_SIZE);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * One key picture as a JPEG data URL.
  * `sound` is null for a free slot. `rotation` is the turn the panel needs; the
- * picture on the page is drawn upright. `size` is the model's key size.
+ * picture on the page is drawn upright. `size` is the model's key size. When
+ * the sound has cover art, the cover fills the key and the name sits on a dark
+ * strip; without art the emoji and colour stay as they were.
  */
 export function drawKey(
   sound: Sound | null,
@@ -174,6 +217,7 @@ export function drawKey(
   selected: boolean,
   rotation: 0 | 90 | 180 | 270 = 90,
   size = KEY_SIZE,
+  art: CanvasImageSource | null = null,
 ): string {
   const ctx = canvasContext(size);
   if (!ctx) return '';
@@ -212,19 +256,30 @@ export function drawKey(
     return scratch?.toDataURL('image/jpeg', 0.88) ?? '';
   }
 
-  const gradient = ctx.createLinearGradient(0, 0, 0, KEY_SIZE);
-  gradient.addColorStop(0, sound.color || '#7c5cff');
-  gradient.addColorStop(1, OFF);
-  ctx.fillStyle = gradient;
-  ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
+  const drewCover = art ? drawCover(ctx, art) : false;
+  if (drewCover) {
+    const shade = ctx.createLinearGradient(0, 24, 0, KEY_SIZE);
+    shade.addColorStop(0, 'rgba(0,0,0,0)');
+    shade.addColorStop(1, 'rgba(0,0,0,0.8)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
+  } else {
+    const gradient = ctx.createLinearGradient(0, 0, 0, KEY_SIZE);
+    gradient.addColorStop(0, sound.color || '#7c5cff');
+    gradient.addColorStop(1, OFF);
+    ctx.fillStyle = gradient;
+    ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
 
-  ctx.fillStyle = 'rgba(0,0,0,0.28)';
-  ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
+    ctx.fillStyle = 'rgba(0,0,0,0.28)';
+    ctx.fillRect(0, 0, KEY_SIZE, KEY_SIZE);
+  }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.font = '26px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
-  ctx.fillText(sound.emoji || '🔊', KEY_SIZE / 2, 24);
+  if (!drewCover) {
+    ctx.font = '26px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+    ctx.fillText(sound.emoji || '🔊', KEY_SIZE / 2, 24);
+  }
 
   ctx.fillStyle = '#ffffff';
   wrapName(sound.name || 'Sound', ctx, KEY_SIZE - 8).forEach((line, index) => {
@@ -342,9 +397,10 @@ function keyImage(
   selected: boolean,
   rotation: 0 | 90 | 180 | 270,
   model: DeckModelCard,
+  art: CanvasImageSource | null = null,
 ): string {
   const size = Math.max(1, model.image.width);
-  const jpeg = drawKey(sound, playing, selected, rotation, size);
+  const jpeg = drawKey(sound, playing, selected, rotation, size, art);
   if (model.image.format !== 'bmp') return jpeg;
   const ctx = canvasContext(size);
   return ctx ? bmpDataUrl(ctx, size) : jpeg;
@@ -443,6 +499,41 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     seenVolume: { sounds: ctx.volume('sounds'), master: ctx.volume('master') },
     destroyed: false,
   };
+
+  // Cover art per file name, loaded once for the session. A failed read stays
+  // null, so the key falls back to its icon instead of retrying on every sync.
+  const coverArts = new Map<string, CanvasImageSource | null>();
+  const coverPending = new Set<string>();
+  async function loadCoverArt(file: string): Promise<CanvasImageSource | null> {
+    if (ctx.coverArt) return ctx.coverArt(file);
+    if (typeof Image === 'undefined' || typeof window.api?.readCover !== 'function') return null;
+    const data = await window.api.readCover(file).catch(() => '');
+    if (!data) return null;
+    return new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => resolve(image);
+      image.onerror = () => resolve(null);
+      image.src = data;
+    });
+  }
+  function artFor(file: string | undefined): CanvasImageSource | null {
+    if (!file) return null;
+    if (coverArts.has(file)) return coverArts.get(file) ?? null;
+    if (!coverPending.has(file)) {
+      coverPending.add(file);
+      void loadCoverArt(file)
+        .then((art) => {
+          coverArts.set(file, art);
+          coverPending.delete(file);
+          if (!transient.destroyed) sync();
+        })
+        .catch(() => {
+          coverArts.set(file, null);
+          coverPending.delete(file);
+        });
+    }
+    return null;
+  }
 
   // One short word in the page head; the full sentence goes on its own line, so a
   // long message can never run over the switch.
@@ -1467,7 +1558,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
           ? plateImage(NAV_ICONS[job], NAV_LABELS[job], NAV_ACCENT, rotation, active)
           : folder
             ? plateImage('📁', folder.name, FOLDER_ACCENT, rotation, active)
-            : keyImage(sound, playing, slot === snapshot.selected, rotation, active);
+            : keyImage(sound, playing, slot === snapshot.selected, rotation, active, artFor(sound?.cover));
       const data = picture(active.image.rotation);
       if (!data) continue;
       if (shown.get(slot) === data) continue;
