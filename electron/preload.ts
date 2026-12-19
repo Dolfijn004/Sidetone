@@ -6,6 +6,11 @@ const api = {
   /** Whether FUSE is present, with the install hint the window shows when it is not. */
   fuseStatus: () => ipcRenderer.invoke('env:fuse'),
   getLibrary: () => ipcRenderer.invoke('library:get'),
+  listAvailableExtensions: () => ipcRenderer.invoke('extensions:listAvailable'),
+  listInstalledExtensions: () => ipcRenderer.invoke('extensions:listInstalled'),
+  installExtension: (id: string) => ipcRenderer.invoke('extensions:install', id),
+  enableExtension: (id: string) => ipcRenderer.invoke('extensions:enable', id),
+  disableExtension: (id: string) => ipcRenderer.invoke('extensions:disable', id),
   getDeck: () => ipcRenderer.invoke('deck:get'),
   setDeckEnabled: (enabled: boolean) => ipcRenderer.invoke('deck:setEnabled', enabled),
   setDeckControl: (kind: string, index: number, soundId: string) =>

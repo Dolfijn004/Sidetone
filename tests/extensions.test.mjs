@@ -132,6 +132,13 @@ test('the contract constants use the agreed names and values', () => {
     'OVERLAY_PORT_IN_USE',
     'INVALID_CONFIG',
     'ASSET_MISSING',
+    'INDEX_UNAVAILABLE',
+    'EXTENSION_NOT_FOUND',
+    'DOWNLOAD_FAILED',
+    'HASH_MISMATCH',
+    'INVALID_PACKAGE',
+    'INSTALL_FAILED',
+    'LOAD_FAILED',
   ]);
 });
 
@@ -175,10 +182,19 @@ test('invalid manifests are rejected with useful errors', () => {
   assert.match(manifestErrors({ version: 'v0.1.0' }), /version must be semver/);
   assert.match(manifestErrors({ description: '' }), /description must be/);
 
-  for (const icon of ['../icon.png', '/icon.png', 'assets\\icon.png', 'icon.jpg', 'icon.svg', 'C:icon.png']) {
+  for (const icon of [
+    '../icon.png',
+    '/icon.png',
+    'assets\\icon.png',
+    'icon.jpg',
+    'icon.svg',
+    'C:icon.png',
+    'assets./icon.png',
+    'con.png',
+  ]) {
     assert.match(manifestErrors({ icon }), /icon must be/, icon);
   }
-  for (const entry of ['../main.mjs', '/main.mjs', 'main.cjs', 'main.json', 'lib\\main.mjs']) {
+  for (const entry of ['../main.mjs', '/main.mjs', 'main.cjs', 'main.json', 'lib\\main.mjs', 'con/main.mjs']) {
     assert.match(manifestErrors({ entry }), /entry must be a relative path/, entry);
   }
 
@@ -397,7 +413,11 @@ test('the test extension logs only sound.play signals to the console', async () 
   }
 
   const extension = await import(new URL('main.mjs', extensionDir).href);
+  assert.equal(typeof extension.onEnable, 'function');
+  assert.equal(typeof extension.onDisable, 'function');
   assert.equal(typeof extension.onSignal, 'function');
+  assert.equal(extension.default.onEnable, extension.onEnable);
+  assert.equal(extension.default.onDisable, extension.onDisable);
   assert.equal(extension.default.onSignal, extension.onSignal);
   assert.equal(validateSoundPlaySignal(validSignal).ok, true);
 
@@ -407,17 +427,26 @@ test('the test extension logs only sound.play signals to the console', async () 
     logs.push(args.map(String).join(' '));
   };
   try {
-    assert.equal(extension.onSignal(validSignal), true);
+    await extension.onEnable({ id: 'sidetone-test-extension', version: '0.1.0', directory: '/tmp/test' });
     assert.equal(logs.length, 1);
-    assert.match(logs[0], /\[sidetone-test-extension\] sound\.play/);
-    assert.match(logs[0], /abc123/);
-    assert.match(logs[0], /Flashbang/);
-    assert.match(logs[0], /"source":"deck"/);
+    assert.match(logs[0], /\[sidetone-test-extension\] onEnable/);
+    assert.match(logs[0], /sidetone-test-extension/);
+
+    await extension.onDisable();
+    assert.equal(logs.length, 2);
+    assert.match(logs[1], /\[sidetone-test-extension\] onDisable/);
+
+    assert.equal(extension.onSignal(validSignal), true);
+    assert.equal(logs.length, 3);
+    assert.match(logs[2], /\[sidetone-test-extension\] sound\.play/);
+    assert.match(logs[2], /abc123/);
+    assert.match(logs[2], /Flashbang/);
+    assert.match(logs[2], /"source":"deck"/);
 
     assert.equal(extension.onSignal({ ...validSignal, type: 'sound.stop' }), false);
     assert.equal(extension.onSignal(null), false);
     assert.equal(extension.onSignal({}), false);
-    assert.equal(logs.length, 1, 'signals other than sound.play are ignored');
+    assert.equal(logs.length, 3, 'signals other than sound.play are ignored');
   } finally {
     console.log = original;
   }

@@ -32,8 +32,18 @@ export const EXTENSION_ERROR_CODES = [
   'OVERLAY_PORT_IN_USE',
   'INVALID_CONFIG',
   'ASSET_MISSING',
+  'INDEX_UNAVAILABLE',
+  'EXTENSION_NOT_FOUND',
+  'DOWNLOAD_FAILED',
+  'HASH_MISMATCH',
+  'INVALID_PACKAGE',
+  'INSTALL_FAILED',
+  'LOAD_FAILED',
 ] as const;
 export type ExtensionErrorCode = (typeof EXTENSION_ERROR_CODES)[number];
+
+export const EXTENSIONS_FILE_VERSION = 1;
+export const EXTENSION_PACKAGE_MAX_BYTES = 64 * 1024 * 1024;
 
 export type ExtensionPermission = {
   name: ExtensionPermissionName;
@@ -92,9 +102,57 @@ export type ExtensionError = {
   recoverable: boolean;
 };
 
+export type ExtensionSource = {
+  repo: string;
+  releaseTag: string;
+  asset: string;
+  sha256: string;
+};
+
+export type InstalledExtension = {
+  id: string;
+  name: string;
+  description: string;
+  version: string;
+  enabled: boolean;
+  installedAt: string;
+  source: ExtensionSource;
+  /** Last known machine status. */
+  status: ExtensionStatus;
+  /** The error when status is error. */
+  error?: ExtensionError;
+  /** Per-sound choices keyed by sound id. Reserved for a later step; kept on updates. */
+  choices: Record<string, unknown>;
+};
+
+export type ExtensionsFile = {
+  version: typeof EXTENSIONS_FILE_VERSION;
+  extensions: InstalledExtension[];
+};
+
+export type ExtensionIndexResult =
+  | { ok: true; extensions: ExtensionIndexEntry[] }
+  | { ok: false; extensions: []; error: ExtensionError };
+
+export type ExtensionActionResult =
+  | { ok: true; extension: InstalledExtension }
+  | { ok: false; extension?: InstalledExtension; error: ExtensionError };
+
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; errors: string[] };
 
+export function extensionErrorMessage(error: unknown): string {
+  if (error instanceof Error && error.message.trim()) return error.message.trim();
+  if (typeof error === 'string' && error.trim()) return error.trim();
+  return 'Unknown error';
+}
+
+export function extensionError(code: ExtensionErrorCode, message: string, recoverable = true): ExtensionError {
+  const clean = (typeof message === 'string' ? message.trim() : '').slice(0, 900);
+  return { state: 'error', code, message: clean || 'Unknown error.', recoverable };
+}
+
 const EXTENSION_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const REPO_PART_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -137,9 +195,13 @@ function isRelativeFile(value: unknown, extensions: readonly string[]): value is
   if (value.includes('\\') || value.includes(':') || value.startsWith('/')) return false;
   const lower = value.toLowerCase();
   if (!extensions.some((extension) => lower.endsWith(extension))) return false;
-  return value
-    .split('/')
-    .every((part) => part !== '.' && part !== '..' && /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(part));
+  return value.split('/').every((part) =>
+    part !== '.' &&
+    part !== '..' &&
+    !part.endsWith('.') &&
+    /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/.test(part) &&
+    !WINDOWS_RESERVED_NAME_RE.test(part),
+  );
 }
 
 const JSON_SCHEMA_TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'];

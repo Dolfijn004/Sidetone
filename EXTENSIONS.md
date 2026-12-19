@@ -160,7 +160,7 @@ The UI shows one of these labels. The app stores and checks the machine value.
 ```
 
 `state` is always `error`. `message` is a non-empty string. `recoverable` is a
-boolean. The first error codes are:
+boolean. The first extension error codes are:
 
 - `OBS_NOT_CONNECTED`
 - `OBS_AUTH_FAILED`
@@ -168,11 +168,43 @@ boolean. The first error codes are:
 - `INVALID_CONFIG`
 - `ASSET_MISSING`
 
+The core uses these codes for the index, install and host:
+
+- `INDEX_UNAVAILABLE`
+- `EXTENSION_NOT_FOUND`
+- `DOWNLOAD_FAILED`
+- `HASH_MISMATCH`
+- `INVALID_PACKAGE`
+- `INSTALL_FAILED`
+- `LOAD_FAILED`
+
+## Host API
+
+When an extension is on, the host loads its entry module and keeps it active
+until the extension is turned off. The entry module may export these functions;
+all three are optional, so an extension without them is valid:
+
+- `export async function onEnable(context)` runs when the extension is turned on.
+  `context` has `id`, `version` and `directory` (the install folder).
+- `export async function onDisable()` runs when the extension is turned off.
+- `export function onSignal(signal)` receives a signal such as `sound.play`.
+  This is not connected to real sound events yet; that comes in step 4.
+
+If loading the module or `onEnable` fails, the extension status becomes `error`
+with an error object above. A lifecycle function that never finishes is stopped
+by a timeout and also becomes an error. Turning an extension off always stops it
+and removes it from the active host, even when `onDisable` fails.
+
 ## Storage and behavior
 
-- Per-sound choices live in `extensions.json`, separate from `library.json`.
-  They are never stored in a soundpack.
-- Secrets stay local.
+- Installed extensions live in `extensions.json` in the Sidetone user data
+  folder, separate from `library.json`. The file has `version: 1` and a list of
+  installed extensions. Each record keeps `id`, `name`, `description`, `version`,
+  `enabled`, `installedAt`, `source` (`repo`, `releaseTag`, `asset`, `sha256`),
+  the last `status`, the optional `error`, and an empty `choices` object for
+  per-sound choices keyed by sound id.
+- Installed files are unpacked under `extensions/<id>/` in the user data folder.
+- Per-sound choices are never stored in a soundpack. Secrets stay local.
 - Choices stay when an extension is off or removed, until the user clears the
   extension data. A sound without a choice does nothing.
 - On means the extension is active and receives its signals. Off means no
@@ -187,14 +219,15 @@ boolean. The first error codes are:
 
 `tests/fixtures/extensions/sidetone-test-extension/` holds a test extension for
 this contract. Its `sidetone-extension.json` is valid, with no permissions and
-the `sound.play` trigger. Its `main.mjs` exports `onSignal(signal)` and prints
-only `sound.play` signals to the console. It does not use OBS, a network or a
-port.
+the `sound.play` trigger. Its `main.mjs` exports `onEnable`, `onDisable` and
+`onSignal` and prints only lifecycle lines and `sound.play` signals to the
+console. It does not use OBS, a network or a port.
 
 `tests/fixtures/extensions/test-index.json` is a test index with this extension.
 The matching `sidetone-test-extension-0.1.0.zip` and `.sha256` show the release
 shape and hash rule. The production `extensions/index.json` stays empty and
 never lists the test extension.
 
-The way the host loads `main.mjs` and calls the entry is not final yet. The test
-extension uses `export function onSignal(signal)` as the step-1 skeleton.
+The host loads `main.mjs` as an ES module. The entry loading API is the fixed
+host API above. The test extension uses the step-1 skeleton and the step-2
+lifecycle functions.

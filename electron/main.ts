@@ -47,6 +47,8 @@ import { registerLibraryIpc } from './ipc-library.js';
 import { registerTtsIpc, ttsDir } from './ipc-tts.js';
 import { registerLinkIpc } from './ipc-link.js';
 import { registerRecordIpc } from './ipc-record.js';
+import { createExtensionsManager, type ExtensionsManager } from './extensions.js';
+import { registerExtensionsIpc } from './ipc-extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
@@ -104,6 +106,10 @@ const LOG_TAIL_LINES = 120;
 let tray: Tray | null = null;
 let quitting = false;
 let autoBackups: AutoBackupRunner | null = null;
+let extensions: ExtensionsManager | null = null;
+let extensionsShutdownDone = false;
+let extensionsShutdownRunning = false;
+let installingUpdate = false;
 
 function showWindow(): void {
   const win = getWin();
@@ -684,14 +690,19 @@ if (!app.requestSingleInstanceLock()) {
       .catch(() => undefined);
     await fsp.rm(ttsDir(), { recursive: true, force: true }).catch(() => undefined);
     await purgeTrash();
+    const manager = createExtensionsManager({ userData: app.getPath('userData'), log });
+    extensions = manager;
     registerIpc();
+    registerExtensionsIpc(manager);
     const updater = createUpdater({
       log,
       beforeInstall: () => {
         quitting = true;
+        installingUpdate = true;
       },
       installFailed: () => {
         quitting = false;
+        installingUpdate = false;
       },
     });
     updaterStateReader = updater.getState;
@@ -710,6 +721,8 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     updater.start();
     watchSoundsFolder();
+    // Let the window appear first; an extension that fails or hangs becomes an error status.
+    void manager.start().catch((err) => log(`[extensions] could not start: ${(err as Error).message}`));
     autoBackups = createAutoBackupRunner({
       getLibrary,
       getDeck,
@@ -727,9 +740,29 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
     quitting = true;
     killChildren();
+    // The updater must be able to quit and start its installer without waiting.
+    if (installingUpdate) return;
+    if (extensionsShutdownDone) return;
+    if (extensionsShutdownRunning) {
+      event.preventDefault();
+      return;
+    }
+    if (!extensions) return;
+    event.preventDefault();
+    extensionsShutdownRunning = true;
+    const current = extensions;
+    extensions = null;
+    void current
+      .shutdown()
+      .catch((err) => log(`[extensions] could not stop extensions: ${(err as Error).message}`))
+      .finally(() => {
+        extensionsShutdownDone = true;
+        extensionsShutdownRunning = false;
+        app.quit();
+      });
   });
 
   app.on('will-quit', () => {
