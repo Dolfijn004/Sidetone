@@ -1,0 +1,525 @@
+// Step-1 extension contract: manifest, index, sound.play signal, status, error
+// object and the standalone test extension fixture.
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import {
+  EXTENSION_ERROR_CODES,
+  EXTENSION_INDEX_FILE,
+  EXTENSION_INDEX_SCHEMA_VERSION,
+  EXTENSION_MANIFEST_FILE,
+  EXTENSION_PERMISSIONS,
+  EXTENSION_STATUSES,
+  EXTENSION_STATUS_LABELS,
+  EXTENSION_TRIGGERS,
+  SOUND_PLAY_SOURCES,
+  extensionStatusLabel,
+  isExtensionStatus,
+  isSemver,
+  isSha256,
+  validateExtensionError,
+  validateExtensionIndex,
+  validateExtensionManifest,
+  validateSoundPlaySignal,
+} from '../dist/renderer/shared/extensions.js';
+
+const require = createRequire(import.meta.url);
+const mainExtensions = require('../dist/src/shared/extensions.js');
+const { readZip } = require('../dist/electron/library-pack.js');
+
+const fixtures = new URL('./fixtures/extensions/', import.meta.url);
+const extensionDir = new URL('./sidetone-test-extension/', fixtures);
+const fixture = (name) => readFileSync(new URL(name, fixtures));
+const extensionFile = (name) => readFileSync(new URL(name, extensionDir));
+const json = (url) => JSON.parse(readFileSync(url, 'utf8'));
+
+const validManifest = {
+  id: 'sidetone-camera-fx',
+  name: 'Camera FX',
+  version: '0.1.0',
+  description: 'Runs an OBS action when a sound plays.',
+  icon: 'assets/icon.png',
+  entry: 'main.mjs',
+  permissions: [
+    { name: 'obs', reason: 'Connects to OBS to run the action you chose.' },
+    { name: 'local-overlay', reason: 'Starts a local server for the overlay in OBS.' },
+  ],
+  triggers: ['sound.play'],
+  sounds: ['abc123', 'flashbang'],
+  settings: {
+    type: 'object',
+    properties: { scene: { type: 'string', title: 'Scene' } },
+    required: ['scene'],
+    additionalProperties: false,
+  },
+};
+
+const validSignal = {
+  type: 'sound.play',
+  soundId: 'abc123',
+  name: 'Flashbang',
+  tags: ['meme'],
+  volume: 0.8,
+  source: 'deck',
+  timestamp: 1766172000000,
+};
+
+const validError = {
+  state: 'error',
+  code: 'OBS_NOT_CONNECTED',
+  message: 'OBS is not connected.',
+  recoverable: true,
+};
+
+const validIndexEntry = {
+  id: 'sidetone-camera-fx',
+  name: 'Camera FX',
+  description: 'Runs an OBS action when a sound plays.',
+  repo: 'GekkeTovie/sidetone-camera-fx',
+  releaseTag: 'v0.1.0',
+  asset: 'sidetone-camera-fx-0.1.0.zip',
+  sha256: '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+};
+
+const validIndex = { schemaVersion: 1, extensions: [validIndexEntry] };
+
+function errorsOf(result) {
+  assert.equal(result.ok, false, 'expected validation to fail');
+  return result.errors.join('; ');
+}
+
+function manifestErrors(overrides = {}) {
+  return errorsOf(validateExtensionManifest({ ...validManifest, ...overrides }));
+}
+
+function signalErrors(overrides = {}) {
+  return errorsOf(validateSoundPlaySignal({ ...validSignal, ...overrides }));
+}
+
+function errorObjectErrors(overrides = {}) {
+  return errorsOf(validateExtensionError({ ...validError, ...overrides }));
+}
+
+function indexErrors(entryOverrides = {}, topOverrides = {}) {
+  return errorsOf(
+    validateExtensionIndex({
+      ...validIndex,
+      ...topOverrides,
+      extensions: [{ ...validIndexEntry, ...entryOverrides }],
+    }),
+  );
+}
+
+test('the contract constants use the agreed names and values', () => {
+  assert.equal(EXTENSION_MANIFEST_FILE, 'sidetone-extension.json');
+  assert.equal(EXTENSION_INDEX_FILE, 'extensions/index.json');
+  assert.equal(EXTENSION_INDEX_SCHEMA_VERSION, 1);
+  assert.deepEqual(EXTENSION_PERMISSIONS, ['obs', 'local-overlay']);
+  assert.deepEqual(EXTENSION_TRIGGERS, ['sound.play']);
+  assert.deepEqual(SOUND_PLAY_SOURCES, ['deck', 'hotkey', 'ui', 'preview']);
+  assert.deepEqual(EXTENSION_STATUSES, ['off', 'ready', 'needs_setup', 'error']);
+  assert.deepEqual(EXTENSION_STATUS_LABELS, {
+    off: 'Off',
+    ready: 'Ready',
+    needs_setup: 'Needs setup',
+    error: 'Error',
+  });
+  assert.deepEqual(EXTENSION_ERROR_CODES, [
+    'OBS_NOT_CONNECTED',
+    'OBS_AUTH_FAILED',
+    'OVERLAY_PORT_IN_USE',
+    'INVALID_CONFIG',
+    'ASSET_MISSING',
+  ]);
+});
+
+test('a complete manifest with permission objects and sound ids is valid', () => {
+  const result = validateExtensionManifest(validManifest);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value, validManifest);
+
+  const any = validateExtensionManifest({
+    ...validManifest,
+    sounds: 'any',
+    permissions: [],
+    triggers: [],
+    version: '0.1.0-beta.1+build.5',
+    entry: 'index.js',
+    icon: 'assets/ICON.PNG',
+  });
+  assert.equal(any.ok, true, 'empty lists, "any" sounds, .js entries and prerelease semver are valid');
+
+  assert.equal(validateExtensionManifest({ ...validManifest, sounds: [] }).ok, true);
+});
+
+test('semver versions are checked strictly', () => {
+  for (const value of ['0.0.0', '1.2.3', '0.1.0-beta.1', '0.1.0+build.5', '1.0.0-rc.1+exp.sha']) {
+    assert.equal(isSemver(value), true, value);
+  }
+  for (const value of ['1', '1.0', 'v0.1.0', '01.0.0', '1.0.0-01', '1.0.0-', '1.0.0.0', 1, null]) {
+    assert.equal(isSemver(value), false, String(value));
+  }
+});
+
+test('invalid manifests are rejected with useful errors', () => {
+  assert.match(errorsOf(validateExtensionManifest(null)), /manifest must be a JSON object/);
+  assert.match(errorsOf(validateExtensionManifest([])), /manifest must be a JSON object/);
+  assert.match(errorsOf(validateExtensionManifest({})), /id must be/);
+  assert.match(errorsOf(validateExtensionManifest({})), /settings must be a JSON Schema object/);
+
+  assert.match(manifestErrors({ id: 'Camera_FX' }), /id must be/);
+  assert.match(manifestErrors({ id: `a-${'b'.repeat(70)}` }), /id must be/);
+  assert.match(manifestErrors({ name: '   ' }), /name must be/);
+  assert.match(manifestErrors({ version: 'v0.1.0' }), /version must be semver/);
+  assert.match(manifestErrors({ description: '' }), /description must be/);
+
+  for (const icon of ['../icon.png', '/icon.png', 'assets\\icon.png', 'icon.jpg', 'icon.svg', 'C:icon.png']) {
+    assert.match(manifestErrors({ icon }), /icon must be/, icon);
+  }
+  for (const entry of ['../main.mjs', '/main.mjs', 'main.cjs', 'main.json', 'lib\\main.mjs']) {
+    assert.match(manifestErrors({ entry }), /entry must be a relative path/, entry);
+  }
+
+  assert.match(manifestErrors({ permissions: 'obs' }), /permissions must be a list/);
+  assert.match(manifestErrors({ permissions: ['obs'] }), /permissions\[0\] must be an object/);
+  assert.match(
+    manifestErrors({ permissions: [{ name: 'screen', reason: 'Reads the screen.' }] }),
+    /permissions\[0\]\.name must be one of: obs, local-overlay/,
+  );
+  assert.match(
+    manifestErrors({ permissions: [{ name: 'obs', reason: '   ' }] }),
+    /permissions\[0\]\.reason must be/,
+  );
+  assert.match(
+    manifestErrors({
+      permissions: [
+        { name: 'obs', reason: 'One.' },
+        { name: 'obs', reason: 'Two.' },
+      ],
+    }),
+    /permissions\[1\]\.name is used more than once/,
+  );
+  assert.match(
+    manifestErrors({ permissions: [{ name: 'obs', reason: 'One.', extra: true }] }),
+    /permissions\[0\]\.extra is not allowed/,
+  );
+
+  assert.match(manifestErrors({ triggers: 'sound.play' }), /triggers must be a list/);
+  assert.match(manifestErrors({ triggers: ['sound.stop'] }), /triggers\[0\] must be one of: sound\.play/);
+  assert.match(
+    manifestErrors({ triggers: ['sound.play', 'sound.play'] }),
+    /triggers\[1\] is used more than once/,
+  );
+
+  assert.match(manifestErrors({ sounds: 'all' }), /sounds must be "any" or a list of sound ids/);
+  assert.match(manifestErrors({ sounds: ['abc123', ''] }), /sounds\[1\] must be a non-empty sound id/);
+  assert.match(manifestErrors({ sounds: ['abc123', ' abc123'] }), /sounds\[1\] must be a non-empty sound id/);
+  assert.match(
+    manifestErrors({ sounds: ['abc123', 'abc123'] }),
+    /sounds\[1\] is used more than once/,
+  );
+
+  for (const settings of [
+    null,
+    [],
+    'object',
+    true,
+    {},
+    { properties: {} },
+    { type: 'banana', properties: 5 },
+    { type: 'object', properties: [] },
+    { type: 'object', properties: { scene: 'text' } },
+    { type: 'object', properties: { scene: { type: 'banana' } } },
+    { type: 'object', required: [7] },
+    { type: 'object', additionalProperties: 'yes' },
+  ]) {
+    assert.match(manifestErrors({ settings }), /settings must be a JSON Schema object with type "object"/, JSON.stringify(settings));
+  }
+  assert.match(manifestErrors({ extra: true }), /extra is not allowed/);
+});
+
+test('the production index is valid and empty, and the test index lists only the fixture', () => {
+  const production = json(new URL('../extensions/index.json', import.meta.url));
+  const productionResult = validateExtensionIndex(production);
+  assert.equal(productionResult.ok, true);
+  assert.deepEqual(production, { schemaVersion: 1, extensions: [] });
+  assert.deepEqual(
+    production.extensions.map((entry) => entry.id),
+    [],
+    'the test extension is never in the production index',
+  );
+
+  const testIndex = json(new URL('test-index.json', fixtures));
+  const testResult = validateExtensionIndex(testIndex);
+  assert.equal(testResult.ok, true);
+  assert.deepEqual(testResult.value, testIndex);
+  assert.deepEqual(
+    testIndex.extensions.map((entry) => entry.id),
+    ['sidetone-test-extension'],
+  );
+});
+
+test('invalid index files and entries are rejected', () => {
+  assert.match(errorsOf(validateExtensionIndex(null)), /index must be a JSON object/);
+  assert.match(errorsOf(validateExtensionIndex({ ...validIndex, schemaVersion: 2 })), /schemaVersion must be 1/);
+  assert.match(errorsOf(validateExtensionIndex({ schemaVersion: 1, extensions: {} })), /extensions must be a list/);
+  assert.match(errorsOf(validateExtensionIndex({ ...validIndex, extra: true })), /extra is not allowed/);
+
+  assert.match(indexErrors({ id: 'Camera_FX' }), /extensions\[0\]\.id must be/);
+  assert.match(indexErrors({ name: '' }), /extensions\[0\]\.name must be/);
+  assert.match(indexErrors({ description: '' }), /extensions\[0\]\.description must be/);
+  for (const repo of ['https://github.com/a/b', 'onlyname', 'a/b/c', 'owner/..', '/repo']) {
+    assert.match(indexErrors({ repo }), /extensions\[0\]\.repo must be "owner\/repo"/, repo);
+  }
+  for (const releaseTag of ['v 0.1.0', '../v0.1.0', '', 7]) {
+    assert.match(indexErrors({ releaseTag }), /extensions\[0\]\.releaseTag must be/, String(releaseTag));
+  }
+  for (const asset of ['extension.zip.exe', 'sub/extension.zip', 'extension.tar.gz', '.zip', '']) {
+    assert.match(indexErrors({ asset }), /extensions\[0\]\.asset must be a \.zip file name/, asset);
+  }
+  for (const sha256 of ['abc', 'A'.repeat(64), 'a'.repeat(63), 'a'.repeat(65), 7]) {
+    assert.match(
+      indexErrors({ sha256 }),
+      /extensions\[0\]\.sha256 must be 64 lowercase hex characters/,
+      String(sha256),
+    );
+  }
+  assert.match(indexErrors({ extra: true }), /extensions\[0\]\.extra is not allowed/);
+  assert.match(
+    errorsOf(
+      validateExtensionIndex({
+        schemaVersion: 1,
+        extensions: [validIndexEntry, { ...validIndexEntry, asset: 'other.zip' }],
+      }),
+    ),
+    /extensions\[1\]\.id is used more than once/,
+  );
+  assert.equal(isSha256('a'.repeat(64)), true);
+  assert.equal(isSha256('A'.repeat(64)), false);
+});
+
+test('a sound.play signal must have the exact agreed shape', () => {
+  const result = validateSoundPlaySignal(validSignal);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value, validSignal);
+
+  for (const source of SOUND_PLAY_SOURCES) {
+    assert.equal(validateSoundPlaySignal({ ...validSignal, source }).ok, true, source);
+  }
+  assert.equal(validateSoundPlaySignal({ ...validSignal, volume: 0, tags: [], timestamp: 0 }).ok, true);
+  assert.equal(validateSoundPlaySignal({ ...validSignal, volume: 1 }).ok, true);
+
+  assert.match(errorsOf(validateSoundPlaySignal(null)), /signal must be a JSON object/);
+  assert.match(signalErrors({ type: 'sound.stop' }), /type must be "sound\.play"/);
+  for (const soundId of ['', ' abc123', 7, null]) {
+    assert.match(signalErrors({ soundId }), /soundId must be a non-empty sound id/, String(soundId));
+  }
+  assert.match(signalErrors({ name: '' }), /name must be/);
+  for (const tags of ['meme', [7], [''], null]) {
+    assert.match(signalErrors({ tags }), /tags must be a list of non-empty strings/, String(tags));
+  }
+  for (const volume of [-0.1, 1.1, '0.8', NaN, Infinity, null]) {
+    assert.match(signalErrors({ volume }), /volume must be a number from 0 to 1/, String(volume));
+  }
+  for (const source of ['tray', 'api', '', 1]) {
+    assert.match(signalErrors({ source }), /source must be one of: deck, hotkey, ui, preview/, String(source));
+  }
+  for (const timestamp of [-1, 1766172000000.5, '1766172000000', NaN, Infinity, null]) {
+    assert.match(signalErrors({ timestamp }), /timestamp must be a non-negative whole number/, String(timestamp));
+  }
+  assert.match(signalErrors({ extra: true }), /extra is not allowed/);
+});
+
+test('status values map to the four UI labels', () => {
+  const expected = [
+    ['off', 'Off'],
+    ['ready', 'Ready'],
+    ['needs_setup', 'Needs setup'],
+    ['error', 'Error'],
+  ];
+  for (const [machine, label] of expected) {
+    assert.equal(isExtensionStatus(machine), true, machine);
+    assert.equal(extensionStatusLabel(machine), label, machine);
+  }
+  for (const value of ['Off', 'needs-setup', 'READY', '', null, undefined, 1, {}]) {
+    assert.equal(isExtensionStatus(value), false, String(value));
+    assert.equal(extensionStatusLabel(value), '', String(value));
+  }
+});
+
+test('the error object accepts the first agreed codes and rejects bad fields', () => {
+  const result = validateExtensionError(validError);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.value, validError);
+
+  for (const code of EXTENSION_ERROR_CODES) {
+    assert.equal(validateExtensionError({ ...validError, code }).ok, true, code);
+  }
+  assert.equal(validateExtensionError({ ...validError, recoverable: false }).ok, true);
+
+  assert.match(errorsOf(validateExtensionError(null)), /error must be a JSON object/);
+  assert.match(errorObjectErrors({ state: 'ready' }), /state must be "error"/);
+  for (const code of ['OBS_TIMEOUT', 'obs_not_connected', '', 7]) {
+    assert.match(errorObjectErrors({ code }), /code must be one of:/, String(code));
+  }
+  assert.match(errorObjectErrors({ message: '' }), /message must be/);
+  for (const recoverable of ['true', 1, null]) {
+    assert.match(errorObjectErrors({ recoverable }), /recoverable must be true or false/, String(recoverable));
+  }
+  assert.match(errorObjectErrors({ extra: true }), /extra is not allowed/);
+});
+
+test('the test extension fixture has a valid manifest, entry and PNG icon', () => {
+  const manifest = json(new URL('sidetone-extension.json', extensionDir));
+  const result = validateExtensionManifest(manifest);
+  assert.equal(result.ok, true, result.ok ? '' : result.errors.join('; '));
+  assert.equal(manifest.id, 'sidetone-test-extension');
+  assert.equal(manifest.version, '0.1.0');
+  assert.deepEqual(manifest.permissions, []);
+  assert.deepEqual(manifest.triggers, ['sound.play']);
+  assert.equal(manifest.sounds, 'any');
+
+  const icon = extensionFile(manifest.icon);
+  assert.deepEqual([...icon.subarray(0, 8)], [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], 'the icon is a PNG');
+  const entry = extensionFile(manifest.entry);
+  assert.ok(entry.length > 0, 'the entry file exists and is not empty');
+});
+
+test('the test extension logs only sound.play signals to the console', async () => {
+  const manifest = json(new URL('sidetone-extension.json', extensionDir));
+  const source = extensionFile(manifest.entry).toString('utf8');
+  assert.equal(/^\s*import\s/m.test(source), false, 'the test extension loads no modules');
+  assert.equal(/\brequire\s*\(/.test(source), false, 'the test extension loads no modules');
+  for (const forbidden of ['fetch', 'WebSocket', 'node:net', 'node:http', 'node:https', 'createServer']) {
+    assert.equal(source.includes(forbidden), false, `the test extension does not use ${forbidden}`);
+  }
+
+  const extension = await import(new URL('main.mjs', extensionDir).href);
+  assert.equal(typeof extension.onSignal, 'function');
+  assert.equal(extension.default.onSignal, extension.onSignal);
+  assert.equal(validateSoundPlaySignal(validSignal).ok, true);
+
+  const logs = [];
+  const original = console.log;
+  console.log = (...args) => {
+    logs.push(args.map(String).join(' '));
+  };
+  try {
+    assert.equal(extension.onSignal(validSignal), true);
+    assert.equal(logs.length, 1);
+    assert.match(logs[0], /\[sidetone-test-extension\] sound\.play/);
+    assert.match(logs[0], /abc123/);
+    assert.match(logs[0], /Flashbang/);
+    assert.match(logs[0], /"source":"deck"/);
+
+    assert.equal(extension.onSignal({ ...validSignal, type: 'sound.stop' }), false);
+    assert.equal(extension.onSignal(null), false);
+    assert.equal(extension.onSignal({}), false);
+    assert.equal(logs.length, 1, 'signals other than sound.play are ignored');
+  } finally {
+    console.log = original;
+  }
+});
+
+test('the fixture release zip, checksum file and test index agree', () => {
+  const asset = 'sidetone-test-extension-0.1.0.zip';
+  const zip = fixture(asset);
+  const hash = createHash('sha256').update(zip).digest('hex');
+  const testIndex = json(new URL('test-index.json', fixtures));
+  const [entry] = testIndex.extensions;
+
+  assert.equal(entry.id, 'sidetone-test-extension');
+  assert.equal(entry.asset, asset);
+  assert.equal(entry.releaseTag, 'v0.1.0');
+  assert.equal(entry.repo, 'example/sidetone-test-extension');
+  assert.equal(entry.sha256, hash, 'the index hash matches the exact zip bytes');
+  assert.equal(fixture(`${asset}.sha256`).toString('utf8'), `${hash}  ${asset}\n`);
+  assert.equal(validateExtensionIndex(testIndex).ok, true);
+
+  const files = readZip(zip);
+  assert.deepEqual([...files.keys()].sort(), ['icon.png', 'main.mjs', 'sidetone-extension.json']);
+  for (const name of ['icon.png', 'main.mjs', 'sidetone-extension.json']) {
+    assert.deepEqual(files.get(name), extensionFile(name), `${name} in the zip matches the fixture`);
+  }
+  assert.equal(validateExtensionManifest(JSON.parse(files.get('sidetone-extension.json').toString('utf8'))).ok, true);
+});
+
+test('the JSON examples in EXTENSIONS.md match the validators', () => {
+  const doc = readFileSync(new URL('../EXTENSIONS.md', import.meta.url), 'utf8');
+  const blocks = [...doc.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((match) => JSON.parse(match[1]));
+  const seen = new Set();
+
+  for (const block of blocks) {
+    if (Array.isArray(block)) {
+      seen.add('permissions');
+      const result = validateExtensionManifest({ ...validManifest, permissions: block });
+      assert.equal(result.ok, true, 'the permission example is valid');
+    } else if ('schemaVersion' in block) {
+      seen.add('index');
+      assert.equal(validateExtensionIndex(block).ok, true, 'the index example is valid');
+    } else if ('permissions' in block) {
+      seen.add('manifest');
+      assert.equal(validateExtensionManifest(block).ok, true, 'the manifest example is valid');
+    } else if ('repo' in block && 'releaseTag' in block) {
+      seen.add('index entry');
+      assert.equal(validateExtensionIndex({ ...validIndex, extensions: [block] }).ok, true, 'the index entry example is valid');
+    } else if (block.type === 'sound.play') {
+      seen.add('signal');
+      assert.equal(validateSoundPlaySignal(block).ok, true, 'the sound.play example is valid');
+    } else if (block.state === 'error') {
+      seen.add('error');
+      assert.equal(validateExtensionError(block).ok, true, 'the error example is valid');
+    } else {
+      assert.fail(`unexpected JSON example in EXTENSIONS.md: ${JSON.stringify(block)}`);
+    }
+  }
+
+  assert.deepEqual([...seen].sort(), ['error', 'index', 'index entry', 'manifest', 'permissions', 'signal']);
+});
+
+test('the main-process and page copies of the extension validators agree', () => {
+  const pageConstants = {
+    EXTENSION_MANIFEST_FILE,
+    EXTENSION_INDEX_FILE,
+    EXTENSION_INDEX_SCHEMA_VERSION,
+    EXTENSION_PERMISSIONS,
+    EXTENSION_TRIGGERS,
+    SOUND_PLAY_SOURCES,
+    EXTENSION_STATUSES,
+    EXTENSION_STATUS_LABELS,
+    EXTENSION_ERROR_CODES,
+  };
+  for (const [name, value] of Object.entries(pageConstants)) {
+    assert.deepEqual(mainExtensions[name], value, name);
+  }
+
+  const pageValidators = {
+    validateExtensionManifest,
+    validateExtensionIndex,
+    validateSoundPlaySignal,
+    validateExtensionError,
+  };
+  const validSamples = {
+    validateExtensionManifest: validManifest,
+    validateExtensionIndex: validIndex,
+    validateSoundPlaySignal: validSignal,
+    validateExtensionError: validError,
+  };
+  const invalidSamples = {
+    validateExtensionManifest: { ...validManifest, id: 'Bad' },
+    validateExtensionIndex: { ...validIndex, schemaVersion: 2 },
+    validateSoundPlaySignal: { ...validSignal, volume: 2 },
+    validateExtensionError: { ...validError, code: 'NOPE' },
+  };
+  for (const [name, validate] of Object.entries(pageValidators)) {
+    assert.deepEqual(mainExtensions[name](validSamples[name]), validate(validSamples[name]), name);
+    assert.deepEqual(mainExtensions[name](invalidSamples[name]), validate(invalidSamples[name]), name);
+  }
+
+  assert.equal(mainExtensions.extensionStatusLabel('needs_setup'), extensionStatusLabel('needs_setup'));
+  assert.equal(mainExtensions.isExtensionStatus('ready'), isExtensionStatus('ready'));
+  assert.equal(mainExtensions.isSemver('0.1.0'), isSemver('0.1.0'));
+  assert.equal(mainExtensions.isSha256('a'.repeat(64)), isSha256('a'.repeat(64)));
+});

@@ -1,0 +1,15 @@
+{
+  "id": "sidetone-test-extension",
+  "name": "Sidetone Test Extension",
+  "version": "0.1.0",
+  "description": "Logs sound.play signals for Sidetone extension tests.",
+  "icon": "icon.png",
+  "entry": "main.mjs",
+  "permissions": [],
+  "triggers": ["sound.play"],
+  "sounds": "any",
+  "settings": {
+    "type": "object",
+    "properties": {}
+  }
+}
