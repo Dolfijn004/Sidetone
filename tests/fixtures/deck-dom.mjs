@@ -39,6 +39,9 @@ const canvasContext = {
   fillText(text) {
     drawCalls.push(String(text));
   },
+  drawImage() {
+    drawCalls.push('DRAWIMAGE');
+  },
   measureText(text) {
     return { width: String(text).length * 5 };
   },

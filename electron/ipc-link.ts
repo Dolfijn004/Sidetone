@@ -1,6 +1,6 @@
 import { app, ipcMain } from 'electron';
 import { execFile, spawn, type ChildProcess } from 'node:child_process';
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
@@ -19,6 +19,7 @@ import {
   type SpotifyTrack,
 } from './spotify.js';
 import type { Sound } from '../src/shared/helpers.js';
+import { coverFileName, httpUrl, needsArtwork, pickThumbnail } from './artwork.js';
 import {
   AUDIO_EXT,
   coversDir,
@@ -442,6 +443,8 @@ async function downloadWithYtDlp(
     if (stored.duplicate) throw new Error(`That audio is already in the library as “${stored.duplicate.name}”.`);
     if (!stored.sound) throw new Error('The downloaded file is not a supported audio format.');
     const sound = stored.sound;
+    const sourceUrl = httpUrl(url);
+    if (sourceUrl) sound.sourceUrl = sourceUrl;
     if (meta) {
       if (meta.title) sound.name = meta.title.slice(0, 80);
       if (meta.artist) sound.artist = meta.artist.slice(0, 120);
@@ -459,6 +462,11 @@ async function downloadWithYtDlp(
           log(`[spotify] kept the download name: ${(err as Error).message}`);
         }
       }
+    }
+    // A linked track without Spotify art gets the cover the site already has.
+    if (!sound.cover && sourceUrl) {
+      const cover = await fetchArtworkCover(ytDlp, sourceUrl);
+      if (cover) sound.cover = cover;
     }
     getLibrary().sounds.push(sound);
     await persist(false);
@@ -523,14 +531,46 @@ async function fetchCover(url: string): Promise<{ dataUrl: string; file: string 
     if (!type.startsWith('image/') || !bytes.length || bytes.length > COVER_MAX_BYTES) {
       return { dataUrl: '', file: '' };
     }
-    const ext = type.includes('png') ? '.png' : type.includes('webp') ? '.webp' : '.jpg';
-    const file = `cover-${createHash('sha1').update(url).digest('hex').slice(0, 12)}${ext}`;
+    const file = coverFileName(url, type);
     await fsp.mkdir(coversDir(), { recursive: true });
     await fsp.writeFile(path.join(coversDir(), file), bytes);
     return { dataUrl: `data:${type.split(';')[0]};base64,${bytes.toString('base64')}`, file };
   } catch (err) {
-    log(`[spotify] could not load the cover: ${(err as Error).message}`);
+    log(`[cover] could not load the cover: ${(err as Error).message}`);
     return { dataUrl: '', file: '' };
+  }
+}
+
+/**
+ * Ask yt-dlp for the track's thumbnail and store it as a cover file. A failure
+ * only leaves the sound without art, so the download itself is never undone.
+ */
+async function fetchArtworkCover(exe: string, url: string): Promise<string> {
+  if (!httpUrl(url)) return '';
+  try {
+    const stdout = await new Promise<string>((resolve, reject) => {
+      const child = trackChild(
+        execFile(
+          exe,
+          ['-J', '--no-playlist', '--playlist-items', '1', '--skip-download', '--no-warnings', url],
+          { windowsHide: true, timeout: 60000, maxBuffer: 16 * 1024 * 1024 },
+          (error, output, stderr) => {
+            const text = `${output ?? ''}${stderr ?? ''}`.trim();
+            if (error) reject(new Error(text || error.message));
+            else resolve(output ?? '');
+          },
+        ),
+      );
+      // Cancel and shutdown still track this child through trackChild.
+      void child;
+    });
+    const thumbnail = pickThumbnail(JSON.parse(stdout));
+    if (!thumbnail) return '';
+    const cover = await fetchCover(thumbnail);
+    return cover.file;
+  } catch (err) {
+    log(`[artwork] could not load a cover for ${url}: ${(err as Error).message}`);
+    return '';
   }
 }
 
@@ -613,6 +653,39 @@ export function registerLinkIpc(deps: LinkIpcDeps): void {
       linkBusy = false;
       linkChild = null;
     }
+  });
+
+  let artworkBusy = false;
+  ipcMain.handle('sounds:artwork', async () => {
+    if (artworkBusy) return [];
+    const library = getLibrary();
+    const pending = library.sounds.filter((sound) => needsArtwork(sound));
+    if (!pending.length) return [];
+    // Only fetch with a downloader that is already on this PC; a library scan
+    // must never start a yt-dlp download by itself.
+    const exe = path.join(binDir(), ytDlpTarget().file);
+    if (!fileExists(exe)) return [];
+    artworkBusy = true;
+    const updated: Sound[] = [];
+    const seen = new Map<string, string>();
+    try {
+      for (const sound of pending) {
+        const url = httpUrl(sound.sourceUrl);
+        if (!url) continue;
+        let file = seen.get(url) ?? '';
+        if (!file) {
+          file = await fetchArtworkCover(exe, url);
+          seen.set(url, file);
+        }
+        if (!file) continue;
+        sound.cover = file;
+        updated.push(sound);
+      }
+      if (updated.length) await persist(false);
+    } finally {
+      artworkBusy = false;
+    }
+    return updated;
   });
 
   ipcMain.handle('link:cancel', () => {

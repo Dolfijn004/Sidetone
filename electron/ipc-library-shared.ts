@@ -29,6 +29,7 @@ export function packSoundFrom(sound: Sound): PackSound {
     ...(sound.artist ? { artist: sound.artist } : {}),
     ...(sound.album ? { album: sound.album } : {}),
     ...(sound.cover ? { cover: sound.cover } : {}),
+    ...(sound.sourceUrl ? { sourceUrl: sound.sourceUrl } : {}),
   };
 }
 

@@ -34,6 +34,7 @@ export type PackedSound = {
   artist?: string;
   album?: string;
   cover?: string;
+  sourceUrl?: string;
 };
 
 /** Validate one sound from a pack or profile; unsafe files are skipped and numbers are clamped. */
@@ -52,6 +53,9 @@ export function parsePackedSound(raw: unknown): PackedSound | null {
   const artist = text(sound.artist, '', 120);
   const album = text(sound.album, '', 120);
   const cover = text(sound.cover, '', 200);
+  const sourceUrl = /^https?:\/\//i.test(text(sound.sourceUrl, '', 500))
+    ? text(sound.sourceUrl, '', 500)
+    : '';
 
   return {
     file,
@@ -77,5 +81,6 @@ export function parsePackedSound(raw: unknown): PackedSound | null {
     ...(artist ? { artist } : {}),
     ...(album ? { album } : {}),
     ...(COVER_FILE_RE.test(cover) ? { cover } : {}),
+    ...(sourceUrl ? { sourceUrl } : {}),
   };
 }
