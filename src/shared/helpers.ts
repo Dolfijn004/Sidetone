@@ -85,6 +85,8 @@ export type Sound = {
   album?: string;
   /** Cover art file in the covers folder. */
   cover?: string;
+  /** The link a track came from; artwork can be fetched again from it. */
+  sourceUrl?: string;
 };
 
 export type Library = {

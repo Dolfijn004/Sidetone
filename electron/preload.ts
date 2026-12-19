@@ -59,6 +59,7 @@ const api = {
     format: 'mp3' | 'm4a' | 'wav';
   }) => ipcRenderer.invoke('spotify:download', request),
   readCover: (file: string) => ipcRenderer.invoke('sounds:cover', file),
+  fetchArtwork: () => ipcRenderer.invoke('sounds:artwork'),
   cancelLink: () => ipcRenderer.invoke('link:cancel'),
   updateYtDlp: () => ipcRenderer.invoke('link:update'),
   exportLibrary: (ids?: string[]) => ipcRenderer.invoke('library:export', ids ? { ids } : undefined),
