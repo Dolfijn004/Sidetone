@@ -90,6 +90,10 @@ test('extension IPC registers list, install, enable and disable handlers', async
       calls.push(['saveSettings', id, settings]);
       return { ok: false, error };
     },
+    async removeExtension(id) {
+      calls.push(['removeExtension', id]);
+      return { ok: false, error };
+    },
   };
 
   registerExtensionsIpc(manager);
@@ -102,6 +106,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
       'extensions:install',
       'extensions:listAvailable',
       'extensions:listInstalled',
+      'extensions:remove',
       'extensions:saveSettings',
     ],
   );
@@ -122,6 +127,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     (await invoke('extensions:saveSettings', 'sidetone-test-extension', { label: 'Hi' })).ok,
     false,
   );
+  assert.equal((await invoke('extensions:remove', 'sidetone-test-extension')).ok, false);
   assert.deepEqual(calls, [
     ['listAvailable'],
     ['listInstalled'],
@@ -130,6 +136,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['enable', 'sidetone-test-extension'],
     ['disable', 'sidetone-test-extension'],
     ['saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
+    ['removeExtension', 'sidetone-test-extension'],
   ]);
 
   calls.length = 0;
@@ -138,12 +145,14 @@ test('extension IPC registers list, install, enable and disable handlers', async
   await invoke('extensions:enable', null);
   await invoke('extensions:disable', { id: 'x' });
   await invoke('extensions:saveSettings', null, { label: 'x' });
+  await invoke('extensions:remove', 42);
   assert.deepEqual(calls, [
     ['getDetails', ''],
     ['install', ''],
     ['enable', ''],
     ['disable', ''],
     ['saveSettings', '', { label: 'x' }],
+    ['removeExtension', ''],
   ]);
 });
 
@@ -158,6 +167,7 @@ test('the preload API exposes the extension methods and invokes the right channe
     'enableExtension',
     'disableExtension',
     'saveExtensionSettings',
+    'removeExtension',
   ]) {
     assert.equal(typeof api[name], 'function', name);
   }
@@ -170,6 +180,7 @@ test('the preload API exposes the extension methods and invokes the right channe
   await api.enableExtension('sidetone-test-extension');
   await api.disableExtension('sidetone-test-extension');
   await api.saveExtensionSettings('sidetone-test-extension', { label: 'Hi' });
+  await api.removeExtension('sidetone-test-extension');
   assert.deepEqual(invoked, [
     ['extensions:listAvailable'],
     ['extensions:listInstalled'],
@@ -178,5 +189,6 @@ test('the preload API exposes the extension methods and invokes the right channe
     ['extensions:enable', 'sidetone-test-extension'],
     ['extensions:disable', 'sidetone-test-extension'],
     ['extensions:saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
+    ['extensions:remove', 'sidetone-test-extension'],
   ]);
 });

@@ -1,5 +1,5 @@
 // Extensions page UI: sidebar entry, available and installed cards, install,
-// toggle, error state, details, settings form and offline/broken index.
+// toggle, remove, error state, details, settings form and offline/broken index.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test, { beforeEach } from 'node:test';
@@ -54,8 +54,10 @@ const backend = {
   disableCalls: [],
   saveCalls: [],
   detailCalls: [],
+  removeCalls: [],
   failEnable: new Set(),
   failInstall: new Map(),
+  failRemove: new Map(),
 };
 
 function installedRecord(overrides = {}) {
@@ -173,6 +175,19 @@ const dom = installAppDom({
       putInstalled(next);
       return { ok: true, extension: clone(next) };
     },
+    removeExtension: async (id) => {
+      backend.removeCalls.push(id);
+      const record = backend.installed.find((entry) => entry.id === id);
+      if (!record) return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'Missing extension.') };
+      const failed = backend.failRemove.get(id);
+      if (failed) {
+        const failedRecord = { ...record, enabled: false, status: 'error', error: failed };
+        putInstalled(failedRecord);
+        return { ok: false, extension: clone(failedRecord), error: failed };
+      }
+      backend.installed = backend.installed.filter((entry) => entry.id !== id);
+      return { ok: true, id };
+    },
   },
 });
 
@@ -197,8 +212,10 @@ function resetBackend() {
   backend.disableCalls.length = 0;
   backend.saveCalls.length = 0;
   backend.detailCalls.length = 0;
+  backend.removeCalls.length = 0;
   backend.failEnable = new Set();
   backend.failInstall = new Map();
+  backend.failRemove = new Map();
 }
 
 function resetUi() {
@@ -320,8 +337,122 @@ test('an uninstalled extension has a detail view with Install', async () => {
   assert.equal(dialogPart('.extensionStatus').textContent, 'Off');
   assert.ok(dialogPart('.extensionInstallHint'));
   assert.ok(dialogPart('[data-extension-action="install"]'));
+  assert.equal(dialogPart('[data-extension-action="remove-open"]'), null);
   assert.equal(dialogPart('.extensionForm'), null);
   assert.equal(dialogPart('.extensionPermissions'), null);
+});
+
+test('the Remove button in an installed detail asks for confirmation and removes the extension', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const removeBtn = dialogPart('[data-extension-action="remove-open"]');
+  assert.ok(removeBtn);
+  assert.equal(removeBtn.textContent, 'Remove');
+  const confirmPanel = dialogPart('.extensionRemoveConfirm');
+  assert.equal(confirmPanel.hidden, true);
+
+  removeBtn.click();
+  assert.equal(confirmPanel.hidden, false);
+  assert.equal(removeBtn.hidden, true);
+  assert.equal(
+    dialogPart('.extensionRemoveQuestion').textContent,
+    `Remove ${fixtureManifest.name}? This deletes the installed files. Your per-sound choices stay.`,
+  );
+  assert.equal(backend.removeCalls.length, 0, 'opening the confirmation does not remove yet');
+
+  dialogPart('[data-extension-action="remove-cancel"]').click();
+  assert.equal(confirmPanel.hidden, true);
+  assert.equal(removeBtn.hidden, false);
+  assert.equal(backend.removeCalls.length, 0, 'Cancel keeps the extension');
+
+  removeBtn.click();
+  dialogPart('[data-extension-action="remove-confirm"]').click();
+  await waitFor(() => backend.removeCalls.length === 1, 'the remove call');
+  await waitFor(() => !detailDialog(), 'the closed detail dialog');
+  assert.deepEqual(backend.removeCalls, [testId]);
+  assert.equal(backend.installed.length, 0);
+  assert.equal(extensions.extensionsState.selectedId, null);
+  const availableCard = card(testId);
+  assert.ok(availableCard);
+  assert.ok(availableCard.querySelector('[data-extension-action="install"]'), 'the extension is available again');
+  assert.equal(availableCard.querySelector('[data-extension-action="toggle"]'), null);
+  assert.match(dom.get('extensionsSummary').textContent, /0 installed/);
+  assert.match(dom.get('extensionsSummary').textContent, /1 available/);
+});
+
+test('a failed remove keeps the extension installed and shows the error', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  const removeError = extensionError(
+    'INSTALL_FAILED',
+    'Could not remove extension "sidetone-test-extension": folder is locked',
+  );
+  backend.failRemove.set(testId, removeError);
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  dialogPart('[data-extension-action="remove-open"]').click();
+  dialogPart('[data-extension-action="remove-confirm"]').click();
+  await waitFor(() => backend.removeCalls.length === 1, 'the remove attempt');
+  await waitFor(
+    () => dialogPart('.extensionRemoveError')?.textContent.includes('folder is locked'),
+    'the remove error',
+  );
+  assert.ok(detailDialog(), 'the detail dialog stays open');
+  assert.match(dialogPart('.extensionRemoveError').textContent, /folder is locked/);
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Error');
+  assert.match(dialogPart('.extensionError').textContent, /folder is locked/);
+  assert.equal(dialogPart('[data-extension-action="remove-confirm"]').disabled, false);
+  assert.equal(backend.installed.length, 1);
+  assert.equal(card(testId).querySelector('.extensionStatus').textContent, 'Error');
+  assert.equal(card(testId).querySelector('[data-extension-action="toggle"]').checked, false);
+  assert.equal(card(testId).querySelector('[data-extension-action="install"]'), null);
+});
+
+test('a late remove result does not close another detail view', async () => {
+  putInstalled(installedRecord({ id: testId }));
+  backend.manifests.set(plainId, clone(plainManifest));
+  backend.icons.delete(plainId);
+  putInstalled(
+    installedRecord({
+      id: plainId,
+      name: plainManifest.name,
+      description: plainManifest.description,
+      version: '1.0.0',
+      settings: {},
+    }),
+  );
+  backend.available = { ok: true, extensions: [] };
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const original = dom.api.removeExtension;
+  let release;
+  let calls = 0;
+  dom.api.removeExtension = (id) => {
+    calls += 1;
+    const pending = original(id);
+    return new Promise((resolve) => {
+      release = () => resolve(pending);
+    });
+  };
+  try {
+    dialogPart('[data-extension-action="remove-open"]').click();
+    dialogPart('[data-extension-action="remove-confirm"]').click();
+    await waitFor(() => calls === 1, 'the remove call');
+    extensions.closeExtensionDetail();
+    await extensions.openExtensionDetail(plainId);
+    assert.match(dialogPart('.extensionDialogTitle').textContent, /Plain Extension/);
+
+    release();
+    await waitFor(() => extensions.extensionsState.busy.size === 0, 'the remove result');
+    assert.ok(detailDialog(), 'the other detail dialog stays open');
+    assert.match(dialogPart('.extensionDialogTitle').textContent, /Plain Extension/);
+    assert.equal(extensions.extensionsState.selectedId, plainId);
+    assert.deepEqual(backend.installed.map((entry) => entry.id), [plainId]);
+  } finally {
+    if (release) release();
+    dom.api.removeExtension = original;
+  }
 });
 
 test('installing an extension stores it with schema defaults and turns its card into an installed card', async () => {

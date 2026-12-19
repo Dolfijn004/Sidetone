@@ -32,7 +32,11 @@ function text(value: unknown, fallback = ''): string {
   return typeof value === 'string' && value.trim() ? value.trim() : fallback;
 }
 
-function cloneChoices(value: unknown): Record<string, unknown> {
+function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
+export function cloneChoices(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) return {};
   try {
     const copy = JSON.parse(JSON.stringify(value)) as unknown;
@@ -40,6 +44,50 @@ function cloneChoices(value: unknown): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+function normalizeChoicesByExtensionId(raw: unknown): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = {};
+  if (!isRecord(raw)) return result;
+  for (const [id, choices] of Object.entries(raw)) {
+    if (!isExtensionId(id) || !isRecord(choices)) continue;
+    setOwn(result, id, cloneChoices(choices));
+  }
+  return result;
+}
+
+export function cloneChoicesByExtensionId(
+  map: Record<string, Record<string, unknown>>,
+): Record<string, Record<string, unknown>> {
+  const result: Record<string, Record<string, unknown>> = {};
+  for (const [id, choices] of Object.entries(map)) {
+    if (!isExtensionId(id)) continue;
+    setOwn(result, id, cloneChoices(choices));
+  }
+  return result;
+}
+
+export function emptyExtensionsFile(): ExtensionsFile {
+  return { version: EXTENSIONS_FILE_VERSION, extensions: [], choicesByExtensionId: {} };
+}
+
+function cloneJsonValue(value: unknown): unknown {
+  try {
+    const copy = JSON.parse(JSON.stringify(value)) as unknown;
+    return copy === undefined ? null : copy;
+  } catch {
+    return null;
+  }
+}
+
+export function mergeChoices(existing: unknown, incoming: unknown): Record<string, unknown> {
+  const merged = cloneChoices(existing);
+  for (const [soundId, choice] of Object.entries(cloneChoices(incoming))) {
+    if (!Object.prototype.hasOwnProperty.call(merged, soundId)) {
+      setOwn(merged, soundId, cloneJsonValue(choice));
+    }
+  }
+  return merged;
 }
 
 function normalizeSource(raw: unknown): ExtensionSource {
@@ -82,6 +130,7 @@ function normalizeRecord(raw: unknown): InstalledExtension | null {
 /** Accept an extensions.json written by this version or a damaged/older one without crashing. */
 export function normalizeExtensionsFile(raw: unknown): ExtensionsFile {
   const value = isRecord(raw) ? raw : {};
+  const choicesByExtensionId = normalizeChoicesByExtensionId(value.choicesByExtensionId);
   const seen = new Set<string>();
   const extensions: InstalledExtension[] = [];
   if (Array.isArray(value.extensions)) {
@@ -89,17 +138,25 @@ export function normalizeExtensionsFile(raw: unknown): ExtensionsFile {
       const record = normalizeRecord(entry);
       if (!record || seen.has(record.id)) continue;
       seen.add(record.id);
+      const hasSaved = Object.prototype.hasOwnProperty.call(choicesByExtensionId, record.id);
+      // Old files kept choices on the record only; move them to the top-level map.
+      const merged = mergeChoices(
+        hasSaved ? choicesByExtensionId[record.id] : undefined,
+        record.choices,
+      );
+      setOwn(choicesByExtensionId, record.id, merged);
+      record.choices = cloneChoices(merged);
       extensions.push(record);
     }
   }
-  return { version: EXTENSIONS_FILE_VERSION, extensions };
+  return { version: EXTENSIONS_FILE_VERSION, extensions, choicesByExtensionId };
 }
 
 export function readExtensionsFile(filePath: string): ExtensionsFile {
   try {
     return normalizeExtensionsFile(JSON.parse(fs.readFileSync(filePath, 'utf8')));
   } catch {
-    return { version: EXTENSIONS_FILE_VERSION, extensions: [] };
+    return emptyExtensionsFile();
   }
 }
 

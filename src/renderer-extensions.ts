@@ -33,6 +33,11 @@ type DialogState = {
   formControls: FormControl[];
   formStatusEl: HTMLElement | null;
   saveBtn: HTMLButtonElement | null;
+  removeOpenBtn: HTMLButtonElement | null;
+  removeConfirm: HTMLElement | null;
+  removeConfirmBtn: HTMLButtonElement | null;
+  removeCancelBtn: HTMLButtonElement | null;
+  removeErrorEl: HTMLElement | null;
 };
 
 /**
@@ -900,6 +905,132 @@ async function saveSettingsFromDialog(id: string): Promise<void> {
   }
 }
 
+function buildRemoveSection(entry: InstalledExtension): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionRemoveSection' });
+  section.append(h('h3', { text: 'Remove' }));
+  const question = h('p', {
+    class: 'extensionRemoveQuestion',
+    text: `Remove ${entry.name}? This deletes the installed files. Your per-sound choices stay.`,
+  });
+  const errorEl = h('p', { class: 'extensionError extensionRemoveError', role: 'status' });
+  const removeBtn = h('button', {
+    class: 'btn danger extensionRemoveBtn',
+    type: 'button',
+    text: 'Remove',
+    'data-extension-action': 'remove-open',
+    'aria-label': `Remove ${entry.name}`,
+  }) as HTMLButtonElement;
+  const cancelBtn = h('button', {
+    class: 'btn ghost',
+    type: 'button',
+    text: 'Cancel',
+    'data-extension-action': 'remove-cancel',
+  }) as HTMLButtonElement;
+  const confirmBtn = h('button', {
+    class: 'btn danger',
+    type: 'button',
+    text: 'Remove extension',
+    'data-extension-action': 'remove-confirm',
+  }) as HTMLButtonElement;
+  const confirm = h(
+    'div',
+    {
+      class: 'extensionRemoveConfirm',
+      role: 'group',
+      'aria-label': `Confirm removing ${entry.name}`,
+    },
+    question,
+    errorEl,
+    h('div', { class: 'extensionRemoveActions' }, cancelBtn, confirmBtn),
+  );
+  confirm.hidden = true;
+  removeBtn.addEventListener('click', () => {
+    removeBtn.hidden = true;
+    confirm.hidden = false;
+    errorEl.textContent = '';
+    cancelBtn.disabled = false;
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Remove extension';
+  });
+  cancelBtn.addEventListener('click', () => {
+    confirm.hidden = true;
+    removeBtn.hidden = false;
+    errorEl.textContent = '';
+    cancelBtn.disabled = false;
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Remove extension';
+  });
+  confirmBtn.addEventListener('click', () => {
+    void removeExtensionFromDialog(entry.id);
+  });
+  section.append(removeBtn, confirm);
+  if (dialogState) {
+    dialogState.removeOpenBtn = removeBtn;
+    dialogState.removeConfirm = confirm;
+    dialogState.removeConfirmBtn = confirmBtn;
+    dialogState.removeCancelBtn = cancelBtn;
+    dialogState.removeErrorEl = errorEl;
+  }
+  return section;
+}
+
+async function removeExtensionFromDialog(id: string): Promise<void> {
+  if (!dialogState || dialogState.id !== id) return;
+  if (extensionsState.busy.has(`remove:${id}`)) return;
+  const entry = installedById(id);
+  if (!entry) return;
+  const openBtn = dialogState.removeOpenBtn;
+  const confirmBtn = dialogState.removeConfirmBtn;
+  const cancelBtn = dialogState.removeCancelBtn;
+  const errorEl = dialogState.removeErrorEl;
+  extensionsState.busy.add(`remove:${id}`);
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = 'Removing…';
+  }
+  if (cancelBtn) cancelBtn.disabled = true;
+  if (errorEl) errorEl.textContent = '';
+  let removed = false;
+  try {
+    const result = await window.api.removeExtension(id);
+    if (result.ok) {
+      removed = true;
+      extensionsState.installed = extensionsState.installed.filter((item) => item.id !== id);
+      extensionsState.details.delete(id);
+      extensionsState.detailErrors.delete(id);
+      extensionsState.cardErrors.delete(id);
+      toast(`${entry.name} removed`);
+      if (dialogState?.id === id) closeExtensionDetail();
+      renderExtensionsPage();
+      return;
+    }
+    if (result.extension) {
+      upsertInstalled(result.extension);
+      updateDetailExtension(result.extension);
+    }
+    if (errorEl) errorEl.textContent = result.error.message;
+    toast(`Could not remove ${entry.name}: ${result.error.message}`, true);
+    paintDialogStatus();
+    renderExtensionsPage();
+  } catch (err) {
+    const message = extensionErrorMessage(err);
+    if (errorEl) errorEl.textContent = message;
+    toast(`Could not remove ${entry.name}: ${message}`, true);
+    paintDialogStatus();
+    renderExtensionsPage();
+  } finally {
+    extensionsState.busy.delete(`remove:${id}`);
+    if (!removed && dialogState?.id === id) {
+      if (openBtn) openBtn.hidden = true;
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = 'Remove extension';
+      }
+      if (cancelBtn) cancelBtn.disabled = false;
+    }
+  }
+}
+
 function buildDetailDialog(id: string): void {
   removeOpenDialog();
   const entry = installedById(id);
@@ -917,6 +1048,11 @@ function buildDetailDialog(id: string): void {
     formControls: [],
     formStatusEl: null,
     saveBtn: null,
+    removeOpenBtn: null,
+    removeConfirm: null,
+    removeConfirmBtn: null,
+    removeCancelBtn: null,
+    removeErrorEl: null,
   };
 
   dialog.append(dialogHeader(id, detail));
@@ -946,10 +1082,13 @@ function buildDetailDialog(id: string): void {
   }
   dialog.append(detailErrorEl);
 
-  if (entry && detail) {
-    dialog.append(permissionsSection(detail.manifest));
-    dialog.append(buildSettingsSection(detail.manifest, entry));
-  } else if (!entry) {
+  if (entry) {
+    if (detail) {
+      dialog.append(permissionsSection(detail.manifest));
+      dialog.append(buildSettingsSection(detail.manifest, entry));
+    }
+    dialog.append(buildRemoveSection(entry));
+  } else {
     const installBtn = h('button', {
       class: 'btn primary',
       type: 'button',

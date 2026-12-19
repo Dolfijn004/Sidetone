@@ -1,8 +1,9 @@
 # Sidetone extensions
 
-This is the extension contract through step 3. It fixes the format, the host
-context, the Extensions page, the settings form and the local test mode.
-Sidetone's normal soundboard behavior is unchanged.
+This is the extension contract through step 3, including removing an installed
+extension. It fixes the format, the host context, the Extensions page, the
+settings form and the local test mode. Sidetone's normal soundboard behavior is
+unchanged.
 
 Only first-party extensions come first. Third-party extensions need a sandbox
 and come later. `GekkeTovie/sidetone-camera-fx` is private and must not be in
@@ -213,16 +214,28 @@ even when `onDisable` fails.
 ## Storage and behavior
 
 - Installed extensions live in `extensions.json` in the Sidetone user data
-  folder, separate from `library.json`. The file has `version: 1` and a list of
-  installed extensions. Each record keeps `id`, `name`, `description`, `version`,
-  `enabled`, `installedAt`, `source` (`repo`, `releaseTag`, `asset`, `sha256`),
-  the last `status`, the optional `error`, a `settings` object with the saved
-  form values, and an empty `choices` object for per-sound choices keyed by
-  sound id. Old records without `settings` or `choices` load with empty objects.
+  folder, separate from `library.json`. The file has `version: 1`, a list of
+  installed extensions and a top-level `choicesByExtensionId` object that keeps
+  per-sound choices per extension id. Each installed record keeps `id`, `name`,
+  `description`, `version`, `enabled`, `installedAt`, `source` (`repo`,
+  `releaseTag`, `asset`, `sha256`), the last `status`, the optional `error`, a
+  `settings` object with the saved form values, and a `choices` copy for that
+  extension. `choicesByExtensionId` is the lasting copy: it stays when the
+  extension is removed and is restored on a later reinstall. Old files without
+  `settings` or with choices only on the record are moved into the new shapes
+  when loaded; the next state save writes the new shape.
 - Installing fills `settings` with valid schema defaults. Reinstalling keeps
-  saved `settings` and `choices` and fills defaults for new fields. Saving the
-  form validates against the manifest schema before writing; invalid input
-  fails with `INVALID_CONFIG` and changes nothing.
+  saved `settings` and restores `choices` from `choicesByExtensionId`, and fills
+  defaults for new fields. Saving the form validates against the manifest schema
+  before writing; invalid input fails with `INVALID_CONFIG` and changes nothing.
+- Removing an extension stops the host first, deletes `extensions/<id>/` and
+  removes the install record from the list. Per-sound choices stay in
+  `choicesByExtensionId`. If deleting the folder fails, the record stays
+  installed with the toggle off and status `Error`, and the error has code
+  `INSTALL_FAILED` with a clear message. If the folder is gone but writing
+  `extensions.json` fails, the extension is shown as `Error` with the toggle off
+  and a clear message; a later Remove retry finishes the cleanup, so no stale
+  `Ready` record is shown.
 - Saving settings for an active extension stops and reloads it so `onEnable`
   gets the new values. If that reload fails, the toggle goes back to off and the
   error is kept, just like a failed enable. Saving while the extension is off
@@ -230,7 +243,8 @@ even when `onDisable` fails.
 - Installed files are unpacked under `extensions/<id>/` in the user data folder.
 - Per-sound choices are never stored in a soundpack. Secrets stay local.
 - Choices stay when an extension is off or removed, until the user clears the
-  extension data. A sound without a choice does nothing.
+  extension data. A sound without a choice does nothing. Reinstalling an
+  extension finds its old choices again by extension id.
 - On means the extension is active and receives its signals. Off means no
   connection, no triggers and no effect on the core app. Turning an extension
   off stops its connections and running actions at once.
@@ -258,6 +272,15 @@ is shown when a stored record has status `needs_setup`; no step-3 flow sets it
 yet (it is reserved for later connection checks). The installed list waits for
 startup activation, so a failed enable during app start appears at once as
 `Error` with the toggle off instead of showing a stale `Ready`.
+
+An installed extension has a `Remove` button in its detail view; an available
+index entry does not. The button opens a confirmation with the extension name:
+`Remove <name>? This deletes the installed files. Your per-sound choices stay.`
+`Cancel` keeps the extension. Confirming stops the host, removes the folder and
+the install record, closes the detail view and shows the extension in
+`Available` again when it is still in the index. If removal fails, the detail
+view stays open, the extension stays installed and the clear error is shown on
+the card and in the dialog.
 
 ## Local test mode
 

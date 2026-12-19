@@ -127,13 +127,15 @@ export type InstalledExtension = {
   error?: ExtensionError;
   /** Saved values for the extension settings form. Kept separate from library.json. */
   settings: Record<string, unknown>;
-  /** Per-sound choices keyed by sound id. Reserved for a later step; kept on updates. */
+  /** Per-sound choices keyed by sound id. Mirrored from choicesByExtensionId. */
   choices: Record<string, unknown>;
 };
 
 export type ExtensionsFile = {
   version: typeof EXTENSIONS_FILE_VERSION;
   extensions: InstalledExtension[];
+  /** Per-sound choices per extension id. Kept when an extension is removed. */
+  choicesByExtensionId: Record<string, Record<string, unknown>>;
 };
 
 export type ExtensionIndexResult =
@@ -142,6 +144,10 @@ export type ExtensionIndexResult =
 
 export type ExtensionActionResult =
   | { ok: true; extension: InstalledExtension }
+  | { ok: false; extension?: InstalledExtension; error: ExtensionError };
+
+export type ExtensionRemoveResult =
+  | { ok: true; id: string }
   | { ok: false; extension?: InstalledExtension; error: ExtensionError };
 
 export type ExtensionDetailsResult =

@@ -169,11 +169,12 @@ function traversalPackage(fromText = 'aa/evil.txt', toText = '../evil.txt') {
   return patched;
 }
 
-function managerFor(root, fetchImpl, logs = []) {
+function managerFor(root, fetchImpl, logs = [], extra = {}) {
   return createExtensionsManager({
     userData: root,
     fetchImpl,
     log: (line) => logs.push(line),
+    ...extra,
   });
 }
 
@@ -352,8 +353,16 @@ test('install downloads, verifies and stores the test extension under extensions
     assert.deepEqual(fs.readFileSync(path.join(installDir, 'icon.png')), fixtureIcon);
 
     const onDisk = readDiskState(root);
-    assert.deepEqual(onDisk, { version: 1, extensions: [extension] });
-    assert.deepEqual(readExtensionsFile(extensionsFilePath(root)), { version: 1, extensions: [extension] });
+    assert.deepEqual(onDisk, {
+      version: 1,
+      extensions: [extension],
+      choicesByExtensionId: { [testId]: {} },
+    });
+    assert.deepEqual(readExtensionsFile(extensionsFilePath(root)), {
+      version: 1,
+      extensions: [extension],
+      choicesByExtensionId: { [testId]: {} },
+    });
     assert.deepEqual(manager.listInstalled(), [extension]);
     assert.equal(logs.some((line) => line.includes(`installed ${testId} 0.1.0`)), true);
   } finally {
@@ -521,13 +530,26 @@ test('extensions.json tolerates old, partial and corrupt state files', async () 
     const normalized = normalizeExtensionsFile({
       version: 99,
       extensions: [good, { id: 'Bad Id' }, { id: testId }, null],
+      choicesByExtensionId: { 'removed-ext': { 'sound-2': { action: 'wave' } } },
     });
     assert.equal(normalized.version, 1);
     assert.deepEqual(normalized.extensions.map((entry) => entry.id), [testId]);
     assert.equal(normalized.extensions[0].status, 'off', 'a disabled record with ready status becomes off');
     assert.deepEqual(normalized.extensions[0].settings, { label: 'Saved' });
     assert.deepEqual(normalized.extensions[0].choices, { 'sound-1': { scene: 'Main' } });
+    assert.deepEqual(normalized.choicesByExtensionId, {
+      [testId]: { 'sound-1': { scene: 'Main' } },
+      'removed-ext': { 'sound-2': { action: 'wave' } },
+    });
     assert.equal('extra' in normalized.extensions[0], false);
+    const topWins = normalizeExtensionsFile({
+      extensions: [good],
+      choicesByExtensionId: { [testId]: { 'sound-1': { scene: 'Top' }, 'sound-3': { scene: 'Extra' } } },
+    });
+    assert.deepEqual(topWins.extensions[0].choices, {
+      'sound-1': { scene: 'Top' },
+      'sound-3': { scene: 'Extra' },
+    });
     const oldRecord = normalizeExtensionsFile({ extensions: [{ ...good, settings: undefined }] });
     assert.deepEqual(oldRecord.extensions[0].settings, {}, 'an old record without settings gets an empty map');
 
@@ -560,27 +582,252 @@ test('per-sound choices have a slot and are kept across a reinstall', async () =
     assert.deepEqual(first.extension.choices, {});
 
     const savedSettings = { label: 'Saved', volume: 0.25, repeat: 3, verbose: true, mode: 'loud' };
+    const savedChoices = { 'sound-1': { action: 'flash', scene: 'Main' } };
     const state = readExtensionsFile(extensionsFilePath(root));
-    state.extensions[0].choices = { 'sound-1': { action: 'flash', scene: 'Main' } };
+    state.extensions[0].choices = savedChoices;
     state.extensions[0].settings = savedSettings;
     await writeExtensionsFile(extensionsFilePath(root), state);
 
     const second = managerFor(root, fetchFor(), logs);
     await second.start();
-    assert.deepEqual(second.listInstalled()[0].choices, { 'sound-1': { action: 'flash', scene: 'Main' } });
+    assert.deepEqual(second.listInstalled()[0].choices, savedChoices);
     assert.deepEqual(second.listInstalled()[0].settings, savedSettings);
 
     const reinstalled = await second.install(testId);
     assert.equal(reinstalled.ok, true);
-    assert.deepEqual(reinstalled.extension.choices, { 'sound-1': { action: 'flash', scene: 'Main' } });
+    assert.deepEqual(reinstalled.extension.choices, savedChoices);
     assert.deepEqual(reinstalled.extension.settings, savedSettings);
-    assert.deepEqual(
-      readExtensionsFile(extensionsFilePath(root)).extensions[0].choices,
-      { 'sound-1': { action: 'flash', scene: 'Main' } },
-    );
-    assert.deepEqual(readExtensionsFile(extensionsFilePath(root)).extensions[0].settings, savedSettings);
+    const disk = readExtensionsFile(extensionsFilePath(root));
+    assert.deepEqual(disk.extensions[0].choices, savedChoices);
+    assert.deepEqual(disk.choicesByExtensionId[testId], savedChoices);
+    assert.deepEqual(disk.extensions[0].settings, savedSettings);
     await second.shutdown();
   } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('removeExtension stops the host, deletes the folder and record, and keeps choices in choicesByExtensionId', async () => {
+  const root = tempDir();
+  const logs = [];
+  const manager = managerFor(root, fetchFor(), logs);
+  let active;
+  let restarted;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    assert.equal((await manager.enable(testId)).ok, true);
+    const savedChoices = { 'sound-1': { action: 'flash', scene: 'Main' } };
+    const state = readExtensionsFile(extensionsFilePath(root));
+    state.extensions[0].choices = savedChoices;
+    state.choicesByExtensionId[testId] = savedChoices;
+    await writeExtensionsFile(extensionsFilePath(root), state);
+    await manager.shutdown();
+
+    active = managerFor(root, offlineFetch(), logs);
+    await active.start();
+    const removed = await captureLogs(async (lines) => {
+      const result = await active.removeExtension(testId);
+      assert.equal(result.ok, true, result.ok ? '' : result.error.message);
+      assert.equal(result.id, testId);
+      assert.equal(lines.some((line) => line.includes('] onDisable')), true, 'the host stops first');
+      return result;
+    });
+    assert.equal(removed.result.ok, true);
+    assert.deepEqual(active.listInstalled(), []);
+    assert.equal(fs.existsSync(path.join(extensionsDir(root), testId)), false);
+    const disk = readDiskState(root);
+    assert.deepEqual(disk.extensions, []);
+    assert.deepEqual(disk.choicesByExtensionId[testId], savedChoices);
+    assert.equal('choicesByExtensionId' in disk, true);
+
+    const missing = await active.removeExtension(testId);
+    assert.equal(missing.ok, false);
+    assert.equal(missing.error.code, 'EXTENSION_NOT_FOUND');
+
+    restarted = managerFor(root, offlineFetch());
+    await restarted.start();
+    assert.deepEqual(restarted.listInstalled(), []);
+    assert.deepEqual(readExtensionsFile(extensionsFilePath(root)).choicesByExtensionId[testId], savedChoices);
+  } finally {
+    if (restarted) await restarted.shutdown();
+    if (active) await active.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('reinstalling after remove restores choices saved in choicesByExtensionId', async () => {
+  const root = tempDir();
+  const logs = [];
+  const manager = managerFor(root, fetchFor(), logs);
+  let restarted;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    const savedChoices = {
+      'sound-1': { action: 'flash', scene: 'Main' },
+      'sound-2': { action: 'none' },
+    };
+    const state = readDiskState(root);
+    state.choicesByExtensionId[testId] = savedChoices;
+    state.extensions[0].choices = savedChoices;
+    fs.writeFileSync(extensionsFilePath(root), JSON.stringify(state, null, 2), 'utf8');
+
+    const active = managerFor(root, fetchFor(), logs);
+    await active.start();
+    assert.deepEqual(active.listInstalled()[0].choices, savedChoices);
+    const removed = await active.removeExtension(testId);
+    assert.equal(removed.ok, true, removed.ok ? '' : removed.error.message);
+    assert.deepEqual(readDiskState(root).extensions, []);
+    assert.deepEqual(readDiskState(root).choicesByExtensionId[testId], savedChoices);
+
+    const reinstalled = await active.install(testId);
+    assert.equal(reinstalled.ok, true, reinstalled.ok ? '' : reinstalled.error.message);
+    assert.equal(reinstalled.extension.id, testId);
+    assert.deepEqual(reinstalled.extension.choices, savedChoices);
+    assert.deepEqual(readDiskState(root).extensions[0].choices, savedChoices);
+    assert.deepEqual(readDiskState(root).choicesByExtensionId[testId], savedChoices);
+    assert.equal(fs.existsSync(path.join(extensionsDir(root), testId, 'sidetone-extension.json')), true);
+    await active.shutdown();
+
+    const offline = offlineFetch();
+    restarted = managerFor(root, offline);
+    await restarted.start();
+    assert.deepEqual(offline.calls, [], 'restart after reinstall needs no network');
+    assert.equal(restarted.listInstalled()[0].id, testId);
+    assert.deepEqual(restarted.listInstalled()[0].choices, savedChoices);
+  } finally {
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed folder delete leaves the record, folder and choices and shows a clear error', async () => {
+  const root = tempDir();
+  const logs = [];
+  const manager = managerFor(root, fetchFor(), logs);
+  let failing;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    const savedChoices = { 'sound-1': { action: 'flash', scene: 'Main' } };
+    const state = readExtensionsFile(extensionsFilePath(root));
+    state.extensions[0].choices = savedChoices;
+    state.choicesByExtensionId[testId] = savedChoices;
+    await writeExtensionsFile(extensionsFilePath(root), state);
+    await manager.shutdown();
+
+    failing = managerFor(root, offlineFetch(), logs, {
+      removeDir: async () => {
+        const error = new Error('folder is locked');
+        error.code = 'EACCES';
+        throw error;
+      },
+    });
+    await failing.start();
+    assert.equal((await failing.enable(testId)).ok, true);
+    const captured = await captureLogs(async (lines) => {
+      const failed = await failing.removeExtension(testId);
+      assert.equal(lines.some((line) => line.includes('] onDisable')), true, 'the host stops first');
+      return failed;
+    });
+    const result = captured.result;
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, 'INSTALL_FAILED');
+    assert.equal(validateExtensionError(result.error).ok, true);
+    assert.match(result.error.message, /Could not remove extension "sidetone-test-extension": folder is locked/);
+    assert.equal(result.extension.enabled, false);
+    assert.equal(result.extension.status, 'error');
+    assert.deepEqual(result.extension.error, result.error);
+    assert.deepEqual(result.extension.choices, savedChoices);
+
+    const installed = failing.listInstalled();
+    assert.equal(installed.length, 1);
+    assert.equal(installed[0].enabled, false);
+    assert.equal(installed[0].status, 'error');
+    assert.deepEqual(installed[0].error, result.error);
+    assert.deepEqual(installed[0].choices, savedChoices);
+    assert.equal(
+      fs.existsSync(path.join(extensionsDir(root), testId, 'sidetone-extension.json')),
+      true,
+      'the extension folder is still there',
+    );
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions.length, 1);
+    assert.equal(disk.extensions[0].enabled, false);
+    assert.equal(disk.extensions[0].status, 'error');
+    assert.deepEqual(disk.extensions[0].error, result.error);
+    assert.deepEqual(disk.choicesByExtensionId[testId], savedChoices);
+  } finally {
+    if (failing) await failing.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('when saving extensions.json fails after the folder delete, the record turns Error/off and a retry finishes cleanup', async () => {
+  const root = tempDir();
+  const logs = [];
+  const manager = managerFor(root, fetchFor(), logs);
+  let active;
+  const tempPath = `${extensionsFilePath(root)}.tmp`;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    assert.equal((await manager.enable(testId)).ok, true);
+    const savedChoices = { 'sound-1': { action: 'flash', scene: 'Main' } };
+    const state = readExtensionsFile(extensionsFilePath(root));
+    state.extensions[0].choices = savedChoices;
+    state.choicesByExtensionId[testId] = savedChoices;
+    await writeExtensionsFile(extensionsFilePath(root), state);
+    await manager.shutdown();
+
+    active = managerFor(root, offlineFetch(), logs);
+    await active.start();
+    fs.mkdirSync(tempPath);
+    const captured = await captureLogs(async (lines) => {
+      const removed = await active.removeExtension(testId);
+      assert.equal(lines.some((line) => line.includes('] onDisable')), true, 'the host stops first');
+      return removed;
+    });
+    const failed = captured.result;
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'INSTALL_FAILED');
+    assert.equal(validateExtensionError(failed.error).ok, true);
+    assert.match(failed.error.message, /Could not save the extension state/);
+    assert.match(failed.error.message, /The files of "sidetone-test-extension" were deleted; try Remove again/);
+    assert.equal(failed.extension.enabled, false);
+    assert.equal(failed.extension.status, 'error');
+    assert.deepEqual(failed.extension.error, failed.error);
+    assert.deepEqual(failed.extension.choices, savedChoices);
+    assert.equal(fs.existsSync(path.join(extensionsDir(root), testId)), false, 'the folder is already gone');
+
+    const installed = active.listInstalled();
+    assert.equal(installed.length, 1);
+    assert.equal(installed[0].enabled, false);
+    assert.equal(installed[0].status, 'error');
+    assert.deepEqual(installed[0].error, failed.error);
+    assert.deepEqual(installed[0].choices, savedChoices);
+    const staleDisk = readDiskState(root);
+    assert.equal(staleDisk.extensions.length, 1, 'the blocked save left the old file in place');
+    assert.equal(staleDisk.extensions[0].enabled, true);
+  } finally {
+    fs.rmSync(tempPath, { recursive: true, force: true });
+  }
+
+  try {
+    const retry = await active.removeExtension(testId);
+    assert.equal(retry.ok, true, retry.ok ? '' : retry.error.message);
+    assert.deepEqual(active.listInstalled(), []);
+    assert.equal(fs.existsSync(path.join(extensionsDir(root), testId)), false);
+    const disk = readDiskState(root);
+    assert.deepEqual(disk.extensions, []);
+    assert.deepEqual(disk.choicesByExtensionId[testId], { 'sound-1': { action: 'flash', scene: 'Main' } });
+  } finally {
+    if (active) await active.shutdown();
     await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }

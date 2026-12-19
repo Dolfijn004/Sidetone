@@ -23,4 +23,7 @@ export function registerExtensionsIpc(manager: ExtensionsManager): void {
   ipcMain.handle('extensions:saveSettings', (_event, id: unknown, settings: unknown) =>
     manager.saveSettings(typeof id === 'string' ? id : '', settings),
   );
+  ipcMain.handle('extensions:remove', (_event, id: unknown) =>
+    manager.removeExtension(typeof id === 'string' ? id : ''),
+  );
 }

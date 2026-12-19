@@ -3,6 +3,7 @@ import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
   ExtensionIndexResult,
+  ExtensionRemoveResult,
   InstalledExtension,
 } from './shared/extensions.js';
 
@@ -310,6 +311,7 @@ export interface Api {
   enableExtension(id: string): Promise<ExtensionActionResult>;
   disableExtension(id: string): Promise<ExtensionActionResult>;
   saveExtensionSettings(id: string, settings: Record<string, unknown>): Promise<ExtensionActionResult>;
+  removeExtension(id: string): Promise<ExtensionRemoveResult>;
   getDeck(): Promise<DeckSnapshot>;
   setDeckEnabled(enabled: boolean): Promise<DeckSnapshot>;
   /** Points one key, side key or encoder at a sound, or at nothing. */

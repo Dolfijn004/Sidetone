@@ -9,6 +9,7 @@ import {
   type ExtensionDetailsResult,
   type ExtensionError,
   type ExtensionIndexResult,
+  type ExtensionRemoveResult,
   type ExtensionsFile,
   type InstalledExtension,
 } from '../src/shared/extensions.js';
@@ -20,9 +21,13 @@ import { downloadExtensionAsset, fetchExtensionIndex, type FetchLike } from './e
 import { installExtensionPackage, readInstalledExtension } from './extensions-package.js';
 import { createExtensionHost } from './extensions-host.js';
 import {
+  cloneChoices,
+  cloneChoicesByExtensionId,
   cloneInstalledExtension,
+  emptyExtensionsFile,
   extensionsDir,
   extensionsFilePath,
+  mergeChoices,
   readExtensionsFile,
   writeExtensionsFile,
 } from './extensions-store.js';
@@ -31,6 +36,8 @@ export type ExtensionsManagerOptions = {
   userData: string;
   log?: (message: string) => void;
   fetchImpl?: FetchLike;
+  /** Test hook for a failing folder delete; defaults to fs.rm on the install folder. */
+  removeDir?: (directory: string) => Promise<void>;
 };
 
 export type ExtensionsManager = {
@@ -50,6 +57,8 @@ export type ExtensionsManager = {
   disable(id: string): Promise<ExtensionActionResult>;
   /** Validate and save the settings form values in extensions.json. */
   saveSettings(id: string, settings: unknown): Promise<ExtensionActionResult>;
+  /** Stop the host, delete the extension folder and remove its record. Keeps per-sound choices. */
+  removeExtension(id: string): Promise<ExtensionRemoveResult>;
 };
 
 const MAX_DETAIL_ICON_BYTES = 2 * 1024 * 1024;
@@ -75,8 +84,12 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
   const rootDir = extensionsDir(userData);
   const stateFile = extensionsFilePath(userData);
   const host = createExtensionHost({ log });
+  const removeDir =
+    options.removeDir ??
+    ((directory: string) =>
+      fsp.rm(directory, { recursive: true, force: false, maxRetries: 3, retryDelay: 100 }));
 
-  let file: ExtensionsFile = { version: EXTENSIONS_FILE_VERSION, extensions: [] };
+  let file: ExtensionsFile = emptyExtensionsFile();
   let queue: Promise<unknown> = Promise.resolve();
   let writeChain: Promise<void> = Promise.resolve();
   let startPromise: Promise<void> | null = null;
@@ -94,10 +107,18 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return file.extensions.find((entry) => entry.id === id);
   }
 
+  function keepChoicesFor(record: InstalledExtension): void {
+    const hasSaved = Object.prototype.hasOwnProperty.call(file.choicesByExtensionId, record.id);
+    const merged = mergeChoices(hasSaved ? file.choicesByExtensionId[record.id] : undefined, record.choices);
+    file.choicesByExtensionId[record.id] = merged;
+    record.choices = cloneChoices(merged);
+  }
+
   function persist(): Promise<void> {
     const snapshot: ExtensionsFile = {
       version: EXTENSIONS_FILE_VERSION,
       extensions: file.extensions.map(cloneInstalledExtension),
+      choicesByExtensionId: cloneChoicesByExtensionId(file.choicesByExtensionId),
     };
     const task = writeChain.then(() => writeExtensionsFile(stateFile, snapshot));
     writeChain = task.then(
@@ -208,10 +229,12 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       source: installed.source,
       status: 'off',
       settings: extensionSettingsForHost(installed.manifest.settings, previous?.settings ?? {}),
-      choices: previous ? previous.choices : {},
+      choices: previous ? cloneChoices(previous.choices) : {},
     };
     if (previousIndex >= 0) file.extensions[previousIndex] = record;
     else file.extensions.push(record);
+    // Restore choices saved for this id, also when the extension was removed before.
+    keepChoicesFor(record);
 
     const saveError = await saveState();
     if (saveError) {
@@ -379,6 +402,62 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     if (changed) await saveState();
   }
 
+  async function removeExtensionInner(rawId: string): Promise<ExtensionRemoveResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    const index = file.extensions.findIndex((entry) => entry.id === id);
+    if (index < 0) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`) };
+    }
+    const record = file.extensions[index];
+    // Keep the choices in the top-level map before the record can disappear.
+    keepChoicesFor(record);
+
+    const stopped = await host.disable(id);
+    if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
+
+    try {
+      await removeDir(installFolder(id));
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') {
+        const message = extensionErrorMessage(err);
+        const error = extensionError('INSTALL_FAILED', `Could not remove extension "${id}": ${message}`);
+        // The files are still there, so keep the record but show that the host is stopped.
+        record.enabled = false;
+        record.status = 'error';
+        record.error = copyError(error);
+        log(`[extensions] remove ${id} failed: ${message}`);
+        const stateError = await saveState();
+        if (stateError) {
+          const combined = extensionError('INSTALL_FAILED', `${error.message} ${stateError.message}`);
+          record.error = copyError(combined);
+          return { ok: false, extension: cloneInstalledExtension(record), error: combined };
+        }
+        return { ok: false, extension: cloneInstalledExtension(record), error: copyError(error) };
+      }
+    }
+
+    file.extensions.splice(index, 1);
+    const saveError = await saveState();
+    if (saveError) {
+      // The files are gone, so the record must not come back as on and ready.
+      const error = extensionError(
+        'INSTALL_FAILED',
+        `${saveError.message} The files of "${id}" were deleted; try Remove again.`,
+      );
+      record.enabled = false;
+      record.status = 'error';
+      record.error = copyError(error);
+      file.extensions.splice(index, 0, record);
+      log(`[extensions] remove ${id}: files deleted but state could not be saved`);
+      return { ok: false, extension: cloneInstalledExtension(record), error: copyError(error) };
+    }
+    log(`[extensions] removed ${id}`);
+    return { ok: true, id };
+  }
+
   async function details(rawId: string): Promise<ExtensionDetailsResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -432,5 +511,6 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     enable: (id) => runExclusive(() => enableInner(id)),
     disable: (id) => runExclusive(() => disableInner(id)),
     saveSettings: (id, settings) => runExclusive(() => saveSettingsInner(id, settings)),
+    removeExtension: (id) => runExclusive(() => removeExtensionInner(id)),
   };
 }
