@@ -12,6 +12,7 @@ export type ExtensionEnableContext = {
   id: string;
   version: string;
   directory: string;
+  settings: Record<string, unknown>;
 };
 
 type ExtensionModule = {
@@ -23,7 +24,12 @@ type ExtensionModule = {
 export type ExtensionHostResult = { ok: true } | { ok: false; error: ExtensionError };
 
 export type ExtensionHost = {
-  enable(input: { manifest: ExtensionManifest; directory: string; entryPath: string }): Promise<ExtensionHostResult>;
+  enable(input: {
+    manifest: ExtensionManifest;
+    directory: string;
+    entryPath: string;
+    settings?: Record<string, unknown>;
+  }): Promise<ExtensionHostResult>;
   disable(id: string): Promise<ExtensionHostResult>;
   isActive(id: string): boolean;
   /** Not connected to real sound events yet; step 4 wires this to the soundboard. */
@@ -45,6 +51,16 @@ function insideDirectory(directory: string, file: string): boolean {
   const full = path.resolve(file);
   const prefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;
   return full.startsWith(prefix);
+}
+
+function cloneContextSettings(value: unknown): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  try {
+    const copy = JSON.parse(JSON.stringify(value)) as unknown;
+    return copy && typeof copy === 'object' && !Array.isArray(copy) ? (copy as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 function boundedTimeout(value: number | undefined, fallback: number): number {
@@ -111,6 +127,7 @@ export function createExtensionHost(
     manifest: ExtensionManifest;
     directory: string;
     entryPath: string;
+    settings?: Record<string, unknown>;
   }): Promise<ExtensionHostResult> {
     const id = input.manifest.id;
     if (active.has(id)) return { ok: true };
@@ -172,7 +189,14 @@ export function createExtensionHost(
     if (onEnable) {
       try {
         await withTimeout(
-          Promise.resolve().then(() => onEnable({ id, version: input.manifest.version, directory: root })),
+          Promise.resolve().then(() =>
+            onEnable({
+              id,
+              version: input.manifest.version,
+              directory: root,
+              settings: cloneContextSettings(input.settings),
+            }),
+          ),
           enableTimeoutMs,
           `Extension "${id}" onEnable`,
         );

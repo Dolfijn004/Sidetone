@@ -9,6 +9,10 @@ export const EXTENSION_INDEX_SCHEMA_VERSION = 1;
 
 export const EXTENSION_PERMISSIONS = ['obs', 'local-overlay'] as const;
 export type ExtensionPermissionName = (typeof EXTENSION_PERMISSIONS)[number];
+export const EXTENSION_PERMISSION_LABELS: Record<ExtensionPermissionName, string> = {
+  obs: 'Connect to OBS',
+  'local-overlay': 'Run a local overlay',
+};
 
 export const EXTENSION_TRIGGERS = ['sound.play'] as const;
 export type ExtensionTrigger = (typeof EXTENSION_TRIGGERS)[number];
@@ -121,6 +125,8 @@ export type InstalledExtension = {
   status: ExtensionStatus;
   /** The error when status is error. */
   error?: ExtensionError;
+  /** Saved values for the extension settings form. Kept separate from library.json. */
+  settings: Record<string, unknown>;
   /** Per-sound choices keyed by sound id. Reserved for a later step; kept on updates. */
   choices: Record<string, unknown>;
 };
@@ -136,6 +142,16 @@ export type ExtensionIndexResult =
 
 export type ExtensionActionResult =
   | { ok: true; extension: InstalledExtension }
+  | { ok: false; extension?: InstalledExtension; error: ExtensionError };
+
+export type ExtensionDetailsResult =
+  | {
+      ok: true;
+      extension: InstalledExtension;
+      manifest: ExtensionManifest;
+      /** PNG data URL for the extension icon, when it can be read. */
+      icon?: string;
+    }
   | { ok: false; extension?: InstalledExtension; error: ExtensionError };
 
 export type ValidationResult<T> = { ok: true; value: T } | { ok: false; errors: string[] };

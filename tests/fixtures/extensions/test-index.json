@@ -4,11 +4,11 @@
     {
       "id": "sidetone-test-extension",
       "name": "Sidetone Test Extension",
-      "description": "Logs sound.play signals for Sidetone extension tests.",
+      "description": "Logs sound.play signals and shows the settings form for Sidetone extension tests.",
       "repo": "example/sidetone-test-extension",
       "releaseTag": "v0.1.0",
       "asset": "sidetone-test-extension-0.1.0.zip",
-      "sha256": "8b7da55cd987e5b0c05ccffc6dfc85aa9a52880cd15bccb5f8c042f40d380a4a"
+      "sha256": "ca895631ec98479500e45aa0266af10a5e0170905b3189441b5eb2e9484a3ea6"
     }
   ]
 }

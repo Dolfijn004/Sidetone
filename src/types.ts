@@ -1,5 +1,10 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
-import type { ExtensionActionResult, ExtensionIndexResult, InstalledExtension } from './shared/extensions.js';
+import type {
+  ExtensionActionResult,
+  ExtensionDetailsResult,
+  ExtensionIndexResult,
+  InstalledExtension,
+} from './shared/extensions.js';
 
 export { TTS_MAX_TEXT, defaultSettings } from './shared/helpers.js';
 export type { Library, Settings, Sound } from './shared/helpers.js';
@@ -297,12 +302,14 @@ export interface Api {
   platform: string;
   fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
-  /** Step-2 extension API for the future extensions page. */
+  /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;
+  getExtensionDetails(id: string): Promise<ExtensionDetailsResult>;
   installExtension(id: string): Promise<ExtensionActionResult>;
   enableExtension(id: string): Promise<ExtensionActionResult>;
   disableExtension(id: string): Promise<ExtensionActionResult>;
+  saveExtensionSettings(id: string, settings: Record<string, unknown>): Promise<ExtensionActionResult>;
   getDeck(): Promise<DeckSnapshot>;
   setDeckEnabled(enabled: boolean): Promise<DeckSnapshot>;
   /** Points one key, side key or encoder at a sound, or at nothing. */

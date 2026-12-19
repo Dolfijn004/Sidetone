@@ -1,7 +1,7 @@
 # Sidetone extensions
 
-This is the extension contract for step 1. It fixes the format and the skeleton.
-There is no extension host, extensions page, download flow or install flow yet.
+This is the extension contract through step 3. It fixes the format, the host
+context, the Extensions page, the settings form and the local test mode.
 Sidetone's normal soundboard behavior is unchanged.
 
 Only first-party extensions come first. Third-party extensions need a sandbox
@@ -40,9 +40,17 @@ A permission is an object with a `name` and a `reason`:
 ```
 
 The known permission names are `obs` and `local-overlay`. The app shows each
-permission in plain words and the user can refuse it. A permission name can be
-used only once. New permission names, triggers and error codes are added to
+permission in plain words (`Connect to OBS` and `Run a local overlay`) with the
+manifest `reason` beside it, and the user can refuse it. A permission name can
+be used only once. New permission names, triggers and error codes are added to
 `src/shared/extensions.ts` and this document together.
+
+The settings form reads `settings.properties` in declared order. It supports
+`string`, `number`, `integer`, `boolean` and `enum` fields, with `title`,
+`description`, `required`, `default`, `minimum`, `maximum`, `minLength`,
+`maxLength`, `step` and `additionalProperties: false`. Other field types stay
+as saved and are shown as unsupported. An empty `properties` object shows a
+plain message that the extension has no settings.
 
 Example extension file:
 
@@ -185,15 +193,22 @@ until the extension is turned off. The entry module may export these functions;
 all three are optional, so an extension without them is valid:
 
 - `export async function onEnable(context)` runs when the extension is turned on.
-  `context` has `id`, `version` and `directory` (the install folder).
+  `context` is `{ id, version, directory, settings }`: `directory` is the
+  install folder and `settings` holds the saved values with schema defaults
+  filled in, as a fresh copy. Invalid or unknown saved values are ignored so a
+damaged file cannot stop the extension from loading.
 - `export async function onDisable()` runs when the extension is turned off.
 - `export function onSignal(signal)` receives a signal such as `sound.play`.
   This is not connected to real sound events yet; that comes in step 4.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
-with an error object above. A lifecycle function that never finishes is stopped
-by a timeout and also becomes an error. Turning an extension off always stops it
-and removes it from the active host, even when `onDisable` fails.
+with an error object above, and the toggle goes back to off (`enabled: false`).
+The saved record keeps the error, so the app does not retry at the next start;
+the card and detail view keep showing `Error` with the last message. Turning the
+extension off clears the error and resets the status to `off`. A lifecycle
+function that never finishes is stopped by a timeout and also becomes an error.
+Turning an extension off always stops it and removes it from the active host,
+even when `onDisable` fails.
 
 ## Storage and behavior
 
@@ -201,8 +216,17 @@ and removes it from the active host, even when `onDisable` fails.
   folder, separate from `library.json`. The file has `version: 1` and a list of
   installed extensions. Each record keeps `id`, `name`, `description`, `version`,
   `enabled`, `installedAt`, `source` (`repo`, `releaseTag`, `asset`, `sha256`),
-  the last `status`, the optional `error`, and an empty `choices` object for
-  per-sound choices keyed by sound id.
+  the last `status`, the optional `error`, a `settings` object with the saved
+  form values, and an empty `choices` object for per-sound choices keyed by
+  sound id. Old records without `settings` or `choices` load with empty objects.
+- Installing fills `settings` with valid schema defaults. Reinstalling keeps
+  saved `settings` and `choices` and fills defaults for new fields. Saving the
+  form validates against the manifest schema before writing; invalid input
+  fails with `INVALID_CONFIG` and changes nothing.
+- Saving settings for an active extension stops and reloads it so `onEnable`
+  gets the new values. If that reload fails, the toggle goes back to off and the
+  error is kept, just like a failed enable. Saving while the extension is off
+  only stores the values.
 - Installed files are unpacked under `extensions/<id>/` in the user data folder.
 - Per-sound choices are never stored in a soundpack. Secrets stay local.
 - Choices stay when an extension is off or removed, until the user clears the
@@ -215,13 +239,45 @@ and removes it from the active host, even when `onDisable` fails.
 - Only first-party extensions come first. Third-party extensions come later in
   a sandboxed environment.
 
+## Extensions page
+
+The sidebar has an `Extensions` item. The page loads installed extensions from
+`extensions.json` first and the index in parallel, so a slow or offline index
+never blocks the app or hides installed extensions. A broken or empty index
+shows a banner or a clean empty page. Each card shows the icon, name, short
+description, version when known, a status in plain words (`Off`, `Ready`,
+`Needs setup`, `Error`), the last error when there is one, and either an
+`Install` button or an on/off toggle. The `Details` view shows the icon, name,
+version, description, permissions in plain words with their reasons, the last
+error and the settings form. Installed icons come from the extension manifest
+(PNG, at most 2 MB); cards without an installed manifest use a placeholder.
+The ZIP manifest is not downloaded before install, so the detail view of an
+uninstalled index entry shows the index data, `Off` and the `Install` button; the
+manifest permissions and settings become visible after install. `Needs setup`
+is shown when a stored record has status `needs_setup`; no step-3 flow sets it
+yet (it is reserved for later connection checks). The installed list waits for
+startup activation, so a failed enable during app start appears at once as
+`Error` with the toggle off instead of showing a stale `Ready`.
+
+## Local test mode
+
+`npm run start:extensions` builds and starts the dev app with
+`--test-extensions`. In an unpackaged app, `SIDETONE_EXTENSIONS_TEST=1` has the
+same effect. In this mode the app reads the index and release zip from
+`tests/fixtures/extensions/` instead of GitHub, so the test extension appears in
+the Available list without network access and the production
+`extensions/index.json` stays empty. Set `SIDETONE_USER_DATA` to a separate
+folder to test with a clean profile. Packaged apps ignore test mode.
+
 ## Test extension
 
 `tests/fixtures/extensions/sidetone-test-extension/` holds a test extension for
-this contract. Its `sidetone-extension.json` is valid, with no permissions and
-the `sound.play` trigger. Its `main.mjs` exports `onEnable`, `onDisable` and
-`onSignal` and prints only lifecycle lines and `sound.play` signals to the
-console. It does not use OBS, a network or a port.
+this contract. Its `sidetone-extension.json` is valid, with no permissions, the
+`sound.play` trigger and a settings schema with a string, number, integer,
+boolean and enum field. Its `main.mjs` exports `onEnable`, `onDisable` and
+`onSignal` and prints only lifecycle lines (including the context settings it
+receives) and `sound.play` signals to the console. It does not use OBS, a
+network or a port.
 
 `tests/fixtures/extensions/test-index.json` is a test index with this extension.
 The matching `sidetone-test-extension-0.1.0.zip` and `.sha256` show the release

@@ -51,7 +51,17 @@ async function invoke(channel, ...args) {
 test('extension IPC registers list, install, enable and disable handlers', async () => {
   const calls = [];
   const error = { state: 'error', code: 'EXTENSION_NOT_FOUND', message: 'missing', recoverable: true };
+  let releaseReady;
+  const readyPromise = new Promise((resolve) => {
+    releaseReady = resolve;
+  });
+  let readyDone = false;
   const manager = {
+    ready() {
+      return readyPromise.then(() => {
+        readyDone = true;
+      });
+    },
     async listAvailable() {
       calls.push(['listAvailable']);
       return { ok: true, extensions: [] };
@@ -59,6 +69,10 @@ test('extension IPC registers list, install, enable and disable handlers', async
     listInstalled() {
       calls.push(['listInstalled']);
       return [];
+    },
+    async getDetails(id) {
+      calls.push(['getDetails', id]);
+      return { ok: false, error };
     },
     async install(id) {
       calls.push(['install', id]);
@@ -72,41 +86,64 @@ test('extension IPC registers list, install, enable and disable handlers', async
       calls.push(['disable', id]);
       return { ok: false, error };
     },
+    async saveSettings(id, settings) {
+      calls.push(['saveSettings', id, settings]);
+      return { ok: false, error };
+    },
   };
 
   registerExtensionsIpc(manager);
   assert.deepEqual(
     [...handlers.keys()].sort(),
     [
+      'extensions:details',
       'extensions:disable',
       'extensions:enable',
       'extensions:install',
       'extensions:listAvailable',
       'extensions:listInstalled',
+      'extensions:saveSettings',
     ],
   );
 
   assert.deepEqual(await invoke('extensions:listAvailable'), { ok: true, extensions: [] });
-  assert.deepEqual(await invoke('extensions:listInstalled'), []);
+  const pendingInstalled = invoke('extensions:listInstalled');
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readyDone, false);
+  assert.deepEqual(calls, [['listAvailable']], 'listInstalled waits for startup activation');
+  releaseReady();
+  assert.deepEqual(await pendingInstalled, []);
+  assert.equal(readyDone, true);
+  assert.equal((await invoke('extensions:details', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:install', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:enable', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:disable', 'sidetone-test-extension')).ok, false);
+  assert.equal(
+    (await invoke('extensions:saveSettings', 'sidetone-test-extension', { label: 'Hi' })).ok,
+    false,
+  );
   assert.deepEqual(calls, [
     ['listAvailable'],
     ['listInstalled'],
+    ['getDetails', 'sidetone-test-extension'],
     ['install', 'sidetone-test-extension'],
     ['enable', 'sidetone-test-extension'],
     ['disable', 'sidetone-test-extension'],
+    ['saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
   ]);
 
   calls.length = 0;
+  await invoke('extensions:details', 42);
   await invoke('extensions:install', 42);
   await invoke('extensions:enable', null);
   await invoke('extensions:disable', { id: 'x' });
+  await invoke('extensions:saveSettings', null, { label: 'x' });
   assert.deepEqual(calls, [
+    ['getDetails', ''],
     ['install', ''],
     ['enable', ''],
     ['disable', ''],
+    ['saveSettings', '', { label: 'x' }],
   ]);
 });
 
@@ -116,9 +153,11 @@ test('the preload API exposes the extension methods and invokes the right channe
   for (const name of [
     'listAvailableExtensions',
     'listInstalledExtensions',
+    'getExtensionDetails',
     'installExtension',
     'enableExtension',
     'disableExtension',
+    'saveExtensionSettings',
   ]) {
     assert.equal(typeof api[name], 'function', name);
   }
@@ -126,14 +165,18 @@ test('the preload API exposes the extension methods and invokes the right channe
   invoked.length = 0;
   await api.listAvailableExtensions();
   await api.listInstalledExtensions();
+  await api.getExtensionDetails('sidetone-test-extension');
   await api.installExtension('sidetone-test-extension');
   await api.enableExtension('sidetone-test-extension');
   await api.disableExtension('sidetone-test-extension');
+  await api.saveExtensionSettings('sidetone-test-extension', { label: 'Hi' });
   assert.deepEqual(invoked, [
     ['extensions:listAvailable'],
     ['extensions:listInstalled'],
+    ['extensions:details', 'sidetone-test-extension'],
     ['extensions:install', 'sidetone-test-extension'],
     ['extensions:enable', 'sidetone-test-extension'],
     ['extensions:disable', 'sidetone-test-extension'],
+    ['extensions:saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
   ]);
 });

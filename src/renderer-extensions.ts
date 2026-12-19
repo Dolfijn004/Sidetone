@@ -1,0 +1,1020 @@
+import { $, h, toast, viewHooks } from './renderer-core.js';
+import {
+  EXTENSION_PERMISSION_LABELS,
+  extensionError,
+  extensionErrorMessage,
+  extensionStatusLabel,
+  type ExtensionDetailsResult,
+  type ExtensionError,
+  type ExtensionIndexEntry,
+  type ExtensionManifest,
+  type ExtensionStatus,
+  type InstalledExtension,
+} from './shared/extensions.js';
+import {
+  extensionSettingsFields,
+  extensionSettingsForHost,
+  validateExtensionSettings,
+  type ExtensionSettingField,
+} from './shared/extension-settings.js';
+
+type DetailOk = Extract<ExtensionDetailsResult, { ok: true }>;
+
+type FormControl = {
+  field: ExtensionSettingField;
+  input?: HTMLInputElement | HTMLSelectElement;
+  hadValue: boolean;
+  originalValue?: unknown;
+};
+
+type DialogState = {
+  id: string;
+  statusEl: HTMLElement | null;
+  formControls: FormControl[];
+  formStatusEl: HTMLElement | null;
+  saveBtn: HTMLButtonElement | null;
+};
+
+/**
+ * The Extensions page keeps its own small state, separate from the library.
+ * Installed cards come from extensions.json; available cards come from the
+ * index. The page opens local data first and never blocks the soundboard.
+ */
+export const extensionsState = {
+  started: false,
+  loadingInstalled: false,
+  loadingIndex: false,
+  indexOk: false,
+  installed: [] as InstalledExtension[],
+  available: [] as ExtensionIndexEntry[],
+  installedError: null as string | null,
+  indexError: null as ExtensionError | null,
+  details: new Map<string, DetailOk>(),
+  detailErrors: new Map<string, ExtensionError>(),
+  busy: new Set<string>(),
+  cardErrors: new Map<string, string>(),
+  selectedId: null as string | null,
+  refreshPromise: null as Promise<void> | null,
+  generation: 0,
+};
+
+let openDialog: HTMLDialogElement | null = null;
+let dialogState: DialogState | null = null;
+
+function installedById(id: string): InstalledExtension | undefined {
+  return extensionsState.installed.find((entry) => entry.id === id);
+}
+
+function availableById(id: string): ExtensionIndexEntry | undefined {
+  return extensionsState.available.find((entry) => entry.id === id);
+}
+
+function upsertInstalled(extension: InstalledExtension): void {
+  const index = extensionsState.installed.findIndex((entry) => entry.id === extension.id);
+  if (index < 0) extensionsState.installed = [...extensionsState.installed, extension];
+  else {
+    const next = [...extensionsState.installed];
+    next[index] = extension;
+    extensionsState.installed = next;
+  }
+}
+
+function updateDetailExtension(extension: InstalledExtension): void {
+  const detail = extensionsState.details.get(extension.id);
+  if (detail) extensionsState.details.set(extension.id, { ...detail, extension });
+}
+
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left === 'object' && left !== null && right !== null) {
+    try {
+      return JSON.stringify(left) === JSON.stringify(right);
+    } catch {
+      return false;
+    }
+  }
+  return false;
+}
+
+function setOwnValue(target: Record<string, unknown>, key: string, value: unknown): void {
+  Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
+function displayVersion(raw: string | undefined): string {
+  const text = typeof raw === 'string' ? raw.trim() : '';
+  if (!text) return 'unknown';
+  return text.startsWith('v') || text.startsWith('V') ? text : `v${text}`;
+}
+
+function enumLabel(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (value === null) return 'None';
+  try {
+    return JSON.stringify(value) ?? String(value);
+  } catch {
+    return String(value);
+  }
+}
+
+function iconNode(icon: string | undefined, large = false): HTMLElement {
+  const extra = large ? ' extensionIconLarge' : '';
+  if (typeof icon === 'string' && icon.startsWith('data:image/png;base64,')) {
+    return h('img', { class: `extensionIcon${extra}`, src: icon, alt: '' }) as HTMLImageElement;
+  }
+  return h('span', {
+    class: `extensionIcon extensionIconFallback${extra}`,
+    'aria-hidden': 'true',
+    text: '🧩',
+  });
+}
+
+function iconWrap(icon: string | undefined, large = false): HTMLElement {
+  return h('span', { class: `extensionIconWrap${large ? ' extensionIconWrapLarge' : ''}` }, iconNode(icon, large));
+}
+
+function statusPill(status: ExtensionStatus): HTMLElement {
+  return h('span', {
+    class: `extensionStatus extensionStatus-${status}`,
+    text: extensionStatusLabel(status) || 'Off',
+  });
+}
+
+function statusAndError(entry: InstalledExtension): HTMLElement {
+  const box = h('div', { class: 'extensionStatusBox' }, statusPill(entry.status));
+  if (entry.status === 'error' && entry.error) {
+    box.append(h('p', { class: 'extensionError', role: 'status', text: entry.error.message }));
+  }
+  return box;
+}
+
+async function fetchDetails(id: string, generation?: number): Promise<DetailOk | undefined> {
+  try {
+    const result = await window.api.getExtensionDetails(id);
+    if (generation !== undefined && generation !== extensionsState.generation) return undefined;
+    if (result && result.ok) {
+      extensionsState.details.set(id, result);
+      extensionsState.detailErrors.delete(id);
+      return result;
+    }
+    const error =
+      result && !result.ok && result.error
+        ? result.error
+        : extensionError('LOAD_FAILED', `Could not read the details for "${id}".`);
+    extensionsState.details.delete(id);
+    extensionsState.detailErrors.set(id, error);
+  } catch (err) {
+    if (generation !== undefined && generation !== extensionsState.generation) return undefined;
+    extensionsState.details.delete(id);
+    extensionsState.detailErrors.set(
+      id,
+      extensionError('LOAD_FAILED', `Could not read the details for "${id}": ${extensionErrorMessage(err)}`),
+    );
+  }
+  return undefined;
+}
+
+async function loadAllDetails(generation: number): Promise<void> {
+  const installedIds = new Set(extensionsState.installed.map((entry) => entry.id));
+  for (const id of [...extensionsState.details.keys()]) {
+    if (!installedIds.has(id)) extensionsState.details.delete(id);
+  }
+  for (const id of [...extensionsState.detailErrors.keys()]) {
+    if (!installedIds.has(id)) extensionsState.detailErrors.delete(id);
+  }
+  await Promise.all(
+    extensionsState.installed.map(async (entry) => {
+      if (extensionsState.details.has(entry.id)) return;
+      await fetchDetails(entry.id, generation);
+    }),
+  );
+}
+
+/**
+ * Load installed extensions from disk and available extensions from the index
+ * in parallel. Installed cards appear as soon as the local file is read; a
+ * broken or offline index only adds a banner and leaves installed entries be.
+ */
+export function refreshExtensions(): Promise<void> {
+  if (extensionsState.refreshPromise) return extensionsState.refreshPromise;
+  extensionsState.started = true;
+  const generation = ++extensionsState.generation;
+  extensionsState.loadingInstalled = true;
+  extensionsState.loadingIndex = true;
+  renderExtensionsPage();
+
+  const task = (async () => {
+    const installedTask = (async () => {
+      try {
+        const list = await window.api.listInstalledExtensions();
+        if (generation !== extensionsState.generation) return;
+        extensionsState.installed = Array.isArray(list) ? list : [];
+        extensionsState.installedError = null;
+        extensionsState.loadingInstalled = false;
+        await loadAllDetails(generation);
+        if (generation !== extensionsState.generation) return;
+        renderExtensionsPage();
+      } catch (err) {
+        if (generation !== extensionsState.generation) return;
+        extensionsState.installedError = extensionErrorMessage(err);
+        extensionsState.loadingInstalled = false;
+        renderExtensionsPage();
+      }
+    })();
+
+    const indexTask = (async () => {
+      try {
+        const result = await window.api.listAvailableExtensions();
+        if (generation !== extensionsState.generation) return;
+        if (result && result.ok) {
+          extensionsState.available = result.extensions;
+          extensionsState.indexError = null;
+          extensionsState.indexOk = true;
+        } else {
+          extensionsState.available = [];
+          extensionsState.indexError =
+            result && !result.ok && result.error
+              ? result.error
+              : extensionError('INDEX_UNAVAILABLE', 'Could not read the extension index.');
+          extensionsState.indexOk = false;
+        }
+      } catch (err) {
+        if (generation !== extensionsState.generation) return;
+        extensionsState.available = [];
+        extensionsState.indexError = extensionError(
+          'INDEX_UNAVAILABLE',
+          `Could not read the extension index: ${extensionErrorMessage(err)}`,
+        );
+        extensionsState.indexOk = false;
+      }
+      if (generation !== extensionsState.generation) return;
+      extensionsState.loadingIndex = false;
+      renderExtensionsPage();
+    })();
+
+    await Promise.all([installedTask, indexTask]);
+  })().finally(() => {
+    if (generation === extensionsState.generation) {
+      extensionsState.loadingInstalled = false;
+      extensionsState.loadingIndex = false;
+      extensionsState.refreshPromise = null;
+    }
+  });
+
+  extensionsState.refreshPromise = task;
+  return task;
+}
+
+function renderExtensionsPage(): void {
+  const body = $<HTMLElement>('extensionsBody');
+  const summary = $<HTMLElement>('extensionsSummary');
+  if (!body || !summary) return;
+
+  const installedIds = new Set(extensionsState.installed.map((entry) => entry.id));
+  const available = extensionsState.available.filter((entry) => !installedIds.has(entry.id));
+
+  const summaryParts: string[] = [];
+  if (extensionsState.loadingInstalled && extensionsState.installed.length === 0) {
+    summaryParts.push('Loading installed extensions…');
+  } else {
+    summaryParts.push(`${extensionsState.installed.length} installed`);
+  }
+  if (extensionsState.loadingIndex) summaryParts.push('looking for extensions…');
+  else if (extensionsState.indexOk) summaryParts.push(`${available.length} available`);
+  else if (extensionsState.indexError) summaryParts.push('index unavailable');
+  summary.textContent = summaryParts.join(' · ');
+
+  const nodes: (HTMLElement | string)[] = [];
+
+  if (extensionsState.installedError) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'extensionBanner extensionBannerWarn', role: 'status' },
+        h('strong', { text: 'Could not read installed extensions.' }),
+        h('span', { text: extensionsState.installedError }),
+      ),
+    );
+  }
+  if (extensionsState.indexError) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'extensionBanner extensionBannerWarn', role: 'status' },
+        h('strong', { text: 'Could not load the extension index.' }),
+        h('span', { text: extensionsState.indexError.message }),
+        h('span', { class: 'hint', text: 'Installed extensions still work offline. Press Refresh to try again.' }),
+      ),
+    );
+  }
+
+  if (extensionsState.installed.length > 0) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'extensionSectionHead' },
+        h('h3', { text: 'Installed' }),
+        h('span', {
+          class: 'hint',
+          text: `${extensionsState.installed.length} extension${extensionsState.installed.length === 1 ? '' : 's'}`,
+        }),
+      ),
+    );
+    const grid = h('div', { class: 'extensionGrid' });
+    for (const entry of extensionsState.installed) grid.append(installedCard(entry));
+    nodes.push(grid);
+  }
+
+  if (available.length > 0) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'extensionSectionHead' },
+        h('h3', { text: 'Available' }),
+        h('span', {
+          class: 'hint',
+          text: `${available.length} extension${available.length === 1 ? '' : 's'} in the index`,
+        }),
+      ),
+    );
+    const grid = h('div', { class: 'extensionGrid' });
+    for (const entry of available) grid.append(availableCard(entry));
+    nodes.push(grid);
+  }
+
+  if (extensionsState.loadingInstalled && extensionsState.installed.length === 0) {
+    nodes.push(h('p', { class: 'hint extensionLoading', role: 'status', text: 'Loading installed extensions…' }));
+  }
+  if (extensionsState.loadingIndex) {
+    nodes.push(h('p', { class: 'hint extensionLoading', role: 'status', text: 'Looking for extensions in the index…' }));
+  }
+
+  if (
+    !extensionsState.loadingInstalled &&
+    !extensionsState.loadingIndex &&
+    extensionsState.installed.length === 0 &&
+    available.length === 0
+  ) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'extensionEmpty' },
+        h('strong', { text: 'No extensions yet' }),
+        h('p', {
+          text: extensionsState.indexError
+            ? 'The extension index is not available right now. Press Refresh to try again.'
+            : 'There are no extensions in the index and none are installed. Press Refresh to check again.',
+        }),
+      ),
+    );
+  }
+
+  body.replaceChildren(...nodes);
+}
+
+function installedCard(entry: InstalledExtension): HTMLElement {
+  const detail = extensionsState.details.get(entry.id);
+  const busy = extensionsState.busy.has(entry.id);
+  const card = h('article', { class: 'card extensionCard', 'data-extension-id': entry.id });
+  const titleRow = h(
+    'div',
+    { class: 'extensionCardTitleRow' },
+    h('h4', { class: 'extensionName', text: entry.name }),
+    h('span', { class: 'extensionVersion', text: `Version ${displayVersion(entry.version)}` }),
+  );
+  const head = h(
+    'div',
+    { class: 'extensionCardHead' },
+    iconWrap(detail?.icon),
+    h(
+      'div',
+      { class: 'extensionCardCopy' },
+      titleRow,
+      h('p', { class: 'extensionDescription', text: entry.description }),
+    ),
+  );
+  card.append(head);
+  card.append(statusAndError(entry));
+
+  const cardError = extensionsState.cardErrors.get(entry.id);
+  if (cardError) {
+    card.append(
+      h('p', { class: 'extensionError extensionCardError', role: 'status', text: cardError }),
+    );
+  }
+
+  const toggle = h('input', {
+    class: 'switch extensionToggleInput',
+    type: 'checkbox',
+    'aria-label': `Enable ${entry.name}`,
+    'data-extension-action': 'toggle',
+  }) as HTMLInputElement;
+  toggle.checked = entry.enabled;
+  toggle.disabled = busy;
+  toggle.addEventListener('change', () => {
+    void setExtensionEnabled(entry.id, toggle.checked);
+  });
+  const toggleLabel = h(
+    'label',
+    {
+      class: 'extensionToggle',
+      title: entry.enabled ? `Turn ${entry.name} off` : `Turn ${entry.name} on`,
+    },
+    toggle,
+    h('span', { class: 'extensionToggleText', text: entry.enabled ? 'On' : 'Off' }),
+  );
+  const detailsBtn = h('button', {
+    class: 'btn ghost small',
+    type: 'button',
+    text: 'Details',
+    'data-extension-action': 'details',
+    onclick: () => {
+      void openExtensionDetail(entry.id);
+    },
+  }) as HTMLButtonElement;
+  card.append(h('div', { class: 'extensionCardActions' }, toggleLabel, detailsBtn));
+  return card;
+}
+
+function availableCard(entry: ExtensionIndexEntry): HTMLElement {
+  const busy = extensionsState.busy.has(entry.id);
+  const card = h('article', { class: 'card extensionCard', 'data-extension-id': entry.id });
+  const head = h(
+    'div',
+    { class: 'extensionCardHead' },
+    iconWrap(undefined),
+    h(
+      'div',
+      { class: 'extensionCardCopy' },
+      h(
+        'div',
+        { class: 'extensionCardTitleRow' },
+        h('h4', { class: 'extensionName', text: entry.name }),
+        h('span', { class: 'extensionVersion', text: `Version ${displayVersion(entry.releaseTag)}` }),
+      ),
+      h('p', { class: 'extensionDescription', text: entry.description }),
+    ),
+  );
+  card.append(head);
+  card.append(h('div', { class: 'extensionStatusBox' }, statusPill('off')));
+  const cardError = extensionsState.cardErrors.get(entry.id);
+  if (cardError) {
+    card.append(
+      h('p', { class: 'extensionError extensionCardError', role: 'status', text: cardError }),
+    );
+  }
+  const installBtn = h('button', {
+    class: 'btn primary small',
+    type: 'button',
+    text: busy ? 'Installing…' : 'Install',
+    'data-extension-action': 'install',
+    disabled: busy,
+    onclick: () => {
+      void installExtensionById(entry.id);
+    },
+  }) as HTMLButtonElement;
+  installBtn.disabled = busy;
+  const detailsBtn = h('button', {
+    class: 'btn ghost small',
+    type: 'button',
+    text: 'Details',
+    'data-extension-action': 'details',
+    onclick: () => {
+      void openExtensionDetail(entry.id);
+    },
+  }) as HTMLButtonElement;
+  card.append(h('div', { class: 'extensionCardActions' }, installBtn, detailsBtn));
+  return card;
+}
+
+export async function installExtensionById(id: string): Promise<void> {
+  if (extensionsState.busy.has(id)) return;
+  extensionsState.busy.add(id);
+  extensionsState.cardErrors.delete(id);
+  renderExtensionsPage();
+  try {
+    const result = await window.api.installExtension(id);
+    if (result.extension) upsertInstalled(result.extension);
+    if (result.ok) {
+      await fetchDetails(id);
+      toast(`Installed ${result.extension.name}`);
+    } else {
+      extensionsState.cardErrors.set(id, result.error.message);
+      toast(`Could not install: ${result.error.message}`, true);
+    }
+  } catch (err) {
+    const message = extensionErrorMessage(err);
+    extensionsState.cardErrors.set(id, message);
+    toast(`Could not install: ${message}`, true);
+  } finally {
+    extensionsState.busy.delete(id);
+    renderExtensionsPage();
+  }
+}
+
+export async function setExtensionEnabled(id: string, enabled: boolean): Promise<void> {
+  if (extensionsState.busy.has(id)) return;
+  const entry = installedById(id);
+  if (!entry) return;
+  extensionsState.busy.add(id);
+  extensionsState.cardErrors.delete(id);
+  renderExtensionsPage();
+  try {
+    const result = enabled
+      ? await window.api.enableExtension(id)
+      : await window.api.disableExtension(id);
+    if (result.extension) {
+      upsertInstalled(result.extension);
+      updateDetailExtension(result.extension);
+    } else if (!result.ok) {
+      const current = installedById(id);
+      if (current) {
+        const failed: InstalledExtension = {
+          ...current,
+          enabled: false,
+          status: 'error',
+          error: result.error,
+        };
+        upsertInstalled(failed);
+        updateDetailExtension(failed);
+      }
+    }
+    if (result.ok) {
+      toast(enabled ? `${result.extension.name} is ready` : `${result.extension.name} is off`);
+    } else {
+      toast(
+        enabled
+          ? `Could not enable ${entry.name}: ${result.error.message}`
+          : `Could not disable ${entry.name}: ${result.error.message}`,
+        true,
+      );
+    }
+  } catch (err) {
+    const message = extensionErrorMessage(err);
+    const current = installedById(id);
+    if (current) {
+      const failed: InstalledExtension = {
+        ...current,
+        enabled: false,
+        status: 'error',
+        error: extensionError('LOAD_FAILED', message),
+      };
+      upsertInstalled(failed);
+      updateDetailExtension(failed);
+    }
+    extensionsState.cardErrors.set(id, message);
+    toast(`Could not ${enabled ? 'enable' : 'disable'} ${entry.name}: ${message}`, true);
+  } finally {
+    extensionsState.busy.delete(id);
+    if (extensionsState.selectedId === id) paintDialogStatus();
+    renderExtensionsPage();
+  }
+}
+
+function removeOpenDialog(): void {
+  const node = openDialog;
+  openDialog = null;
+  dialogState = null;
+  if (!node) return;
+  try {
+    if (node.open && typeof node.close === 'function') node.close();
+  } catch {
+    /* the window may already be closing */
+  }
+  node.remove();
+}
+
+export function closeExtensionDetail(): void {
+  extensionsState.selectedId = null;
+  removeOpenDialog();
+}
+
+export function dismissExtensionDialog(): boolean {
+  if (!openDialog && extensionsState.selectedId === null) return false;
+  closeExtensionDetail();
+  return true;
+}
+
+export async function openExtensionDetail(id: string): Promise<void> {
+  extensionsState.selectedId = id;
+  const entry = installedById(id);
+  if (entry && !extensionsState.details.has(id)) {
+    await fetchDetails(id);
+  }
+  if (extensionsState.selectedId !== id) return;
+  buildDetailDialog(id);
+  renderExtensionsPage();
+}
+
+function paintDialogStatus(): void {
+  if (!dialogState?.statusEl) return;
+  const { id, statusEl } = dialogState;
+  statusEl.replaceChildren();
+  const entry = installedById(id);
+  if (entry) {
+    statusEl.append(statusAndError(entry));
+    return;
+  }
+  statusEl.append(h('div', { class: 'extensionStatusBox' }, statusPill('off')));
+  const indexEntry = availableById(id);
+  if (indexEntry) {
+    statusEl.append(
+      h('p', {
+        class: 'hint extensionSource',
+        text: `Available from ${indexEntry.repo} at ${indexEntry.releaseTag}.`,
+      }),
+    );
+  }
+}
+
+function dialogHeader(id: string, detail: DetailOk | undefined): HTMLElement {
+  const entry = installedById(id);
+  const indexEntry = availableById(id);
+  const name = entry?.name ?? indexEntry?.name ?? id;
+  const version = entry?.version ?? indexEntry?.releaseTag ?? '';
+  const closeBtn = h('button', {
+    class: 'iconBtn extensionDialogClose',
+    type: 'button',
+    'aria-label': 'Close extension details',
+    title: 'Close',
+    text: '×',
+    onclick: () => closeExtensionDetail(),
+  }) as HTMLButtonElement;
+  return h(
+    'div',
+    { class: 'extensionDialogHead' },
+    iconWrap(detail?.icon, true),
+    h(
+      'div',
+      { class: 'extensionDialogTitleCopy' },
+      h('h2', { id: 'extensionDialogTitle', class: 'extensionDialogTitle', text: name }),
+      h('span', { class: 'extensionVersion', text: `Version ${displayVersion(version)}` }),
+    ),
+    closeBtn,
+  );
+}
+
+function permissionsSection(manifest: ExtensionManifest): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionPermissions' });
+  section.append(h('h3', { text: 'Permissions' }));
+  if (manifest.permissions.length === 0) {
+    section.append(h('p', { class: 'hint extensionNoPermissions', text: 'This extension needs no special permissions.' }));
+    return section;
+  }
+  const list = h('div', { class: 'extensionPermissionList' });
+  for (const permission of manifest.permissions) {
+    const label = EXTENSION_PERMISSION_LABELS[permission.name] ?? permission.name;
+    list.append(
+      h(
+        'div',
+        { class: 'extensionPermission', 'data-permission': permission.name },
+        h('strong', { class: 'extensionPermissionName', text: label }),
+        h('span', { class: 'extensionPermissionReason', text: permission.reason }),
+      ),
+    );
+  }
+  section.append(list);
+  return section;
+}
+
+function buildSettingControl(
+  field: ExtensionSettingField,
+  value: unknown,
+  hasValue: boolean,
+  index: number,
+): { node: HTMLElement; control: FormControl } {
+  const id = `extSetting_${index}`;
+  const labelText = `${field.title}${field.required ? ' *' : ''}`;
+  const group = h('div', { class: 'extensionField', 'data-field-kind': field.kind, 'data-field-key': field.key });
+  const control: FormControl = { field, hadValue: hasValue, originalValue: value };
+
+  if (field.kind === 'boolean') {
+    const input = h('input', {
+      class: 'switch extensionSettingInput',
+      id,
+      name: field.key,
+      type: 'checkbox',
+      'data-setting-key': field.key,
+    }) as HTMLInputElement;
+    input.checked = value === true;
+    const copy = h('span', { class: 'extensionFieldCopy' }, h('strong', { text: labelText }));
+    if (field.description) copy.append(h('small', { class: 'hint', text: field.description }));
+    control.input = input;
+    group.append(h('label', { class: 'switchRow extensionSwitchRow', for: id }, copy, input));
+    return { node: group, control };
+  }
+
+  group.append(h('label', { class: 'extensionFieldLabel', for: id, text: labelText }));
+
+  if (field.kind === 'unsupported') {
+    if (field.description) group.append(h('p', { class: 'hint', text: field.description }));
+    group.append(
+      h('p', {
+        class: 'hint extensionUnsupported',
+        text: 'This setting type is not supported in the form yet and stays as saved.',
+      }),
+    );
+    return { node: group, control };
+  }
+
+  let input: HTMLInputElement | HTMLSelectElement;
+  if (field.kind === 'string') {
+    const attrs: Record<string, unknown> = {
+      class: 'edInput extensionSettingInput',
+      id,
+      name: field.key,
+      type: 'text',
+      'data-setting-key': field.key,
+      value: typeof value === 'string' ? value : '',
+    };
+    if (field.minLength !== undefined) attrs.minlength = String(field.minLength);
+    if (field.maxLength !== undefined) attrs.maxlength = String(field.maxLength);
+    input = h('input', attrs) as HTMLInputElement;
+  } else if (field.kind === 'number' || field.kind === 'integer') {
+    const attrs: Record<string, unknown> = {
+      class: 'edInput extensionSettingInput',
+      id,
+      name: field.key,
+      type: 'number',
+      inputmode: field.kind === 'integer' ? 'numeric' : 'decimal',
+      'data-setting-key': field.key,
+      value: typeof value === 'number' && Number.isFinite(value) ? String(value) : '',
+      step: field.step !== undefined ? String(field.step) : field.kind === 'integer' ? '1' : 'any',
+    };
+    if (field.minimum !== undefined) attrs.min = String(field.minimum);
+    if (field.maximum !== undefined) attrs.max = String(field.maximum);
+    input = h('input', attrs) as HTMLInputElement;
+  } else {
+    input = h('select', {
+      class: 'edSelect extensionSettingInput',
+      id,
+      name: field.key,
+      'data-setting-key': field.key,
+    }) as HTMLSelectElement;
+    let selected = field.enumValues.findIndex((entry) => sameJsonValue(entry, value));
+    if (selected < 0 && field.hasDefault) {
+      selected = field.enumValues.findIndex((entry) => sameJsonValue(entry, field.defaultValue));
+    }
+    if (selected < 0 && field.required) selected = 0;
+    if (selected < 0) input.append(h('option', { value: '', text: 'Choose…' }));
+    field.enumValues.forEach((entry, index) => {
+      input.append(h('option', { value: String(index), text: enumLabel(entry) }));
+    });
+    input.value = selected >= 0 ? String(selected) : '';
+  }
+  control.input = input;
+  group.append(input);
+  if (field.description) group.append(h('p', { class: 'hint', text: field.description }));
+  return { node: group, control };
+}
+
+function buildSettingsSection(manifest: ExtensionManifest, entry: InstalledExtension): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionSettingsSection' });
+  section.append(h('h3', { text: 'Settings' }));
+  const fields = extensionSettingsFields(manifest.settings);
+  if (fields.length === 0) {
+    section.append(h('p', { class: 'hint extensionNoSettings', text: 'This extension has no settings.' }));
+    return section;
+  }
+  const values = extensionSettingsForHost(manifest.settings, entry.settings);
+  const form = h('form', { class: 'extensionForm', novalidate: 'novalidate' }) as HTMLFormElement;
+  const controls: FormControl[] = [];
+  fields.forEach((field, index) => {
+    const hasValue = Object.prototype.hasOwnProperty.call(values, field.key);
+    const built = buildSettingControl(field, values[field.key], hasValue, index);
+    controls.push(built.control);
+    form.append(built.node);
+  });
+  const statusEl = h('p', { class: 'extensionFormStatus', role: 'status' });
+  const saveBtn = h('button', {
+    class: 'btn primary extensionSaveBtn',
+    type: 'submit',
+    text: 'Save settings',
+    'data-extension-action': 'save-settings',
+  }) as HTMLButtonElement;
+  form.append(
+    h('div', { class: 'extensionFormActions' }, saveBtn),
+    statusEl,
+  );
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void saveSettingsFromDialog(entry.id);
+  });
+  if (dialogState) {
+    dialogState.formControls = controls;
+    dialogState.formStatusEl = statusEl;
+    dialogState.saveBtn = saveBtn;
+  }
+  section.append(form);
+  return section;
+}
+
+function collectFormSettings(
+  controls: FormControl[],
+  schema: unknown,
+): { ok: true; value: Record<string, unknown> } | { ok: false; message: string } {
+  const payload: Record<string, unknown> = {};
+  for (const control of controls) {
+    const { field, input } = control;
+    if (field.kind === 'unsupported') {
+      if (control.hadValue) setOwnValue(payload, field.key, control.originalValue);
+      continue;
+    }
+    if (!input) continue;
+    if (field.kind === 'boolean') {
+      setOwnValue(payload, field.key, (input as HTMLInputElement).checked);
+      continue;
+    }
+    const raw = input.value;
+    const blank = raw.trim() === '';
+    if (blank) {
+      if (field.required && field.kind === 'string') setOwnValue(payload, field.key, raw);
+      continue;
+    }
+    if (field.kind === 'number' || field.kind === 'integer') {
+      setOwnValue(payload, field.key, Number(raw));
+    } else if (field.kind === 'enum') {
+      const index = Number(raw);
+      setOwnValue(
+        payload,
+        field.key,
+        Number.isInteger(index) && index >= 0 && index < field.enumValues.length
+          ? field.enumValues[index]
+          : raw,
+      );
+    } else {
+      setOwnValue(payload, field.key, raw);
+    }
+  }
+  const checked = validateExtensionSettings(schema, payload);
+  if (!checked.ok) return { ok: false, message: checked.errors.join(' ') };
+  return { ok: true, value: checked.value };
+}
+
+function setFormStatus(text: string, bad = false): void {
+  const statusEl = dialogState?.formStatusEl;
+  if (!statusEl) return;
+  statusEl.textContent = text;
+  statusEl.className = bad ? 'extensionFormStatus extensionFormStatusBad' : 'extensionFormStatus';
+}
+
+async function saveSettingsFromDialog(id: string): Promise<void> {
+  if (!dialogState || dialogState.id !== id) return;
+  const detail = extensionsState.details.get(id);
+  if (!detail) {
+    setFormStatus('Settings are not available for this extension.', true);
+    return;
+  }
+  if (extensionsState.busy.has(`save:${id}`)) return;
+  const collected = collectFormSettings(dialogState.formControls, detail.manifest.settings);
+  if (!collected.ok) {
+    setFormStatus(collected.message, true);
+    return;
+  }
+  extensionsState.busy.add(`save:${id}`);
+  const saveBtn = dialogState.saveBtn;
+  if (saveBtn) saveBtn.disabled = true;
+  setFormStatus('Saving…');
+  try {
+    const result = await window.api.saveExtensionSettings(id, collected.value);
+    if (result.extension) {
+      upsertInstalled(result.extension);
+      updateDetailExtension(result.extension);
+    }
+    if (result.ok) {
+      if (dialogState?.id === id) setFormStatus('Saved.');
+      toast(`Settings saved for ${result.extension.name}`);
+    } else {
+      if (dialogState?.id === id) setFormStatus(result.error.message, true);
+      toast(`Could not save settings: ${result.error.message}`, true);
+    }
+  } catch (err) {
+    const message = extensionErrorMessage(err);
+    if (dialogState?.id === id) setFormStatus(message, true);
+    toast(`Could not save settings: ${message}`, true);
+  } finally {
+    extensionsState.busy.delete(`save:${id}`);
+    if (dialogState?.id === id && dialogState.saveBtn) dialogState.saveBtn.disabled = false;
+    paintDialogStatus();
+    renderExtensionsPage();
+  }
+}
+
+function buildDetailDialog(id: string): void {
+  removeOpenDialog();
+  const entry = installedById(id);
+  const indexEntry = availableById(id);
+  if (!entry && !indexEntry) return;
+  const detail = entry ? extensionsState.details.get(id) : undefined;
+  extensionsState.selectedId = id;
+
+  const dialog = h('dialog', { class: 'tagDialog extensionDialog', 'aria-labelledby': 'extensionDialogTitle' }) as HTMLDialogElement;
+  const statusEl = h('div', { class: 'extensionDialogStatus' });
+  const detailErrorEl = h('div', { class: 'extensionDialogDetailError' });
+  dialogState = {
+    id,
+    statusEl,
+    formControls: [],
+    formStatusEl: null,
+    saveBtn: null,
+  };
+
+  dialog.append(dialogHeader(id, detail));
+  dialog.append(statusEl);
+  const description = entry?.description ?? indexEntry?.description ?? '';
+  dialog.append(h('p', { class: 'extensionDialogDescription', text: description }));
+
+  const cardError = extensionsState.cardErrors.get(id);
+  if (cardError) {
+    detailErrorEl.append(h('p', { class: 'extensionError', role: 'status', text: cardError }));
+  }
+  if (entry) {
+    const detailError = extensionsState.detailErrors.get(id);
+    if (detailError) {
+      detailErrorEl.append(
+        h('p', {
+          class: 'extensionError',
+          role: 'status',
+          text: `Could not read the extension files: ${detailError.message}`,
+        }),
+      );
+    } else if (!detail) {
+      detailErrorEl.append(
+        h('p', { class: 'hint', text: 'The extension manifest could not be read.' }),
+      );
+    }
+  }
+  dialog.append(detailErrorEl);
+
+  if (entry && detail) {
+    dialog.append(permissionsSection(detail.manifest));
+    dialog.append(buildSettingsSection(detail.manifest, entry));
+  } else if (!entry) {
+    const installBtn = h('button', {
+      class: 'btn primary',
+      type: 'button',
+      text: extensionsState.busy.has(id) ? 'Installing…' : 'Install',
+      'data-extension-action': 'install',
+      onclick: () => {
+        void (async () => {
+          installBtn.disabled = true;
+          installBtn.textContent = 'Installing…';
+          await installExtensionById(id);
+          if (extensionsState.selectedId === id) buildDetailDialog(id);
+        })();
+      },
+    }) as HTMLButtonElement;
+    installBtn.disabled = extensionsState.busy.has(id);
+    const actions = h(
+      'div',
+      { class: 'extensionDialogActions' },
+      installBtn,
+      h('button', {
+        class: 'btn ghost',
+        type: 'button',
+        text: 'Close',
+        onclick: () => closeExtensionDetail(),
+      }),
+    );
+    dialog.append(
+      h('p', {
+        class: 'hint extensionInstallHint',
+        text: 'Install this extension to see its permissions and settings.',
+      }),
+      actions,
+    );
+  }
+
+  dialog.addEventListener('click', (event) => {
+    if (event.target === dialog) closeExtensionDetail();
+  });
+  dialog.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeExtensionDetail();
+    }
+  });
+
+  document.body.append(dialog);
+  openDialog = dialog;
+  paintDialogStatus();
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else dialog.setAttribute('open', 'open');
+}
+
+export function initExtensionsView(): void {
+  viewHooks.extensions = () => {
+    renderExtensionsPage();
+    const needsLoad =
+      !extensionsState.started ||
+      (!extensionsState.refreshPromise && (!extensionsState.indexOk || extensionsState.installedError !== null));
+    if (needsLoad) void refreshExtensions();
+  };
+  const refreshBtn = $<HTMLButtonElement>('btnExtensionsRefresh');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', () => {
+      void refreshExtensions();
+    });
+  }
+}

@@ -24,6 +24,11 @@ const {
 const { createExtensionHost } = require('../dist/electron/extensions-host.js');
 const { createExtensionsManager } = require('../dist/electron/extensions.js');
 const {
+  createLocalExtensionFetch,
+  isExtensionTestMode,
+  localExtensionFixturesDir,
+} = require('../dist/electron/extensions-dev.js');
+const {
   extensionsDir,
   extensionsFilePath,
   normalizeExtensionsFile,
@@ -319,6 +324,13 @@ test('install downloads, verifies and stores the test extension under extensions
     assert.equal(extension.enabled, false);
     assert.equal(extension.status, 'off');
     assert.equal('error' in extension, false);
+    assert.deepEqual(extension.settings, {
+      label: 'Hello',
+      volume: 0.5,
+      repeat: 1,
+      verbose: false,
+      mode: 'normal',
+    });
     assert.deepEqual(extension.choices, {});
     assert.deepEqual(extension.source, {
       repo: testEntry.repo,
@@ -502,6 +514,7 @@ test('extensions.json tolerates old, partial and corrupt state files', async () 
         sha256: 'a'.repeat(64),
       },
       status: 'ready',
+      settings: { label: 'Saved' },
       choices: { 'sound-1': { scene: 'Main' } },
       extra: 'dropped',
     };
@@ -512,8 +525,11 @@ test('extensions.json tolerates old, partial and corrupt state files', async () 
     assert.equal(normalized.version, 1);
     assert.deepEqual(normalized.extensions.map((entry) => entry.id), [testId]);
     assert.equal(normalized.extensions[0].status, 'off', 'a disabled record with ready status becomes off');
+    assert.deepEqual(normalized.extensions[0].settings, { label: 'Saved' });
     assert.deepEqual(normalized.extensions[0].choices, { 'sound-1': { scene: 'Main' } });
     assert.equal('extra' in normalized.extensions[0], false);
+    const oldRecord = normalizeExtensionsFile({ extensions: [{ ...good, settings: undefined }] });
+    assert.deepEqual(oldRecord.extensions[0].settings, {}, 'an old record without settings gets an empty map');
 
     const badError = normalizeExtensionsFile({
       extensions: [{ ...good, status: 'error', error: { state: 'error', code: 'NOPE', message: '', recoverable: true } }],
@@ -543,21 +559,26 @@ test('per-sound choices have a slot and are kept across a reinstall', async () =
     assert.equal(first.ok, true);
     assert.deepEqual(first.extension.choices, {});
 
+    const savedSettings = { label: 'Saved', volume: 0.25, repeat: 3, verbose: true, mode: 'loud' };
     const state = readExtensionsFile(extensionsFilePath(root));
     state.extensions[0].choices = { 'sound-1': { action: 'flash', scene: 'Main' } };
+    state.extensions[0].settings = savedSettings;
     await writeExtensionsFile(extensionsFilePath(root), state);
 
     const second = managerFor(root, fetchFor(), logs);
     await second.start();
     assert.deepEqual(second.listInstalled()[0].choices, { 'sound-1': { action: 'flash', scene: 'Main' } });
+    assert.deepEqual(second.listInstalled()[0].settings, savedSettings);
 
     const reinstalled = await second.install(testId);
     assert.equal(reinstalled.ok, true);
     assert.deepEqual(reinstalled.extension.choices, { 'sound-1': { action: 'flash', scene: 'Main' } });
+    assert.deepEqual(reinstalled.extension.settings, savedSettings);
     assert.deepEqual(
       readExtensionsFile(extensionsFilePath(root)).extensions[0].choices,
       { 'sound-1': { action: 'flash', scene: 'Main' } },
     );
+    assert.deepEqual(readExtensionsFile(extensionsFilePath(root)).extensions[0].settings, savedSettings);
     await second.shutdown();
   } finally {
     await manager.shutdown();
@@ -585,6 +606,13 @@ test('toggle off, enable and restart keep state and load the extension without n
       assert.equal(context.id, testId);
       assert.equal(context.version, '0.1.0');
       assert.equal(context.directory, path.join(extensionsDir(root), testId));
+      assert.deepEqual(context.settings, {
+        label: 'Hello',
+        volume: 0.5,
+        repeat: 1,
+        verbose: false,
+        mode: 'normal',
+      });
       return result;
     });
     assert.equal(enabled.logs.filter((entry) => entry.includes('] onEnable ')).length, 1);
@@ -702,7 +730,7 @@ export async function onDisable() {
   }
 });
 
-test('enable errors become the error status and disable resets it', async () => {
+test('enable errors turn the toggle off, keep the error and do not retry on restart', async () => {
   const root = tempDir();
   const failMain = `
 export async function onEnable() {
@@ -711,6 +739,7 @@ export async function onEnable() {
 `;
   const zip = buildPackage({ main: failMain });
   const manager = managerFor(root, fetchFor({ index: indexForZip(zip), zip }));
+  let restarted;
   try {
     await manager.start();
     assert.equal((await manager.install(testId)).ok, true);
@@ -719,15 +748,32 @@ export async function onEnable() {
     assert.equal(enabled.error.code, 'LOAD_FAILED');
     assert.match(enabled.error.message, /setup exploded/);
     assert.equal(validateExtensionError(enabled.error).ok, true);
-    assert.equal(enabled.extension.enabled, true);
+    assert.equal(enabled.extension.enabled, false, 'a failed enable turns the toggle back off');
     assert.equal(enabled.extension.status, 'error');
     assert.deepEqual(enabled.extension.error, enabled.error);
 
     const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].enabled, false);
     assert.equal(disk.extensions[0].status, 'error');
     assert.deepEqual(disk.extensions[0].error, enabled.error);
+    await manager.shutdown();
 
-    const disabled = await manager.disable(testId);
+    restarted = managerFor(root, offlineFetch());
+    const restart = await captureLogs(async (consoleLines) => {
+      await restarted.start();
+      assert.equal(consoleLines.some((entry) => entry.includes('setup exploded')), false);
+    });
+    assert.equal(
+      restart.logs.filter((entry) => entry.includes('] onEnable ')).length,
+      0,
+      'a failed enable is not retried at the next start',
+    );
+    const afterStart = restarted.listInstalled()[0];
+    assert.equal(afterStart.enabled, false);
+    assert.equal(afterStart.status, 'error');
+    assert.deepEqual(afterStart.error, enabled.error);
+
+    const disabled = await restarted.disable(testId);
     assert.equal(disabled.ok, true);
     assert.equal(disabled.extension.enabled, false);
     assert.equal(disabled.extension.status, 'off');
@@ -736,6 +782,253 @@ export async function onEnable() {
     assert.equal(offDisk.extensions[0].enabled, false);
     assert.equal(offDisk.extensions[0].status, 'off');
     assert.equal('error' in offDisk.extensions[0], false);
+  } finally {
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('settings are validated, saved and passed to onEnable on enable, live restart and app restart', async () => {
+  const root = tempDir();
+  const logs = [];
+  const manager = managerFor(root, fetchFor(), logs);
+  let restarted;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    const defaults = {
+      label: 'Hello',
+      volume: 0.5,
+      repeat: 1,
+      verbose: false,
+      mode: 'normal',
+    };
+
+    const before = fs.readFileSync(extensionsFilePath(root), 'utf8');
+    const bad = await manager.saveSettings(testId, {
+      label: '',
+      volume: 2,
+      repeat: 1.5,
+      verbose: 'yes',
+      mode: 'other',
+      extra: true,
+    });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.error.code, 'INVALID_CONFIG');
+    assert.match(bad.error.message, /label is required/);
+    assert.match(bad.error.message, /volume must be at most 1/);
+    assert.match(bad.error.message, /repeat must be a whole number/);
+    assert.match(bad.error.message, /verbose must be true or false/);
+    assert.match(bad.error.message, /mode must be one of/);
+    assert.match(bad.error.message, /extra is not a setting/);
+    assert.deepEqual(bad.extension.settings, defaults);
+    assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8'), before, 'an invalid save writes nothing');
+
+    const savedValues = { label: 'Hi', volume: 0.25, repeat: 3, verbose: true, mode: 'loud' };
+    const saved = await manager.saveSettings(testId, savedValues);
+    assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+    assert.deepEqual(saved.extension.settings, savedValues);
+    assert.deepEqual(readDiskState(root).extensions[0].settings, savedValues);
+    assert.equal(readDiskState(root).extensions[0].enabled, false, 'saving settings does not enable an extension');
+
+    let contextSettings = null;
+    await captureLogs(async (consoleLines) => {
+      const enabled = await manager.enable(testId);
+      assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+      const line = consoleLines.find((entry) => entry.includes('] onEnable '));
+      assert.ok(line);
+      contextSettings = JSON.parse(line.slice(line.indexOf('onEnable ') + 'onEnable '.length)).settings;
+    });
+    assert.deepEqual(contextSettings, savedValues, 'onEnable gets the saved settings');
+
+    const nextValues = { label: 'Again', volume: 0.75, repeat: 2, verbose: false, mode: 'quiet' };
+    await captureLogs(async (consoleLines) => {
+      const live = await manager.saveSettings(testId, nextValues);
+      assert.equal(live.ok, true, live.ok ? '' : live.error.message);
+      assert.equal(live.extension.enabled, true);
+      assert.equal(live.extension.status, 'ready');
+      assert.equal(consoleLines.some((entry) => entry.includes('] onDisable')), true, 'an active extension restarts');
+      const lines = consoleLines.filter((entry) => entry.includes('] onEnable '));
+      assert.equal(lines.length, 1, 'the active extension is loaded once with the new settings');
+      const last = lines[lines.length - 1];
+      const context = JSON.parse(last.slice(last.indexOf('onEnable ') + 'onEnable '.length));
+      assert.deepEqual(context.settings, nextValues, 'the live restart calls onEnable with the new settings');
+    });
+    assert.deepEqual(readDiskState(root).extensions[0].settings, nextValues);
+    await manager.shutdown();
+
+    const offline = offlineFetch();
+    restarted = managerFor(root, offline);
+    const restart = await captureLogs(async (consoleLines) => {
+      await restarted.start();
+      const line = consoleLines.find((entry) => entry.includes('] onEnable '));
+      assert.ok(line, 'restart loads the enabled extension');
+      const context = JSON.parse(line.slice(line.indexOf('onEnable ') + 'onEnable '.length));
+      assert.deepEqual(context.settings, nextValues, 'restart passes the saved settings to onEnable');
+    });
+    assert.deepEqual(offline.calls, [], 'restart needs no network');
+    assert.equal(restart.logs.some((entry) => entry.includes('] onEnable ')), true);
+  } finally {
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('ready() waits for a slow startup enable so the page reads the final error state', async () => {
+  const root = tempDir();
+  const slowFailMain = `
+export async function onEnable() {
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  throw new Error('slow setup failed');
+}
+`;
+  const zip = buildPackage({ main: slowFailMain });
+  const first = managerFor(root, fetchFor({ index: indexForZip(zip), zip }));
+  let second;
+  try {
+    await first.start();
+    assert.equal((await first.install(testId)).ok, true);
+    const state = readDiskState(root);
+    state.extensions[0].enabled = true;
+    state.extensions[0].status = 'ready';
+    await writeExtensionsFile(extensionsFilePath(root), state);
+    await first.shutdown();
+
+    second = managerFor(root, offlineFetch());
+    const startPromise = second.start();
+    let readyResolved = false;
+    const readyPromise = second.ready().then(() => {
+      readyResolved = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(readyResolved, false, 'ready waits while onEnable is still running');
+    await readyPromise;
+    await startPromise;
+    const after = second.listInstalled()[0];
+    assert.equal(after.enabled, false);
+    assert.equal(after.status, 'error');
+    assert.match(after.error.message, /slow setup failed/);
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].enabled, false);
+    assert.equal(disk.extensions[0].status, 'error');
+    assert.match(disk.extensions[0].error.message, /slow setup failed/);
+  } finally {
+    if (second) await second.shutdown();
+    await first.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed restart after saving settings turns the toggle off and keeps the error', async () => {
+  const root = tempDir();
+  const failSecondMain = `
+globalThis.__sidetoneFailSecondCalls = (globalThis.__sidetoneFailSecondCalls ?? 0) + 1;
+if (globalThis.__sidetoneFailSecondCalls > 1) throw new Error('new settings failed');
+`;
+  globalThis.__sidetoneFailSecondCalls = 0;
+  const zip = buildPackage({ main: failSecondMain });
+  const manager = managerFor(root, fetchFor({ index: indexForZip(zip), zip }));
+  let restarted;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    assert.equal((await manager.enable(testId)).ok, true);
+    const saved = await manager.saveSettings(testId, { label: 'Broken' });
+    assert.equal(saved.ok, false);
+    assert.equal(saved.error.code, 'LOAD_FAILED');
+    assert.match(saved.error.message, /new settings failed/);
+    assert.equal(saved.extension.enabled, false);
+    assert.equal(saved.extension.status, 'error');
+    assert.deepEqual(saved.extension.error, saved.error);
+    assert.deepEqual(saved.extension.settings, {
+      label: 'Broken',
+      volume: 0.5,
+      repeat: 1,
+      verbose: false,
+      mode: 'normal',
+    });
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].enabled, false);
+    assert.equal(disk.extensions[0].status, 'error');
+    assert.equal(disk.extensions[0].settings.label, 'Broken');
+    await manager.shutdown();
+
+    restarted = managerFor(root, offlineFetch());
+    const restart = await captureLogs(async (consoleLines) => {
+      await restarted.start();
+      assert.equal(consoleLines.some((entry) => entry.includes('] onEnable ')), false);
+    });
+    assert.equal(restart.logs.some((entry) => entry.includes('] onEnable ')), false);
+    const after = restarted.listInstalled()[0];
+    assert.equal(after.enabled, false);
+    assert.equal(after.status, 'error');
+  } finally {
+    delete globalThis.__sidetoneFailSecondCalls;
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('extension details include the manifest, merged settings and the PNG icon as a data URL', async () => {
+  const root = tempDir();
+  const manager = managerFor(root, fetchFor());
+  try {
+    await manager.start();
+    const missingBefore = await manager.getDetails(testId);
+    assert.equal(missingBefore.ok, false);
+    assert.equal(missingBefore.error.code, 'EXTENSION_NOT_FOUND');
+    const badId = await manager.getDetails('Bad Id');
+    assert.equal(badId.ok, false);
+    assert.equal(badId.error.code, 'EXTENSION_NOT_FOUND');
+    assert.equal((await manager.install(testId)).ok, true);
+
+    const details = await manager.getDetails(testId);
+    assert.equal(details.ok, true, details.ok ? '' : details.error.message);
+    assert.equal(details.extension.id, testId);
+    assert.equal(details.manifest.id, testId);
+    assert.deepEqual(details.manifest.permissions, []);
+    assert.deepEqual(details.extension.settings, {
+      label: 'Hello',
+      volume: 0.5,
+      repeat: 1,
+      verbose: false,
+      mode: 'normal',
+    });
+    assert.match(details.icon, /^data:image\/png;base64,/);
+    assert.deepEqual(Buffer.from(details.icon.slice('data:image/png;base64,'.length), 'base64'), fixtureIcon);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('test mode serves the test index and fixture zip locally without the network', async () => {
+  assert.equal(isExtensionTestMode(['electron', '.', '--test-extensions'], {}, false), true);
+  assert.equal(isExtensionTestMode(['electron', '.'], { SIDETONE_EXTENSIONS_TEST: '1' }, false), true);
+  assert.equal(isExtensionTestMode(['electron', '.', '--test-extensions'], {}, true), false, 'packaged apps ignore test mode');
+  assert.equal(isExtensionTestMode(['electron', '.'], {}, false), false);
+  assert.equal(
+    localExtensionFixturesDir('C:\\repo'),
+    path.join('C:\\repo', 'tests', 'fixtures', 'extensions'),
+  );
+
+  const fixturesDir = fileURLToPath(fixtures);
+  const localFetch = createLocalExtensionFetch(fixturesDir);
+  const root = tempDir();
+  const manager = managerFor(root, localFetch, []);
+  try {
+    await manager.start();
+    const available = await manager.listAvailable();
+    assert.equal(available.ok, true);
+    assert.deepEqual(available.extensions, testIndex.extensions);
+    const installed = await manager.install(testId);
+    assert.equal(installed.ok, true, installed.ok ? '' : installed.error.message);
+    assert.equal(installed.extension.id, testId);
+    const unknown = await localFetch('https://example.test/not-local.zip');
+    assert.equal(unknown.status, 404, 'test mode never calls the real network');
   } finally {
     await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
@@ -768,6 +1061,7 @@ test('an extension without host functions is valid, and a non-function export is
     assert.equal(enabled.ok, false);
     assert.equal(enabled.error.code, 'LOAD_FAILED');
     assert.match(enabled.error.message, /must be a function/);
+    assert.equal(enabled.extension.enabled, false);
     assert.equal(enabled.extension.status, 'error');
     assert.equal((await badManager.disable(testId)).ok, true);
     await badManager.shutdown();
@@ -782,10 +1076,17 @@ test('the host calls onEnable, optional onSignal and onDisable and rejects entri
   const entryPath = path.join(directory, fixtureManifest.entry);
   const host = createExtensionHost();
   await captureLogs(async (consoleLines) => {
-    const enabled = await host.enable({ manifest: fixtureManifest, directory, entryPath });
+    const enabled = await host.enable({
+      manifest: fixtureManifest,
+      directory,
+      entryPath,
+      settings: { greeting: 'hi' },
+    });
     assert.equal(enabled.ok, true);
     assert.equal(host.isActive(testId), true);
-    assert.equal(consoleLines.some((entry) => entry.includes('] onEnable ')), true);
+    const enableLine = consoleLines.find((entry) => entry.includes('] onEnable '));
+    assert.ok(enableLine);
+    assert.match(enableLine, /"settings":\{"greeting":"hi"\}/);
 
     assert.equal(validateSoundPlaySignal(validSignal).ok, true);
     assert.equal(host.emitSignal(testId, validSignal), true);

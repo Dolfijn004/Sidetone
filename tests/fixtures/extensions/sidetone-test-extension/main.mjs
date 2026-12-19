@@ -1,5 +1,6 @@
-// Test extension for the step-1 contract and the step-2 host. It logs
-// lifecycle lines and sound.play signals, and nothing else.
+// Test extension for the contract, the host and the Extensions page. It logs
+// lifecycle lines (including the settings from the host context) and
+// sound.play signals, and nothing else.
 export async function onEnable(context) {
   console.log(`[sidetone-test-extension] onEnable ${JSON.stringify(context)}`);
 }

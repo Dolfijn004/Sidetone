@@ -1,3 +1,4 @@
+import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import {
   EXTENSIONS_FILE_VERSION,
@@ -5,11 +6,16 @@ import {
   extensionErrorMessage,
   isExtensionId,
   type ExtensionActionResult,
+  type ExtensionDetailsResult,
   type ExtensionError,
   type ExtensionIndexResult,
   type ExtensionsFile,
   type InstalledExtension,
 } from '../src/shared/extensions.js';
+import {
+  extensionSettingsForHost,
+  validateExtensionSettings,
+} from '../src/shared/extension-settings.js';
 import { downloadExtensionAsset, fetchExtensionIndex, type FetchLike } from './extensions-index.js';
 import { installExtensionPackage, readInstalledExtension } from './extensions-package.js';
 import { createExtensionHost } from './extensions-host.js';
@@ -30,15 +36,24 @@ export type ExtensionsManagerOptions = {
 export type ExtensionsManager = {
   /** Load extensions.json and activate the extensions that were on. Never throws for a broken install. */
   start(): Promise<void>;
+  /** Resolves after the startup activation finishes, so a page never reads a stale status. */
+  ready(): Promise<void>;
   /** Stop all active extension modules without changing the stored on/off choice. */
   shutdown(): Promise<void>;
   /** Read the raw main index. A broken or unavailable index returns an error result. */
   listAvailable(): Promise<ExtensionIndexResult>;
   listInstalled(): InstalledExtension[];
+  /** Read the installed manifest and icon for the detail page. */
+  getDetails(id: string): Promise<ExtensionDetailsResult>;
   install(id: string): Promise<ExtensionActionResult>;
   enable(id: string): Promise<ExtensionActionResult>;
   disable(id: string): Promise<ExtensionActionResult>;
+  /** Validate and save the settings form values in extensions.json. */
+  saveSettings(id: string, settings: unknown): Promise<ExtensionActionResult>;
 };
+
+const MAX_DETAIL_ICON_BYTES = 2 * 1024 * 1024;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 function idText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -47,6 +62,11 @@ function idText(value: unknown): string {
 function copyError(error: ExtensionError): ExtensionError {
   return { ...error };
 }
+
+type ActivationOutcome = {
+  error: ExtensionError | null;
+  settings: Record<string, unknown> | null;
+};
 
 export function createExtensionsManager(options: ExtensionsManagerOptions): ExtensionsManager {
   const userData = options.userData;
@@ -59,6 +79,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
   let file: ExtensionsFile = { version: EXTENSIONS_FILE_VERSION, extensions: [] };
   let queue: Promise<unknown> = Promise.resolve();
   let writeChain: Promise<void> = Promise.resolve();
+  let startPromise: Promise<void> | null = null;
 
   function runExclusive<T>(task: () => Promise<T>): Promise<T> {
     const next = queue.then(task, task);
@@ -105,6 +126,43 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return path.join(rootDir, id);
   }
 
+  async function activateRecordFromDisk(record: InstalledExtension): Promise<ActivationOutcome> {
+    const loaded = readInstalledExtension(installFolder(record.id), record.id, record.version);
+    if (!loaded.ok) return { error: loaded.error, settings: null };
+    const settings = extensionSettingsForHost(loaded.manifest.settings, record.settings);
+    const result = await host.enable({
+      manifest: loaded.manifest,
+      directory: loaded.directory,
+      entryPath: loaded.entryPath,
+      settings,
+    });
+    return { error: result.ok ? null : result.error, settings };
+  }
+
+  function applyActivation(record: InstalledExtension, outcome: ActivationOutcome): void {
+    if (outcome.settings) record.settings = outcome.settings;
+    if (outcome.error) {
+      // A failed enable turns the toggle back off, so the next start does not retry it.
+      record.enabled = false;
+      record.status = 'error';
+      record.error = copyError(outcome.error);
+      log(`[extensions] enable ${record.id} failed: ${outcome.error.message}`);
+    } else {
+      record.enabled = true;
+      record.status = 'ready';
+      delete record.error;
+      log(`[extensions] enabled ${record.id} ${record.version}`);
+    }
+  }
+
+  function restoreRecord(record: InstalledExtension, previous: InstalledExtension): void {
+    record.enabled = previous.enabled;
+    record.status = previous.status;
+    record.settings = previous.settings;
+    if (previous.error) record.error = copyError(previous.error);
+    else delete record.error;
+  }
+
   async function installInner(rawId: string): Promise<ExtensionActionResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -149,6 +207,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       installedAt: installed.installedAt,
       source: installed.source,
       status: 'off',
+      settings: extensionSettingsForHost(installed.manifest.settings, previous?.settings ?? {}),
       choices: previous ? previous.choices : {},
     };
     if (previousIndex >= 0) file.extensions[previousIndex] = record;
@@ -175,34 +234,21 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       return { ok: true, extension: cloneInstalledExtension(record) };
     }
 
-    let activationError: ExtensionError | null = null;
-    const loaded = readInstalledExtension(installFolder(id), id, record.version);
-    if (!loaded.ok) {
-      activationError = loaded.error;
-    } else {
-      const result = await host.enable({
-        manifest: loaded.manifest,
-        directory: loaded.directory,
-        entryPath: loaded.entryPath,
-      });
-      if (!result.ok) activationError = result.error;
-    }
-
-    record.enabled = true;
-    if (activationError) {
-      record.status = 'error';
-      record.error = copyError(activationError);
-      log(`[extensions] enable ${id} failed: ${activationError.message}`);
-    } else {
-      record.status = 'ready';
-      delete record.error;
-      log(`[extensions] enabled ${id} ${record.version}`);
-    }
-
+    const previous = cloneInstalledExtension(record);
+    const outcome = await activateRecordFromDisk(record);
+    applyActivation(record, outcome);
     const saveError = await saveState();
-    if (saveError) return { ok: false, extension: cloneInstalledExtension(record), error: saveError };
-    if (activationError) {
-      return { ok: false, extension: cloneInstalledExtension(record), error: copyError(activationError) };
+    if (saveError) {
+      // A successful enable must not keep running when its stored state could not be saved.
+      if (!outcome.error) {
+        const stopped = await host.disable(id);
+        if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
+      }
+      restoreRecord(record, previous);
+      return { ok: false, extension: cloneInstalledExtension(record), error: saveError };
+    }
+    if (outcome.error) {
+      return { ok: false, extension: cloneInstalledExtension(record), error: copyError(outcome.error) };
     }
     return { ok: true, extension: cloneInstalledExtension(record) };
   }
@@ -234,6 +280,70 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return { ok: true, extension: cloneInstalledExtension(record) };
   }
 
+  async function saveSettingsInner(rawId: string, rawSettings: unknown): Promise<ExtensionActionResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    const record = findRecord(id);
+    if (!record) return notFound(`Extension "${id}" is not installed.`);
+
+    const loaded = readInstalledExtension(installFolder(id), id, record.version);
+    if (!loaded.ok) return { ok: false, extension: cloneInstalledExtension(record), error: loaded.error };
+    const checked = validateExtensionSettings(loaded.manifest.settings, rawSettings);
+    if (!checked.ok) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError(
+          'INVALID_CONFIG',
+          `The settings for extension "${id}" are invalid: ${checked.errors.join('; ')}.`,
+        ),
+      };
+    }
+
+    const previous = cloneInstalledExtension(record);
+    const wasActive = record.enabled && host.isActive(id);
+    record.settings = checked.value;
+
+    // Write the new settings before touching the running host. When the write
+    // fails, the old settings stay in memory, on disk and in the active module.
+    const saveError = await saveState();
+    if (saveError) {
+      record.settings = previous.settings;
+      return { ok: false, extension: cloneInstalledExtension(record), error: saveError };
+    }
+
+    let activationError: ExtensionError | null = null;
+    if (wasActive) {
+      // Restart an active extension so the new settings reach onEnable at once.
+      const stopped = await host.disable(id);
+      if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
+      const enabled = await host.enable({
+        manifest: loaded.manifest,
+        directory: loaded.directory,
+        entryPath: loaded.entryPath,
+        settings: checked.value,
+      });
+      const outcome: ActivationOutcome = {
+        error: enabled.ok ? null : enabled.error,
+        settings: checked.value,
+      };
+      applyActivation(record, outcome);
+      activationError = outcome.error;
+      // Store the new ready or error state after the live restart.
+      const followUpError = await saveState();
+      if (followUpError) {
+        return { ok: false, extension: cloneInstalledExtension(record), error: followUpError };
+      }
+    }
+    log(`[extensions] saved settings for ${id}`);
+    if (activationError) {
+      return { ok: false, extension: cloneInstalledExtension(record), error: copyError(activationError) };
+    }
+    return { ok: true, extension: cloneInstalledExtension(record) };
+  }
+
   async function startInner(): Promise<void> {
     file = readExtensionsFile(stateFile);
     let changed = false;
@@ -246,35 +356,67 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         }
         continue;
       }
-      const before = JSON.stringify({ status: record.status, error: record.error ?? null });
-      let activationError: ExtensionError | null = null;
-      const loaded = readInstalledExtension(installFolder(record.id), record.id, record.version);
-      if (!loaded.ok) {
-        activationError = loaded.error;
-      } else {
-        const result = await host.enable({
-          manifest: loaded.manifest,
-          directory: loaded.directory,
-          entryPath: loaded.entryPath,
-        });
-        if (!result.ok) activationError = result.error;
+      const before = JSON.stringify({
+        enabled: record.enabled,
+        status: record.status,
+        error: record.error ?? null,
+        settings: record.settings,
+      });
+      const outcome = await activateRecordFromDisk(record);
+      applyActivation(record, outcome);
+      if (
+        before !==
+        JSON.stringify({
+          enabled: record.enabled,
+          status: record.status,
+          error: record.error ?? null,
+          settings: record.settings,
+        })
+      ) {
+        changed = true;
       }
-      if (activationError) {
-        record.status = 'error';
-        record.error = copyError(activationError);
-        log(`[extensions] enable ${record.id} failed: ${activationError.message}`);
-      } else {
-        record.status = 'ready';
-        delete record.error;
-        log(`[extensions] enabled ${record.id} ${record.version}`);
-      }
-      if (before !== JSON.stringify({ status: record.status, error: record.error ?? null })) changed = true;
     }
     if (changed) await saveState();
   }
 
+  async function details(rawId: string): Promise<ExtensionDetailsResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    const record = findRecord(id);
+    if (!record) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`) };
+    }
+    const loaded = readInstalledExtension(installFolder(id), id, record.version);
+    if (!loaded.ok) return { ok: false, extension: cloneInstalledExtension(record), error: loaded.error };
+    const extension = cloneInstalledExtension(record);
+    extension.settings = extensionSettingsForHost(loaded.manifest.settings, record.settings);
+    let icon: string | undefined;
+    try {
+      const info = await fsp.stat(loaded.iconPath);
+      if (info.isFile() && info.size <= MAX_DETAIL_ICON_BYTES) {
+        const bytes = await fsp.readFile(loaded.iconPath);
+        if (
+          bytes.length >= PNG_SIGNATURE.length &&
+          bytes.length <= MAX_DETAIL_ICON_BYTES &&
+          bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+        ) {
+          icon = `data:image/png;base64,${bytes.toString('base64')}`;
+        }
+      }
+    } catch {
+      /* the icon is optional for the detail page */
+    }
+    return { ok: true, extension, manifest: loaded.manifest, ...(icon ? { icon } : {}) };
+  }
+
   return {
-    start: () => runExclusive(startInner),
+    start: () => {
+      if (!startPromise) startPromise = runExclusive(startInner);
+      return startPromise;
+    },
+    ready: () => startPromise ?? Promise.resolve(),
     shutdown: () =>
       runExclusive(async () => {
         await host.stopAll();
@@ -285,8 +427,10 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       return result;
     },
     listInstalled: () => file.extensions.map(cloneInstalledExtension),
+    getDetails: (id) => details(id),
     install: (id) => runExclusive(() => installInner(id)),
     enable: (id) => runExclusive(() => enableInner(id)),
     disable: (id) => runExclusive(() => disableInner(id)),
+    saveSettings: (id, settings) => runExclusive(() => saveSettingsInner(id, settings)),
   };
 }

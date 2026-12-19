@@ -5207,3 +5207,436 @@ input[type="range"]::-webkit-slider-thumb {
 .navItem.active .navSub {
   color: var(--accent-text);
 }
+
+/* -------------------------------------------------------------- extensions */
+
+.extensionsBody {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-width: 1280px;
+  padding-bottom: 8px;
+}
+
+.extensionBanner {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 11.5px;
+  line-height: 1.45;
+}
+
+.extensionBannerWarn {
+  border-color: rgba(255, 196, 83, 0.32);
+  background: rgba(255, 196, 83, 0.07);
+}
+
+.extensionBanner strong {
+  color: var(--warn);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.extensionBanner .hint {
+  margin: 0;
+}
+
+.extensionSectionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.extensionSectionHead h3 {
+  margin: 0;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.extensionGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  align-items: stretch;
+}
+
+.extensionCard {
+  gap: 10px;
+}
+
+.extensionCardHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  min-width: 0;
+}
+
+.extensionIconWrap {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-2);
+}
+
+.extensionIconWrapLarge {
+  width: 56px;
+  height: 56px;
+  border-radius: 14px;
+}
+
+.extensionIcon {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.extensionIconFallback {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.extensionIconLarge.extensionIconFallback {
+  font-size: 26px;
+}
+
+.extensionCardCopy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.extensionCardTitleRow {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  min-width: 0;
+}
+
+.extensionName {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.extensionVersion {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.extensionDescription {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.extensionStatusBox {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.extensionStatus {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+
+.extensionStatus-ready {
+  border-color: rgba(61, 220, 151, 0.35);
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.extensionStatus-needs_setup {
+  border-color: rgba(255, 196, 83, 0.35);
+  background: rgba(255, 196, 83, 0.08);
+  color: var(--warn);
+}
+
+.extensionStatus-error {
+  border-color: rgba(255, 107, 129, 0.4);
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.extensionError {
+  margin: 0;
+  color: #ffb3bd;
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.extensionCardError {
+  padding: 7px 9px;
+  border: 1px solid rgba(255, 107, 129, 0.28);
+  border-radius: 8px;
+  background: var(--danger-soft);
+}
+
+.extensionCardActions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: auto;
+  padding-top: 2px;
+}
+
+.extensionToggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.extensionToggleText {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.extensionLoading {
+  margin: 0;
+}
+
+.extensionEmpty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 42px 20px;
+  border: 1px dashed var(--line);
+  border-radius: 14px;
+  background: rgba(23, 27, 37, 0.45);
+  text-align: center;
+}
+
+.extensionEmpty strong {
+  font-size: 14px;
+}
+
+.extensionEmpty p {
+  max-width: 440px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.extensionDialog {
+  width: min(560px, calc(100vw - 32px));
+}
+
+.extensionDialogHead {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.extensionDialogTitleCopy {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.extensionDialog .extensionDialogTitle {
+  margin: 0;
+  font-size: 17px;
+  overflow-wrap: anywhere;
+}
+
+.extensionDialogClose {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  font-size: 16px;
+  line-height: 1;
+}
+
+.extensionDialogStatus {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.extensionSource {
+  margin: 0;
+}
+
+.extensionDialogDescription {
+  margin: 12px 0 0;
+  color: #c2cbdd;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.extensionDialogDetailError {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.extensionDialogDetailError:empty {
+  display: none;
+}
+
+.extensionDialogSection {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+}
+
+.extensionDialogSection h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.extensionDialogSection .hint {
+  margin: 0;
+}
+
+.extensionPermissionList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extensionPermission {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.extensionPermissionName {
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.extensionPermissionReason {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.extensionForm {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.extensionField {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.extensionFieldLabel {
+  color: #c2cbdd;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.extensionField .hint {
+  margin: 0;
+}
+
+.extensionSwitchRow {
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.extensionFieldCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.extensionFormActions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.extensionFormStatus {
+  min-height: 15px;
+  margin: 0;
+  color: var(--ok);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.extensionFormStatusBad {
+  color: #ffb3bd;
+}
+
+.extensionInstallHint {
+  margin: 14px 0 0;
+}
+
+.extensionDialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+@media (max-width: 720px) {
+  .extensionGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

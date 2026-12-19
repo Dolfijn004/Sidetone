@@ -48,6 +48,11 @@ import { registerTtsIpc, ttsDir } from './ipc-tts.js';
 import { registerLinkIpc } from './ipc-link.js';
 import { registerRecordIpc } from './ipc-record.js';
 import { createExtensionsManager, type ExtensionsManager } from './extensions.js';
+import {
+  createLocalExtensionFetch,
+  isExtensionTestMode,
+  localExtensionFixturesDir,
+} from './extensions-dev.js';
 import { registerExtensionsIpc } from './ipc-extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 
@@ -690,8 +695,20 @@ if (!app.requestSingleInstanceLock()) {
       .catch(() => undefined);
     await fsp.rm(ttsDir(), { recursive: true, force: true }).catch(() => undefined);
     await purgeTrash();
-    const manager = createExtensionsManager({ userData: app.getPath('userData'), log });
+    const extensionTestMode = isExtensionTestMode(process.argv, process.env, app.isPackaged);
+    const extensionFetch = extensionTestMode
+      ? createLocalExtensionFetch(localExtensionFixturesDir(app.getAppPath()))
+      : undefined;
+    if (extensionTestMode) log('[extensions] test mode: using local fixtures from tests/fixtures/extensions');
+    const manager = createExtensionsManager({
+      userData: app.getPath('userData'),
+      log,
+      ...(extensionFetch ? { fetchImpl: extensionFetch } : {}),
+    });
     extensions = manager;
+    // Start activation now so the page can wait for it through ready(). The
+    // window is still created below without waiting on a slow extension.
+    void manager.start().catch((err) => log(`[extensions] could not start: ${(err as Error).message}`));
     registerIpc();
     registerExtensionsIpc(manager);
     const updater = createUpdater({
@@ -721,8 +738,6 @@ if (!app.requestSingleInstanceLock()) {
     createTray();
     updater.start();
     watchSoundsFolder();
-    // Let the window appear first; an extension that fails or hangs becomes an error status.
-    void manager.start().catch((err) => log(`[extensions] could not start: ${(err as Error).message}`));
     autoBackups = createAutoBackupRunner({
       getLibrary,
       getDeck,

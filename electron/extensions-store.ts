@@ -74,6 +74,7 @@ function normalizeRecord(raw: unknown): InstalledExtension | null {
     source: normalizeSource(raw.source),
     status,
     ...(error ? { error } : {}),
+    settings: cloneChoices(raw.settings),
     choices: cloneChoices(raw.choices),
   };
 }
@@ -119,6 +120,7 @@ export function cloneInstalledExtension(record: InstalledExtension): InstalledEx
     ...record,
     source: { ...record.source },
     ...(record.error ? { error: { ...record.error } } : {}),
+    settings: cloneChoices(record.settings),
     choices: cloneChoices(record.choices),
   };
 }

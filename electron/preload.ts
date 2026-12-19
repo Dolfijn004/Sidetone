@@ -8,9 +8,12 @@ const api = {
   getLibrary: () => ipcRenderer.invoke('library:get'),
   listAvailableExtensions: () => ipcRenderer.invoke('extensions:listAvailable'),
   listInstalledExtensions: () => ipcRenderer.invoke('extensions:listInstalled'),
+  getExtensionDetails: (id: string) => ipcRenderer.invoke('extensions:details', id),
   installExtension: (id: string) => ipcRenderer.invoke('extensions:install', id),
   enableExtension: (id: string) => ipcRenderer.invoke('extensions:enable', id),
   disableExtension: (id: string) => ipcRenderer.invoke('extensions:disable', id),
+  saveExtensionSettings: (id: string, settings: Record<string, unknown>) =>
+    ipcRenderer.invoke('extensions:saveSettings', id, settings),
   getDeck: () => ipcRenderer.invoke('deck:get'),
   setDeckEnabled: (enabled: boolean) => ipcRenderer.invoke('deck:setEnabled', enabled),
   setDeckControl: (kind: string, index: number, soundId: string) =>
