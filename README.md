@@ -19,7 +19,8 @@ a commercial certificate.
   own package and runs its signed setup. Linux makes its own virtual sink with one button.
 - **Link download** — paste a YouTube or other supported link, preview the track, and save
   it as MP3, WAV or the best original audio (M4A when offered) straight into the library.
-  The download tools are fetched once, and yt-dlp can be updated from the same panel.
+  The track keeps its source link and fetches the site's thumbnail as cover art. The
+  download tools are fetched once, and yt-dlp can be updated from the same panel.
 - **Spotify import** — paste an `open.spotify.com` track, album or playlist link in the same
   panel. Sidetone reads the title, artist, album and cover from Spotify, then finds each
   track with yt-dlp so you can pick the right result and import it. Spotify does not allow
@@ -30,7 +31,9 @@ a commercial certificate.
   Elgato, including the Ajazz AKP03E (the only model tried on a real deck). Screen keys,
   side keys and encoder presses each take one sound. Hold a key to repeat it, and press
   again to stop. The screen keys sit on pages, with a fixed navigation bar on the deck
-  itself and folders for your own sounds. The deck stays off until you turn it on.
+  itself and folders for your own sounds. A key for a sound with cover art shows the cover
+  full bleed with the name on a dark strip; other keys keep the emoji and colour. The deck
+  stays off until you turn it on.
 - **Mic passthrough** — mix your microphone into the same cable, so others hear you and the
   sounds through one input.
 - **Recording** — capture a microphone, the cable or Windows system audio, including one
@@ -43,7 +46,12 @@ a commercial certificate.
   dark fade, with the small cover, title, artist and duration. Cards without cover art
   keep the standard style.
 - **Library tools** — search, bulk favorite/move, and portable `.sbpack` exports that keep
-  their collections.
+  their collections and tags.
+- **Tags and filters** — give sounds up to eight tags of 24 characters each from a pad's
+  menu or the selection bar, and rename or remove them for the whole library. The filter
+  menu in the search bar shows Favorites, hotkey and looping filters plus your tags, with
+  a live count. A created tag stays in the library list with zero uses until you press
+  **Remove**, and tags travel with packs, profiles and backups.
 - **Profiles and backups** — save sounds, settings and hotkeys to a `.sbprofile`, or restore
   a profile or a backup after a conflict check. Sidetone also keeps an automatic full backup
   of your library, covers, settings and Deck pages in a `Sidetone Backups` folder in your
@@ -196,6 +204,9 @@ A job you place by hand takes that place out of the automatic bar, so it never s
 keys, and the key the bar gives up can hold a sound again. On a deck of three to five
 screen keys only **Page on** is automatic; you can place **Page back** and **Back** by hand.
 
+A key that holds a sound with cover art shows the cover full bleed with the sound name on
+a dark strip. A key without art keeps the sound's emoji and colour.
+
 A key can hold a folder. Press it to open the folder: its sounds take the place of the
 page, and **Back** closes it again. A folder holds sounds, one level deep. To fill a
 folder, open it on the Deck page and pick a sound for each key, the same way as a page.
@@ -325,6 +336,11 @@ VB-CABLE is made by VB-Audio: <https://vb-cable.com/>. It is donationware; donat
   copied into the app's own folder, so moving the originals afterwards is fine.
 - **Play** — click a pad. Right-click or use the editor for volume, hotkey, trim, loop,
   fade and routing per sound.
+- **Filter and tag** — use the filter button in the search bar to show Favorites, sounds
+  with or without a hotkey, looping sounds or one of your tags. Right-click a pad and
+  choose **Edit tags…**, or select sounds and press **Tags**, to add, rename or remove
+  tags. Unchecking a tag takes it off those sounds but keeps it in your library list
+  until you press **Remove**.
 - **Collections** — use the `＋` beside the collection tabs to add one, then right-click a
   pad and choose **Add to collection** to file it.
 - **Hotkeys** — click a sound's hotkey field and press a combination. Hotkeys work while
@@ -334,7 +350,7 @@ VB-CABLE is made by VB-Audio: <https://vb-cable.com/>. It is donationware; donat
   right-click the tray icon to quit.
 - **Share a pack** — `📦 Export` under **Settings → Library & data** writes a `.sbpack` you
   can send to a friend; they use `⬇️ Import` there, or **Import library** from
-  **Add sounds**. Packs contain sounds and collections, never settings or hotkeys.
+  **Add sounds**. Packs contain sounds, collections and tags, never settings or hotkeys.
 
 ## Recording
 
