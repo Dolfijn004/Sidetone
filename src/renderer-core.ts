@@ -1,5 +1,6 @@
 import { AudioEngine } from './audio.js';
 import type { DeckPanel } from './deck.js';
+import { filterCountText, filterLabel, hasActiveFilters, type SoundFilterKey } from './filter.js';
 import { renderGrid, renderStatus } from './renderer-library.js';
 import { refreshDevices, updateRouteSummary } from './renderer-routing.js';
 import { defaultSettings } from './types.js';
@@ -30,6 +31,11 @@ export const libraryState = {
   preloadTimer: null as number | null,
   preloadGeneration: 0,
 };
+/** The open filter menu, if any, and the listeners that belong to it. */
+export const filterState = {
+  menu: null as HTMLElement | null,
+  cleanup: null as (() => void) | null,
+};
 
 export const AUDIO_EXT = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'flac', 'm4a', 'aac', 'webm']);
 export const CABLE_RE = /cable|vb-audio|voicemeeter|virtual|blackhole|loopback|soundflower|soundboard/i;
@@ -52,6 +58,8 @@ export const state = {
   view: 'sounds' as 'sounds' | 'deck' | 'routing' | 'settings',
   scene: 'all',
   query: '',
+  /** Temporary view filters; never saved, so a restart starts unfiltered. */
+  filters: [] as SoundFilterKey[],
   editing: null as string | null,
   capturing: null as string | null,
   capturingPanic: false,
@@ -86,6 +94,19 @@ export function clearLibraryCaches(): void {
   peaks.clear();
   coverCache.clear();
   deckState.panel?.invalidateCovers();
+}
+
+/** Keep the search bar buttons and the visible counter in step with the list. */
+export function syncFilterUi(visibleCount: number, totalCount: number): void {
+  const active = hasActiveFilters(state.filters);
+  clearFilterBtn.hidden = !active;
+  filterBtn.classList.toggle('active', active);
+  filterBtn.setAttribute('aria-expanded', String(Boolean(filterState.menu)));
+  const labels = state.filters.map(filterLabel).filter(Boolean);
+  const label = active && labels.length ? `Filter sounds: ${labels.join(', ')}` : 'Filter sounds';
+  filterBtn.setAttribute('aria-label', label);
+  filterBtn.title = label;
+  filterCountEl.textContent = filterCountText(visibleCount, totalCount);
 }
 
 /** Cover art is stored beside the library; load each file once per session. */
@@ -136,6 +157,9 @@ export const boardSel = $<HTMLSelectElement>('devBoard');
 export const monitorSel = $<HTMLSelectElement>('devMonitor');
 export const micSel = $<HTMLSelectElement>('devMic');
 export const searchInput = $<HTMLInputElement>('search');
+export const filterBtn = $<HTMLButtonElement>('btnFilter');
+export const clearFilterBtn = $<HTMLButtonElement>('btnClearFilter');
+export const filterCountEl = $<HTMLElement>('filterCount');
 export const sortSel = $<HTMLSelectElement>('sort');
 export const gridEl = $<HTMLElement>('grid');
 export const emptyEl = $<HTMLElement>('empty');

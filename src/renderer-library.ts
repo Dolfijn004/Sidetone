@@ -1,5 +1,6 @@
+import { hasActiveFilters, matchesFilters } from './filter.js';
 import { analyzeChannels } from './loudness.js';
-import { deckState, emptyEl, engine, formatClock, gridEl, h, libCountEl, libraryState, loadCover, metaEl, newCollectionBtn, playLength, save, scenesEl, searchInput, settingsLibraryCountEl, state, statusEl, toast } from './renderer-core.js';
+import { deckState, emptyEl, engine, formatClock, gridEl, h, libCountEl, libraryState, loadCover, metaEl, newCollectionBtn, playLength, save, scenesEl, searchInput, settingsLibraryCountEl, state, statusEl, syncFilterUi, toast } from './renderer-core.js';
 import { deleteSound, openEditor, relinkSound, renderEditor } from './renderer-editor.js';
 import { renderSelectionBar, toggleSelected } from './renderer-selection.js';
 import type { SortBy, Sound } from './types.js';
@@ -34,6 +35,7 @@ export function visibleSounds(): Sound[] {
   const filtered = state.lib.sounds.filter((sound) => {
     if (state.scene === 'favorites' && !sound.favorite) return false;
     if (state.scene !== 'all' && state.scene !== 'favorites' && sound.scene !== state.scene) return false;
+    if (!matchesFilters(sound, state.filters)) return false;
     return true;
   });
   const sortBy = state.lib.settings.sortBy;
@@ -176,6 +178,8 @@ export function clearDropMarks(): void {
 }
 
 export function moveSound(movedId: string, targetId: string, after: boolean): void {
+  // A filtered list is a temporary view; dragging and reordering stay off.
+  if (hasActiveFilters(state.filters)) return;
   // Work on the manual order itself, not the array order, so a drag lands where the
   // user sees it even when the array and the pads disagree.
   const order = [...state.lib.sounds].sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
@@ -192,8 +196,9 @@ export function moveSound(movedId: string, targetId: string, after: boolean): vo
   renderGrid();
 }
 
-/** Move one step in the visible list, so filters never scramble the rest. */
+/** Move one step in the visible list, so search never scrambles the rest. */
 export function moveByOffset(id: string, delta: number): void {
+  if (hasActiveFilters(state.filters)) return;
   const visible = visibleSounds();
   const index = visible.findIndex((entry) => entry.id === id);
   const neighbor = visible[index + delta];
@@ -754,7 +759,7 @@ export function renderScenes(): void {
 export function padFor(sound: Sound): HTMLElement {
   const selected = state.selected.has(sound.id);
   const missing = state.missing.has(sound.id);
-  const manual = state.lib.settings.sortBy === 'manual';
+  const manual = state.lib.settings.sortBy === 'manual' && !hasActiveFilters(state.filters);
   const pad = h('div', {
     class: `pad${sound.favorite ? ' fav' : ''}${selected ? ' selected' : ''}${missing ? ' missing' : ''}`,
     style: `--accent:${sound.color}`,
@@ -860,18 +865,22 @@ export function renderEmptyState(sounds: Sound[]): void {
   let icon = '🎵';
   let title = 'No sounds yet';
   let message = 'Drag audio files anywhere in this window, or press Add sounds.';
-  let action: HTMLButtonElement | null = null;
-  let tiny = '.mp3 .wav .ogg .opus .flac .m4a .aac .webm';
-
-  if (total === 0) {
-    // The library itself is empty, so there is no search or collection to explain.
-  } else if (!sounds.length && query) {
-    icon = '🔎';
-    title = 'No matches';
-    const scope = state.scene === 'all' ? 'your library' : state.scene === 'favorites' ? 'your favorites' : `“${state.scene}”`;
-    message = `Nothing in ${scope} matches “${query}”.`;
-    action = h('button', {
+  const filtered = hasActiveFilters(state.filters);
+  const scope = state.scene === 'all' ? 'your library' : state.scene === 'favorites' ? 'your favorites' : `“${state.scene}”`;
+  const actions: HTMLButtonElement[] = [];
+  const clearFilterAction = (): HTMLButtonElement =>
+    h('button', {
       class: 'btn primary small',
+      text: 'Clear filter',
+      onclick: () => {
+        state.filters = [];
+        renderGrid();
+        searchInput.focus();
+      },
+    });
+  const clearSearchAction = (): HTMLButtonElement =>
+    h('button', {
+      class: 'btn ghost small',
       text: 'Clear search',
       onclick: () => {
         state.query = '';
@@ -880,6 +889,25 @@ export function renderEmptyState(sounds: Sound[]): void {
         searchInput.focus();
       },
     });
+  let tiny = '.mp3 .wav .ogg .opus .flac .m4a .aac .webm';
+
+  if (total === 0) {
+    // The library itself is empty, so there is no search or collection to explain.
+    if (filtered) actions.push(clearFilterAction());
+  } else if (!sounds.length && filtered) {
+    icon = '🔎';
+    title = query ? 'No matches' : 'No sounds with this filter';
+    message = query
+      ? `Nothing in ${scope} matches “${query}” with this filter.`
+      : `Nothing in ${scope} matches this filter.`;
+    actions.push(clearFilterAction());
+    if (query) actions.push(clearSearchAction());
+    tiny = query ? 'Tip: search checks names, collections, emoji and hotkeys.' : '';
+  } else if (!sounds.length && query) {
+    icon = '🔎';
+    title = 'No matches';
+    message = `Nothing in ${scope} matches “${query}”.`;
+    actions.push(clearSearchAction());
     tiny = 'Tip: search checks names, collections, emoji and hotkeys.';
   } else if (!sounds.length && state.scene === 'favorites') {
     icon = '☆';
@@ -901,10 +929,17 @@ export function renderEmptyState(sounds: Sound[]): void {
     h('div', { class: 'emptyIcon', text: icon }),
     h('h2', { text: title }),
     h('p', { text: message }),
-    ...(action ? [action] : []),
+    ...(actions.length ? [h('div', { class: 'emptyActions' }, ...actions)] : []),
     ...(tiny ? [h('p', { class: 'tiny', text: tiny })] : []),
   );
   emptyEl.hidden = false;
+}
+
+/** Sounds in the chosen collection before the filter and search narrow them. */
+function sceneSoundCount(): number {
+  if (state.scene === 'all') return state.lib.sounds.length;
+  if (state.scene === 'favorites') return state.lib.sounds.filter((sound) => sound.favorite).length;
+  return state.lib.sounds.filter((sound) => sound.scene === state.scene).length;
 }
 
 export function renderGrid(): void {
@@ -927,6 +962,7 @@ export function renderGrid(): void {
   }
 
   renderEmptyState(sounds);
+  syncFilterUi(sounds.length, sceneSoundCount());
 
   const total = state.lib.sounds.length;
   const hotkeys = state.lib.sounds.filter((sound) => sound.hotkey).length;

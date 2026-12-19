@@ -330,7 +330,9 @@ button {
 }
 
 .pageHeadCopy {
+  flex: 0 0 auto;
   min-width: 0;
+  max-width: 100%;
 }
 
 .pageHeadCopy h2 {
@@ -360,15 +362,15 @@ button {
 .searchWrap {
   display: flex;
   align-items: center;
-  gap: 8px;
-  width: 240px;
-  padding: 0 13px;
+  gap: 6px;
+  width: 340px;
+  padding: 0 6px 0 13px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--surface-2);
 }
 
-.searchWrap svg {
+.searchWrap > svg {
   width: 15px;
   height: 15px;
   flex: none;
@@ -379,6 +381,7 @@ button {
 }
 
 #search {
+  flex: 1;
   width: 100%;
   min-width: 0;
   padding: 9px 0;
@@ -386,6 +389,48 @@ button {
   background: transparent;
   outline: none;
   font-size: 12px;
+}
+
+.searchAction {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  flex: none;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+}
+
+.searchAction:hover {
+  background: var(--surface-3);
+  color: var(--text);
+}
+
+.searchAction svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.filterBtn.active {
+  border-color: rgba(111, 75, 240, 0.5);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: 0 0 10px rgba(111, 75, 240, 0.28);
+}
+
+.filterBtn.active:hover {
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 .searchWrap:focus-within {
@@ -513,6 +558,17 @@ button {
   color: #6f7c94;
   font-size: 10.5px;
   white-space: nowrap;
+}
+
+.filterCount {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.filterCount:empty {
+  display: none;
 }
 
 .scenes {
@@ -920,6 +976,17 @@ button {
 
 .empty .btn {
   margin-top: 10px;
+}
+
+.emptyActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.empty .emptyActions .btn {
+  margin-top: 0;
 }
 
 .emptyIcon {
@@ -2554,6 +2621,11 @@ input[type="range"]::-webkit-slider-thumb {
   min-width: 210px;
 }
 
+.filterMenu .padMenuItem[aria-checked="true"] {
+  color: var(--accent-text);
+  font-weight: 600;
+}
+
 .sceneMenuItem,
 .padMenuItem {
   display: flex;
@@ -3020,7 +3092,7 @@ input[type="range"]::-webkit-slider-thumb {
   }
 
   .searchWrap {
-    width: 200px;
+    width: 250px;
   }
 
   .transport {

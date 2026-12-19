@@ -756,6 +756,7 @@ export function renderEditor(): void {
       recordChange('hotkey', 'Hotkey');
       stopCapture();
       save();
+      renderGrid();
       renderEditor();
       focusEditorHotkey();
     },
@@ -1193,6 +1194,7 @@ export function renderEditor(): void {
     sound.loop = loopInput.checked;
     recordChange('loop', 'Loop', true);
     save();
+    renderGrid();
     syncPreviewChange(sound, 'loop');
   });
 

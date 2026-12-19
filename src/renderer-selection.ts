@@ -1,6 +1,6 @@
 import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, stopCapture, toast, undoState } from './renderer-core.js';
 import { endEditorSession, renderEditor, undoDelete } from './renderer-editor.js';
-import { renderAll, renderGrid } from './renderer-library.js';
+import { renderAll, renderGrid, visibleSounds } from './renderer-library.js';
 
 // --------------------------------------------------------------- selection
 
@@ -10,6 +10,12 @@ export function resetBulkDelete(): void {
   window.clearTimeout(selectionState.timer);
   selectionState.timer = 0;
   deleteSelectedBtn.textContent = 'Delete';
+}
+
+/** Selected ids that are on screen now; bulk actions never touch hidden sounds. */
+export function visibleSelectedIds(): string[] {
+  const visible = new Set(visibleSounds().map((sound) => sound.id));
+  return [...state.selected].filter((id) => visible.has(id));
 }
 
 export function setSelecting(on: boolean): void {
@@ -33,7 +39,7 @@ export function renderBulkCollectionOptions(): void {
 }
 
 export function favoriteSelected(): void {
-  const ids = new Set(state.selected);
+  const ids = new Set(visibleSelectedIds());
   const sounds = state.lib.sounds.filter((sound) => ids.has(sound.id));
   if (!sounds.length) return;
   const favorite = !sounds.every((sound) => sound.favorite);
@@ -45,7 +51,7 @@ export function favoriteSelected(): void {
 }
 
 export function moveSelectedToCollection(scene: string): void {
-  const ids = new Set(state.selected);
+  const ids = new Set(visibleSelectedIds());
   const sounds = state.lib.sounds.filter((sound) => ids.has(sound.id));
   const changed = sounds.filter((sound) => sound.scene !== scene);
   const target = scene ? `“${scene}”` : 'Unsorted';
@@ -85,7 +91,7 @@ export function toggleSelected(id: string): void {
 }
 
 export async function deleteSelected(): Promise<void> {
-  const ids = [...state.selected];
+  const ids = visibleSelectedIds();
   const wanted = new Set(ids);
   if (!ids.length) return;
   let token: string | null = null;
