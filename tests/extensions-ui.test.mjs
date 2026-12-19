@@ -55,9 +55,11 @@ const backend = {
   saveCalls: [],
   detailCalls: [],
   removeCalls: [],
+  testCalls: [],
   failEnable: new Set(),
   failInstall: new Map(),
   failRemove: new Map(),
+  failTest: new Map(),
 };
 
 function installedRecord(overrides = {}) {
@@ -188,6 +190,27 @@ const dom = installAppDom({
       backend.installed = backend.installed.filter((entry) => entry.id !== id);
       return { ok: true, id };
     },
+    testExtensionSignal: async (id) => {
+      backend.testCalls.push(id);
+      const record = backend.installed.find((entry) => entry.id === id);
+      if (!record) {
+        return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'Missing extension.') };
+      }
+      const failed = backend.failTest.get(id);
+      if (failed) {
+        const failedRecord = { ...record, error: failed };
+        putInstalled(failedRecord);
+        return { ok: false, extension: clone(failedRecord), error: failed };
+      }
+      if (!record.enabled || record.status !== 'ready') {
+        return {
+          ok: false,
+          extension: clone(record),
+          error: extensionError('LOAD_FAILED', `Extension "${id}" is not active and ready.`),
+        };
+      }
+      return { ok: true, extension: clone(record) };
+    },
   },
 });
 
@@ -213,9 +236,11 @@ function resetBackend() {
   backend.saveCalls.length = 0;
   backend.detailCalls.length = 0;
   backend.removeCalls.length = 0;
+  backend.testCalls.length = 0;
   backend.failEnable = new Set();
   backend.failInstall = new Map();
   backend.failRemove = new Map();
+  backend.failTest = new Map();
 }
 
 function resetUi() {
@@ -338,6 +363,8 @@ test('an uninstalled extension has a detail view with Install', async () => {
   assert.ok(dialogPart('.extensionInstallHint'));
   assert.ok(dialogPart('[data-extension-action="install"]'));
   assert.equal(dialogPart('[data-extension-action="remove-open"]'), null);
+  assert.equal(dialogPart('[data-extension-action="test"]'), null);
+  assert.equal(dialogPart('.extensionTestSection'), null);
   assert.equal(dialogPart('.extensionForm'), null);
   assert.equal(dialogPart('.extensionPermissions'), null);
 });
@@ -770,4 +797,112 @@ test('Escape and the close button dismiss the detail dialog without stopping sou
   assert.equal(detailDialog(), null);
   assert.equal(stopAllCalls, 0, 'Escape in the extension dialog does not call stopAll');
   assert.equal(extensions.extensionsState.selectedId, null);
+});
+
+test('the detail view shows Test only for an active extension and reports a sent test signal', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const testBtn = dialogPart('[data-extension-action="test"]');
+  assert.ok(testBtn, 'an active extension has a Test button');
+  assert.equal(testBtn.textContent, 'Test');
+  assert.equal(dialogPart('.extensionTestSection').hidden, false);
+  assert.equal(dialogPart('.extensionTestStatus').textContent, '');
+
+  testBtn.click();
+  await waitFor(() => backend.testCalls.length === 1, 'the test signal call');
+  await waitFor(
+    () => dialogPart('.extensionTestStatus')?.textContent === 'Test signal sent.',
+    'the test success status',
+  );
+  assert.deepEqual(backend.testCalls, [testId]);
+  assert.match(dialogPart('.extensionTestStatus').className, /extensionTestStatusOk/);
+  assert.equal(dialogPart('[data-extension-action="test"]').textContent, 'Test');
+  assert.equal(dialogPart('[data-extension-action="test"]').disabled, false);
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Ready');
+});
+
+test('a failed test signal shows the error as the last error and keeps the extension ready', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  const testError = extensionError(
+    'LOAD_FAILED',
+    'Extension "sidetone-test-extension" onSignal failed: handler exploded',
+  );
+  backend.failTest.set(testId, testError);
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  dialogPart('[data-extension-action="test"]').click();
+  await waitFor(() => backend.testCalls.length === 1, 'the test signal call');
+  await waitFor(
+    () => /Test failed: .*handler exploded/.test(dialogPart('.extensionTestStatus')?.textContent ?? ''),
+    'the test failure status',
+  );
+  assert.match(dialogPart('.extensionTestStatus').className, /extensionTestStatusBad/);
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Ready');
+  assert.match(dialogPart('.extensionError').textContent, /Last error: .*handler exploded/);
+  assert.equal(dialogPart('[data-extension-action="test"]').disabled, false);
+  assert.equal(dialogPart('[data-extension-action="test"]').textContent, 'Test');
+  assert.equal(backend.installed[0].enabled, true);
+  assert.equal(backend.installed[0].status, 'ready');
+  assert.match(backend.installed[0].error.message, /handler exploded/);
+  assert.match(card(testId).querySelector('.extensionError').textContent, /Last error: .*handler exploded/);
+});
+
+test('an off or error extension has no Test button in its detail view', async () => {
+  putInstalled(installedRecord());
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('[data-extension-action="test"]'), null, 'off has no Test button');
+  assert.equal(dialogPart('.extensionTestSection'), null);
+  extensions.closeExtensionDetail();
+
+  backend.installed = [];
+  putInstalled(
+    installedRecord({
+      status: 'error',
+      enabled: false,
+      error: extensionError('LOAD_FAILED', 'Extension "sidetone-test-extension" failed to enable: boom'),
+    }),
+  );
+  resetUi();
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('[data-extension-action="test"]'), null, 'error has no Test button');
+  assert.equal(dialogPart('.extensionTestSection'), null);
+});
+
+test('a late Test result does not bring back an extension removed while the test was pending', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const original = dom.api.testExtensionSignal;
+  let release;
+  let calls = 0;
+  const stale = clone(backend.installed[0]);
+  dom.api.testExtensionSignal = (id) => {
+    calls += 1;
+    assert.equal(id, testId);
+    return new Promise((resolve) => {
+      release = () => resolve({ ok: true, extension: clone(stale) });
+    });
+  };
+  try {
+    dialogPart('[data-extension-action="test"]').click();
+    await waitFor(() => calls === 1, 'the pending test call');
+    dialogPart('[data-extension-action="remove-open"]').click();
+    dialogPart('[data-extension-action="remove-confirm"]').click();
+    await waitFor(() => backend.removeCalls.length === 1, 'the remove call');
+    await waitFor(() => !detailDialog(), 'the closed detail dialog');
+    release();
+    await waitFor(() => extensions.extensionsState.busy.size === 0, 'the late test result');
+    assert.equal(backend.installed.length, 0);
+    assert.equal(extensions.extensionsState.installed.length, 0, 'the removed extension is not added back');
+    assert.equal(detailDialog(), null);
+    const availableCard = card(testId);
+    assert.ok(availableCard);
+    assert.ok(availableCard.querySelector('[data-extension-action="install"]'));
+    assert.equal(availableCard.querySelector('[data-extension-action="toggle"]'), null);
+  } finally {
+    dom.api.testExtensionSignal = original;
+  }
 });

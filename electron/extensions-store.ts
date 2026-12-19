@@ -105,10 +105,10 @@ function normalizeRecord(raw: unknown): InstalledExtension | null {
   const enabled = raw.enabled === true;
   let status = isExtensionStatus(raw.status) ? raw.status : 'off';
   let error: ExtensionError | undefined;
-  if (status === 'error') {
+  if (status === 'error' || status === 'ready') {
     const checked = validateExtensionError(raw.error);
     if (checked.ok) error = checked.value;
-    else status = 'off';
+    else if (status === 'error') status = 'off';
   }
   if (!enabled && status === 'ready') status = 'off';
   const id = raw.id;

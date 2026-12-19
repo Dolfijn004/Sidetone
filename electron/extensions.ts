@@ -10,16 +10,21 @@ import {
   type ExtensionError,
   type ExtensionIndexResult,
   type ExtensionRemoveResult,
+  type ExtensionSignalResult,
+  type ExtensionTestSignalResult,
   type ExtensionsFile,
   type InstalledExtension,
+  type SoundPlaySignal,
+  validateSoundPlaySignal,
 } from '../src/shared/extensions.js';
+import { buildTestSoundPlaySignal } from '../src/shared/sound-signal.js';
 import {
   extensionSettingsForHost,
   validateExtensionSettings,
 } from '../src/shared/extension-settings.js';
 import { downloadExtensionAsset, fetchExtensionIndex, type FetchLike } from './extensions-index.js';
 import { installExtensionPackage, readInstalledExtension } from './extensions-package.js';
-import { createExtensionHost } from './extensions-host.js';
+import { createExtensionHost, type ExtensionHostResult } from './extensions-host.js';
 import {
   cloneChoices,
   cloneChoicesByExtensionId,
@@ -38,6 +43,8 @@ export type ExtensionsManagerOptions = {
   fetchImpl?: FetchLike;
   /** Test hook for a failing folder delete; defaults to fs.rm on the install folder. */
   removeDir?: (directory: string) => Promise<void>;
+  /** How long the Test button waits for onSignal; defaults to 5000 ms. */
+  signalTimeoutMs?: number;
 };
 
 export type ExtensionsManager = {
@@ -59,10 +66,20 @@ export type ExtensionsManager = {
   saveSettings(id: string, settings: unknown): Promise<ExtensionActionResult>;
   /** Stop the host, delete the extension folder and remove its record. Keeps per-sound choices. */
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
+  /** Send one sound.play signal to every active, ready extension without waiting for handlers. */
+  emitSignal(signal: unknown): Promise<ExtensionSignalResult>;
+  /** Send the fixed Test signal to one active, ready extension and wait for its result. */
+  testSignal(id: string): Promise<ExtensionTestSignalResult>;
 };
 
 const MAX_DETAIL_ICON_BYTES = 2 * 1024 * 1024;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export const DEFAULT_SIGNAL_TIMEOUT_MS = 5_000;
+const MAX_SIGNAL_TIMEOUT_MS = 60_000;
+
+function isPromiseLike<T>(value: T | Promise<T>): value is Promise<T> {
+  return Boolean(value && typeof (value as Promise<T>).then === 'function');
+}
 
 function idText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
@@ -80,6 +97,10 @@ type ActivationOutcome = {
 export function createExtensionsManager(options: ExtensionsManagerOptions): ExtensionsManager {
   const userData = options.userData;
   const log = options.log ?? (() => undefined);
+  const signalTimeoutMs =
+    typeof options.signalTimeoutMs === 'number' && Number.isFinite(options.signalTimeoutMs)
+      ? Math.max(1, Math.min(MAX_SIGNAL_TIMEOUT_MS, Math.floor(options.signalTimeoutMs)))
+      : DEFAULT_SIGNAL_TIMEOUT_MS;
   const fetchImpl: FetchLike = options.fetchImpl ?? fetch;
   const rootDir = extensionsDir(userData);
   const stateFile = extensionsFilePath(userData);
@@ -141,6 +162,150 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
   function notFound(message: string): ExtensionActionResult {
     return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', message) };
+  }
+
+  function acceptsSignals(record: InstalledExtension): boolean {
+    return record.enabled && record.status === 'ready' && host.isActive(record.id);
+  }
+
+  async function recordSignalError(id: string, error: ExtensionError): Promise<void> {
+    const record = findRecord(id);
+    if (!record || !acceptsSignals(record)) return;
+    record.error = copyError(error);
+    log(`[extensions] ${error.message}`);
+    await runExclusive(async () => {
+      const current = findRecord(id);
+      if (!current || !acceptsSignals(current)) return;
+      const saveError = await saveState();
+      if (saveError) log(`[extensions] could not save the last error for ${id}: ${saveError.message}`);
+    });
+  }
+
+  function awaitSignalOutcome(
+    outcome: ExtensionHostResult | Promise<ExtensionHostResult>,
+    id: string,
+  ): Promise<ExtensionHostResult> {
+    if (!isPromiseLike(outcome)) return Promise.resolve(outcome);
+    return new Promise<ExtensionHostResult>((resolve) => {
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        resolve({
+          ok: false,
+          error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal timed out after ${signalTimeoutMs} ms`),
+        });
+      }, signalTimeoutMs);
+      Promise.resolve(outcome).then(
+        (result) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve(result);
+        },
+        (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          resolve({
+            ok: false,
+            error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
+          });
+        },
+      );
+    });
+  }
+
+  async function emitSignalInner(rawSignal: unknown): Promise<ExtensionSignalResult> {
+    const checked = validateSoundPlaySignal(rawSignal);
+    if (!checked.ok) {
+      return {
+        ok: false,
+        error: extensionError('INVALID_CONFIG', `The sound.play signal is invalid: ${checked.errors.join('; ')}.`),
+      };
+    }
+    const signal = checked.value;
+    const immediateSaves: Promise<void>[] = [];
+    let delivered = 0;
+    for (const record of file.extensions) {
+      if (!acceptsSignals(record)) continue;
+      delivered += 1;
+      const copy: SoundPlaySignal = { ...signal, tags: [...signal.tags] };
+      let outcome: ExtensionHostResult | Promise<ExtensionHostResult>;
+      try {
+        outcome = host.emitSignal(record.id, copy);
+      } catch (err) {
+        outcome = {
+          ok: false,
+          error: extensionError('LOAD_FAILED', `Extension "${record.id}" onSignal failed: ${extensionErrorMessage(err)}`),
+        };
+      }
+      if (isPromiseLike(outcome)) {
+        // Async handlers run in the background; a failure becomes the last error when it settles.
+        Promise.resolve(outcome).then(
+          (result) => {
+            if (!result.ok) void recordSignalError(record.id, result.error);
+          },
+          (err) => {
+            void recordSignalError(
+              record.id,
+              extensionError('LOAD_FAILED', `Extension "${record.id}" onSignal failed: ${extensionErrorMessage(err)}`),
+            );
+          },
+        );
+      } else if (!outcome.ok) {
+        immediateSaves.push(recordSignalError(record.id, outcome.error));
+      }
+    }
+    if (delivered > 0) log(`[extensions] sound.play ${signal.soundId} sent to ${delivered} extension(s)`);
+    await Promise.all(immediateSaves);
+    return { ok: true, delivered };
+  }
+
+  async function testSignalInner(rawId: unknown): Promise<ExtensionTestSignalResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    const record = findRecord(id);
+    if (!record) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`) };
+    }
+    if (!acceptsSignals(record)) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError('LOAD_FAILED', `Extension "${id}" is not active and ready.`),
+      };
+    }
+    let outcome: ExtensionHostResult;
+    try {
+      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal()), id);
+    } catch (err) {
+      outcome = {
+        ok: false,
+        error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
+      };
+    }
+    const current = findRecord(id);
+    if (!current) {
+      return {
+        ok: false,
+        error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" was removed before the test finished.`),
+      };
+    }
+    if (!outcome.ok) {
+      await recordSignalError(id, outcome.error);
+      const latest = findRecord(id);
+      if (!latest) {
+        return {
+          ok: false,
+          error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" was removed before the test finished.`),
+        };
+      }
+      return { ok: false, extension: cloneInstalledExtension(latest), error: copyError(outcome.error) };
+    }
+    return { ok: true, extension: cloneInstalledExtension(current) };
   }
 
   function installFolder(id: string): string {
@@ -340,6 +505,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     let activationError: ExtensionError | null = null;
     if (wasActive) {
       // Restart an active extension so the new settings reach onEnable at once.
+      const previousError = record.error ? copyError(record.error) : null;
       const stopped = await host.disable(id);
       if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
       const enabled = await host.enable({
@@ -353,6 +519,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         settings: checked.value,
       };
       applyActivation(record, outcome);
+      if (!outcome.error && previousError) record.error = previousError;
       activationError = outcome.error;
       // Store the new ready or error state after the live restart.
       const followUpError = await saveState();
@@ -385,8 +552,11 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         error: record.error ?? null,
         settings: record.settings,
       });
+      const previousError = record.error ? copyError(record.error) : null;
       const outcome = await activateRecordFromDisk(record);
       applyActivation(record, outcome);
+      // A ready extension keeps its last signal error across a restart.
+      if (!outcome.error && previousError) record.error = previousError;
       if (
         before !==
         JSON.stringify({
@@ -512,5 +682,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     disable: (id) => runExclusive(() => disableInner(id)),
     saveSettings: (id, settings) => runExclusive(() => saveSettingsInner(id, settings)),
     removeExtension: (id) => runExclusive(() => removeExtensionInner(id)),
+    emitSignal: (signal) => emitSignalInner(signal),
+    testSignal: (id) => testSignalInner(id),
   };
 }

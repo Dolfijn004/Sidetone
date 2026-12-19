@@ -26,4 +26,8 @@ export function registerExtensionsIpc(manager: ExtensionsManager): void {
   ipcMain.handle('extensions:remove', (_event, id: unknown) =>
     manager.removeExtension(typeof id === 'string' ? id : ''),
   );
+  ipcMain.handle('extensions:signal', (_event, signal: unknown) => manager.emitSignal(signal));
+  ipcMain.handle('extensions:testSignal', (_event, id: unknown) =>
+    manager.testSignal(typeof id === 'string' ? id : ''),
+  );
 }

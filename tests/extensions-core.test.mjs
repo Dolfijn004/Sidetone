@@ -1336,7 +1336,7 @@ test('the host calls onEnable, optional onSignal and onDisable and rejects entri
     assert.match(enableLine, /"settings":\{"greeting":"hi"\}/);
 
     assert.equal(validateSoundPlaySignal(validSignal).ok, true);
-    assert.equal(host.emitSignal(testId, validSignal), true);
+    assert.deepEqual(host.emitSignal(testId, validSignal), { ok: true });
     const signalLine = consoleLines.find((entry) => entry.includes('] sound.play '));
     assert.ok(signalLine);
     assert.match(signalLine, /"name":"Flashbang"/);
@@ -1345,7 +1345,8 @@ test('the host calls onEnable, optional onSignal and onDisable and rejects entri
     const disabled = await host.disable(testId);
     assert.equal(disabled.ok, true);
     assert.equal(host.isActive(testId), false);
-    assert.equal(host.emitSignal(testId, validSignal), false, 'a stopped module receives no signals');
+    const stopped = await host.emitSignal(testId, validSignal);
+    assert.equal(stopped.ok, false, 'a stopped module receives no signals');
     assert.equal(consoleLines.some((entry) => entry.includes('] onDisable')), true);
   });
 
@@ -1384,6 +1385,324 @@ test('a hanging onEnable or onDisable becomes a LOAD_FAILED error', async () => 
     assert.equal(host2.isActive(testId), false);
     await host2.stopAll();
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+function fetchForPackages(packages) {
+  const entries = [];
+  const assets = new Map();
+  for (const pkg of packages) {
+    const version = pkg.version ?? '0.1.0';
+    const name = pkg.name ?? pkg.id;
+    const manifestOverrides = { id: pkg.id, name, version };
+    const zip = buildPackage({ manifestOverrides, main: pkg.main });
+    const asset = `${pkg.id}-${version}.zip`;
+    const entry = {
+      ...testEntry,
+      id: pkg.id,
+      name,
+      description: fixtureManifest.description,
+      releaseTag: `v${version}`,
+      asset,
+      sha256: sha256(zip),
+    };
+    entries.push(entry);
+    assets.set(extensionAssetUrl(entry), zip);
+  }
+  const index = { schemaVersion: 1, extensions: entries };
+  return async (url) => {
+    const target = String(url);
+    if (target === EXTENSION_INDEX_URL) return jsonResponse(index);
+    const zip = assets.get(target);
+    if (zip) return new Response(zip, { status: 200 });
+    return new Response('not found', { status: 404 });
+  };
+}
+
+function signalLogger(tag) {
+  return `export function onSignal(signal) {\n  console.log("[${tag}] signal " + JSON.stringify(signal));\n  return true;\n}\n`;
+}
+
+function loggedSignals(consoleLines, tag) {
+  const marker = `] signal `;
+  return consoleLines
+    .filter((line) => line.startsWith(`[${tag}${marker}`))
+    .map((line) => JSON.parse(line.slice(line.indexOf(marker) + marker.length)));
+}
+
+async function waitForCondition(check, label, attempts = 100) {
+  for (let index = 0; index < attempts; index += 1) {
+    if (await check()) return;
+    await delay(10);
+  }
+  assert.fail(`Timed out waiting for ${label}`);
+}
+
+test('a sound.play signal goes once to each active ready extension and failures stay local', async () => {
+  const root = tempDir();
+  const packages = [
+    { id: 'good-extension', name: 'Good Extension', main: signalLogger('good') },
+    {
+      id: 'sync-broken-extension',
+      name: 'Sync Broken Extension',
+      main: "export function onSignal() { throw new Error('sync boom'); }\n",
+    },
+    {
+      id: 'async-broken-extension',
+      name: 'Async Broken Extension',
+      main: "export async function onSignal() { throw new Error('async boom'); }\n",
+    },
+    { id: 'off-extension', name: 'Off Extension', main: signalLogger('off') },
+    {
+      id: 'error-extension',
+      name: 'Error Extension',
+      main: "export function onEnable() { throw new Error('enable boom'); }\n" + signalLogger('error'),
+    },
+    {
+      id: 'pending-extension',
+      name: 'Pending Extension',
+      main: 'export function onSignal() { return new Promise(() => {}); }\n',
+    },
+  ];
+  const fetch = fetchForPackages(packages);
+  const logs = [];
+  const manager = managerFor(root, fetch, logs);
+  try {
+    await manager.start();
+    for (const id of ['good-extension', 'sync-broken-extension', 'async-broken-extension']) {
+      assert.equal((await manager.install(id)).ok, true);
+      const enabled = await manager.enable(id);
+      assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    }
+    assert.equal((await manager.install('off-extension')).ok, true);
+    assert.equal((await manager.install('error-extension')).ok, true);
+    const failedEnable = await manager.enable('error-extension');
+    assert.equal(failedEnable.ok, false);
+    assert.equal(failedEnable.extension.status, 'error');
+    assert.equal((await manager.install('pending-extension')).ok, true);
+    assert.equal((await manager.enable('pending-extension')).ok, true);
+
+    await captureLogs(async (consoleLines) => {
+      const sent = await manager.emitSignal(validSignal);
+      assert.deepEqual(sent, { ok: true, delivered: 4 });
+      await waitForCondition(
+        () => Boolean(manager.listInstalled().find((entry) => entry.id === 'async-broken-extension')?.error),
+        'the async signal error',
+      );
+      await delay(20);
+      assert.deepEqual(loggedSignals(consoleLines, 'good'), [validSignal], 'one exact signal to the healthy extension');
+      assert.deepEqual(loggedSignals(consoleLines, 'off'), [], 'an off extension gets no signal');
+      assert.deepEqual(loggedSignals(consoleLines, 'error'), [], 'an extension in error gets no signal');
+    });
+
+    const records = manager.listInstalled();
+    const byId = (id) => records.find((entry) => entry.id === id);
+    for (const id of ['sync-broken-extension', 'async-broken-extension']) {
+      const entry = byId(id);
+      assert.equal(entry.enabled, true, `${id} stays on`);
+      assert.equal(entry.status, 'ready', `${id} stays ready`);
+      assert.equal(entry.error.code, 'LOAD_FAILED');
+      assert.match(entry.error.message, id.startsWith('sync') ? /sync boom/ : /async boom/);
+    }
+    assert.equal(byId('good-extension').error, undefined);
+    assert.equal(byId('pending-extension').error, undefined, 'a pending handler has no error yet');
+    assert.equal(byId('off-extension').status, 'off');
+
+    const disk = readDiskState(root);
+    for (const id of ['sync-broken-extension', 'async-broken-extension']) {
+      const stored = disk.extensions.find((entry) => entry.id === id);
+      assert.equal(stored.enabled, true);
+      assert.equal(stored.status, 'ready');
+      assert.equal(stored.error.state, 'error');
+      assert.equal(validateExtensionError(stored.error).ok, true);
+    }
+
+    await manager.shutdown();
+    const restartedLogs = [];
+    const restarted = managerFor(root, fetch, restartedLogs);
+    await restarted.start();
+    const afterRestart = restarted.listInstalled();
+    for (const id of ['sync-broken-extension', 'async-broken-extension']) {
+      const entry = afterRestart.find((item) => item.id === id);
+      assert.equal(entry.enabled, true);
+      assert.equal(entry.status, 'ready');
+      assert.match(entry.error.message, id.startsWith('sync') ? /sync boom/ : /async boom/);
+    }
+    await captureLogs(async (consoleLines) => {
+      const sent = await restarted.emitSignal(validSignal);
+      assert.deepEqual(sent, { ok: true, delivered: 4 });
+      await waitForCondition(
+        () => loggedSignals(consoleLines, 'good').length === 1,
+        'the signal after restart',
+      );
+      await delay(20);
+      assert.deepEqual(loggedSignals(consoleLines, 'good'), [validSignal]);
+    });
+
+    await restarted.shutdown();
+    const idle = await restarted.emitSignal(validSignal);
+    assert.deepEqual(idle, { ok: true, delivered: 0 }, 'a stored ready extension that is not loaded gets no signal');
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the Test signal has the fixed payload, waits for the handler and reports errors without turning it off', async () => {
+  const root = tempDir();
+  const packages = [
+    { id: 'good-extension', name: 'Good Extension', main: signalLogger('good') },
+    {
+      id: 'sync-broken-extension',
+      name: 'Sync Broken Extension',
+      main: "export function onSignal() { throw new Error('sync boom'); }\n",
+    },
+    { id: 'off-extension', name: 'Off Extension', main: signalLogger('off') },
+    {
+      id: 'pending-extension',
+      name: 'Pending Extension',
+      main: 'export function onSignal() { return new Promise(() => {}); }\n',
+    },
+  ];
+  const fetch = fetchForPackages(packages);
+  const logs = [];
+  const manager = managerFor(root, fetch, logs, { signalTimeoutMs: 40 });
+  try {
+    await manager.start();
+    for (const id of ['good-extension', 'sync-broken-extension', 'pending-extension']) {
+      assert.equal((await manager.install(id)).ok, true);
+      const enabled = await manager.enable(id);
+      assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    }
+    assert.equal((await manager.install('off-extension')).ok, true);
+
+    const startedAt = Date.now();
+    const lines = [];
+    const original = console.log;
+    console.log = (...args) => {
+      lines.push(args.map(String).join(' '));
+    };
+    let goodResult;
+    let goodDoneAt = 0;
+    let syncResult;
+    let offResult;
+    let missingResult;
+    let pendingResult;
+    let pendingMs = 0;
+    try {
+      goodResult = await manager.testSignal('good-extension');
+      goodDoneAt = Date.now();
+      syncResult = await manager.testSignal('sync-broken-extension');
+      offResult = await manager.testSignal('off-extension');
+      missingResult = await manager.testSignal('missing-extension');
+      const pendingStart = Date.now();
+      pendingResult = await manager.testSignal('pending-extension');
+      pendingMs = Date.now() - pendingStart;
+    } finally {
+      console.log = original;
+    }
+
+    assert.equal(goodResult.ok, true);
+    assert.equal(goodResult.extension.id, 'good-extension');
+    assert.equal(goodResult.extension.status, 'ready');
+    assert.equal(goodResult.extension.enabled, true);
+    const signals = loggedSignals(lines, 'good');
+    assert.equal(signals.length, 1, 'only the tested extension receives the test signal');
+    const signal = signals[0];
+    assert.deepEqual(Object.keys(signal), ['type', 'soundId', 'name', 'tags', 'volume', 'source', 'timestamp']);
+    assert.equal(signal.type, 'sound.play');
+    assert.equal(signal.soundId, 'test');
+    assert.equal(signal.name, 'Test');
+    assert.deepEqual(signal.tags, []);
+    assert.equal(signal.volume, 0.8);
+    assert.equal(signal.source, 'ui');
+    assert.equal(Number.isSafeInteger(signal.timestamp), true);
+    assert.equal(signal.timestamp >= startedAt && signal.timestamp <= goodDoneAt, true);
+    assert.equal(validateSoundPlaySignal(signal).ok, true);
+    assert.deepEqual(loggedSignals(lines, 'off'), [], 'off extensions receive no test signal');
+
+    assert.equal(syncResult.ok, false);
+    assert.equal(syncResult.extension.status, 'ready');
+    assert.equal(syncResult.extension.enabled, true);
+    assert.equal(syncResult.extension.error.code, 'LOAD_FAILED');
+    assert.match(syncResult.extension.error.message, /sync boom/);
+    const storedSync = manager.listInstalled().find((entry) => entry.id === 'sync-broken-extension');
+    assert.equal(storedSync.status, 'ready');
+    assert.equal(storedSync.enabled, true);
+    assert.match(storedSync.error.message, /sync boom/);
+
+    assert.equal(offResult.ok, false);
+    assert.equal(offResult.extension.status, 'off');
+    assert.match(offResult.error.message, /not active and ready/);
+    assert.equal(missingResult.ok, false);
+    assert.equal(missingResult.error.code, 'EXTENSION_NOT_FOUND');
+
+    assert.equal(pendingResult.ok, false);
+    assert.equal(pendingResult.extension.status, 'ready');
+    assert.equal(pendingResult.extension.enabled, true);
+    assert.match(pendingResult.error.message, /timed out after 40 ms/);
+    assert.equal(pendingMs >= 25 && pendingMs < 2000, true, `timeout waits briefly (${pendingMs} ms)`);
+    const storedPending = manager.listInstalled().find((entry) => entry.id === 'pending-extension');
+    assert.equal(storedPending.status, 'ready');
+    assert.equal(storedPending.enabled, true);
+    assert.match(storedPending.error.message, /timed out after 40 ms/);
+    assert.equal(loggedSignals(lines, 'good').length, 1, 'other tests do not signal the good extension');
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a ready extension keeps its valid last error through a state reload', () => {
+  const error = {
+    state: 'error',
+    code: 'LOAD_FAILED',
+    message: 'Extension "ready-extension" onSignal failed: boom',
+    recoverable: true,
+  };
+  const file = normalizeExtensionsFile({
+    version: 1,
+    extensions: [
+      { id: 'ready-extension', enabled: true, status: 'ready', error },
+      { id: 'bad-last-error', enabled: true, status: 'ready', error: { state: 'error', code: 'LOAD_FAILED' } },
+    ],
+    choicesByExtensionId: {},
+  });
+  assert.equal(file.extensions[0].status, 'ready');
+  assert.equal(file.extensions[0].enabled, true);
+  assert.deepEqual(file.extensions[0].error, error);
+  assert.equal(file.extensions[1].status, 'ready');
+  assert.equal('error' in file.extensions[1], false);
+});
+
+test('a Test result for an extension removed while the test is pending has no stale extension', async () => {
+  const root = tempDir();
+  const fetch = fetchForPackages([
+    {
+      id: 'pending-extension',
+      name: 'Pending Extension',
+      main: 'export function onSignal() { return new Promise(() => {}); }\n',
+    },
+  ]);
+  const manager = managerFor(root, fetch, [], { signalTimeoutMs: 1000 });
+  try {
+    await manager.start();
+    assert.equal((await manager.install('pending-extension')).ok, true);
+    const enabled = await manager.enable('pending-extension');
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+
+    const pending = manager.testSignal('pending-extension');
+    const removed = await manager.removeExtension('pending-extension');
+    assert.equal(removed.ok, true, removed.ok ? '' : removed.error.message);
+    const late = await pending;
+    assert.equal(late.ok, false);
+    assert.equal(late.error.code, 'EXTENSION_NOT_FOUND');
+    assert.match(late.error.message, /removed before the test finished/);
+    assert.equal('extension' in late, false, 'no stale extension record is returned');
+    assert.equal(manager.listInstalled().some((entry) => entry.id === 'pending-extension'), false);
+  } finally {
+    await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

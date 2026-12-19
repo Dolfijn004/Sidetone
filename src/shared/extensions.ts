@@ -150,6 +150,14 @@ export type ExtensionRemoveResult =
   | { ok: true; id: string }
   | { ok: false; extension?: InstalledExtension; error: ExtensionError };
 
+export type ExtensionSignalResult =
+  | { ok: true; delivered: number }
+  | { ok: false; error: ExtensionError };
+
+export type ExtensionTestSignalResult =
+  | { ok: true; extension: InstalledExtension }
+  | { ok: false; extension?: InstalledExtension; error: ExtensionError };
+
 export type ExtensionDetailsResult =
   | {
       ok: true;

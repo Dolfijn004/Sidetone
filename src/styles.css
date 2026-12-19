@@ -5624,6 +5624,31 @@ input[type="range"]::-webkit-slider-thumb {
   color: #ffb3bd;
 }
 
+.extensionTestSection {
+  align-items: flex-start;
+}
+
+.extensionTestActions {
+  display: flex;
+  gap: 8px;
+}
+
+.extensionTestStatus {
+  min-height: 15px;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.extensionTestStatusOk {
+  color: var(--ok);
+}
+
+.extensionTestStatusBad {
+  color: #ffb3bd;
+}
+
 .extensionInstallHint {
   margin: 14px 0 0;
 }

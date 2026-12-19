@@ -38,6 +38,9 @@ type DialogState = {
   removeConfirmBtn: HTMLButtonElement | null;
   removeCancelBtn: HTMLButtonElement | null;
   removeErrorEl: HTMLElement | null;
+  testSection: HTMLElement | null;
+  testBtn: HTMLButtonElement | null;
+  testStatusEl: HTMLElement | null;
 };
 
 /**
@@ -147,10 +150,15 @@ function statusPill(status: ExtensionStatus): HTMLElement {
 
 function statusAndError(entry: InstalledExtension): HTMLElement {
   const box = h('div', { class: 'extensionStatusBox' }, statusPill(entry.status));
-  if (entry.status === 'error' && entry.error) {
-    box.append(h('p', { class: 'extensionError', role: 'status', text: entry.error.message }));
+  if (entry.error && (entry.status === 'error' || entry.status === 'ready')) {
+    const text = entry.status === 'ready' ? `Last error: ${entry.error.message}` : entry.error.message;
+    box.append(h('p', { class: 'extensionError', role: 'status', text }));
   }
   return box;
+}
+
+function isActiveInstalled(entry: InstalledExtension): boolean {
+  return entry.enabled && entry.status === 'ready';
 }
 
 async function fetchDetails(id: string, generation?: number): Promise<DetailOk | undefined> {
@@ -616,6 +624,11 @@ function paintDialogStatus(): void {
   const { id, statusEl } = dialogState;
   statusEl.replaceChildren();
   const entry = installedById(id);
+  const active = Boolean(entry && isActiveInstalled(entry));
+  if (dialogState.testSection) dialogState.testSection.hidden = !active;
+  if (dialogState.testBtn) {
+    dialogState.testBtn.disabled = !active || extensionsState.busy.has(`test:${id}`);
+  }
   if (entry) {
     statusEl.append(statusAndError(entry));
     return;
@@ -905,6 +918,87 @@ async function saveSettingsFromDialog(id: string): Promise<void> {
   }
 }
 
+function buildTestSection(entry: InstalledExtension): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionTestSection' });
+  section.append(h('h3', { text: 'Test' }));
+  section.append(h('p', { class: 'hint', text: 'Send a sound.play test signal to this extension.' }));
+  const statusEl = h('p', { class: 'extensionTestStatus', role: 'status' });
+  const testBtn = h('button', {
+    class: 'btn',
+    type: 'button',
+    text: 'Test',
+    'data-extension-action': 'test',
+    'aria-label': `Send a test signal to ${entry.name}`,
+  }) as HTMLButtonElement;
+  testBtn.addEventListener('click', () => {
+    void testExtensionFromDialog(entry.id);
+  });
+  section.append(h('div', { class: 'extensionTestActions' }, testBtn), statusEl);
+  if (dialogState) {
+    dialogState.testSection = section;
+    dialogState.testBtn = testBtn;
+    dialogState.testStatusEl = statusEl;
+  }
+  return section;
+}
+
+async function testExtensionFromDialog(id: string): Promise<void> {
+  if (!dialogState || dialogState.id !== id) return;
+  if (extensionsState.busy.has(`test:${id}`)) return;
+  const entry = installedById(id);
+  if (!entry) return;
+  const statusEl = dialogState.testStatusEl;
+  const testBtn = dialogState.testBtn;
+  extensionsState.busy.add(`test:${id}`);
+  if (testBtn) {
+    testBtn.disabled = true;
+    testBtn.textContent = 'Sending…';
+  }
+  if (statusEl) {
+    statusEl.textContent = '';
+    statusEl.className = 'extensionTestStatus';
+  }
+  try {
+    const result = await window.api.testExtensionSignal(id);
+    // A late reply must not bring back an extension that was removed or replaced meanwhile.
+    const sameExtension = installedById(id) === entry;
+    if (sameExtension && result.extension) {
+      upsertInstalled(result.extension);
+      updateDetailExtension(result.extension);
+    }
+    if (result.ok) {
+      if (sameExtension) {
+        if (dialogState?.id === id && statusEl) {
+          statusEl.textContent = 'Test signal sent.';
+          statusEl.className = 'extensionTestStatus extensionTestStatusOk';
+        }
+        toast(`Test signal sent to ${result.extension?.name ?? entry.name}`);
+      }
+    } else {
+      const message = result.error.message;
+      if (dialogState?.id === id && statusEl) {
+        statusEl.textContent = `Test failed: ${message}`;
+        statusEl.className = 'extensionTestStatus extensionTestStatusBad';
+      }
+      if (sameExtension) toast(`Test failed for ${entry.name}: ${message}`, true);
+    }
+  } catch (err) {
+    const message = extensionErrorMessage(err);
+    if (dialogState?.id === id && statusEl) {
+      statusEl.textContent = `Test failed: ${message}`;
+      statusEl.className = 'extensionTestStatus extensionTestStatusBad';
+    }
+    if (installedById(id) === entry) toast(`Test failed for ${entry.name}: ${message}`, true);
+  } finally {
+    extensionsState.busy.delete(`test:${id}`);
+    if (dialogState?.id === id) {
+      if (testBtn) testBtn.textContent = 'Test';
+      paintDialogStatus();
+    }
+    renderExtensionsPage();
+  }
+}
+
 function buildRemoveSection(entry: InstalledExtension): HTMLElement {
   const section = h('section', { class: 'extensionDialogSection extensionRemoveSection' });
   section.append(h('h3', { text: 'Remove' }));
@@ -1053,6 +1147,9 @@ function buildDetailDialog(id: string): void {
     removeConfirmBtn: null,
     removeCancelBtn: null,
     removeErrorEl: null,
+    testSection: null,
+    testBtn: null,
+    testStatusEl: null,
   };
 
   dialog.append(dialogHeader(id, detail));
@@ -1087,6 +1184,7 @@ function buildDetailDialog(id: string): void {
       dialog.append(permissionsSection(detail.manifest));
       dialog.append(buildSettingsSection(detail.manifest, entry));
     }
+    if (isActiveInstalled(entry)) dialog.append(buildTestSection(entry));
     dialog.append(buildRemoveSection(entry));
   } else {
     const installBtn = h('button', {

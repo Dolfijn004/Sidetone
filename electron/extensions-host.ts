@@ -32,8 +32,8 @@ export type ExtensionHost = {
   }): Promise<ExtensionHostResult>;
   disable(id: string): Promise<ExtensionHostResult>;
   isActive(id: string): boolean;
-  /** Not connected to real sound events yet; step 4 wires this to the soundboard. */
-  emitSignal(id: string, signal: unknown): boolean;
+  /** Calls onSignal once. A synchronous throw is returned at once; a promise settles later. */
+  emitSignal(id: string, signal: unknown): ExtensionHostResult | Promise<ExtensionHostResult>;
   stopAll(): Promise<void>;
 };
 
@@ -239,19 +239,30 @@ export function createExtensionHost(
     isActive: (id) => active.has(id),
     emitSignal(id, signal) {
       const module = active.get(id);
-      if (!module?.onSignal) return false;
-      try {
-        const result = module.onSignal(signal);
-        if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
-          void Promise.resolve(result).catch((err) => {
-            log(`[extensions] signal handler for "${id}" failed: ${extensionErrorMessage(err)}`);
-          });
-        }
-        return true;
-      } catch (err) {
-        log(`[extensions] signal handler for "${id}" failed: ${extensionErrorMessage(err)}`);
-        return false;
+      if (!module) {
+        return { ok: false, error: extensionError('LOAD_FAILED', `Extension "${id}" is not loaded.`) };
       }
+      const onSignal = module.onSignal;
+      if (!onSignal) return { ok: true };
+      let result: unknown;
+      try {
+        result = onSignal(signal);
+      } catch (err) {
+        return {
+          ok: false,
+          error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
+        };
+      }
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        return Promise.resolve(result).then(
+          () => ({ ok: true as const }),
+          (err) => ({
+            ok: false as const,
+            error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
+          }),
+        );
+      }
+      return { ok: true };
     },
     async stopAll() {
       const ids = [...active.keys()];

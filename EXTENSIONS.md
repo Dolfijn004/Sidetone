@@ -147,9 +147,20 @@ file (`0.1.0` and tag `v0.1.0`).
 
 - `type` is `sound.play`.
 - `soundId`, `name` and `tags` describe the sound that played.
-- `volume` is a number from 0 to 1.
-- `source` is one of `deck`, `hotkey`, `ui`, `preview`.
+- `volume` is the effective playback volume from 0 to 1: the sound volume
+  times `soundsVolume` times `masterVolume`, clamped to that range. Fades,
+  ducking and loudness matching are not included.
+- `source` is one of `deck`, `hotkey`, `ui`, `preview`. `deck` is a press or
+  held repeat from the deck, `hotkey` is a trigger from the main process such as
+  a global hotkey, `ui` is a pad click or a 1-9 key in the window, and `preview`
+  is the pad headphone button or the editor preview. Raw TTS bytes are not a
+  library sound and send no signal.
 - `timestamp` is a whole number of milliseconds since the Unix epoch.
+
+The app sends one signal for each sound start to every extension that is on and
+ready. An extension that is off, in `error` or not loaded gets no signal. The
+signal is sent at the start of playback; the audio waits for no extension, and
+each extension gets its own copy of the signal.
 
 ## Status
 
@@ -200,7 +211,10 @@ all three are optional, so an extension without them is valid:
 damaged file cannot stop the extension from loading.
 - `export async function onDisable()` runs when the extension is turned off.
 - `export function onSignal(signal)` receives a signal such as `sound.play`.
-  This is not connected to real sound events yet; that comes in step 4.
+  It may return a promise. A synchronous throw or a rejected promise becomes
+  the last `error` of that extension, but the extension stays on and `ready`
+  and keeps receiving signals. Other extensions and the sound are not blocked;
+  an asynchronous handler runs in the background.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
 with an error object above, and the toggle goes back to off (`enabled: false`).
@@ -211,6 +225,20 @@ function that never finishes is stopped by a timeout and also becomes an error.
 Turning an extension off always stops it and removes it from the active host,
 even when `onDisable` fails.
 
+A signal failure on a ready extension is stored in its `error` field with code
+`LOAD_FAILED` and kept across a restart. The card and detail view show `Ready`
+with `Last error: ...` below it. The last error stays across a restart until
+the extension is turned off or enabled again.
+
+## Test button
+
+The detail view of an installed extension that is on and `ready` has a `Test`
+button. It sends one test signal to that extension only: `type` is `sound.play`,
+`soundId` is `test`, `name` is `Test`, `tags` is `[]`, `volume` is `0.8`,
+`source` is `ui`, and `timestamp` is the current time. The button shows briefly
+whether the signal was delivered or which error came back. It waits at most
+5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last error.
+
 ## Storage and behavior
 
 - Installed extensions live in `extensions.json` in the Sidetone user data
@@ -218,7 +246,8 @@ even when `onDisable` fails.
   installed extensions and a top-level `choicesByExtensionId` object that keeps
   per-sound choices per extension id. Each installed record keeps `id`, `name`,
   `description`, `version`, `enabled`, `installedAt`, `source` (`repo`,
-  `releaseTag`, `asset`, `sha256`), the last `status`, the optional `error`, a
+  `releaseTag`, `asset`, `sha256`), the last `status`, the optional `error`
+  (for an `error` status or the last signal error of a `ready` extension), a
   `settings` object with the saved form values, and a `choices` copy for that
   extension. `choicesByExtensionId` is the lasting copy: it stays when the
   extension is removed and is restored on a later reinstall. Old files without

@@ -862,6 +862,12 @@ async function fetchMissingArtwork(): Promise<void> {
   }
 }
 
+/** Global hotkeys and other triggers from the main process arrive here. */
+export function handleMainTrigger(id: string): void {
+  const sound = state.lib.sounds.find((entry) => entry.id === id);
+  if (sound) void trigger(sound, 'hotkey');
+}
+
 export async function boot(): Promise<void> {
   try {
     state.lib = await window.api.getLibrary();
@@ -948,10 +954,7 @@ export async function boot(): Promise<void> {
   void backfillDurations();
   void fetchMissingArtwork();
 
-  window.api.onTrigger((id) => {
-    const sound = state.lib.sounds.find((entry) => entry.id === id);
-    if (sound) void trigger(sound);
-  });
+  window.api.onTrigger(handleMainTrigger);
   window.api.onRecordToggle(() => toggleRecording());
   console.log(
     `ready: ${state.lib.sounds.length} sounds, ${state.devices.length} audio devices, board output "${boardSel.selectedOptions[0]?.text ?? ''}"`,

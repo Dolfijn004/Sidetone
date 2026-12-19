@@ -15,6 +15,8 @@ const api = {
   saveExtensionSettings: (id: string, settings: Record<string, unknown>) =>
     ipcRenderer.invoke('extensions:saveSettings', id, settings),
   removeExtension: (id: string) => ipcRenderer.invoke('extensions:remove', id),
+  emitExtensionSignal: (signal: unknown) => ipcRenderer.invoke('extensions:signal', signal),
+  testExtensionSignal: (id: string) => ipcRenderer.invoke('extensions:testSignal', id),
   getDeck: () => ipcRenderer.invoke('deck:get'),
   setDeckEnabled: (enabled: boolean) => ipcRenderer.invoke('deck:setEnabled', enabled),
   setDeckControl: (kind: string, index: number, soundId: string) =>

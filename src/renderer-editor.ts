@@ -59,6 +59,7 @@ import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
 import { closeBackup, closePack, closeProfile } from './renderer-sharing.js';
 import { closeTts, resetTtsState } from './renderer-tts.js';
+import { signalSoundPlay } from './extension-signals.js';
 import type { PlaybackMode, Sound, SoundOutput } from './types.js';
 
 // ------------------------------------------------------------------- editor
@@ -318,6 +319,7 @@ async function beginPreview(
     redrawWaveIfEditing();
     return;
   }
+  signalSoundPlay(source, 'preview', state.lib.settings);
   syncPreviewChange(sound, 'start');
   redrawWaveIfEditing();
   refreshTransportUi();
