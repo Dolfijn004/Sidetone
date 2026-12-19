@@ -25,6 +25,7 @@ import {
   coversDir,
   fileExists,
   getLibrary,
+  getLibraryRevision,
   getWin,
   log,
   slug,
@@ -659,29 +660,44 @@ export function registerLinkIpc(deps: LinkIpcDeps): void {
   ipcMain.handle('sounds:artwork', async () => {
     if (artworkBusy) return [];
     const library = getLibrary();
-    const pending = library.sounds.filter((sound) => needsArtwork(sound));
+    const pending = library.sounds
+      .filter((sound) => needsArtwork(sound))
+      .map((sound) => ({ id: sound.id, sourceUrl: sound.sourceUrl }));
     if (!pending.length) return [];
     // Only fetch with a downloader that is already on this PC; a library scan
     // must never start a yt-dlp download by itself.
     const exe = path.join(binDir(), ytDlpTarget().file);
     if (!fileExists(exe)) return [];
     artworkBusy = true;
+    const revision = getLibraryRevision();
     const updated: Sound[] = [];
     const seen = new Map<string, string>();
     try {
-      for (const sound of pending) {
-        const url = httpUrl(sound.sourceUrl);
+      for (const item of pending) {
+        const url = httpUrl(item.sourceUrl);
         if (!url) continue;
-        let file = seen.get(url) ?? '';
-        if (!file) {
+        let file = '';
+        if (seen.has(url)) {
+          file = seen.get(url) ?? '';
+        } else {
           file = await fetchArtworkCover(exe, url);
           seen.set(url, file);
         }
+        // A restore swaps the whole library. Artwork from this scan belongs to
+        // the old one, so drop it even when a sound id happens to match.
+        if (getLibraryRevision() !== revision) return [];
         if (!file) continue;
+        // Read the sound again: an edit or delete may have replaced it during
+        // the fetch above.
+        const sound = getLibrary().sounds.find((entry) => entry.id === item.id);
+        if (!sound || sound.cover) continue;
         sound.cover = file;
         updated.push(sound);
       }
-      if (updated.length) await persist(false);
+      if (updated.length) {
+        await persist(false);
+        if (getLibraryRevision() !== revision) return [];
+      }
     } finally {
       artworkBusy = false;
     }

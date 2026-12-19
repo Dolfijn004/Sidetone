@@ -818,15 +818,16 @@ export async function grantAccess(): Promise<void> {
 
 /** Linked tracks without a cover get the site's image; effects keep their icon. */
 async function fetchMissingArtwork(): Promise<void> {
+  const current = state.lib;
   try {
     const updated = await window.api.fetchArtwork();
-    if (!updated.length) return;
+    // A restore replaces the library while the scan runs; its result is stale.
+    if (!updated.length || state.lib !== current) return;
     for (const entry of updated) {
       const sound = state.lib.sounds.find((item) => item.id === entry.id);
       if (sound && entry.cover) sound.cover = entry.cover;
     }
     renderAll();
-    deckState.panel?.render();
   } catch {
     /* artwork is optional; the plain icon and card stay */
   }

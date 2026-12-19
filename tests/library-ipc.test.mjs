@@ -473,6 +473,7 @@ test('automatic backups save the whole library, rotate, list and restore', async
       hotkey: 'Control+Alt+7',
       favorite: true,
       cover: coverName,
+      sourceUrl: 'https://www.youtube.com/watch?v=abc123',
     });
     await invoke('library:setScenes', ['Taunts']);
     currentDeck = {
@@ -490,6 +491,7 @@ test('automatic backups save the whole library, rotate, list and restore', async
     assert.equal(parsed.manifest.sounds.length, 1);
     assert.equal(parsed.manifest.sounds[0].hotkey, 'Control+Alt+7');
     assert.equal(parsed.manifest.sounds[0].cover, coverName);
+    assert.equal(parsed.manifest.sounds[0].sourceUrl, 'https://www.youtube.com/watch?v=abc123');
     assert.deepEqual(parsed.covers.get(coverName), Buffer.from('cover bytes', 'utf8'));
     assert.deepEqual(parsed.manifest.collections, ['Taunts']);
     assert.deepEqual(
@@ -532,6 +534,7 @@ test('automatic backups save the whole library, rotate, list and restore', async
     assert.equal(getLibrary().sounds[0].name, 'Air horn 4');
     assert.equal(getLibrary().sounds[0].hotkey, 'Control+Alt+7');
     assert.equal(getLibrary().sounds[0].cover, coverName);
+    assert.equal(getLibrary().sounds[0].sourceUrl, 'https://www.youtube.com/watch?v=abc123');
     assert.equal(getLibrary().sounds[0].favorite, true);
     assert.deepEqual(getLibrary().scenes, ['Taunts']);
     assert.deepEqual(fs.readFileSync(path.join(userData, 'covers', coverName)), Buffer.from('cover bytes', 'utf8'));

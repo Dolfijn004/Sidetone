@@ -85,6 +85,7 @@ export function clearLibraryCaches(): void {
   libraryCacheState.generation += 1;
   peaks.clear();
   coverCache.clear();
+  deckState.panel?.invalidateCovers();
 }
 
 /** Cover art is stored beside the library; load each file once per session. */

@@ -113,6 +113,8 @@ export type DeckPanel = {
   applyState(state: DeckSnapshot): void;
   /** A volume slider changed outside the deck; forget the deck's mute memory. */
   externalVolume(target?: 'sounds' | 'master'): void;
+  /** Drops loaded covers and in-flight reads after a restore or import. */
+  invalidateCovers(): void;
   /** Stops timers and listeners when the page goes away. */
   destroy(): void;
 };
@@ -504,6 +506,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
   // null, so the key falls back to its icon instead of retrying on every sync.
   const coverArts = new Map<string, CanvasImageSource | null>();
   const coverPending = new Set<string>();
+  let coverGeneration = 0;
   async function loadCoverArt(file: string): Promise<CanvasImageSource | null> {
     if (ctx.coverArt) return ctx.coverArt(file);
     if (typeof Image === 'undefined' || typeof window.api?.readCover !== 'function') return null;
@@ -521,13 +524,16 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     if (coverArts.has(file)) return coverArts.get(file) ?? null;
     if (!coverPending.has(file)) {
       coverPending.add(file);
+      const generation = coverGeneration;
       void loadCoverArt(file)
         .then((art) => {
+          if (generation !== coverGeneration) return;
           coverArts.set(file, art);
           coverPending.delete(file);
           if (!transient.destroyed) sync();
         })
         .catch(() => {
+          if (generation !== coverGeneration) return;
           coverArts.set(file, null);
           coverPending.delete(file);
         });
@@ -1885,6 +1891,11 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     externalVolume(target?: 'sounds' | 'master'): void {
       if (transient.destroyed) return;
       noteExternalVolume(target);
+    },
+    invalidateCovers(): void {
+      coverGeneration += 1;
+      coverArts.clear();
+      coverPending.clear();
     },
     destroy,
   };

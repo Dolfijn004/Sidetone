@@ -48,3 +48,32 @@ test('a cover that cannot be read falls back to the emoji icon', async () => {
   assert.ok(dom.drawCalls.includes('📣'), 'the sound keeps its own icon');
   assert.ok(dom.drawCalls.includes('Air horn'));
 });
+
+test('clearing the cover cache reads a cover again after a restore', async () => {
+  let art = null;
+  let asked = 0;
+  const sounds = [{ ...SOUNDS[0], cover: 'cover-0123456789ab.jpg' }];
+  const { dom, panel } = await openDeck({
+    board: AJAZZ,
+    sounds,
+    context: {
+      coverArt: async () => {
+        asked += 1;
+        return art;
+      },
+    },
+  });
+  await settle();
+  assert.equal(asked, 1);
+  assert.equal(dom.drawCalls.includes('DRAWIMAGE'), false, 'a failed cover keeps the icon');
+
+  art = { width: 64, height: 64 };
+  panel.invalidateCovers();
+  panel.render();
+  await settle();
+  assert.equal(asked, 2, 'the cleared cache asks for the cover again');
+  dom.drawCalls.length = 0;
+  panel.render();
+  assert.ok(dom.drawCalls.includes('DRAWIMAGE'), 'the restored cover shows on the key');
+  assert.equal(dom.drawCalls.includes('📣'), false, 'the emoji is replaced by the restored cover');
+});
