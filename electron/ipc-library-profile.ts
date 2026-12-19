@@ -19,6 +19,7 @@ import {
 import { normalizeLibrary, normalizeSettings, normalizeSound } from './library-state.js';
 import type { DeckController } from './deck.js';
 import type { Library, Settings, Sound } from '../src/shared/helpers.js';
+import { libraryTagList } from '../src/shared/tags.js';
 import { adoptCovers, availableCover, type AdoptedCovers, type CoverIpcContext } from './ipc-library-covers.js';
 import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
@@ -254,6 +255,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       exportedAt: new Date().toISOString(),
       settings: backupLibrary.settings as unknown as Record<string, unknown>,
       collections: [...backupLibrary.scenes],
+      tags: libraryTagList(backupLibrary.tags, backupLibrary.sounds),
       sounds,
     };
     return restoreParsedProfile(
@@ -335,6 +337,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         version: 1,
         sounds,
         scenes: sceneNames,
+        tags: libraryTagList(parsed.manifest.tags, parsed.manifest.sounds),
         settings,
       });
       // Bump before the write so an undo cannot splice an old sound into the new

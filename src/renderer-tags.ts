@@ -3,9 +3,11 @@ import { h, save, state } from './renderer-core.js';
 import { renderGrid } from './renderer-library.js';
 import {
   cleanTagName,
-  libraryTags,
   MAX_TAGS_PER_SOUND,
+  mergeTagLists,
+  normalizeTagList,
   normalizeTags,
+  sortedLibraryTags,
   soundHasTag,
   TAG_MAX_LENGTH,
   tagKey,
@@ -32,16 +34,22 @@ function targetSounds(): Sound[] {
   return state.lib.sounds.filter((sound) => dialogState!.ids.has(sound.id));
 }
 
-/** The selected sound or sounds in words, e.g. "this sound" or "3 selected sounds". */
-function targetWords(count: number): string {
-  return count === 1 ? 'this sound' : `${count} selected sounds`;
-}
-
-/** The status line after taking a tag off some or all of the selected sounds. */
-function removalMessage(tag: string, removed: number, total: number): string {
+/** The status line after unchecking a tag on some or all of the selected sounds. */
+function uncheckMessage(tag: string, removed: number, total: number): string {
   if (total === 1) return `Removed “${tag}” from this sound.`;
   if (removed >= total) return `Removed “${tag}” from ${total} selected sounds.`;
   return `Removed “${tag}” from ${removed} of ${total} selected sounds.`;
+}
+
+/** The status line after Remove takes a tag out of the library and every sound. */
+function libraryRemovalMessage(tag: string, sounds: number): string {
+  if (sounds <= 0) return `Removed tag “${tag}” from the library.`;
+  return `Removed tag “${tag}” from the library and ${sounds} sound${sounds === 1 ? '' : 's'}.`;
+}
+
+/** Every tag the dialog and filter menu show, sorted A-Z. */
+function allLibraryTags(): string[] {
+  return sortedLibraryTags(state.lib.tags, state.lib.sounds);
 }
 
 /** The screen reader name of a tag checkbox for the current selection. */
@@ -58,13 +66,18 @@ function setStatus(message: string, bad = false): void {
   dialogState.statusEl.textContent = message;
 }
 
+function focusRowControl(row: Element | null | undefined): void {
+  const control = (row?.querySelector('.tagToggle') ?? row?.querySelector('.tagRenameInput')) as HTMLElement | null;
+  // No preventScroll: the row must come into view when the tag list scrolls.
+  control?.focus();
+}
+
 function focusTagRow(key: string): void {
   if (!dialogState) return;
   const row = [...dialogState.listEl.querySelectorAll('.tagRow')].find(
     (entry) => entry.getAttribute('data-tag-key') === key,
   );
-  // No preventScroll: the row must come into view when the tag list scrolls.
-  (row?.querySelector('.tagToggle') as HTMLElement | null)?.focus();
+  focusRowControl(row);
 }
 
 type AddTagResult = {
@@ -83,11 +96,21 @@ function addTagToTargets(raw: string, targets: readonly Sound[]): AddTagResult {
   if (!key) return { added: 0, limit: 0, canonical: '' };
 
   let canonical = cleaned;
-  for (const sound of state.lib.sounds) {
-    const found = (sound.tags ?? []).find((tag) => tagKey(tag) === key);
-    if (found) {
-      canonical = found;
-      break;
+  let known = false;
+  for (const tag of state.lib.tags ?? []) {
+    if (tagKey(tag) !== key) continue;
+    canonical = tag;
+    known = true;
+    break;
+  }
+  if (!known) {
+    for (const sound of state.lib.sounds) {
+      const found = (sound.tags ?? []).find((tag) => tagKey(tag) === key);
+      if (found) {
+        canonical = found;
+        known = true;
+        break;
+      }
     }
   }
 
@@ -107,7 +130,15 @@ function addTagToTargets(raw: string, targets: readonly Sound[]): AddTagResult {
     sound.tags = [...tags, canonical];
     added += 1;
   }
-  if (added) save();
+  // A new tag joins the library tag list as soon as it is put on a sound.
+  let listChanged = false;
+  if (added || known) {
+    const before = normalizeTagList(state.lib.tags);
+    const next = mergeTagLists(before, [canonical]);
+    listChanged = next.length !== before.length || next.some((tag, index) => tag !== before[index]);
+    if (listChanged) state.lib.tags = next;
+  }
+  if (added || listChanged) save();
   return { added, limit, canonical };
 }
 
@@ -131,8 +162,32 @@ function removeTagFromTargets(name: string, targets: readonly Sound[]): number {
 type RenameTagResult = { ok: boolean; message: string };
 
 /**
- * Rename a tag everywhere in the library. Renaming to another existing tag is
- * refused instead of merging two tags by accident.
+ * Remove a tag from the library tag list and from every sound.
+ * Returns how many sounds had the tag.
+ */
+function removeTagFromLibrary(name: string): { sounds: number } {
+  const key = tagKey(name);
+  if (!key) return { sounds: 0 };
+  const globalBefore = normalizeTagList(state.lib.tags);
+  const globalAfter = globalBefore.filter((tag) => tagKey(tag) !== key);
+  const listChanged = globalAfter.length !== globalBefore.length;
+  if (listChanged) state.lib.tags = globalAfter;
+  let sounds = 0;
+  for (const sound of state.lib.sounds) {
+    const before = normalizeTags(sound.tags);
+    const after = before.filter((tag) => tagKey(tag) !== key);
+    if (after.length !== before.length) {
+      sound.tags = after;
+      sounds += 1;
+    }
+  }
+  if (listChanged || sounds) save();
+  return { sounds };
+}
+
+/**
+ * Rename a tag everywhere in the library, including the global tag list.
+ * Renaming to another existing tag is refused instead of merging two tags by accident.
  */
 function renameTagInLibrary(oldName: string, rawNewName: string): RenameTagResult {
   const oldKey = tagKey(oldName);
@@ -140,22 +195,40 @@ function renameTagInLibrary(oldName: string, rawNewName: string): RenameTagResul
   const newKey = tagKey(next);
   if (!oldKey) return { ok: false, message: 'That tag no longer exists.' };
   if (!newKey) return { ok: false, message: 'Type a tag name first.' };
-  if (!state.lib.sounds.some((sound) => (sound.tags ?? []).some((tag) => tagKey(tag) === oldKey))) {
+  const globalBefore = normalizeTagList(state.lib.tags);
+  const inList = globalBefore.some((tag) => tagKey(tag) === oldKey);
+  const onSounds = state.lib.sounds.some((sound) =>
+    (sound.tags ?? []).some((tag) => tagKey(tag) === oldKey),
+  );
+  if (!inList && !onSounds) {
     return { ok: false, message: 'That tag no longer exists.' };
   }
 
   if (newKey !== oldKey) {
-    let clash = '';
-    for (const sound of state.lib.sounds) {
-      const found = (sound.tags ?? []).find((tag) => tagKey(tag) === newKey);
-      if (found) {
-        clash = found;
-        break;
+    let clash = globalBefore.find((tag) => tagKey(tag) === newKey) ?? '';
+    if (!clash) {
+      for (const sound of state.lib.sounds) {
+        const found = (sound.tags ?? []).find((tag) => tagKey(tag) === newKey);
+        if (found) {
+          clash = found;
+          break;
+        }
       }
     }
     if (clash) {
       return { ok: false, message: `A tag named “${clash}” already exists.` };
     }
+  }
+
+  let listChanged = false;
+  const globalAfter = normalizeTagList(
+    inList
+      ? globalBefore.map((tag) => (tagKey(tag) === oldKey ? next : tag))
+      : [...globalBefore, next],
+  );
+  if (globalAfter.join('\u0000') !== globalBefore.join('\u0000')) {
+    state.lib.tags = globalAfter;
+    listChanged = true;
   }
 
   let changed = 0;
@@ -180,7 +253,7 @@ function renameTagInLibrary(oldName: string, rawNewName: string): RenameTagResul
     const to = tagFilterKey(next);
     state.filters = state.filters.map((key) => (key === from ? to : key));
   }
-  if (changed) save();
+  if (changed || listChanged) save();
   return { ok: true, message: `Renamed tag to “${next}”.` };
 }
 
@@ -193,9 +266,9 @@ function renderTagList(): void {
   }
   const list = dialogState.listEl;
   list.replaceChildren();
-  // Show every tag in the library, sorted exactly like the filter menu, so a
-  // tag made on another sound can be checked here without typing it again.
-  const tags = libraryTags(state.lib.sounds);
+  // Show every tag in the library tag list, sorted exactly like the filter menu,
+  // so a tag with no sounds yet stays visible and can be checked or removed.
+  const tags = allLibraryTags();
   if (!tags.length) {
     list.append(
       h('p', {
@@ -290,7 +363,7 @@ function renderTagList(): void {
       const have = current.filter((sound) => soundHasTag(sound.tags, tag)).length;
       if (have === current.length) {
         const removed = removeTagFromTargets(tag, current);
-        if (removed) setStatus(removalMessage(tag, removed, current.length));
+        if (removed) setStatus(uncheckMessage(tag, removed, current.length));
       } else {
         const result = addTagToTargets(tag, current);
         if (result.added) {
@@ -307,8 +380,9 @@ function renderTagList(): void {
       renderGrid();
       renderTagList();
       if (!dialogState) return;
-      const stillPresent = libraryTags(state.lib.sounds).some((entry) => tagKey(entry) === key);
-      if (stillPresent) focusTagRow(key);
+      // Unchecking never deletes the tag, so its row stays in the list.
+      const stillListed = allLibraryTags().some((entry) => tagKey(entry) === key);
+      if (stillListed) focusTagRow(key);
       else dialogState.input.focus({ preventScroll: true });
     };
 
@@ -356,47 +430,38 @@ function renderTagList(): void {
       renderTagList();
     });
 
-    // A library tag that none of the selected sounds have cannot be removed.
+    // Remove deletes the tag from the library and from every sound, even when
+    // none of the selected sounds have it.
+    const libraryUse = state.lib.sounds.filter((sound) => soundHasTag(sound.tags, tag)).length;
+    const usageWords =
+      libraryUse === 0
+        ? 'not used by any sound'
+        : `used by ${libraryUse} sound${libraryUse === 1 ? '' : 's'}`;
     const removeBtn = h('button', {
       class: 'tagRowBtn danger',
       type: 'button',
       text: 'Remove',
-      disabled: count === 0 ? true : undefined,
-      title:
-        count === 0
-          ? targets.length === 1
-            ? `This sound does not have “${tag}”`
-            : `None of the ${targets.length} selected sounds have “${tag}”`
-          : `Remove “${tag}” from ${targetWords(targets.length)}`,
-      'aria-label':
-        count === 0
-          ? targets.length === 1
-            ? `Remove tag “${tag}” (not on this sound)`
-            : `Remove tag “${tag}” (not on any of the ${targets.length} selected sounds)`
-          : `Remove tag “${tag}” from ${targetWords(targets.length)}`,
+      title: `Remove “${tag}” from the library (${usageWords})`,
+      'aria-label': `Remove tag “${tag}” from the library (${usageWords})`,
     }) as HTMLButtonElement;
     removeBtn.addEventListener('click', () => {
       if (!dialogState) return;
-      const current = targetSounds();
-      const rowAt = libraryTags(state.lib.sounds).findIndex((entry) => tagKey(entry) === key);
-      const removed = removeTagFromTargets(tag, current);
-      if (removed) setStatus(removalMessage(tag, removed, current.length));
+      const rowAt = allLibraryTags().findIndex((entry) => tagKey(entry) === key);
+      const result = removeTagFromLibrary(tag);
+      setStatus(libraryRemovalMessage(tag, result.sounds));
       renderGrid();
       renderTagList();
       if (!dialogState) return;
-      const stillPresent = libraryTags(state.lib.sounds).some((entry) => tagKey(entry) === key);
-      if (stillPresent) {
-        // The tag is still used by other sounds: stay on its row.
-        focusTagRow(key);
-        return;
-      }
       // Move focus to the next row (or the new last row), not back to the top.
       const rows = [...dialogState.listEl.querySelectorAll('.tagRow')];
-      const nextToggle = rows.length
-        ? (rows[Math.min(Math.max(rowAt, 0), rows.length - 1)].querySelector('.tagToggle') as HTMLElement | null)
+      const nextRow = rows.length
+        ? rows[Math.min(Math.max(rowAt, 0), rows.length - 1)]
         : null;
-      if (nextToggle) nextToggle.focus();
-      else dialogState.input.focus({ preventScroll: true });
+      if (nextRow && (nextRow.querySelector('.tagToggle') || nextRow.querySelector('.tagRenameInput'))) {
+        focusRowControl(nextRow);
+      } else {
+        dialogState.input.focus({ preventScroll: true });
+      }
     });
 
     list.append(
@@ -501,12 +566,12 @@ export function openTagEditor(
   const addRow = h('div', { class: 'tagAddRow' }, input, addBtn);
   const addHint = h('p', {
     class: 'hint tagDialogHint',
-    text: `Check a tag to put it on the selected sounds and uncheck it to take it off. A dash means only some of them have it. Type a name above to make a new tag. Up to ${MAX_TAGS_PER_SOUND} tags per sound, ${TAG_MAX_LENGTH} characters each.`,
+    text: `Check a tag to put it on the selected sounds and uncheck it to take it off. An unchecked tag stays in your list until you remove it. A dash means only some of them have it. Type a name above to make a new tag. Up to ${MAX_TAGS_PER_SOUND} tags per sound, ${TAG_MAX_LENGTH} characters each.`,
   });
   const listEl = h('div', { class: 'tagList' });
   const renameHint = h('p', {
     class: 'hint tagDialogHint',
-    text: 'Rename changes the tag everywhere in your library. Remove only changes the selected sounds.',
+    text: 'Rename changes the tag everywhere in your library. Remove deletes the tag from your library and from every sound.',
   });
   const statusEl = h('p', {
     class: 'tagStatus',

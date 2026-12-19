@@ -95,6 +95,8 @@ export type Library = {
   version: number;
   sounds: Sound[];
   scenes: string[];
+  /** Every tag the library knows, including tags that no sound uses right now. */
+  tags: string[];
   settings: Settings;
 };
 

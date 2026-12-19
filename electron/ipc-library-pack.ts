@@ -2,6 +2,7 @@ import { app, dialog, ipcMain } from 'electron';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Sound } from '../src/shared/helpers.js';
+import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
 import {
   createPack,
   MAX_PACK_BYTES,
@@ -79,6 +80,10 @@ export function registerPackIpc(ctx: PackIpcContext): void {
       collections: selected
         ? ctx.getLibrary().scenes.filter((scene) => usedScenes.has(scene))
         : ctx.getLibrary().scenes,
+      // A full export carries every library tag, including ones no sound uses.
+      tags: selected
+        ? libraryTagList(undefined, sounds)
+        : libraryTagList(ctx.getLibrary().tags, exportSounds),
       sounds,
     };
     await fsp.writeFile(filePath, createPack(manifest, audio, covers));
@@ -209,11 +214,19 @@ export function registerPackIpc(ctx: PackIpcContext): void {
         collections.push(name);
       }
     }
-    if (created.length) await ctx.persist(false);
+    if (created.length) {
+      const library = ctx.getLibrary();
+      library.tags = mergeTagLists(
+        library.tags,
+        manifest.tags,
+        ...created.map((sound) => sound.tags),
+      );
+      await ctx.persist(false);
+    }
     const destination = mode === 'keep' ? 'their pack collections' : collection || 'the main list';
     ctx.log(
       `[pack] imported ${created.length} sounds into ${destination} (${skipped} skipped, ${collections.length} new collections)`,
     );
-    return { created, skipped, collections };
+    return { created, skipped, collections, tags: [...ctx.getLibrary().tags] };
   });
 }

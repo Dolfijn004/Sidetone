@@ -5,6 +5,7 @@ import { addCoverTo, type CoverIpcContext } from './ipc-library-covers.js';
 import { profileSoundFrom } from './ipc-library-shared.js';
 import type { DeckController } from './deck.js';
 import type { Library } from '../src/shared/helpers.js';
+import { libraryTagList } from '../src/shared/tags.js';
 
 export type ProfileBundle = {
   manifest: ProfileManifest;
@@ -62,6 +63,7 @@ export async function bundleCurrentProfile(
       exportedAt,
       settings: library.settings as unknown as Record<string, unknown>,
       collections: [...library.scenes],
+      tags: libraryTagList(library.tags, snapshot),
       sounds,
       deck,
     },

@@ -46,6 +46,13 @@ test('the fingerprint follows sounds, collections, settings and the deck', () =>
   const renamedTag = clone();
   renamedTag.sounds[0].tags = ['Other'];
   assert.notEqual(stateFingerprint(withTags), stateFingerprint(renamedTag));
+  const withLibraryTags = clone();
+  withLibraryTags.tags = ['Standby'];
+  assert.notEqual(
+    stateFingerprint(base),
+    stateFingerprint(withLibraryTags),
+    'a change in the library tag list triggers a new backup, even with no sound using the tag',
+  );
   const louder = clone();
   louder.settings.masterVolume = 0.5;
   assert.notEqual(stateFingerprint(base), stateFingerprint(louder));

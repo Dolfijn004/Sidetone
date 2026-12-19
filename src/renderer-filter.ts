@@ -2,6 +2,7 @@ import type { SoundFilterChoice } from './filter.js';
 import { FILTER_OPTIONS, hasActiveFilters, libraryTagFilters } from './filter.js';
 import { clearFilterBtn, filterBtn, filterState, h, searchInput, state } from './renderer-core.js';
 import { renderGrid } from './renderer-library.js';
+import { sortedLibraryTags } from './shared/tags.js';
 
 export function setFilter(choice: SoundFilterChoice): void {
   // One filter at a time for now. The state list and matchesFilters already
@@ -75,7 +76,7 @@ export function openFilterMenu(): void {
     if (option.key === 'all') menu.append(h('div', { class: 'padMenuSep', role: 'separator' }));
   }
 
-  const tagFilters = libraryTagFilters(state.lib.sounds);
+  const tagFilters = libraryTagFilters(sortedLibraryTags(state.lib.tags, state.lib.sounds));
   if (tagFilters.length) {
     menu.append(h('div', { class: 'padMenuSep', role: 'separator' }));
     const headingId = 'filterTagsHeading';

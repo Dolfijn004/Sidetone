@@ -18,8 +18,8 @@ export function tagKey(value: unknown): string {
   return typeof value === 'string' ? value.trim().toLowerCase() : '';
 }
 
-/** Clean a tag list: trim, drop empties, merge case-insensitive duplicates and cap the count. */
-export function normalizeTags(value: unknown): string[] {
+/** Clean a library-wide tag list: trim, drop empties and merge duplicates without case. */
+export function normalizeTagList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>();
   const tags: string[] = [];
@@ -29,9 +29,43 @@ export function normalizeTags(value: unknown): string[] {
     if (!key || seen.has(key)) continue;
     seen.add(key);
     tags.push(tag);
-    if (tags.length >= MAX_TAGS_PER_SOUND) break;
   }
   return tags;
+}
+
+/** Clean a tag list: trim, drop empties, merge case-insensitive duplicates and cap the count. */
+export function normalizeTags(value: unknown): string[] {
+  return normalizeTagList(value).slice(0, MAX_TAGS_PER_SOUND);
+}
+
+/** Merge tag lists without duplicates; the first spelling found for a tag wins. */
+export function mergeTagLists(...lists: readonly (readonly string[] | undefined)[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const list of lists) {
+    for (const raw of list ?? []) {
+      const tag = cleanTagName(raw);
+      const key = tagKey(tag);
+      if (key && !byKey.has(key)) byKey.set(key, tag);
+    }
+  }
+  return [...byKey.values()];
+}
+
+/**
+ * The library tag list: the saved global tags plus any tag still on a sound.
+ * An old library without a saved list gets every tag its sounds use.
+ */
+export function libraryTagList(
+  globalTags: unknown,
+  sounds: readonly { tags?: readonly string[] }[],
+): string[] {
+  return mergeTagLists(normalizeTagList(globalTags), ...sounds.map((sound) => sound.tags));
+}
+
+function sortTagNames(tags: readonly string[]): string[] {
+  return [...tags].sort(
+    (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b),
+  );
 }
 
 export function soundHasTag(tags: readonly string[] | undefined, tag: string): boolean {
@@ -40,19 +74,20 @@ export function soundHasTag(tags: readonly string[] | undefined, tag: string): b
 }
 
 /**
- * Every distinct tag in the library, sorted A-Z without regard to case.
+ * Every tag the library knows, sorted A-Z without regard to case. This includes
+ * global tags that no sound uses right now.
+ */
+export function sortedLibraryTags(
+  tags: readonly string[] | undefined,
+  sounds: readonly { tags?: readonly string[] }[],
+): string[] {
+  return sortTagNames(libraryTagList(tags, sounds));
+}
+
+/**
+ * Every distinct tag found on the sounds, sorted A-Z without regard to case.
  * The first spelling found is kept when two sounds differ only by case.
  */
 export function libraryTags(sounds: readonly { tags?: readonly string[] }[]): string[] {
-  const byKey = new Map<string, string>();
-  for (const sound of sounds) {
-    for (const raw of sound.tags ?? []) {
-      const tag = cleanTagName(raw);
-      const key = tagKey(tag);
-      if (key && !byKey.has(key)) byKey.set(key, tag);
-    }
-  }
-  return [...byKey.values()].sort(
-    (a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }) || a.localeCompare(b),
-  );
+  return sortTagNames(libraryTagList(undefined, sounds));
 }

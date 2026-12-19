@@ -1,4 +1,4 @@
-import { libraryTags, soundHasTag, tagKey } from './shared/tags.js';
+import { soundHasTag, tagKey } from './shared/tags.js';
 import type { Sound } from './types.js';
 
 /** One built-in filter option that can narrow the shown sounds. */
@@ -43,23 +43,23 @@ export function tagFilterName(key: SoundFilterKey): string {
   return isTagFilter(key) ? key.slice(TAG_FILTER_PREFIX.length) : '';
 }
 
-/** The tag choices for the menu, taken from the library and sorted A-Z. */
-export function libraryTagFilters(sounds: readonly Sound[]): { key: TagFilterKey; label: string }[] {
-  return libraryTags(sounds).map((label) => ({ key: tagFilterKey(label), label }));
+/** The tag choices for the menu, taken from the sorted library tag list. */
+export function libraryTagFilters(tags: readonly string[]): { key: TagFilterKey; label: string }[] {
+  return tags.map((label) => ({ key: tagFilterKey(label), label }));
 }
 
-export function filterLabel(key: SoundFilterKey, sounds: readonly Sound[] = []): string {
+export function filterLabel(key: SoundFilterKey, tags: readonly string[] = []): string {
   if (isTagFilter(key)) {
     const wanted = tagFilterName(key);
     if (!wanted) return '';
-    return libraryTags(sounds).find((tag) => tagKey(tag) === wanted) ?? wanted;
+    return tags.find((tag) => tagKey(tag) === wanted) ?? wanted;
   }
   return FILTER_OPTIONS.find((option) => option.key === key)?.label ?? '';
 }
 
 /** A short label for the filter button, e.g. "Favorites" or "tag “funny”". */
-export function filterDescription(key: SoundFilterKey, sounds: readonly Sound[] = []): string {
-  const label = filterLabel(key, sounds);
+export function filterDescription(key: SoundFilterKey, tags: readonly string[] = []): string {
+  const label = filterLabel(key, tags);
   if (!label) return '';
   return isTagFilter(key) ? `tag “${label}”` : label;
 }
@@ -91,12 +91,12 @@ export function matchesFilters(sound: Sound, filters: readonly SoundFilterKey[])
   return true;
 }
 
-/** Drop tag filters whose tag no longer exists on any sound in the library. */
+/** Drop tag filters whose tag is no longer in the library tag list. */
 export function pruneTagFilters(
   filters: readonly SoundFilterKey[],
-  sounds: readonly Sound[],
+  tags: readonly string[],
 ): SoundFilterKey[] {
-  const present = new Set(libraryTags(sounds).map(tagKey));
+  const present = new Set(tags.map(tagKey));
   return filters.filter((key) => !isTagFilter(key) || present.has(tagFilterName(key)));
 }
 

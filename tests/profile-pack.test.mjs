@@ -99,6 +99,20 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   assert.deepEqual(parsed.hotkeyConflicts, []);
 });
 
+test('a profile carries the library tag list with unused tags and old profiles migrate', () => {
+  const withList = parseProfile(
+    createProfile(profileManifest({ tags: [' Unused ', 'unused', 'Live', '', 7, 'Funny'] }), new Map()),
+  );
+  assert.deepEqual(withList.manifest.tags, ['Unused', 'Live', 'Funny'], 'unused tags travel and sound tags join once');
+
+  const old = parseProfile(createProfile(profileManifest(), new Map()));
+  assert.deepEqual(old.manifest.tags, ['Funny', 'Live'], 'an old profile without a tag list derives it from its sounds');
+
+  const many = Array.from({ length: 12 }, (_, index) => `Tag ${index + 1}`);
+  const cleaned = parseProfile(createProfile(profileManifest({ tags: [` ${'x'.repeat(30)} `, ...many] }), new Map()));
+  assert.deepEqual(cleaned.manifest.tags.slice(0, 13), ['x'.repeat(24), ...many], 'the library list is cleaned and not capped');
+});
+
 test('a profile cleans tags and old profiles without tags still load', () => {
   const cleaned = parseProfile(
     createProfile(

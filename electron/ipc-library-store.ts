@@ -51,7 +51,7 @@ export function ensureDirs(): void {
   fs.mkdirSync(coversDir(), { recursive: true });
 }
 
-let library: Library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+let library: Library = { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() };
 let libraryRevision = 0;
 let deck: DeckController | null = null;
 let win: BrowserWindow | null = null;
@@ -127,7 +127,7 @@ export function loadLibrary(): void {
       /* try the backup next */
     }
   }
-  library = { version: 1, sounds: [], scenes: [], settings: defaultSettings() };
+  library = { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() };
 }
 
 export function writeLibrarySync(): void {

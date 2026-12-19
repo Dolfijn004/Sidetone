@@ -70,7 +70,13 @@ export type LibraryImportTarget =
   | { mode: 'main' }
   | { mode: 'collection'; collection: string };
 
-export type LibraryImportResult = { created: Sound[]; skipped: number; collections: string[] };
+export type LibraryImportResult = {
+  created: Sound[];
+  skipped: number;
+  collections: string[];
+  /** The library tag list after the import, including unused tags carried by the pack. */
+  tags: string[];
+};
 
 export type LibraryExportResult = { path: string; count: number; missing: number };
 
@@ -128,6 +134,7 @@ export type FlushPayload = {
   deletedIds: string[];
   settings: Settings;
   scenes: string[];
+  tags: string[];
 };
 
 export type TtsVoice = {
@@ -335,6 +342,7 @@ export interface Api {
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;
   setScenes(scenes: string[]): Promise<SaveResult>;
+  setTags(tags: string[]): Promise<SaveResult>;
   importFiles(): Promise<ImportResult>;
   importBuffers(items: { name: string; data: Uint8Array }[]): Promise<ImportResult>;
   /** The local path of a file dropped from the operating system. */

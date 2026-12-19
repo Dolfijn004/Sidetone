@@ -1,6 +1,7 @@
 import * as fsp from 'node:fs/promises';
 import { inflateRawSync } from 'node:zlib';
 import { finite, text } from '../src/shared/helpers.js';
+import { libraryTagList } from '../src/shared/tags.js';
 import { COVER_FILE_RE, parsePackedSound, type PackedSound } from './sound-fields.js';
 
 /**
@@ -28,6 +29,8 @@ export type PackManifest = {
   app: string;
   exportedAt: string;
   collections: string[];
+  /** The library tag list carried by the pack; old packs have none and derive it from sounds. */
+  tags: string[];
   sounds: PackSound[];
 };
 
@@ -345,6 +348,7 @@ function readManifest(raw: unknown): PackManifest {
     app: text(value.app, 'Sidetone', 80),
     exportedAt: text(value.exportedAt, '', 40),
     collections,
+    tags: libraryTagList(value.tags, sounds),
     sounds,
   };
 }

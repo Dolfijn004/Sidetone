@@ -1,5 +1,5 @@
 import { hasActiveFilters, matchesFilters, pruneTagFilters } from './filter.js';
-import { normalizeTags } from './shared/tags.js';
+import { normalizeTags, sortedLibraryTags } from './shared/tags.js';
 import { analyzeChannels } from './loudness.js';
 import { deckState, emptyEl, engine, formatClock, gridEl, h, libCountEl, libraryState, loadCover, metaEl, newCollectionBtn, playLength, save, scenesEl, searchInput, settingsLibraryCountEl, state, statusEl, syncFilterUi, toast } from './renderer-core.js';
 import { deleteSound, openEditor, relinkSound, renderEditor } from './renderer-editor.js';
@@ -971,8 +971,8 @@ export function renderGrid(): void {
   const scroll = gridEl.scrollTop;
   const focusedPad = (document.activeElement as HTMLElement | null)?.closest('.pad') as HTMLElement | null;
   const focusedId = focusedPad?.dataset.id;
-  // A tag that no longer exists on any sound cannot stay the active filter.
-  const nextFilters = pruneTagFilters(state.filters, state.lib.sounds);
+  // A tag that is no longer in the library tag list cannot stay the active filter.
+  const nextFilters = pruneTagFilters(state.filters, sortedLibraryTags(state.lib.tags, state.lib.sounds));
   if (nextFilters.length !== state.filters.length) state.filters = nextFilters;
   const sounds = visibleSounds();
   const visible = new Set(sounds.map((sound) => sound.id));

@@ -78,6 +78,7 @@ function seed(sounds, settings = {}) {
     version: 1,
     sounds,
     scenes: ['Taunts'],
+    tags: [],
     settings: { ...core.state.lib.settings, sortBy: 'default', ...settings },
   };
   core.state.scene = 'all';

@@ -74,6 +74,22 @@ test('a shared pack round-trips sound metadata, collections and favorites', () =
   assert.deepEqual(parsed.audio.get('airhorn.wav'), Buffer.from('pretend audio'));
 });
 
+test('a shared pack carries the library tag list with unused tags and old packs migrate', () => {
+  const withList = parsePack(
+    createPack(packManifest({ tags: [' Unused ', 'unused', 'Live', '', 7, 'Funny'] }), new Map()),
+  );
+  assert.deepEqual(withList.manifest.tags, ['Unused', 'Live', 'Funny'], 'unused tags travel and sound tags join once');
+
+  const old = parsePack(createPack(packManifest(), new Map()));
+  assert.deepEqual(old.manifest.tags, ['Funny', 'Live'], 'an old pack without a tag list derives it from its sounds');
+
+  const many = Array.from({ length: 12 }, (_, index) => `Tag ${index + 1}`);
+  const cleaned = parsePack(
+    createPack(packManifest({ tags: [` ${'x'.repeat(30)} `, ...many] }), new Map()),
+  );
+  assert.deepEqual(cleaned.manifest.tags.slice(0, 13), ['x'.repeat(24), ...many], 'the library list is cleaned and not capped');
+});
+
 test('a shared pack cleans tags and keeps at most eight per sound', () => {
   const parsed = parsePack(
     createPack(

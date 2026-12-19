@@ -17,9 +17,13 @@ import {
 } from '../dist/renderer/filter.js';
 import {
   cleanTagName,
+  libraryTagList,
   libraryTags,
   MAX_TAGS_PER_SOUND,
+  mergeTagLists,
+  normalizeTagList,
   normalizeTags,
+  sortedLibraryTags,
   soundHasTag,
   TAG_MAX_LENGTH,
   tagKey,
@@ -98,22 +102,48 @@ test('soundHasTag and libraryTags compare without case, keep the first spelling 
   assert.deepEqual(tags, ['alpha', 'beta', 'Zebra']);
 });
 
+test('normalizeTagList cleans without a count cap and the library list migrates old libraries', () => {
+  assert.deepEqual(normalizeTagList(null), []);
+  assert.deepEqual(normalizeTagList('not a list'), []);
+  const many = Array.from({ length: 12 }, (_, index) => `T${index + 1}`);
+  assert.deepEqual(normalizeTagList(['  Live ', 'live', 'FUNNY', '', 7, ...many]), [
+    'Live',
+    'FUNNY',
+    ...many,
+  ]);
+  assert.deepEqual(mergeTagLists(['One', 'two'], ['TWO', ' three ']), ['One', 'two', 'three']);
+
+  const sounds = [{ tags: ['Zebra', 'alpha'] }, { tags: ['ALPHA', ' beta '] }, {}];
+  assert.deepEqual(libraryTagList(undefined, sounds), ['Zebra', 'alpha', 'beta'], 'old libraries collect tags from sounds');
+  assert.deepEqual(libraryTagList(['Unused', 'alpha'], sounds), ['Unused', 'alpha', 'Zebra', 'beta']);
+  assert.deepEqual(
+    sortedLibraryTags(['Unused', 'alpha'], sounds),
+    ['alpha', 'beta', 'Unused', 'Zebra'],
+    'unused global tags are listed and sorted with the rest',
+  );
+  assert.deepEqual(sortedLibraryTags(undefined, sounds), ['alpha', 'beta', 'Zebra']);
+});
+
 test('the tag section lists library tags sorted and tag filters match case-insensitively', () => {
   const tagged = { ...base, tags: ['Taunt', 'Loud'] };
   const lower = { ...base, id: 'b', tags: ['taunt', 'funny'] };
   const plain = { ...base, id: 'c' };
   const sounds = [tagged, lower, plain];
+  const tags = ['Unused', 'Taunt', 'Loud', 'funny'];
+  const sorted = sortedLibraryTags(tags, sounds);
 
   assert.equal(tagFilterKey('  Taunt  '), 'tag:taunt');
   assert.equal(tagFilterName('tag:taunt'), 'taunt');
   assert.equal(tagFilterName('favorites'), '');
   assert.deepEqual(
-    libraryTagFilters(sounds).map((entry) => [entry.key, entry.label]),
+    libraryTagFilters(sorted).map((entry) => [entry.key, entry.label]),
     [
       ['tag:funny', 'funny'],
       ['tag:loud', 'Loud'],
       ['tag:taunt', 'Taunt'],
+      ['tag:unused', 'Unused'],
     ],
+    'global tags with no sounds stay in the sorted tag section',
   );
   assert.deepEqual(
     FILTER_OPTIONS.map((option) => option.key),
@@ -127,17 +157,25 @@ test('the tag section lists library tags sorted and tag filters match case-insen
   assert.equal(hasActiveFilters(['tag:taunt']), true);
   assert.equal(hasActiveFilters(['tag:']), false);
   assert.equal(matchesFilters(plain, ['tag:']), true, 'an empty tag filter is ignored');
-  assert.equal(filterLabel('tag:taunt', sounds), 'Taunt');
-  assert.equal(filterLabel('tag:MISSING', sounds), 'MISSING');
-  assert.equal(filterDescription('tag:taunt', sounds), 'tag “Taunt”');
-  assert.equal(filterDescription('favorites', sounds), 'Favorites');
+  assert.equal(filterLabel('tag:taunt', sorted), 'Taunt');
+  assert.equal(filterLabel('tag:MISSING', sorted), 'MISSING');
+  assert.equal(filterDescription('tag:taunt', sorted), 'tag “Taunt”');
+  assert.equal(filterDescription('favorites', sorted), 'Favorites');
   assert.equal(filterCountText(1, 2), '1 of 2');
 });
 
-test('tag filters are dropped when their tag vanishes from the library', () => {
+test('tag filters stay while the tag is in the library list and drop when it is removed', () => {
   const tagged = { ...base, tags: ['Live'] };
-  assert.deepEqual(pruneTagFilters(['favorites', 'tag:live'], [tagged]), ['favorites', 'tag:live']);
-  assert.deepEqual(pruneTagFilters(['favorites', 'tag:live'], [base]), ['favorites']);
+  assert.deepEqual(pruneTagFilters(['favorites', 'tag:live'], sortedLibraryTags(['Live'], [tagged])), [
+    'favorites',
+    'tag:live',
+  ]);
+  assert.deepEqual(
+    pruneTagFilters(['favorites', 'tag:live'], sortedLibraryTags(['Live'], [base])),
+    ['favorites', 'tag:live'],
+    'a tag with zero sounds stays selectable while it is in the global list',
+  );
+  assert.deepEqual(pruneTagFilters(['favorites', 'tag:live'], ['Other']), ['favorites']);
   assert.deepEqual(pruneTagFilters(['tag:live'], []), []);
   assert.deepEqual(pruneTagFilters(['looping', 'withHotkey'], []), ['looping', 'withHotkey']);
 });
@@ -148,6 +186,8 @@ test('main and renderer copies of the tag helpers behave the same', () => {
   }
   assert.equal(mainTags.cleanTagName('  Live  '), cleanTagName('  Live  '));
   assert.equal(mainTags.tagKey('Live'), tagKey('Live'));
+  assert.deepEqual(mainTags.normalizeTagList([' One ', 'one', 'Two']), normalizeTagList([' One ', 'one', 'Two']));
+  assert.deepEqual(mainTags.libraryTagList(undefined, [{ tags: ['B', 'A'] }]), libraryTagList(undefined, [{ tags: ['B', 'A'] }]));
 });
 
 test('packaged and profile sounds carry normalized tags', () => {

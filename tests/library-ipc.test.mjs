@@ -11,7 +11,7 @@ import test, { after } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const { normalizeLibrary } = require('../dist/electron/library-state.js');
-const { createPack, PACK_FORMAT, PACK_VERSION } = require('../dist/electron/library-pack.js');
+const { createPack, parsePack, PACK_FORMAT, PACK_VERSION } = require('../dist/electron/library-pack.js');
 const { createProfile, parseProfile, PROFILE_FORMAT, PROFILE_VERSION } = require('../dist/electron/profile-pack.js');
 const { defaultSettings } = require('../dist/src/shared/helpers.js');
 
@@ -87,8 +87,10 @@ const {
   coversDir,
   getDeck,
   getLibrary,
+  loadLibrary,
   setDeck,
   setLibrary,
+  setWin,
   soundHashes,
   soundsDir,
 } = require('../dist/electron/ipc-library-store.js');
@@ -249,6 +251,7 @@ test('library:importPack reads real Buffers and stores audio and covers', async 
         app: 'Sidetone',
         exportedAt: '2026-12-17T12:00:00.000Z',
         collections: ['Packed'],
+        tags: [' Standby ', 'standby'],
         sounds: [packSound({ cover: coverName, tags: [' Pack ', 'pack', 'Funny'] })],
       },
       new Map([['pack-horn.wav', audio]]),
@@ -264,6 +267,7 @@ test('library:importPack reads real Buffers and stores audio and covers', async 
     assert.equal(result.created.length, 1);
     assert.equal(result.skipped, 0);
     assert.deepEqual(result.collections, ['Shared']);
+    assert.deepEqual(result.tags, ['Standby', 'Pack', 'Funny'], 'the pack brings its unused library tags');
     const [created] = result.created;
     assert.equal(created.scene, 'Shared');
     assert.equal(created.cover, coverName);
@@ -274,9 +278,11 @@ test('library:importPack reads real Buffers and stores audio and covers', async 
     assert.deepEqual(library.scenes, ['Shared']);
     assert.equal(library.sounds.length, 1);
     assert.equal(library.sounds[0].id, created.id);
+    assert.deepEqual(library.tags, ['Standby', 'Pack', 'Funny'], 'the library tag list includes the pack tags');
     assert.deepEqual(library.sounds[0].tags, ['Pack', 'Funny']);
     const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
     assert.deepEqual(onDisk.sounds[0].tags, ['Pack', 'Funny'], 'tags are written to library.json');
+    assert.deepEqual(onDisk.tags, ['Standby', 'Pack', 'Funny'], 'the library tag list is written to library.json');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -307,7 +313,58 @@ test('library:importPack accepts an old pack without tags', async () => {
     assert.equal(result.created[0].name, 'Old horn');
     assert.deepEqual(result.created[0].tags, []);
     assert.deepEqual(getLibrary().sounds[0].tags, []);
+    assert.deepEqual(result.tags, []);
+    assert.deepEqual(getLibrary().tags, []);
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('library:export carries the library tag list in full exports and sound tags in selected exports', async () => {
+  const root = freshData();
+  const originalSave = electronMock.dialog.showSaveDialog;
+  setWin({});
+  try {
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'One.wav', data: new Uint8Array([1, 2, 3]) },
+      { name: 'Two.wav', data: new Uint8Array([4, 5, 6]) },
+    ]);
+    const [one, two] = imported.created;
+    await invoke('library:patchSound', { ...one, tags: ['Funny', 'Live'] });
+    await invoke('library:patchSound', { ...two, tags: ['Funny'] });
+    await invoke('library:setTags', ['Funny', 'Live', 'Standby']);
+
+    const fullPath = path.join(documents, 'full-export.sbpack');
+    const saveCalls = [];
+    electronMock.dialog.showSaveDialog = async (_win, options) => {
+      saveCalls.push(options);
+      return { canceled: false, filePath: fullPath };
+    };
+    const full = await invoke('library:export');
+    assert.equal(full.path, fullPath);
+    assert.equal(full.count, 2);
+    assert.equal(saveCalls[0].title, 'Export Sidetone library');
+    const fullParsed = parsePack(fs.readFileSync(fullPath));
+    assert.equal(fullParsed.manifest.sounds.length, 2);
+    assert.deepEqual(fullParsed.manifest.tags, ['Funny', 'Live', 'Standby'], 'a full export keeps tags no sound uses');
+    assert.deepEqual(fullParsed.manifest.sounds.find((sound) => sound.name === 'One').tags, ['Funny', 'Live']);
+    assert.deepEqual(fullParsed.manifest.sounds.find((sound) => sound.name === 'Two').tags, ['Funny']);
+
+    const selectedPath = path.join(documents, 'selected-export.sbpack');
+    electronMock.dialog.showSaveDialog = async (_win, options) => {
+      saveCalls.push(options);
+      return { canceled: false, filePath: selectedPath };
+    };
+    const selected = await invoke('library:export', { ids: [two.id] });
+    assert.equal(selected.path, selectedPath);
+    assert.equal(selected.count, 1);
+    assert.equal(saveCalls[1].title, 'Export selected sounds');
+    const selectedParsed = parsePack(fs.readFileSync(selectedPath));
+    assert.deepEqual(selectedParsed.manifest.sounds.map((sound) => sound.name), ['Two']);
+    assert.deepEqual(selectedParsed.manifest.tags, ['Funny'], 'a selected export carries the tags on its sounds');
+  } finally {
+    setWin(null);
+    electronMock.dialog.showSaveDialog = originalSave;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -319,6 +376,7 @@ test('profile:restore replaces the library with real audio and cover Buffers', a
     const cover = Buffer.from('profile cover bytes', 'utf8');
     const coverName = 'cover-abcdefabcdef.webp';
     const manifest = profileManifest({
+      tags: [' Standby ', 'standby'],
       sounds: [{ ...profileManifest().sounds[0], file: 'restored.wav', cover: coverName }],
     });
     const profile = createProfile(
@@ -336,6 +394,7 @@ test('profile:restore replaces the library with real audio and cover Buffers', a
     const [sound] = result.library.sounds;
     assert.equal(sound.id, 'restored-sound');
     assert.deepEqual(result.library.scenes, ['Restored']);
+    assert.deepEqual(result.library.tags, ['Standby', 'Funny', 'Live'], 'the profile restores unused library tags too');
     assert.equal(result.library.settings.masterVolume, 0.5);
     assert.equal(sound.cover, coverName);
     assert.deepEqual(sound.tags, ['Funny', 'Live'], 'profile tags come back');
@@ -344,6 +403,7 @@ test('profile:restore replaces the library with real audio and cover Buffers', a
     const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
     assert.equal(onDisk.sounds[0].id, 'restored-sound');
     assert.deepEqual(onDisk.sounds[0].tags, ['Funny', 'Live']);
+    assert.deepEqual(onDisk.tags, ['Standby', 'Funny', 'Live']);
     assert.equal(fs.existsSync(path.join(userData, 'backups')), true);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -364,7 +424,109 @@ test('profile:restore accepts an old profile without tags', async () => {
     const result = await invoke('profile:restore', { path: profilePath });
     assert.equal(result.restored, 1);
     assert.deepEqual(result.library.sounds[0].tags, []);
+    assert.deepEqual(result.library.tags, []);
     assert.equal(result.library.sounds[0].name, 'Restored horn');
+
+    // A profile with tags on sounds but no library tag list migrates on restore.
+    const migrated = createProfile(
+      { ...manifest, sounds: [{ ...manifest.sounds[0], file: 'migrated.wav' }] },
+      new Map([['migrated.wav', Buffer.from([3, 5, 7])]]),
+    );
+    const migratedPath = path.join(documents, 'migrated.sbprofile');
+    await fsp.writeFile(migratedPath, migrated);
+    const restored = await invoke('profile:restore', { path: migratedPath });
+    assert.equal(restored.restored, 1);
+    assert.deepEqual(restored.library.sounds[0].tags, ['Funny', 'Live']);
+    assert.deepEqual(restored.library.tags, ['Funny', 'Live'], 'tags from the sounds fill the new library list');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the library tag list is saved, survives a restart and old library files migrate', async () => {
+  const root = freshData();
+  try {
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'Horn.wav', data: new Uint8Array([1, 2, 3]) },
+    ]);
+    const [sound] = imported.created;
+    await invoke('library:patchSound', { ...sound, tags: ['Live'] });
+    assert.deepEqual(getLibrary().tags, ['Live'], 'a tag on a patched sound joins the library list');
+    await invoke('library:setTags', ['Live', 'Unused', 'unused']);
+    assert.deepEqual(getLibrary().tags, ['Live', 'Unused'], 'setTags cleans duplicates and keeps unused tags');
+
+    // Uncheck the tag on its only sound: the tag stays in the global list.
+    await invoke('library:patchSound', { ...sound, tags: [] });
+    await invoke('library:setTags', ['Live', 'Unused']);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.deepEqual(onDisk.sounds[0].tags, []);
+    assert.deepEqual(onDisk.tags, ['Live', 'Unused'], 'unused tags are written to library.json');
+
+    // Simulate a restart: load the saved library again.
+    setLibrary(normalizeLibrary({}));
+    loadLibrary();
+    assert.deepEqual(getLibrary().tags, ['Live', 'Unused'], 'unused tags come back after a restart');
+    assert.deepEqual(getLibrary().sounds[0].tags, []);
+
+    // An old library.json without a tag list gets every tag its sounds use.
+    fs.writeFileSync(
+      path.join(userData, 'library.json'),
+      JSON.stringify({
+        version: 1,
+        sounds: [
+          { id: 'old-1', name: 'Old one', file: 'old.wav', tags: [' Live ', 'live', 'FUNNY'] },
+          { id: 'old-2', name: 'Old two', file: 'old2.wav', tags: ['funny', 'Party'] },
+        ],
+        scenes: ['Old'],
+        settings: {},
+      }),
+      'utf8',
+    );
+    loadLibrary();
+    assert.deepEqual(getLibrary().tags, ['Live', 'FUNNY', 'Party'], 'old library files migrate without duplicates');
+    assert.deepEqual(getLibrary().sounds[0].tags, ['Live', 'FUNNY']);
+    assert.deepEqual(getLibrary().sounds[1].tags, ['funny', 'Party']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('library:flushSync keeps unused tags and unchecking on close', async () => {
+  const root = freshData();
+  try {
+    const imported = await invoke('sounds:importBuffers', [
+      { name: 'Horn.wav', data: new Uint8Array([5, 6, 7]) },
+    ]);
+    const [sound] = imported.created;
+    await invoke('library:patchSound', { ...sound, tags: ['Live'] });
+    await invoke('library:setTags', ['Live']);
+
+    const flush = handlers.get('library:flushSync');
+    const event = { returnValue: undefined };
+    flush(event, {
+      sounds: [{ ...getLibrary().sounds[0], tags: [] }],
+      deletedIds: [],
+      settings: getLibrary().settings,
+      scenes: getLibrary().scenes,
+      tags: ['Live', 'Unused'],
+    });
+    assert.equal(event.returnValue, true);
+    assert.deepEqual(getLibrary().sounds[0].tags, []);
+    assert.deepEqual(getLibrary().tags, ['Live', 'Unused']);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.deepEqual(onDisk.sounds[0].tags, [], 'the last-chance save writes the unchecked sound');
+    assert.deepEqual(onDisk.tags, ['Live', 'Unused'], 'the last-chance save writes the unused tag');
+
+    const next = { returnValue: undefined };
+    flush(next, {
+      sounds: [{ ...getLibrary().sounds[0], tags: ['Fresh'] }],
+      deletedIds: [],
+      settings: getLibrary().settings,
+      scenes: getLibrary().scenes,
+      tags: ['Unused'],
+    });
+    assert.equal(next.returnValue, true);
+    assert.deepEqual(getLibrary().tags, ['Unused', 'Fresh'], 'a flushed sound tag joins the library list');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -494,6 +656,71 @@ test('an undo token is final after a backup restore', async () => {
   }
 });
 
+test('backup:restore brings back unused tags and migrates a safety copy without a tag list', async () => {
+  const root = freshData();
+  try {
+    await invoke('library:setTags', ['Old', 'Old unused']);
+    const backupDir = path.join(userData, 'backups', 'restore-manual-tags');
+    await fsp.mkdir(path.join(backupDir, 'sounds'), { recursive: true });
+    await fsp.writeFile(
+      path.join(backupDir, 'library.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          sounds: [
+            { id: 'backup-sound', name: 'Backup horn', file: 'backup-horn.wav', tags: ['Funny', 'Live'] },
+          ],
+          scenes: ['Backup'],
+          tags: ['Standby', 'funny'],
+          settings: {},
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await fsp.writeFile(path.join(backupDir, 'sounds', 'backup-horn.wav'), Buffer.from([9, 8, 7]));
+    const restored = await invoke('backup:restore', { path: backupDir });
+    assert.equal(restored.restored, 1);
+    assert.deepEqual(getLibrary().sounds[0].tags, ['Funny', 'Live']);
+    assert.deepEqual(
+      getLibrary().tags,
+      ['Standby', 'funny', 'Live'],
+      'a manual backup restore keeps unused tags and first spellings',
+    );
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.deepEqual(onDisk.tags, ['Standby', 'funny', 'Live']);
+
+    const oldDir = path.join(userData, 'backups', 'restore-old-format');
+    await fsp.mkdir(path.join(oldDir, 'sounds'), { recursive: true });
+    await fsp.writeFile(
+      path.join(oldDir, 'library.json'),
+      JSON.stringify(
+        {
+          version: 1,
+          sounds: [
+            { id: 'old-sound', name: 'Old horn', file: 'old-horn.wav', tags: [' Party ', 'party', 'FUNNY'] },
+          ],
+          scenes: [],
+          settings: {},
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    await fsp.writeFile(path.join(oldDir, 'sounds', 'old-horn.wav'), Buffer.from([4, 3, 2]));
+    const migrated = await invoke('backup:restore', { path: oldDir });
+    assert.equal(migrated.restored, 1);
+    assert.deepEqual(migrated.library.sounds[0].tags, ['Party', 'FUNNY']);
+    assert.deepEqual(migrated.library.tags, ['Party', 'FUNNY'], 'an old safety copy collects tags from its sounds');
+    const oldDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.deepEqual(oldDisk.tags, ['Party', 'FUNNY']);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('automatic backups save the whole library, rotate, list and restore', async () => {
   const root = freshData();
   try {
@@ -534,6 +761,8 @@ test('automatic backups save the whole library, rotate, list and restore', async
       tags: ['  Taunts ', 'taunts', 'Live'],
     });
     assert.deepEqual(getLibrary().sounds[0].tags, ['Taunts', 'Live'], 'patched tags are cleaned');
+    assert.deepEqual(getLibrary().tags, ['Taunts', 'Live'], 'patched tags join the library tag list');
+    await invoke('library:setTags', ['Taunts', 'Live', 'Standby']);
     await invoke('library:setScenes', ['Taunts']);
     currentDeck = {
       page: 1,
@@ -552,6 +781,7 @@ test('automatic backups save the whole library, rotate, list and restore', async
     assert.equal(parsed.manifest.sounds[0].cover, coverName);
     assert.equal(parsed.manifest.sounds[0].sourceUrl, 'https://www.youtube.com/watch?v=abc123');
     assert.deepEqual(parsed.manifest.sounds[0].tags, ['Taunts', 'Live'], 'tags travel in the automatic backup');
+    assert.deepEqual(parsed.manifest.tags, ['Taunts', 'Live', 'Standby'], 'the library tag list travels in the automatic backup');
     assert.deepEqual(parsed.covers.get(coverName), Buffer.from('cover bytes', 'utf8'));
     assert.deepEqual(parsed.manifest.collections, ['Taunts']);
     assert.deepEqual(
@@ -597,6 +827,7 @@ test('automatic backups save the whole library, rotate, list and restore', async
     assert.equal(getLibrary().sounds[0].sourceUrl, 'https://www.youtube.com/watch?v=abc123');
     assert.equal(getLibrary().sounds[0].favorite, true);
     assert.deepEqual(getLibrary().sounds[0].tags, ['Taunts', 'Live'], 'tags come back with a backup restore');
+    assert.deepEqual(getLibrary().tags, ['Taunts', 'Live', 'Standby'], 'unused library tags come back with a backup restore');
     assert.deepEqual(getLibrary().scenes, ['Taunts']);
     assert.deepEqual(fs.readFileSync(path.join(userData, 'covers', coverName)), Buffer.from('cover bytes', 'utf8'));
     assert.equal(restoredDecks.length, 1, 'the Deck pages came back with the backup');

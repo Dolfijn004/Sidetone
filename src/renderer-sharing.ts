@@ -219,6 +219,7 @@ export async function runPackImport(): Promise<void> {
         state.lib.scenes.push(collection);
       }
     }
+    state.lib.tags = Array.isArray(result.tags) ? result.tags : state.lib.tags ?? [];
     for (const sound of result.created) adoptSound(sound);
     if (!result.created.length) {
       packStatusEl.textContent = result.skipped

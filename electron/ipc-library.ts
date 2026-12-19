@@ -2,6 +2,7 @@ import { app, clipboard, ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { normalizeSettings, normalizeSound } from './library-state.js';
+import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
 import type { Settings, Sound } from '../src/shared/helpers.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeckIpc } from './ipc-library-deck.js';
@@ -76,6 +77,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     if (index < 0) return { hotkeyFailures: getLastHotkeyFailures() };
     const previous = library.sounds[index];
     library.sounds[index] = sound;
+    // A tag that arrives on a sound always joins the library tag list.
+    library.tags = mergeTagLists(library.tags, sound.tags);
     return { hotkeyFailures: await persist(previous.hotkey !== sound.hotkey) };
   });
 
@@ -97,6 +100,13 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     library.scenes = Array.isArray(incoming)
       ? incoming.filter((scene): scene is string => typeof scene === 'string')
       : [];
+    return { hotkeyFailures: await persist(false) };
+  });
+
+  ipcMain.handle('library:setTags', async (_event, incoming: unknown) => {
+    const library = getLibrary();
+    // Keep any tag that a sound still carries, so the list never loses it.
+    library.tags = libraryTagList(incoming, library.sounds);
     return { hotkeyFailures: await persist(false) };
   });
 
@@ -150,6 +160,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         deletedIds?: unknown;
         settings?: unknown;
         scenes?: unknown;
+        tags?: unknown;
       };
       const library = getLibrary();
       if (Array.isArray(value.deletedIds)) {
@@ -177,6 +188,9 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
       }
       if (Array.isArray(value.scenes)) {
         library.scenes = value.scenes.filter((scene): scene is string => typeof scene === 'string');
+      }
+      if (value.tags !== undefined) {
+        library.tags = libraryTagList(value.tags, library.sounds);
       }
       writeLibrarySync();
       event.returnValue = true;

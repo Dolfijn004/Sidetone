@@ -3,6 +3,7 @@ import type { DeckPanel } from './deck.js';
 import { filterCountText, filterDescription, hasActiveFilters, type SoundFilterKey } from './filter.js';
 import { renderGrid, renderStatus } from './renderer-library.js';
 import { refreshDevices, updateRouteSummary } from './renderer-routing.js';
+import { sortedLibraryTags } from './shared/tags.js';
 import { defaultSettings } from './types.js';
 import type { BackupInfo, Library, LibraryPackInfo, ProfileInfo, Settings, Sound, UpdateState } from './types.js';
 
@@ -57,7 +58,7 @@ export const engine = new AudioEngine(async (file) => {
 /** The deck card in Settings; null until the window is ready to draw it. */
 
 export const state = {
-  lib: { version: 1, sounds: [], scenes: [], settings: defaultSettings() } as Library,
+  lib: { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
   view: 'sounds' as 'sounds' | 'deck' | 'routing' | 'settings',
   scene: 'all',
@@ -106,7 +107,8 @@ export function syncFilterUi(visibleCount: number, totalCount: number): void {
   clearFilterBtn.hidden = !active;
   filterBtn.classList.toggle('active', active);
   filterBtn.setAttribute('aria-expanded', String(Boolean(filterState.menu)));
-  const labels = state.filters.map((key) => filterDescription(key, state.lib.sounds)).filter(Boolean);
+  const tags = sortedLibraryTags(state.lib.tags, state.lib.sounds);
+  const labels = state.filters.map((key) => filterDescription(key, tags)).filter(Boolean);
   const label = active && labels.length ? `Filter sounds: ${labels.join(', ')}` : 'Filter sounds';
   filterBtn.setAttribute('aria-label', label);
   filterBtn.title = label;
@@ -547,6 +549,7 @@ export const lastSent = {
   sounds: new Map<string, string>(),
   settings: '',
   scenes: '',
+  tags: '',
 };
 
 export function cancelSaveTimer(): void {
@@ -560,6 +563,7 @@ export function markLibrarySynced(): void {
   for (const sound of state.lib.sounds) lastSent.sounds.set(sound.id, JSON.stringify(sound));
   lastSent.settings = JSON.stringify(state.lib.settings);
   lastSent.scenes = JSON.stringify(state.lib.scenes);
+  lastSent.tags = JSON.stringify(state.lib.tags ?? []);
 }
 
 export function save(): void {
@@ -611,6 +615,13 @@ export async function flushSave(): Promise<void> {
       lastSent.scenes = scenes;
     }
 
+    const tags = JSON.stringify(state.lib.tags ?? []);
+    if (tags !== lastSent.tags) {
+      const result = await window.api.setTags(state.lib.tags ?? []);
+      failures = result?.hotkeyFailures ?? failures;
+      lastSent.tags = tags;
+    }
+
     if (failures) state.hotkeyFailures = failures;
   } catch (err) {
     toast(`Could not save: ${(err as Error).message}`, true);
@@ -633,7 +644,13 @@ export function flushOnUnload(): void {
     const alive = new Set(state.lib.sounds.map((sound) => sound.id));
     const deletedIds = [...lastSent.sounds.keys()].filter((id) => !alive.has(id));
     const sounds = state.lib.sounds.filter((sound) => lastSent.sounds.get(sound.id) !== JSON.stringify(sound));
-    window.api.flushSync({ sounds, deletedIds, settings: state.lib.settings, scenes: state.lib.scenes });
+    window.api.flushSync({
+      sounds,
+      deletedIds,
+      settings: state.lib.settings,
+      scenes: state.lib.scenes,
+      tags: state.lib.tags ?? [],
+    });
   } catch {
     /* the app is closing */
   }

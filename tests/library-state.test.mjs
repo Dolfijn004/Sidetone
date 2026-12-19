@@ -168,6 +168,26 @@ test('tags are cleaned, deduplicated and capped when a library loads', () => {
   });
   assert.deepEqual(library.sounds[0].tags, ['Live', 'Funny']);
   assert.deepEqual(library.sounds[1].tags, [], 'an old library sound works without tags');
+  assert.deepEqual(library.tags, ['Live', 'Funny'], 'an old library gets every tag its sounds use');
+});
+
+test('the library tag list keeps unused tags, cleans duplicates and is not capped at eight', () => {
+  const many = Array.from({ length: 12 }, (_, index) => `Tag ${index + 1}`);
+  const library = normalizeLibrary({
+    sounds: [
+      { id: 'one', name: 'One', tags: ['Live'] },
+      { id: 'two', name: 'Two', tags: ['live', 'Newest'] },
+    ],
+    tags: ['  Unused  ', 'unused', 'LIVE', '', 7, ...many],
+  });
+  assert.deepEqual(library.tags, ['Unused', 'LIVE', ...many, 'Newest']);
+  assert.equal(library.tags.includes('live'), false, 'LIVE already covers live');
+  assert.equal(library.tags.includes('Live'), false, 'the saved spelling wins from the global list');
+  assert.deepEqual(library.sounds[1].tags, ['live', 'Newest'], 'sound tags keep their own spelling');
+
+  const empty = normalizeLibrary({ sounds: [{ id: 'one', tags: ['Only'] }], tags: [] });
+  assert.deepEqual(empty.tags, ['Only'], 'tags on a sound always join the library list');
+  assert.deepEqual(normalizeLibrary({ tags: 'not a list' }).tags, []);
 });
 
 test('a cover with a path or a wrong extension is dropped', () => {
@@ -179,7 +199,7 @@ test('a cover with a path or a wrong extension is dropped', () => {
 
 test('a library file with wrong parts becomes a usable library', () => {
   const library = normalizeLibrary(null);
-  assert.deepEqual(library, { version: 1, sounds: [], scenes: [], settings: defaultSettings() });
+  assert.deepEqual(library, { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() });
 
   const raw = normalizeLibrary({
     version: 99,
@@ -191,11 +211,13 @@ test('a library file with wrong parts becomes a usable library', () => {
   assert.equal(raw.version, 1);
   assert.deepEqual(raw.sounds.map((sound) => sound.id), ['a', 'b']);
   assert.deepEqual(raw.scenes, ['Taunts', 'Music']);
+  assert.deepEqual(raw.tags, []);
   assert.equal(raw.settings.soundsVolume, 0.5);
   assert.equal('extra' in raw, false);
 
   const bad = normalizeLibrary({ sounds: 'not a list', scenes: 'not a list', settings: 'nope' });
   assert.deepEqual(bad.sounds, []);
   assert.deepEqual(bad.scenes, []);
+  assert.deepEqual(bad.tags, []);
   assert.deepEqual(bad.settings, defaultSettings());
 });

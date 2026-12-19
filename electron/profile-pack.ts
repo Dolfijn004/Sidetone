@@ -3,6 +3,7 @@ import { normalizeDeckProfile, type DeckProfile } from './deck-actions.js';
 import { createZip, MAX_PACK_BYTES, readZip, readZipEntryFromFile, type PackSound } from './library-pack.js';
 import { COVER_FILE_RE, parsePackedSound } from './sound-fields.js';
 import { finite, text } from '../src/shared/helpers.js';
+import { libraryTagList } from '../src/shared/tags.js';
 
 /**
  * A full profile is private to one person: sounds plus every setting, hotkey,
@@ -29,6 +30,8 @@ export type ProfileManifest = {
   exportedAt: string;
   settings: Record<string, unknown>;
   collections: string[];
+  /** The library tag list, including unused tags; old profiles derive it from sounds. */
+  tags: string[];
   sounds: ProfileSound[];
   /** The pages and folders of the deck, so a board travels with the profile. */
   deck?: DeckProfile | null;
@@ -183,6 +186,7 @@ function readManifest(raw: unknown): ProfileManifest {
     exportedAt: text(value.exportedAt, '', 40),
     settings,
     collections,
+    tags: libraryTagList(value.tags, sounds),
     sounds,
     deck: normalizeDeckProfile(value.deck),
   };

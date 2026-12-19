@@ -84,15 +84,33 @@ function sample() {
   ];
 }
 
-function seed(sounds, settings = {}) {
+function tagsOnSounds(sounds) {
+  const seen = new Set();
+  const tags = [];
+  for (const entry of sounds) {
+    for (const raw of entry.tags ?? []) {
+      const tag = raw.trim();
+      const key = tag.toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      tags.push(tag);
+    }
+  }
+  return tags;
+}
+
+function seed(sounds, settings = {}, globalTags = null) {
   tagsUi.closeTagDialog();
   core.libraryState.dismissPadMenu?.();
   core.libraryState.dismissPadMenu = null;
   filterUi.closeFilterMenu(false);
+  // Like a real library: every tag on a sound is in the global list too.
+  const allTags = tagsOnSounds([...sounds, ...(globalTags ?? []).map((tag) => ({ tags: [tag] }))]);
   core.state.lib = {
     version: 1,
     sounds,
     scenes: ['Taunts'],
+    tags: allTags,
     settings: { ...core.state.lib.settings, sortBy: 'default', ...settings },
   };
   core.state.scene = 'all';
@@ -387,6 +405,7 @@ test('the Tags button opens the editor for visible selected sounds and adds tags
   addTagThroughDialog('  New Tag  ', 'enter');
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud', 'New Tag']);
   assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party', 'New Tag']);
+  assert.equal(core.state.lib.tags.includes('New Tag'), true, 'a created tag joins the global tag list');
   assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['Funny', 'taunt'], 'hidden selected sounds are not touched');
   assert.deepEqual(inLibrary(sounds, 'drum').tags, []);
   assert.equal(tagStatus().textContent, 'Added tag “New Tag” to 2 sounds.');
@@ -422,25 +441,31 @@ test('the Tags button opens the editor for visible selected sounds and adds tags
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'New Tag']);
   assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party', 'New Tag']);
   assert.equal(tagStatus().textContent, 'Removed “Loud” from 2 selected sounds.');
-  assert.equal(tagRow('loud'), undefined, 'a tag that no sound uses leaves the list');
-  assert.equal(document.activeElement, tagInput());
+  assert.ok(tagRow('loud'), 'a tag that no sound uses stays in the library list');
+  assert.equal(tagToggle('loud').checked, false);
+  assert.equal(tagToggle('loud').indeterminate, false);
+  assert.equal(tagRow('loud').querySelector('.tagRowCount').textContent, '0 of 2');
+  assert.equal(core.state.lib.tags.includes('Loud'), true, 'the global list keeps the unused tag');
+  assert.equal(
+    document.activeElement.closest('.tagRow'),
+    tagRow('loud'),
+    'focus stays on the row because the tag remains listed',
+  );
 
-  // Remove only takes the tag off the targeted sounds; the tag stays on other sounds.
+  // Remove deletes the tag from the library list and from every sound, including
+  // sounds outside the selection.
   tagRow('taunt').querySelector('button.tagRowBtn.danger').click();
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['New Tag']);
   assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party', 'New Tag']);
-  assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['Funny', 'taunt'], 'other sounds keep their tag');
-  assert.equal(tagStatus().textContent, 'Removed “Taunt” from 1 of 2 selected sounds.');
-  assert.ok(tagRow('taunt'), 'the tag stays in the list while another sound uses it');
-  assert.equal(tagRow('taunt').querySelector('.tagRowName').textContent, 'taunt');
-  assert.equal(tagToggle('taunt').checked, false);
-  assert.equal(tagToggle('taunt').indeterminate, false);
-  assert.equal(tagRow('taunt').querySelector('.tagRowCount').textContent, '0 of 2');
-  assert.deepEqual(tagLabels(), ['Funny', 'New Tag', 'Party', 'taunt']);
+  assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['Funny'], 'Remove also takes the tag off sounds that were not selected');
+  assert.equal(core.state.lib.tags.includes('Taunt'), false, 'Remove deletes the tag from the global list');
+  assert.equal(tagStatus().textContent, 'Removed tag “Taunt” from the library and 2 sounds.');
+  assert.equal(tagRow('taunt'), undefined, 'the removed tag leaves the list');
+  assert.deepEqual(tagLabels(), ['Funny', 'Loud', 'New Tag', 'Party']);
   assert.equal(
     document.activeElement.closest('.tagRow'),
-    tagRow('taunt'),
-    'focus stays on the row while the tag remains in the list',
+    tagRow('party'),
+    'focus moves to the next row after Remove',
   );
 
   // Rename changes the spelling everywhere in the library.
@@ -454,9 +479,10 @@ test('the Tags button opens the editor for visible selected sounds and adds tags
   renameInput.dispatch('keydown', { key: 'Enter' });
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Fresh']);
   assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party', 'Fresh']);
+  assert.deepEqual(core.state.lib.tags, ['Loud', 'Funny', 'Party', 'Fresh']);
   assert.equal(tagStatus().textContent, 'Renamed tag to “Fresh”.');
   assert.equal(tagError(), false);
-  assert.deepEqual(tagLabels(), ['Fresh', 'Funny', 'Party', 'taunt']);
+  assert.deepEqual(tagLabels(), ['Fresh', 'Funny', 'Loud', 'Party']);
   assert.equal(tagToggle('fresh').checked, true);
   assert.equal(document.activeElement.closest('.tagRow'), tagRow('fresh'));
 
@@ -485,7 +511,7 @@ test('the Tags button opens the editor for visible selected sounds and adds tags
   core.tagSelectedBtn.focus({ preventScroll: true });
   core.tagSelectedBtn.click();
   assert.ok(tagDialog());
-  assert.deepEqual(tagLabels(), ['Fresh', 'Funny', 'Party', 'taunt']);
+  assert.deepEqual(tagLabels(), ['Fresh', 'Funny', 'Loud', 'Party']);
   tagDialog().querySelector('.confirmActions button').click();
   assert.equal(tagDialog(), null);
   assert.equal(document.activeElement, core.tagSelectedBtn, 'focus returns to the Tags button');
@@ -522,6 +548,7 @@ test('a single sound can be tagged from its pad menu', () => {
   assert.equal(tagStatus().textContent, 'Added tag “Solo”.');
   assert.deepEqual(tagLabels(), ['Funny', 'Loud', 'Party', 'Solo', 'Taunt']);
   assert.equal(tagToggle('solo').checked, true);
+  assert.equal(core.state.lib.tags.includes('Solo'), true);
 
   addTagThroughDialog('  taunt ');
   assert.equal(tagStatus().textContent, 'This sound already has “Taunt”.');
@@ -529,8 +556,9 @@ test('a single sound can be tagged from its pad menu', () => {
 
   tagRow('loud').querySelector('button.tagRowBtn.danger').click();
   assert.deepEqual(air.tags, ['Taunt', 'Solo']);
-  assert.equal(tagStatus().textContent, 'Removed “Loud” from this sound.');
-  assert.equal(tagRow('loud'), undefined, 'Loud was only on this sound, so it leaves the list');
+  assert.equal(tagStatus().textContent, 'Removed tag “Loud” from the library and 1 sound.');
+  assert.equal(core.state.lib.tags.includes('Loud'), false, 'Remove deletes the tag from the global list');
+  assert.equal(tagRow('loud'), undefined, 'Loud was removed from the library, so it leaves the list');
   assert.deepEqual(tagLabels(), ['Funny', 'Party', 'Solo', 'Taunt']);
   assert.equal(document.activeElement.closest('.tagRow'), tagRow('party'), 'focus moves to the next row');
   assert.equal(tagToggle('solo').checked, true);
@@ -566,11 +594,15 @@ test('tag limits: names are cut at 24 characters and a sound keeps at most 8 tag
   assert.equal(tagStatus().textContent, 'Each sound can have up to 8 tags.');
   assert.equal(tagError(), true);
   assert.equal(tagRow('one-too-many') ?? tagRow('one too many'), undefined);
+  assert.equal(core.state.lib.tags.includes('One too many'), false, 'a refused new tag is not added to the library list');
 
   tagsUi.openTagEditor(['air']);
   assert.equal(tagToggle('extra 1').checked, true);
   tagToggle('extra 1').click();
   assert.equal(air.tags.length, 7);
+  assert.ok(tagRow('extra 1'), 'unchecking keeps the tag in the list');
+  assert.equal(tagToggle('extra 1').checked, false);
+  assert.equal(core.state.lib.tags.includes('Extra 1'), true);
   addTagThroughDialog('Now room');
   assert.equal(air.tags.length, 8);
   assert.equal(tagStatus().textContent, 'Added tag “Now room”.');
@@ -662,7 +694,7 @@ test('removing the last tag clears its filter and takes the tag out of the filte
   assert.equal(core.emptyEl.hidden, true);
   assert.deepEqual(tagLabels(), ['Loud', 'Party', 'Taunt']);
   assert.equal(tagRow('funny'), undefined);
-  assert.equal(tagStatus().textContent, 'Removed “Funny” from this sound.');
+  assert.equal(tagStatus().textContent, 'Removed tag “Funny” from the library and 1 sound.');
 
   tagDialog().querySelector('.confirmActions button').click();
   const bruhChips = [...core.gridEl.querySelector('.pad[data-id="bruh"]').querySelectorAll('.padTag')].map(
@@ -682,6 +714,8 @@ test('when the last sound loses its only tag, the Tags section leaves the menu',
   tagsUi.openTagEditor(['solo']);
   tagRow('only').querySelector('button.tagRowBtn.danger').click();
   assert.deepEqual(sounds[0].tags, []);
+  assert.deepEqual(core.state.lib.tags, []);
+  assert.equal(tagStatus().textContent, 'Removed tag “Only” from the library and 1 sound.');
   assert.deepEqual(core.state.filters, []);
   assert.deepEqual(padIds(), ['solo']);
   assert.equal(core.filterCountEl.textContent, '1 of 1');
@@ -806,19 +840,19 @@ test('multi-select checkboxes show all, none and mixed and update every selected
   assert.match(core.gridEl.querySelector('.pad[data-id="air"]').getAttribute('title'), /tags: Taunt, Loud, Party/);
   assert.match(core.gridEl.querySelector('.pad[data-id="bruh"]').getAttribute('title'), /tags: Funny, taunt, Party/);
 
-  // Remove takes the tag off the selected sounds only; Yay still has Party.
+  // Remove takes Party off every sound, including Yay outside the selection.
   tagRow('party').querySelector('button.tagRowBtn.danger').click();
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud']);
   assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['Funny', 'taunt']);
-  assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party']);
-  assert.equal(tagStatus().textContent, 'Removed “Party” from 2 selected sounds.');
-  assert.ok(tagRow('party'), 'Party stays in the list because Yay uses it');
-  assert.equal(tagToggle('party').checked, false);
-  assert.equal(tagToggle('party').indeterminate, false);
-  assert.equal(tagRow('party').querySelector('.tagRowCount').textContent, '0 of 2');
-  assert.equal(document.activeElement, tagToggle('party'), 'focus stays on the row that remains');
+  assert.deepEqual(inLibrary(sounds, 'yay').tags, [], 'unselected sounds lose the tag on Remove too');
+  assert.equal(tagStatus().textContent, 'Removed tag “Party” from the library and 3 sounds.');
+  assert.equal(tagRow('party'), undefined, 'Party was deleted from the library list');
+  assert.deepEqual(tagLabels(), ['Funny', 'Loud', 'Taunt']);
+  assert.equal(core.state.lib.tags.includes('Party'), false);
+  assert.equal(document.activeElement.closest('.tagRow'), tagRow('taunt'), 'focus moves to the next row');
 
-  // A mixed checkbox adds the tag to the missing sound; a second click removes it from both.
+  // A mixed checkbox adds the tag to the missing sound; a second click removes it from both
+  // sounds but keeps the tag in the global list.
   tagToggle('loud').click();
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud']);
   assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['Funny', 'taunt', 'Loud']);
@@ -829,12 +863,17 @@ test('multi-select checkboxes show all, none and mixed and update every selected
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt']);
   assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['Funny', 'taunt']);
   assert.equal(tagStatus().textContent, 'Removed “Loud” from 2 selected sounds.');
-  assert.equal(tagRow('loud'), undefined, 'no sound uses Loud now, so it leaves the list');
-  assert.equal(document.activeElement, tagInput());
+  assert.ok(tagRow('loud'), 'no sound uses Loud now, but the tag stays in the library list');
+  assert.deepEqual(tagLabels(), ['Funny', 'Loud', 'Taunt']);
+  assert.equal(tagToggle('loud').checked, false);
+  assert.equal(tagToggle('loud').indeterminate, false);
+  assert.equal(tagRow('loud').querySelector('.tagRowCount').textContent, '0 of 2');
+  assert.equal(core.state.lib.tags.includes('Loud'), true);
+  assert.equal(document.activeElement, tagToggle('loud'), 'focus stays on the row that remains');
   dom.window.dispatch('keydown', { key: 'Escape' });
 });
 
-test('unchecking a tag on its last sound clears the active filter and updates the menu at once', () => {
+test('unchecking a tag on its last sound keeps the tag and filter; Remove clears both', () => {
   const sounds = sample();
   seed(sounds);
   filterUi.setFilter('tag:loud');
@@ -843,14 +882,34 @@ test('unchecking a tag on its last sound clears the active filter and updates th
   assert.equal(tagToggle('loud').checked, true);
   tagToggle('loud').click();
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt']);
-  assert.deepEqual(core.state.filters, [], 'the vanished tag filter is cleared');
+  assert.ok(tagRow('loud'), 'Loud stays in the library list with zero sounds');
+  assert.equal(tagToggle('loud').checked, false);
+  assert.equal(document.activeElement.closest('.tagRow'), tagRow('loud'));
+  assert.deepEqual(core.state.filters, ['tag:loud'], 'the tag still exists, so its filter stays');
+  assert.equal(core.filterBtn.classList.contains('active'), true);
+  assert.equal(core.clearFilterBtn.hidden, false);
+  assert.deepEqual(padIds(), [], 'no sound has the tag now');
+  assert.equal(core.filterCountEl.textContent, '0 of 4');
+  assert.equal(core.emptyEl.hidden, false);
+  assert.equal(core.emptyEl.querySelector('h2').textContent, 'No sounds with this filter');
+  assert.ok(tagDialog(), 'the editor stays open');
+  assert.equal(tagStatus().textContent, 'Removed “Loud” from this sound.');
+
+  // Remove now deletes the unused tag from the library list and clears its filter.
+  const removeBtn = tagRow('loud').querySelector('button.tagRowBtn.danger');
+  assert.equal(removeBtn.hasAttribute('disabled'), false, 'Remove works on a tag with zero uses');
+  assert.equal(removeBtn.title, 'Remove “Loud” from the library (not used by any sound)');
+  removeBtn.click();
+  assert.equal(tagStatus().textContent, 'Removed tag “Loud” from the library.');
+  assert.equal(tagRow('loud'), undefined);
+  assert.deepEqual(core.state.lib.tags, ['Taunt', 'Funny', 'Party']);
+  assert.deepEqual(core.state.filters, [], 'the removed tag filter is cleared');
   assert.equal(core.filterBtn.classList.contains('active'), false);
   assert.equal(core.clearFilterBtn.hidden, true);
   assert.deepEqual(padIds(), ['air', 'bruh', 'yay', 'drum']);
   assert.equal(core.filterCountEl.textContent, '4 of 4');
-  assert.equal(tagRow('loud'), undefined);
+  assert.equal(core.emptyEl.hidden, true);
   assert.ok(tagDialog(), 'the editor stays open');
-  assert.equal(tagStatus().textContent, 'Removed “Loud” from this sound.');
   dom.window.dispatch('keydown', { key: 'Escape' });
   core.filterBtn.click();
   assert.deepEqual(filterLabels(), ['Funny', 'Party', 'Taunt']);
@@ -872,6 +931,7 @@ test('typing an existing library tag checks it for the selected sounds and a new
 
   addTagThroughDialog('  Brand New  ');
   assert.deepEqual(tagLabels(), ['Brand New', 'Funny', 'Loud', 'Party', 'Taunt']);
+  assert.equal(core.state.lib.tags.includes('Brand New'), true);
   assert.equal(tagToggle('brand new').checked, true);
   assert.equal(tagToggle('brand new').indeterminate, false);
   assert.equal(tagStatus().textContent, 'Added tag “Brand New” to 2 sounds.');
@@ -896,65 +956,228 @@ test('tag checkboxes are native keyboard controls and Escape closes the editor w
   toggle.click();
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt']);
   assert.equal(tagStatus().textContent, 'Removed “Loud” from this sound.');
-  assert.equal(tagRow('loud'), undefined, 'Loud was only on Air horn, so its row leaves the list');
-  assert.equal(document.activeElement, tagInput(), 'focus falls back to the add field when the row is gone');
+  assert.ok(tagRow('loud'), 'Loud was only on Air horn, but the tag stays in the library list');
+  assert.equal(tagToggle('loud').checked, false);
+  assert.equal(document.activeElement.closest('.tagRow'), tagRow('loud'), 'focus stays on the row');
   dom.window.dispatch('keydown', { key: 'Escape' });
   assert.equal(tagDialog(), null);
   assert.equal(stopAllCalls, 0, 'Escape closes the editor without stopping sounds');
 });
 
-test('Remove is disabled for tags none of the selected sounds have and reports a mixed removal accurately', () => {
+test('Remove works for tags with no uses on the selection, counts mixed uses and deletes the tag everywhere', () => {
   const sounds = sample();
-  seed(sounds);
+  seed(sounds, {}, ['Unused']);
   tagsUi.openTagEditor(['air', 'yay']);
+  assert.deepEqual(tagLabels(), ['Funny', 'Loud', 'Party', 'Taunt', 'Unused']);
 
-  // Funny is on neither selected sound, so Remove has nothing to do.
+  // Unused is on no sound at all, so it can still be removed from the library.
+  const unusedToggle = tagToggle('unused');
+  assert.equal(unusedToggle.checked, false);
+  assert.equal(unusedToggle.indeterminate, false);
+  assert.equal(unusedToggle.getAttribute('aria-label'), 'Tag “Unused” is not on any of the 2 selected sounds');
+  assert.equal(tagRow('unused').querySelector('.tagRowCount').textContent, '0 of 2');
+  const unusedRemove = tagRow('unused').querySelector('button.tagRowBtn.danger');
+  assert.equal(unusedRemove.hasAttribute('disabled'), false, 'Remove is never disabled for a listed tag');
+  assert.equal(unusedRemove.title, 'Remove “Unused” from the library (not used by any sound)');
+  assert.equal(unusedRemove.getAttribute('aria-label'), 'Remove tag “Unused” from the library (not used by any sound)');
+  unusedRemove.click();
+  assert.equal(tagStatus().textContent, 'Removed tag “Unused” from the library.');
+  assert.equal(tagError(), false);
+  assert.equal(tagRow('unused'), undefined);
+  assert.deepEqual(core.state.lib.tags, ['Taunt', 'Loud', 'Funny', 'Party']);
+  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud'], 'removing an unused tag leaves sounds alone');
+  assert.equal(document.activeElement.closest('.tagRow'), tagRow('taunt'), 'focus moves to the next row');
+
+  // Funny is on neither selected sound (only on Bruh), so Remove takes it off Bruh.
   const funnyRemove = tagRow('funny').querySelector('button.tagRowBtn.danger');
-  assert.equal(funnyRemove.hasAttribute('disabled'), true);
-  assert.equal(funnyRemove.title, 'None of the 2 selected sounds have “Funny”');
-  assert.equal(funnyRemove.getAttribute('aria-label'), 'Remove tag “Funny” (not on any of the 2 selected sounds)');
-  // Loud is on Air horn only, so Remove is available.
-  assert.equal(tagRow('loud').querySelector('button.tagRowBtn.danger').hasAttribute('disabled'), false);
+  assert.equal(funnyRemove.hasAttribute('disabled'), false);
+  assert.equal(funnyRemove.title, 'Remove “Funny” from the library (used by 1 sound)');
+  assert.equal(funnyRemove.getAttribute('aria-label'), 'Remove tag “Funny” from the library (used by 1 sound)');
+  funnyRemove.click();
+  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud']);
+  assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party']);
+  assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['taunt'], 'Remove also clears unselected sounds');
+  assert.equal(tagStatus().textContent, 'Removed tag “Funny” from the library and 1 sound.');
+  assert.equal(tagRow('funny'), undefined);
+  assert.equal(document.activeElement.closest('.tagRow'), tagRow('loud'), 'focus moves to the next row');
 
-  // Taunt is mixed: only Air horn has it here; Bruh keeps its own lowercase copy.
+  // Taunt is mixed on the selection (Air horn only) and also sits on Bruh: the
+  // count in the status line is the library-wide total of 2 sounds.
+  assert.equal(tagToggle('taunt').checked, false);
+  assert.equal(tagToggle('taunt').indeterminate, true);
+  assert.equal(tagToggle('taunt').getAttribute('aria-label'), 'Tag “Taunt” is on 1 of 2 selected sounds');
   const tauntRemove = tagRow('taunt').querySelector('button.tagRowBtn.danger');
-  assert.equal(tauntRemove.hasAttribute('disabled'), false);
-  assert.equal(tauntRemove.title, 'Remove “Taunt” from 2 selected sounds');
-  assert.equal(tauntRemove.getAttribute('aria-label'), 'Remove tag “Taunt” from 2 selected sounds');
+  assert.equal(tauntRemove.title, 'Remove “Taunt” from the library (used by 2 sounds)');
+  assert.equal(tauntRemove.getAttribute('aria-label'), 'Remove tag “Taunt” from the library (used by 2 sounds)');
   tauntRemove.click();
   assert.deepEqual(inLibrary(sounds, 'air').tags, ['Loud']);
   assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party']);
-  assert.deepEqual(inLibrary(sounds, 'bruh').tags, ['Funny', 'taunt'], 'other sounds keep their tag');
-  assert.equal(tagStatus().textContent, 'Removed “Taunt” from 1 of 2 selected sounds.');
+  assert.deepEqual(inLibrary(sounds, 'bruh').tags, [], 'the lowercase copy on Bruh goes too');
+  assert.equal(tagStatus().textContent, 'Removed tag “Taunt” from the library and 2 sounds.');
   assert.equal(tagError(), false);
-  assert.ok(tagRow('taunt'), 'taunt stays because Bruh still uses it');
-  assert.equal(tagToggle('taunt').checked, false);
-  assert.equal(tagToggle('taunt').indeterminate, false);
-  assert.equal(tagRow('taunt').querySelector('.tagRowCount').textContent, '0 of 2');
-  assert.equal(document.activeElement, tagToggle('taunt'));
-  assert.equal(
-    tagRow('taunt').querySelector('button.tagRowBtn.danger').hasAttribute('disabled'),
-    true,
-    'once no selected sound has the tag, Remove is disabled again',
-  );
-  // A tag that no selected sound has is still checked on from its row.
-  tagRowMain('taunt').click();
-  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Loud', 'taunt']);
-  assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party', 'taunt']);
-  assert.equal(tagRow('taunt').querySelector('.danger').hasAttribute('disabled'), false);
+  assert.equal(tagRow('taunt'), undefined);
+  assert.equal(core.state.lib.tags.includes('Taunt'), false);
+  assert.deepEqual(tagLabels(), ['Loud', 'Party']);
   dom.window.dispatch('keydown', { key: 'Escape' });
 
-  // Single sound: Remove is disabled for a library tag this sound does not have.
+  // Single sound: Remove also works for a tag this sound does not have.
+  const singleSounds = sample();
+  seed(singleSounds);
   tagsUi.openTagEditor(['air']);
   const singleRemove = tagRow('funny').querySelector('button.tagRowBtn.danger');
-  assert.equal(singleRemove.hasAttribute('disabled'), true);
-  assert.equal(singleRemove.title, 'This sound does not have “Funny”');
-  assert.equal(singleRemove.getAttribute('aria-label'), 'Remove tag “Funny” (not on this sound)');
-  assert.equal(tagRow('loud').querySelector('.danger').hasAttribute('disabled'), false);
-  tagToggle('funny').click();
-  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Loud', 'taunt', 'Funny']);
-  assert.equal(tagRow('funny').querySelector('.danger').hasAttribute('disabled'), false, 'Remove enables once the sound has the tag');
+  assert.equal(singleRemove.hasAttribute('disabled'), false);
+  assert.equal(singleRemove.title, 'Remove “Funny” from the library (used by 1 sound)');
+  assert.equal(singleRemove.getAttribute('aria-label'), 'Remove tag “Funny” from the library (used by 1 sound)');
+  singleRemove.click();
+  assert.deepEqual(inLibrary(singleSounds, 'air').tags, ['Taunt', 'Loud']);
+  assert.deepEqual(inLibrary(singleSounds, 'bruh').tags, ['taunt']);
+  assert.equal(tagStatus().textContent, 'Removed tag “Funny” from the library and 1 sound.');
+  assert.equal(tagRow('funny'), undefined);
   dom.window.dispatch('keydown', { key: 'Escape' });
+});
+
+test('a created tag joins the global list and stays after unchecking it on every sound', () => {
+  const sounds = sample();
+  seed(sounds, {}, []);
+  tagsUi.openTagEditor(['air']);
+  addTagThroughDialog('Fresh');
+  assert.deepEqual(
+    core.state.lib.tags,
+    ['Taunt', 'Loud', 'Funny', 'Party', 'Fresh'],
+    'creating a tag adds it to the global list',
+  );
+  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud', 'Fresh']);
+  assert.equal(tagToggle('fresh').checked, true);
+
+  tagToggle('fresh').click();
+  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud']);
+  assert.deepEqual(
+    core.state.lib.tags,
+    ['Taunt', 'Loud', 'Funny', 'Party', 'Fresh'],
+    'the tag stays in the global list with zero uses',
+  );
+  assert.ok(tagRow('fresh'));
+  assert.equal(tagToggle('fresh').checked, false);
+  assert.equal(tagToggle('fresh').indeterminate, false);
+  assert.equal(tagToggle('fresh').getAttribute('aria-label'), 'Tag “Fresh” is not on this sound');
+  assert.equal(tagStatus().textContent, 'Removed “Fresh” from this sound.');
+  assert.equal(document.activeElement.closest('.tagRow'), tagRow('fresh'));
+  dom.window.dispatch('keydown', { key: 'Escape' });
+
+  // Opening the editor for another sound shows the unused tag as unchecked.
+  tagsUi.openTagEditor(['yay']);
+  assert.ok(tagRow('fresh'), 'the zero-use tag is listed for another sound too');
+  assert.equal(tagToggle('fresh').checked, false);
+  assert.equal(tagToggle('fresh').getAttribute('aria-label'), 'Tag “Fresh” is not on this sound');
+  const removeBtn = tagRow('fresh').querySelector('button.tagRowBtn.danger');
+  assert.equal(removeBtn.hasAttribute('disabled'), false);
+  assert.equal(removeBtn.title, 'Remove “Fresh” from the library (not used by any sound)');
+  dom.window.dispatch('keydown', { key: 'Escape' });
+
+  core.filterBtn.click();
+  assert.ok(filterLabels().includes('Fresh'), 'the filter menu lists the unused tag');
+  filterUi.closeFilterMenu(false);
+});
+
+test('tags with zero uses appear for single and multiple sounds and can be checked back on', () => {
+  const sounds = sample();
+  seed(sounds, {}, ['Unused', 'Zed']);
+  tagsUi.openTagEditor(['air', 'yay']);
+  assert.deepEqual(tagLabels(), ['Funny', 'Loud', 'Party', 'Taunt', 'Unused', 'Zed']);
+  assert.equal(tagToggle('unused').checked, false);
+  assert.equal(tagToggle('unused').indeterminate, false);
+  assert.equal(tagToggle('unused').getAttribute('aria-label'), 'Tag “Unused” is not on any of the 2 selected sounds');
+  assert.equal(tagRow('unused').querySelector('.tagRowCount').textContent, '0 of 2');
+  assert.equal(tagToggle('zed').getAttribute('aria-label'), 'Tag “Zed” is not on any of the 2 selected sounds');
+
+  tagRowMain('zed').click();
+  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud', 'Zed']);
+  assert.deepEqual(inLibrary(sounds, 'yay').tags, ['Party', 'Zed']);
+  assert.equal(tagStatus().textContent, 'Added “Zed” to 2 sounds.');
+  assert.equal(tagToggle('zed').checked, true);
+  assert.equal(tagToggle('zed').indeterminate, false);
+  assert.equal(tagRow('zed').querySelector('.tagRowCount').textContent, 'all');
+
+  tagsUi.openTagEditor(['air']);
+  assert.equal(tagToggle('unused').checked, false);
+  assert.equal(tagToggle('unused').getAttribute('aria-label'), 'Tag “Unused” is not on this sound');
+  assert.equal(tagRow('unused').querySelector('.tagRowCount'), null, 'a single sound needs no count');
+  assert.equal(tagToggle('zed').checked, true);
+  assert.equal(tagToggle('zed').getAttribute('aria-label'), 'Tag “Zed” is on this sound');
+  dom.window.dispatch('keydown', { key: 'Escape' });
+});
+
+test('renaming and removing a zero-use tag updates the global list and the active filter', () => {
+  const sounds = sample();
+  seed(sounds, {}, ['Zed']);
+  filterUi.setFilter('tag:zed');
+  assert.deepEqual(padIds(), []);
+  assert.equal(core.filterBtn.getAttribute('aria-label'), 'Filter sounds: tag “Zed”');
+  tagsUi.openTagEditor(['air']);
+  assert.ok(tagRow('zed'));
+
+  tagRow('zed').querySelector('button.tagRowBtn').click();
+  const input = tagDialog().querySelector('.tagRenameInput');
+  assert.equal(input.value, 'Zed');
+  input.value = '  Alpha  ';
+  input.dispatch('keydown', { key: 'Enter' });
+  assert.equal(tagStatus().textContent, 'Renamed tag to “Alpha”.');
+  assert.equal(tagError(), false);
+  assert.deepEqual(core.state.lib.tags, ['Taunt', 'Loud', 'Funny', 'Party', 'Alpha']);
+  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt', 'Loud'], 'no sound had the tag, so sounds stay the same');
+  assert.deepEqual(core.state.filters, ['tag:alpha'], 'the active filter follows the rename');
+  assert.equal(core.filterBtn.getAttribute('aria-label'), 'Filter sounds: tag “Alpha”');
+  assert.equal(core.filterBtn.classList.contains('active'), true);
+  assert.deepEqual(padIds(), []);
+  assert.deepEqual(tagLabels(), ['Alpha', 'Funny', 'Loud', 'Party', 'Taunt']);
+  assert.equal(tagToggle('alpha').checked, false);
+  assert.equal(document.activeElement.closest('.tagRow'), tagRow('alpha'));
+
+  // Renaming onto an existing tag is refused even when no sound uses that tag.
+  tagRow('alpha').querySelector('button.tagRowBtn').click();
+  const clash = tagDialog().querySelector('.tagRenameInput');
+  clash.value = 'party';
+  clash.dispatch('keydown', { key: 'Enter' });
+  assert.equal(tagStatus().textContent, 'A tag named “Party” already exists.');
+  assert.equal(tagError(), true);
+  assert.deepEqual(core.state.lib.tags, ['Taunt', 'Loud', 'Funny', 'Party', 'Alpha']);
+  clash.dispatch('keydown', { key: 'Escape' });
+  assert.ok(tagRow('alpha'), 'Escape cancels the rename and keeps the dialog open');
+
+  // Removing the zero-use tag deletes it from the list and clears the filter.
+  tagRow('alpha').querySelector('button.tagRowBtn.danger').click();
+  assert.equal(tagStatus().textContent, 'Removed tag “Alpha” from the library.');
+  assert.deepEqual(core.state.lib.tags, ['Taunt', 'Loud', 'Funny', 'Party']);
+  assert.equal(core.state.lib.tags.includes('Alpha'), false);
+  assert.deepEqual(core.state.filters, [], 'the removed tag filter disappears');
+  assert.equal(core.filterBtn.classList.contains('active'), false);
+  assert.equal(core.clearFilterBtn.hidden, true);
+  assert.deepEqual(padIds(), ['air', 'bruh', 'yay', 'drum']);
+  assert.equal(core.filterCountEl.textContent, '4 of 4');
+  assert.equal(tagRow('alpha'), undefined);
+  assert.ok(tagDialog(), 'the editor stays open');
+  dom.window.dispatch('keydown', { key: 'Escape' });
+  assert.equal(tagDialog(), null);
+});
+
+test('Remove on another row keeps focus in an open inline rename', () => {
+  const sounds = sample();
+  seed(sounds);
+  tagsUi.openTagEditor(['air']);
+  tagRow('party').querySelector('button.tagRowBtn').click();
+  const input = tagDialog().querySelector('.tagRenameInput');
+  assert.equal(document.activeElement, input, 'the rename input takes focus');
+  tagRow('loud').querySelector('button.tagRowBtn.danger').click();
+  assert.equal(tagStatus().textContent, 'Removed tag “Loud” from the library and 1 sound.');
+  const stillOpen = tagDialog().querySelector('.tagRenameInput');
+  assert.ok(stillOpen, 'the rename stays open');
+  assert.equal(document.activeElement, stillOpen, 'focus stays in the open rename input');
+  assert.deepEqual(inLibrary(sounds, 'air').tags, ['Taunt']);
+  assert.equal(tagRow('loud'), undefined);
+  dom.window.dispatch('keydown', { key: 'Escape' });
+  assert.ok(tagDialog(), 'the first Escape cancels the rename');
+  dom.window.dispatch('keydown', { key: 'Escape' });
+  assert.equal(tagDialog(), null);
 });
 
 function selectionBarHidden() {

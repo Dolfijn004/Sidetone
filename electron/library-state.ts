@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
-import { normalizeTags } from '../src/shared/tags.js';
+import { libraryTagList, normalizeTags } from '../src/shared/tags.js';
 import { COVER_FILE_RE, DEFAULT_SOUND_COLOR } from './sound-fields.js';
 
 const num = (value: unknown, fallback: number): number =>
@@ -92,10 +92,13 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
 
 export function normalizeLibrary(raw: unknown): Library {
   const value = (raw ?? {}) as Partial<Library>;
+  const sounds = Array.isArray(value.sounds) ? value.sounds.map((sound) => normalizeSound(sound)) : [];
   return {
     version: 1,
-    sounds: Array.isArray(value.sounds) ? value.sounds.map((sound) => normalizeSound(sound)) : [],
+    sounds,
     scenes: Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [],
+    // An old library without a saved tag list gets every tag its sounds use.
+    tags: libraryTagList(value.tags, sounds),
     settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>),
   };
 }
