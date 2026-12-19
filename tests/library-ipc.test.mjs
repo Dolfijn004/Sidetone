@@ -182,6 +182,7 @@ function profileManifest(overrides = {}) {
         hotkey: '',
         order: 0,
         plays: 3,
+        tags: ['Funny', 'Live'],
       },
     ],
     ...overrides,
@@ -248,7 +249,7 @@ test('library:importPack reads real Buffers and stores audio and covers', async 
         app: 'Sidetone',
         exportedAt: '2026-12-17T12:00:00.000Z',
         collections: ['Packed'],
-        sounds: [packSound({ cover: coverName })],
+        sounds: [packSound({ cover: coverName, tags: [' Pack ', 'pack', 'Funny'] })],
       },
       new Map([['pack-horn.wav', audio]]),
       new Map([[coverName, cover]]),
@@ -266,12 +267,46 @@ test('library:importPack reads real Buffers and stores audio and covers', async 
     const [created] = result.created;
     assert.equal(created.scene, 'Shared');
     assert.equal(created.cover, coverName);
+    assert.deepEqual(created.tags, ['Pack', 'Funny'], 'pack tags arrive cleaned and without duplicates');
     assert.deepEqual([...fs.readFileSync(path.join(userData, 'sounds', created.file))], [...audio]);
     assert.deepEqual([...fs.readFileSync(path.join(userData, 'covers', coverName))], [...cover]);
     const library = await invoke('library:get');
     assert.deepEqual(library.scenes, ['Shared']);
     assert.equal(library.sounds.length, 1);
     assert.equal(library.sounds[0].id, created.id);
+    assert.deepEqual(library.sounds[0].tags, ['Pack', 'Funny']);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.deepEqual(onDisk.sounds[0].tags, ['Pack', 'Funny'], 'tags are written to library.json');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('library:importPack accepts an old pack without tags', async () => {
+  const root = freshData();
+  try {
+    const { tags: _tags, ...oldSound } = packSound({ name: 'Old horn' });
+    const pack = createPack(
+      {
+        format: PACK_FORMAT,
+        version: PACK_VERSION,
+        app: 'Sidetone',
+        exportedAt: '2026-12-17T12:00:00.000Z',
+        collections: ['Packed'],
+        sounds: [oldSound],
+      },
+      new Map([['pack-horn.wav', Buffer.from([1, 2, 3])]]),
+    );
+    const packPath = path.join(documents, 'old.sbpack');
+    await fsp.writeFile(packPath, pack);
+    const result = await invoke('library:importPack', {
+      path: packPath,
+      target: { mode: 'collection', collection: 'Shared' },
+    });
+    assert.equal(result.created.length, 1);
+    assert.equal(result.created[0].name, 'Old horn');
+    assert.deepEqual(result.created[0].tags, []);
+    assert.deepEqual(getLibrary().sounds[0].tags, []);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -303,11 +338,33 @@ test('profile:restore replaces the library with real audio and cover Buffers', a
     assert.deepEqual(result.library.scenes, ['Restored']);
     assert.equal(result.library.settings.masterVolume, 0.5);
     assert.equal(sound.cover, coverName);
+    assert.deepEqual(sound.tags, ['Funny', 'Live'], 'profile tags come back');
     assert.deepEqual([...fs.readFileSync(path.join(userData, 'sounds', sound.file))], [...audio]);
     assert.deepEqual([...fs.readFileSync(path.join(userData, 'covers', coverName))], [...cover]);
     const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
     assert.equal(onDisk.sounds[0].id, 'restored-sound');
+    assert.deepEqual(onDisk.sounds[0].tags, ['Funny', 'Live']);
     assert.equal(fs.existsSync(path.join(userData, 'backups')), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('profile:restore accepts an old profile without tags', async () => {
+  const root = freshData();
+  try {
+    const manifest = profileManifest();
+    const { tags: _tags, ...oldSound } = manifest.sounds[0];
+    const profile = createProfile(
+      { ...manifest, sounds: [{ ...oldSound, file: 'restored.wav' }] },
+      new Map([['restored.wav', Buffer.from([2, 4, 6])]]),
+    );
+    const profilePath = path.join(documents, 'old.sbprofile');
+    await fsp.writeFile(profilePath, profile);
+    const result = await invoke('profile:restore', { path: profilePath });
+    assert.equal(result.restored, 1);
+    assert.deepEqual(result.library.sounds[0].tags, []);
+    assert.equal(result.library.sounds[0].name, 'Restored horn');
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -474,7 +531,9 @@ test('automatic backups save the whole library, rotate, list and restore', async
       favorite: true,
       cover: coverName,
       sourceUrl: 'https://www.youtube.com/watch?v=abc123',
+      tags: ['  Taunts ', 'taunts', 'Live'],
     });
+    assert.deepEqual(getLibrary().sounds[0].tags, ['Taunts', 'Live'], 'patched tags are cleaned');
     await invoke('library:setScenes', ['Taunts']);
     currentDeck = {
       page: 1,
@@ -492,6 +551,7 @@ test('automatic backups save the whole library, rotate, list and restore', async
     assert.equal(parsed.manifest.sounds[0].hotkey, 'Control+Alt+7');
     assert.equal(parsed.manifest.sounds[0].cover, coverName);
     assert.equal(parsed.manifest.sounds[0].sourceUrl, 'https://www.youtube.com/watch?v=abc123');
+    assert.deepEqual(parsed.manifest.sounds[0].tags, ['Taunts', 'Live'], 'tags travel in the automatic backup');
     assert.deepEqual(parsed.covers.get(coverName), Buffer.from('cover bytes', 'utf8'));
     assert.deepEqual(parsed.manifest.collections, ['Taunts']);
     assert.deepEqual(
@@ -536,6 +596,7 @@ test('automatic backups save the whole library, rotate, list and restore', async
     assert.equal(getLibrary().sounds[0].cover, coverName);
     assert.equal(getLibrary().sounds[0].sourceUrl, 'https://www.youtube.com/watch?v=abc123');
     assert.equal(getLibrary().sounds[0].favorite, true);
+    assert.deepEqual(getLibrary().sounds[0].tags, ['Taunts', 'Live'], 'tags come back with a backup restore');
     assert.deepEqual(getLibrary().scenes, ['Taunts']);
     assert.deepEqual(fs.readFileSync(path.join(userData, 'covers', coverName)), Buffer.from('cover bytes', 'utf8'));
     assert.equal(restoredDecks.length, 1, 'the Deck pages came back with the backup');

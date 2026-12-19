@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { finite, text } from '../src/shared/helpers.js';
+import { normalizeTags } from '../src/shared/tags.js';
 
 /**
  * The fields a sound carries in a shared pack and in a private profile.
@@ -23,6 +24,7 @@ export type PackedSound = {
   trimEnd: number;
   loop: boolean;
   favorite: boolean;
+  tags: string[];
   createdAt: number;
   duration: number;
   speed: number;
@@ -70,6 +72,7 @@ export function parsePackedSound(raw: unknown): PackedSound | null {
     trimEnd,
     loop: sound.loop === true,
     favorite: sound.favorite === true,
+    tags: normalizeTags(sound.tags),
     createdAt: Math.max(0, finite(sound.createdAt, Date.now())),
     duration: Math.max(0, finite(sound.duration, 0)),
     speed: Math.max(0.25, Math.min(4, finite(sound.speed, 1))),

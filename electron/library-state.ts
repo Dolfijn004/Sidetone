@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
+import { normalizeTags } from '../src/shared/tags.js';
 import { COVER_FILE_RE, DEFAULT_SOUND_COLOR } from './sound-fields.js';
 
 const num = (value: unknown, fallback: number): number =>
@@ -69,6 +70,7 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
     trimEnd: Math.max(0, Math.min(1, num(raw.trimEnd, 1))),
     loop: raw.loop === true,
     favorite: raw.favorite === true,
+    tags: normalizeTags(raw.tags),
     createdAt: num(raw.createdAt, Date.now()),
     order: Math.max(0, Math.floor(num(raw.order, 0))),
     duration: Math.max(0, num(raw.duration, 0)),

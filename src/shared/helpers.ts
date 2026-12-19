@@ -68,6 +68,8 @@ export type Sound = {
   trimEnd: number;
   loop: boolean;
   favorite: boolean;
+  /** Custom tags, independent of collections; empty when a sound has none. */
+  tags: string[];
   createdAt: number;
   /** Position used by the manual sort mode; lower comes first. */
   order: number;

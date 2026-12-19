@@ -34,6 +34,7 @@ function profileSound(overrides = {}) {
     trimEnd: 0.9,
     loop: true,
     favorite: true,
+    tags: ['Funny', 'Live'],
     createdAt: 1700000000000,
     order: 4,
     duration: 2.5,
@@ -89,12 +90,50 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   assert.equal(sound.playback, 'restart');
   assert.equal(sound.toggle, true);
   assert.equal(sound.favorite, true);
+  assert.deepEqual(sound.tags, ['Funny', 'Live']);
   assert.equal(sound.order, 4);
   assert.equal(sound.plays, 12);
   assert.equal(sound.collection, 'Funny');
   assert.deepEqual(parsed.audio.get('airhorn.wav'), Buffer.from('full profile audio'));
   assert.deepEqual(parsed.missingAudio, []);
   assert.deepEqual(parsed.hotkeyConflicts, []);
+});
+
+test('a profile cleans tags and old profiles without tags still load', () => {
+  const cleaned = parseProfile(
+    createProfile(
+      profileManifest({
+        sounds: [
+          profileSound({
+            tags: [' Live ', 'live', 'FUNNY', '', ` ${'x'.repeat(30)} `, 'A', 'B', 'C', 'D', 'E', 'F'],
+          }),
+        ],
+      }),
+      new Map([['airhorn.wav', Buffer.from('audio')]]),
+    ),
+  );
+  assert.deepEqual(cleaned.manifest.sounds[0].tags, [
+    'Live',
+    'FUNNY',
+    'x'.repeat(24),
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+  ]);
+
+  const { tags: _tags, ...oldSound } = profileSound();
+  const old = parseProfile(
+    createProfile(
+      { ...profileManifest(), sounds: [oldSound] },
+      new Map([['airhorn.wav', Buffer.from('old audio')]]),
+    ),
+  );
+  assert.deepEqual(old.manifest.sounds[0].tags, []);
+  assert.equal(old.manifest.sounds[0].hotkey, 'Control+Alt+1');
+  assert.equal(old.manifest.sounds[0].favorite, true);
+  assert.deepEqual(old.audio.get('airhorn.wav'), Buffer.from('old audio'));
 });
 
 test('a profile round-trips artist, album and cover art', () => {

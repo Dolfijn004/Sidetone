@@ -1,6 +1,6 @@
 import { AudioEngine } from './audio.js';
 import type { DeckPanel } from './deck.js';
-import { filterCountText, filterLabel, hasActiveFilters, type SoundFilterKey } from './filter.js';
+import { filterCountText, filterDescription, hasActiveFilters, type SoundFilterKey } from './filter.js';
 import { renderGrid, renderStatus } from './renderer-library.js';
 import { refreshDevices, updateRouteSummary } from './renderer-routing.js';
 import { defaultSettings } from './types.js';
@@ -27,6 +27,10 @@ export const libraryState = {
   draggingScene: null as string | null,
   dismissPadMenu: null as (() => void) | null,
   pendingSceneSound: null as string | null,
+  /** Set by bindEvents so the pad menu can open the tag editor without a module cycle. */
+  openTagEditor: null as
+    | ((ids: string[], opener?: HTMLElement | (() => HTMLElement | null) | null) => void)
+    | null,
   measuring: new Set<string>(),
   preloadTimer: null as number | null,
   preloadGeneration: 0,
@@ -102,7 +106,7 @@ export function syncFilterUi(visibleCount: number, totalCount: number): void {
   clearFilterBtn.hidden = !active;
   filterBtn.classList.toggle('active', active);
   filterBtn.setAttribute('aria-expanded', String(Boolean(filterState.menu)));
-  const labels = state.filters.map(filterLabel).filter(Boolean);
+  const labels = state.filters.map((key) => filterDescription(key, state.lib.sounds)).filter(Boolean);
   const label = active && labels.length ? `Filter sounds: ${labels.join(', ')}` : 'Filter sounds';
   filterBtn.setAttribute('aria-label', label);
   filterBtn.title = label;
@@ -205,6 +209,7 @@ export const selectionCountEl = $<HTMLElement>('selectionCount');
 export const deleteSelectedBtn = $<HTMLButtonElement>('btnDeleteSelected');
 export const exportSelectedBtn = $<HTMLButtonElement>('btnExportSelected');
 export const favoriteSelectedBtn = $<HTMLButtonElement>('btnFavoriteSelected');
+export const tagSelectedBtn = $<HTMLButtonElement>('btnTagSelected');
 export const bulkCollectionEl = $<HTMLSelectElement>('bulkCollection');
 export const clearSelectionBtn = $<HTMLButtonElement>('btnClearSelection');
 export const panicBtn = $<HTMLButtonElement>('btnPanic');

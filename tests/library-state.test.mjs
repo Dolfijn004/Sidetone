@@ -78,6 +78,7 @@ test('a sound without fields gets a usable id, name, icon and colour', () => {
   assert.equal(sound.trimEnd, 1);
   assert.equal(sound.loop, false);
   assert.equal(sound.favorite, false);
+  assert.deepEqual(sound.tags, [], 'an old sound without tags gets an empty tag list');
   assert.equal(sound.order, 0);
   assert.equal(sound.duration, 0);
   assert.equal(sound.plays, 0);
@@ -150,6 +151,23 @@ test('a sound keeps its own values inside their range', () => {
   assert.equal(sound.artist, 'Someone');
   assert.equal(sound.album.length, 120);
   assert.equal(sound.cover, 'art-1.png');
+});
+
+test('tags are cleaned, deduplicated and capped when a library loads', () => {
+  const sound = normalizeSound({
+    tags: [' Live ', 'live', 'FUNNY', '', 7, '  Game night  ', ` ${'x'.repeat(30)} `, 'a', 'A', 'b', 'c', 'd', 'e', 'f'],
+  });
+  assert.deepEqual(sound.tags, ['Live', 'FUNNY', 'Game night', 'x'.repeat(24), 'a', 'b', 'c', 'd']);
+  assert.equal(normalizeSound({ tags: 'not a list' }).tags.length, 0);
+
+  const library = normalizeLibrary({
+    sounds: [
+      { id: 'one', name: 'One', tags: ['Live', 'LIVE', 'Funny'] },
+      { id: 'two', name: 'Two' },
+    ],
+  });
+  assert.deepEqual(library.sounds[0].tags, ['Live', 'Funny']);
+  assert.deepEqual(library.sounds[1].tags, [], 'an old library sound works without tags');
 });
 
 test('a cover with a path or a wrong extension is dropped', () => {

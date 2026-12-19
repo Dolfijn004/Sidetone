@@ -1,5 +1,5 @@
 import { mountDeck } from './deck.js';
-import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupAutoFolderBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearLibraryCaches, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, filterState, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, voicesEl } from './renderer-core.js';
+import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupAutoFolderBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearLibraryCaches, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, filterState, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, tagSelectedBtn, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, voicesEl } from './renderer-core.js';
 import { dropFileKind, isExternalFileDrag } from './drop-import.js';
 import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
 import { bindFilterControls, dismissFilterMenu } from './renderer-filter.js';
@@ -9,6 +9,7 @@ import { closeRecord, fillRecordSources, openRecord, recording, rememberRecordCh
 import { applyRouting, cableOutput, disableMic, effectiveSettings, enableMic, handleDeviceChange, handleMicLost, installCable, pumpMicMeter, refreshControls, refreshDevices, selectCable, updateWarning } from './renderer-routing.js';
 import { assignHotkey, deleteSelected, favoriteSelected, globalHotkeyOwner, moveSelectedToCollection, resetBulkDelete, setSelecting, soundHotkeyOwner, toAccelerator, visibleSelectedIds } from './renderer-selection.js';
 import { closeBackup, closePack, closeProfile, exportLibrary, exportProfile, inspectLibraryPack, inspectProfile, openBackups, runPackImport, runProfileRestore } from './renderer-sharing.js';
+import { dismissTagDialog, openTagEditor } from './renderer-tags.js';
 import { closeTts, loadTtsVoices, openTts, saveSpeak, speak } from './renderer-tts.js';
 import { defaultSettings } from './types.js';
 import type { ImportResult, LinkFormat, SortBy } from './types.js';
@@ -95,6 +96,11 @@ export function bindEvents(): void {
     void exportLibrary(ids);
   });
   favoriteSelectedBtn.addEventListener('click', favoriteSelected);
+  tagSelectedBtn.addEventListener('click', () => {
+    const ids = visibleSelectedIds();
+    if (ids.length) openTagEditor(ids, tagSelectedBtn);
+  });
+  libraryState.openTagEditor = openTagEditor;
   bulkCollectionEl.addEventListener('change', () => {
     const target = bulkCollectionEl.value;
     bulkCollectionEl.value = '';
@@ -407,6 +413,11 @@ export function bindEvents(): void {
   window.addEventListener(
     'keydown',
     (event) => {
+      if (event.key === 'Escape' && dismissTagDialog()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.key === 'Escape' && filterState.menu) {
         event.preventDefault();
         event.stopPropagation();

@@ -175,6 +175,7 @@ export function registerPackIpc(ctx: PackIpcContext): void {
         trimEnd: entry.trimEnd,
         loop: entry.loop,
         favorite: entry.favorite,
+        tags: entry.tags,
         createdAt: entry.createdAt,
         order,
         duration: entry.duration,

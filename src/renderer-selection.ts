@@ -1,4 +1,4 @@
-import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, stopCapture, toast, undoState } from './renderer-core.js';
+import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, stopCapture, tagSelectedBtn, toast, undoState } from './renderer-core.js';
 import { endEditorSession, renderEditor, undoDelete } from './renderer-editor.js';
 import { renderAll, renderGrid, visibleSounds } from './renderer-library.js';
 
@@ -74,6 +74,7 @@ export function renderSelectionBar(): void {
   deleteSelectedBtn.disabled = state.selected.size === 0;
   exportSelectedBtn.disabled = state.selected.size === 0;
   favoriteSelectedBtn.disabled = state.selected.size === 0;
+  tagSelectedBtn.disabled = state.selected.size === 0;
   const selectedSounds = state.lib.sounds.filter((sound) => state.selected.has(sound.id));
   const allFavorite = selectedSounds.length > 0 && selectedSounds.every((sound) => sound.favorite);
   favoriteSelectedBtn.textContent = allFavorite ? '★ Unfavorite' : '☆ Favorite';

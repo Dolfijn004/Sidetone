@@ -1,4 +1,5 @@
-import { hasActiveFilters, matchesFilters } from './filter.js';
+import { hasActiveFilters, matchesFilters, pruneTagFilters } from './filter.js';
+import { normalizeTags } from './shared/tags.js';
 import { analyzeChannels } from './loudness.js';
 import { deckState, emptyEl, engine, formatClock, gridEl, h, libCountEl, libraryState, loadCover, metaEl, newCollectionBtn, playLength, save, scenesEl, searchInput, settingsLibraryCountEl, state, statusEl, syncFilterUi, toast } from './renderer-core.js';
 import { deleteSound, openEditor, relinkSound, renderEditor } from './renderer-editor.js';
@@ -46,7 +47,7 @@ export function visibleSounds(): Sound[] {
   const buckets: Sound[][] = [[], [], []];
   for (const sound of filtered) {
     const name = foldSearch(sound.name);
-    const rest = foldSearch(`${sound.scene} ${sound.emoji} ${sound.hotkey}`);
+    const rest = foldSearch(`${sound.scene} ${sound.emoji} ${sound.hotkey} ${(sound.tags ?? []).join(' ')}`);
     let nameHits = 0;
     let found = 0;
     for (const token of tokens) {
@@ -543,6 +544,14 @@ export function openPadMenu(x: number, y: number, sound: Sound): void {
     close();
     void relinkSound(sound);
   });
+  const tagsItem = item('Edit tags…', () => {
+    const padId = sound.id;
+    close();
+    // Resolve at close time too, because editing tags redraws the pad grid.
+    libraryState.openTagEditor?.([padId], () =>
+      gridEl.querySelector<HTMLElement>(`.pad[data-id="${padId}"] .hit`),
+    );
+  });
   const favorite = item(sound.favorite ? 'Remove from favorites' : 'Add to favorites', () => {
     close();
     sound.favorite = !sound.favorite;
@@ -615,7 +624,7 @@ export function openPadMenu(x: number, y: number, sound: Sound): void {
   });
   group.append(addTo, submenu);
 
-  menu.append(edit, locate, group, favorite, h('div', { class: 'padMenuSep' }), remove);
+  menu.append(edit, locate, group, tagsItem, favorite, h('div', { class: 'padMenuSep' }), remove);
   document.body.append(menu);
 
   const margin = 8;
@@ -759,13 +768,14 @@ export function renderScenes(): void {
 export function padFor(sound: Sound): HTMLElement {
   const selected = state.selected.has(sound.id);
   const missing = state.missing.has(sound.id);
+  const tags = normalizeTags(sound.tags);
   const manual = state.lib.settings.sortBy === 'manual' && !hasActiveFilters(state.filters);
   const pad = h('div', {
     class: `pad${sound.favorite ? ' fav' : ''}${selected ? ' selected' : ''}${missing ? ' missing' : ''}`,
     style: `--accent:${sound.color}`,
     'data-id': sound.id,
     draggable: manual ? 'true' : undefined,
-    title: `${sound.name}${sound.artist ? ` — ${sound.artist}` : ''}${sound.album ? ` · ${sound.album}` : ''}${missing ? ' (file missing)' : ''} — right-click for actions${manual ? ' · drag or Alt+←/→ to move' : ''}`,
+    title: `${sound.name}${sound.artist ? ` — ${sound.artist}` : ''}${sound.album ? ` · ${sound.album}` : ''}${missing ? ' (file missing)' : ''}${tags.length ? ` · tags: ${tags.join(', ')}` : ''} — right-click for actions${manual ? ' · drag or Alt+←/→ to move' : ''}`,
   });
   if (manual) bindPadDrag(pad, sound);
   pad.addEventListener('contextmenu', (event) => {
@@ -805,7 +815,7 @@ export function padFor(sound: Sound): HTMLElement {
     'button',
     {
       class: 'hit',
-      'aria-label': `${sound.name}${missing ? ' — file missing' : ''}${sound.hotkey ? ` — hotkey ${sound.hotkey}` : ''}`,
+      'aria-label': `${sound.name}${missing ? ' — file missing' : ''}${sound.hotkey ? ` — hotkey ${sound.hotkey}` : ''}${tags.length ? ` — tags ${tags.join(', ')}` : ''}`,
       'aria-keyshortcuts': sound.hotkey || undefined,
       'aria-pressed': state.selecting ? String(selected) : undefined,
       onclick: () => {
@@ -826,6 +836,21 @@ export function padFor(sound: Sound): HTMLElement {
     sound.artist ? h('span', { class: 'padArtist', text: sound.artist }) : null,
     meta,
   );
+
+  if (tags.length) {
+    const shown = tags.slice(0, 2);
+    const extra = tags.length - shown.length;
+    hit.append(
+      h(
+        'span',
+        { class: 'padTags' },
+        ...shown.map((tag) => h('span', { class: 'padTag', text: tag })),
+        ...(extra > 0
+          ? [h('span', { class: 'padTag padTagMore', text: `+${extra}`, title: tags.slice(2).join(', ') })]
+          : []),
+      ),
+    );
+  }
 
   const tools = h(
     'div',
@@ -902,13 +927,13 @@ export function renderEmptyState(sounds: Sound[]): void {
       : `Nothing in ${scope} matches this filter.`;
     actions.push(clearFilterAction());
     if (query) actions.push(clearSearchAction());
-    tiny = query ? 'Tip: search checks names, collections, emoji and hotkeys.' : '';
+    tiny = query ? 'Tip: search checks names, collections, emoji, hotkeys and tags.' : '';
   } else if (!sounds.length && query) {
     icon = '🔎';
     title = 'No matches';
     message = `Nothing in ${scope} matches “${query}”.`;
     actions.push(clearSearchAction());
-    tiny = 'Tip: search checks names, collections, emoji and hotkeys.';
+    tiny = 'Tip: search checks names, collections, emoji, hotkeys and tags.';
   } else if (!sounds.length && state.scene === 'favorites') {
     icon = '☆';
     title = 'No favorites yet';
@@ -946,6 +971,9 @@ export function renderGrid(): void {
   const scroll = gridEl.scrollTop;
   const focusedPad = (document.activeElement as HTMLElement | null)?.closest('.pad') as HTMLElement | null;
   const focusedId = focusedPad?.dataset.id;
+  // A tag that no longer exists on any sound cannot stay the active filter.
+  const nextFilters = pruneTagFilters(state.filters, state.lib.sounds);
+  if (nextFilters.length !== state.filters.length) state.filters = nextFilters;
   const sounds = visibleSounds();
   const visible = new Set(sounds.map((sound) => sound.id));
   for (const id of [...state.selected]) {

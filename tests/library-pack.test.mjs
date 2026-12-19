@@ -30,6 +30,7 @@ function packSound(overrides = {}) {
     trimEnd: 0.9,
     loop: false,
     favorite: true,
+    tags: ['Funny', 'Live'],
     createdAt: 1700000000000,
     duration: 2.5,
     speed: 1.25,
@@ -66,10 +67,52 @@ test('a shared pack round-trips sound metadata, collections and favorites', () =
   assert.equal(sound.playback, 'exclusive');
   assert.equal(sound.toggle, true);
   assert.equal(sound.favorite, true);
+  assert.deepEqual(sound.tags, ['Funny', 'Live']);
   assert.equal(sound.trimStart, 0.1);
   assert.equal(sound.trimEnd, 0.9);
   assert.equal(sound.speed, 1.25);
   assert.deepEqual(parsed.audio.get('airhorn.wav'), Buffer.from('pretend audio'));
+});
+
+test('a shared pack cleans tags and keeps at most eight per sound', () => {
+  const parsed = parsePack(
+    createPack(
+      packManifest({
+        sounds: [
+          packSound({
+            tags: [' Live ', 'live', 'FUNNY', '', 7, ` ${'x'.repeat(30)} `, 'A', 'B', 'C', 'D', 'E', 'F', 'G'],
+          }),
+        ],
+      }),
+      new Map([['airhorn.wav', Buffer.from('pretend audio')]]),
+    ),
+  );
+  assert.deepEqual(parsed.manifest.sounds[0].tags, [
+    'Live',
+    'FUNNY',
+    'x'.repeat(24),
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+  ]);
+});
+
+test('an old shared pack without tags still loads and gets an empty tag list', () => {
+  const { tags: _tags, ...oldSound } = packSound();
+  const parsed = parsePack(
+    createPack(
+      { ...packManifest(), sounds: [oldSound] },
+      new Map([['airhorn.wav', Buffer.from('old audio')]]),
+    ),
+  );
+  const [sound] = parsed.manifest.sounds;
+  assert.deepEqual(sound.tags, []);
+  assert.equal(sound.name, 'Airhorn');
+  assert.equal(sound.collection, 'Funny');
+  assert.equal(sound.favorite, true);
+  assert.deepEqual(parsed.audio.get('airhorn.wav'), Buffer.from('old audio'));
 });
 
 test('a shared pack round-trips artist, album and cover art', () => {

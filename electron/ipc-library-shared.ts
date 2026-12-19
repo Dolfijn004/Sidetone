@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import type { Sound } from '../src/shared/helpers.js';
+import { normalizeTags } from '../src/shared/tags.js';
 import type { PackSound } from './library-pack.js';
 import type { ProfileSound } from './profile-pack.js';
 
@@ -18,6 +19,7 @@ export function packSoundFrom(sound: Sound): PackSound {
     trimEnd: sound.trimEnd,
     loop: sound.loop,
     favorite: sound.favorite,
+    tags: normalizeTags(sound.tags),
     createdAt: sound.createdAt,
     duration: sound.duration,
     speed: sound.speed,

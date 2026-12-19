@@ -1,5 +1,5 @@
-import type { SoundFilterChoice, SoundFilterKey } from './filter.js';
-import { FILTER_OPTIONS, hasActiveFilters } from './filter.js';
+import type { SoundFilterChoice } from './filter.js';
+import { FILTER_OPTIONS, hasActiveFilters, libraryTagFilters } from './filter.js';
 import { clearFilterBtn, filterBtn, filterState, h, searchInput, state } from './renderer-core.js';
 import { renderGrid } from './renderer-library.js';
 
@@ -44,11 +44,8 @@ export function openFilterMenu(): void {
   const menu = h('div', { class: 'padMenu filterMenu', role: 'menu', 'aria-label': 'Filter sounds' });
   const items: HTMLButtonElement[] = [];
   let checkedItem: HTMLButtonElement | null = null;
-  for (const option of FILTER_OPTIONS) {
-    const checked =
-      option.key === 'all'
-        ? !hasActiveFilters(state.filters)
-        : state.filters.includes(option.key as SoundFilterKey);
+
+  const addItem = (key: SoundFilterChoice, label: string, checked: boolean): HTMLButtonElement => {
     const item = h(
       'button',
       {
@@ -56,20 +53,42 @@ export function openFilterMenu(): void {
         type: 'button',
         role: 'menuitemradio',
         'aria-checked': String(checked),
-        'data-filter': option.key,
+        'data-filter': key,
       },
       h('span', { class: 'padMenuCheck', text: checked ? '✓' : '', 'aria-hidden': 'true' }),
-      h('span', { class: 'padMenuLabel', text: option.label }),
+      h('span', { class: 'padMenuLabel', text: label }),
     );
     item.addEventListener('click', () => {
       closeFilterMenu(false);
-      setFilter(option.key);
+      setFilter(key);
       filterBtn.focus({ preventScroll: true });
     });
     items.push(item);
     if (checked) checkedItem = item;
-    menu.append(item);
+    return item;
+  };
+
+  for (const option of FILTER_OPTIONS) {
+    const checked =
+      option.key === 'all' ? !hasActiveFilters(state.filters) : state.filters.includes(option.key);
+    menu.append(addItem(option.key, option.label, checked));
     if (option.key === 'all') menu.append(h('div', { class: 'padMenuSep', role: 'separator' }));
+  }
+
+  const tagFilters = libraryTagFilters(state.lib.sounds);
+  if (tagFilters.length) {
+    menu.append(h('div', { class: 'padMenuSep', role: 'separator' }));
+    const headingId = 'filterTagsHeading';
+    const section = h('div', {
+      class: 'filterMenuSection',
+      role: 'group',
+      'aria-labelledby': headingId,
+    });
+    section.append(h('div', { class: 'filterMenuHeading', id: headingId, text: 'Tags' }));
+    for (const tag of tagFilters) {
+      section.append(addItem(tag.key, tag.label, state.filters.includes(tag.key)));
+    }
+    menu.append(section);
   }
 
   menu.addEventListener('keydown', (event) => {
@@ -80,11 +99,12 @@ export function openFilterMenu(): void {
       const step = key === 'ArrowDown' ? 1 : -1;
       const at = items.indexOf(document.activeElement as HTMLButtonElement);
       const from = at < 0 ? (step > 0 ? -1 : 0) : at;
-      items[(from + step + items.length) % items.length]?.focus({ preventScroll: true });
+      // No preventScroll here: a focused item in a long tag list must scroll into view.
+      items[(from + step + items.length) % items.length]?.focus();
     } else if (key === 'Home' || key === 'End') {
       event.preventDefault();
       event.stopPropagation();
-      items[key === 'Home' ? 0 : items.length - 1]?.focus({ preventScroll: true });
+      items[key === 'Home' ? 0 : items.length - 1]?.focus();
     } else if (key === 'Tab') {
       closeFilterMenu(false);
     }
@@ -118,7 +138,7 @@ export function openFilterMenu(): void {
     window.removeEventListener('scroll', onDismiss, true);
   };
   filterBtn.setAttribute('aria-expanded', 'true');
-  (checkedItem ?? items[0])?.focus({ preventScroll: true });
+  (checkedItem ?? items[0])?.focus();
 }
 
 export function bindFilterControls(): void {

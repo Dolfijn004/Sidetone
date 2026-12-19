@@ -181,6 +181,7 @@ export function buildSound(id: string, name: string, file: string): Sound {
     trimEnd: 1,
     loop: false,
     favorite: false,
+    tags: [],
     createdAt: Date.now(),
     order: 0,
     duration: 0,
