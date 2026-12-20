@@ -65,7 +65,7 @@ type ActiveExtension = {
 };
 
 export type ExtensionHostResult =
-  | { ok: true; status?: 'needs_setup'; result?: string }
+  | { ok: true; status?: 'needs_setup'; result?: string; skipped?: true }
   | { ok: false; error: ExtensionError };
 
 export type ExtensionHost = {
@@ -171,6 +171,13 @@ function signalResultSummary(value: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const clean = raw.replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
   return clean || undefined;
+}
+
+/** false means the extension deliberately ignored the signal; do not record activity. */
+function signalOutcome(value: unknown): ExtensionHostResult {
+  if (value === false) return { ok: true, skipped: true };
+  const summary = signalResultSummary(value);
+  return summary ? { ok: true, result: summary } : { ok: true };
 }
 
 function reportedHostError(id: string, action: string, err: unknown): ExtensionError {
@@ -458,18 +465,14 @@ export function createExtensionHost(
       }
       if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
         return Promise.resolve(result).then(
-          (resolved) => {
-            const summary = signalResultSummary(resolved);
-            return summary ? { ok: true as const, result: summary } : { ok: true as const };
-          },
+          (resolved) => signalOutcome(resolved),
           (err) => ({
             ok: false as const,
             error: reportedHostError(id, 'onSignal failed', err),
           }),
         );
       }
-      const summary = signalResultSummary(result);
-      return summary ? { ok: true, result: summary } : { ok: true };
+      return signalOutcome(result);
     },
     logs: (id) => [...(logBuffers.get(id) ?? [])],
     clearLogs: (id) => {

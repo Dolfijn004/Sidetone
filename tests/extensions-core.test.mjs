@@ -3360,6 +3360,16 @@ export function onEnable(context) {
   context.log('boot ' + context.version);
 }
 export function onSignal(signal, context) {
+  if (signal.soundId === 'skip') return false;
+  if (signal.soundId === 'delayed') {
+    context.log('delayed start');
+    return new Promise((resolve) =>
+      setTimeout(() => {
+        context.log('delayed done');
+        resolve({ result: 'late' });
+      }, 400),
+    );
+  }
   if (signal.soundId === 'boom') throw new Error('boom failed');
   if (signal.soundId === 'spam') {
     for (let i = 0; i < 60; i += 1) context.log('spam ' + i);
@@ -3405,6 +3415,17 @@ export function onSignal(signal, context) {
     assert.ok(Date.parse(first.at) >= before && Date.parse(first.at) <= Date.now());
     assert.deepEqual(manager.getLog('activity-extension'), { ok: true, lines: ['signal abc123'] });
 
+    const savedActivity = { ...manager.listInstalled()[0].lastActivity };
+    assert.deepEqual(
+      await manager.emitSignal({ ...validSignal, soundId: 'skip' }),
+      { ok: true, delivered: 1 },
+    );
+    assert.deepEqual(
+      manager.listInstalled()[0].lastActivity,
+      savedActivity,
+      'returning false keeps the last real activity',
+    );
+
     const tested = await manager.testSignal('activity-extension');
     assert.equal(tested.ok, true);
     assert.equal(tested.extension.lastActivity.detail, 'test ok');
@@ -3442,6 +3463,14 @@ export function onSignal(signal, context) {
 
     const dataFolder = path.join(extensionDataDir(root), 'activity-extension');
     fs.writeFileSync(path.join(dataFolder, 'note.txt'), 'bye');
+    assert.deepEqual(
+      await second.emitSignal({ ...validSignal, soundId: 'delayed' }),
+      { ok: true, delivered: 1 },
+    );
+    await waitForCondition(
+      () => second.getLog('activity-extension').lines.includes('delayed start'),
+      'delayed signal to start',
+    );
     const cleared = await second.clearData('activity-extension');
     assert.equal(cleared.ok, true, cleared.ok ? '' : cleared.error.message);
     assert.equal(cleared.extension.lastActivity, undefined);
@@ -3458,6 +3487,16 @@ export function onSignal(signal, context) {
     const details = await second.getDetails('activity-extension');
     assert.equal(details.secrets[0].configured, true);
     assert.equal(fs.readFileSync(extensionSecretsFilePath(root), 'utf8').includes('api-secret-value'), false);
+    await waitForCondition(
+      () => second.getLog('activity-extension').lines.includes('delayed done'),
+      'the delayed signal to finish',
+    );
+    await delay(20);
+    assert.equal(
+      second.listInstalled()[0].lastActivity,
+      undefined,
+      'a late async signal does not refill the cleared last activity',
+    );
 
     fs.writeFileSync(path.join(dataFolder, 'again.txt'), 'x');
     assert.equal((await second.disable('activity-extension')).ok, true);

@@ -184,6 +184,14 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
   let file: ExtensionsFile = emptyExtensionsFile();
   const manifests = new Map<string, ExtensionManifest>();
+  // Bumped when an install, Remove or Clear data makes older signal outcomes stale.
+  const activityEpochs = new Map<string, number>();
+  function activityEpochFor(id: string): number {
+    return activityEpochs.get(id) ?? 0;
+  }
+  function bumpActivityEpoch(id: string): void {
+    activityEpochs.set(id, activityEpochFor(id) + 1);
+  }
   let queue: Promise<unknown> = Promise.resolve();
   let writeChain: Promise<void> = Promise.resolve();
   let startPromise: Promise<void> | null = null;
@@ -280,14 +288,17 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
   async function recordSignalOutcome(
     id: string,
     installedAt: string,
+    epoch: number,
     at: string,
     outcome: ExtensionHostResult,
   ): Promise<void> {
+    // A false return means the extension skipped the signal; keep the last real activity.
+    if (outcome.ok && outcome.skipped) return;
     const record = findRecord(id);
-    if (!record || record.installedAt !== installedAt) return;
+    if (!record || record.installedAt !== installedAt || activityEpochFor(id) !== epoch) return;
     await runExclusive(async () => {
       const current = findRecord(id);
-      if (!current || current.installedAt !== installedAt) return;
+      if (!current || current.installedAt !== installedAt || activityEpochFor(id) !== epoch) return;
       current.lastActivity = signalActivity(at, outcome);
       if (!outcome.ok && acceptsSignals(current)) {
         current.error = copyError(outcome.error);
@@ -340,6 +351,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       }
       delivered += 1;
       const installedAt = record.installedAt;
+      const epoch = activityEpochFor(record.id);
       const receivedAt = new Date().toISOString();
       const copy: SoundPlaySignal = { ...signal, tags: [...signal.tags] };
       const choice = storedChoiceFor(record, signal.soundId);
@@ -356,17 +368,17 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         // Async handlers run in the background; the outcome becomes the last activity when it settles.
         Promise.resolve(outcome).then(
           (result) => {
-            void recordSignalOutcome(record.id, installedAt, receivedAt, result);
+            void recordSignalOutcome(record.id, installedAt, epoch, receivedAt, result);
           },
           (err) => {
-            void recordSignalOutcome(record.id, installedAt, receivedAt, {
+            void recordSignalOutcome(record.id, installedAt, epoch, receivedAt, {
               ok: false,
               error: extensionError('LOAD_FAILED', `Extension "${record.id}" onSignal failed: ${extensionErrorMessage(err)}`),
             });
           },
         );
       } else {
-        immediateSaves.push(recordSignalOutcome(record.id, installedAt, receivedAt, outcome));
+        immediateSaves.push(recordSignalOutcome(record.id, installedAt, epoch, receivedAt, outcome));
       }
     }
     if (delivered > 0) log(`[extensions] sound.play ${signal.soundId} sent to ${delivered} extension(s)`);
@@ -399,6 +411,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       };
     }
     const installedAt = record.installedAt;
+    const epoch = activityEpochFor(id);
     const receivedAt = new Date().toISOString();
     let outcome: ExtensionHostResult;
     try {
@@ -409,7 +422,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
       };
     }
-    await recordSignalOutcome(id, installedAt, receivedAt, outcome);
+    await recordSignalOutcome(id, installedAt, epoch, receivedAt, outcome);
     const current = findRecord(id);
     if (!current) {
       return {
@@ -588,6 +601,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         error: extensionError('INSTALL_FAILED', `Extension "${id}" disappeared after install.`),
       };
     }
+    bumpActivityEpoch(id);
     log(`[extensions] installed ${id} ${record.version}`);
     return { ok: true, extension: cloneInstalledExtension(record) };
   }
@@ -1119,6 +1133,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       log(`[extensions] remove ${id}: files deleted but state could not be saved`);
       return { ok: false, extension: cloneInstalledExtension(record), error: copyError(error) };
     }
+    bumpActivityEpoch(id);
     host.clearLogs(id);
     log(`[extensions] removed ${id}`);
     return { ok: true, id };
@@ -1171,6 +1186,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       else delete record.lastActivity;
       return { ok: false, extension: cloneInstalledExtension(record), error: saveError };
     }
+    bumpActivityEpoch(id);
     if (activationError) {
       return { ok: false, extension: cloneInstalledExtension(record), error: copyError(activationError) };
     }

@@ -150,9 +150,11 @@ plain setting key from an older version (for example `headerValue`). During an
 in-place update, if that old setting holds a non-empty text value and the secret
 is not configured yet, the host moves the value into the encrypted store and
 removes the old key from the new record. If the secret is already configured,
-the old plain setting is only removed. If the encrypted store is unavailable or
-the write fails, the update fails with `SECRET_STORE_UNAVAILABLE` and the old
-version keeps its files, record and plain setting.
+the old plain setting is only removed. If the encrypted store is unavailable,
+the update fails with `SECRET_STORE_UNAVAILABLE`; another secret write failure
+gives `INSTALL_FAILED`, and an old value longer than 4096 characters gives
+`INVALID_CONFIG`. In every failure case the old version keeps its files, record
+and plain setting.
 
 ## Index
 
@@ -354,9 +356,12 @@ all three are optional, so an extension without them is valid:
   asynchronous handler runs in the background. `onSignal` may return (or
   resolve to) `{ result: 'sent, 200' }` with a short success summary: line
   breaks become spaces, it is cut to 120 characters, and the host stores it as
-  the `detail` of the last activity. `true`, `false`, `undefined` or any other
-  value means success without a detail. A return value never changes the
-  existing last-error behavior.
+  the `detail` of the last activity. Returning `false` means the extension
+deliberately ignored the signal (for example a skipped preview or a sound
+without a choice): delivery succeeds, but `lastActivity` is left unchanged so
+the last real result stays visible. `true`, `undefined` or any other value means
+success without a detail and updates `lastActivity` with `ok`. A return value
+never changes the existing last-error behavior.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
 with an error object above (and the code from the thrown `Error` when it is
@@ -376,12 +381,15 @@ extension is turned off or enabled again.
 
 Every delivered signal, including a Test signal, also records the last
 activity of the extension: the time the signal arrived and whether handling
-succeeded. The detail view shows a line like `Last activity: 17:05, ok`,
-`Last activity: 17:05, sent, 200` when `onSignal` returned a `result` summary,
-or `Last activity: 17:05, error (OBS_NOT_CONNECTED)` on failure. The record is
-`lastActivity: { at, ok, code?, detail? }` in `extensions.json`; `at` is an ISO
-timestamp and the optional `code` is the error code. It survives a restart and
-is cleared by `Clear data` and by a successful `Remove`.
+succeeded. A signal for which `onSignal` returns `false` is skipped and leaves
+the recorded activity unchanged. The detail view shows a line like
+`Last activity: 17:05, ok`, `Last activity: 17:05, sent, 200` when `onSignal`
+returned a `result` summary, or `Last activity: 17:05, error (OBS_NOT_CONNECTED)`
+on failure. The record is `lastActivity: { at, ok, code?, detail? }` in
+`extensions.json`; `at` is an ISO timestamp and the optional `code` is the error
+code. It survives a restart and an in-place update, and is cleared by
+`Clear data` and by a successful `Remove`. A slow async handler that settles
+after `Clear data`, Remove or a new install does not write old activity back.
 
 ## Test button
 
@@ -434,14 +442,16 @@ extension's last activity and log buffer.
 - The Extensions page compares each installed version with the index entry's
   `releaseTag` using semver. When the index release is newer, the card and the
   detail view show `Update available` with an `Update` button. Update uses the
-  same install route (download, SHA-256 check, safe zip unpack) and stops the old
-  host first. Settings, per-sound choices and declared secrets are kept. A
-  successful update leaves the extension off, with the toggle off and status
-  `Off`; turn it on to run the new version. If the update fails (for example a
-  hash mismatch, a bad package or an unavailable secret store), the old version
-  stays installed and usable, and the error is shown on the card and in the
-  detail view. An index entry that is equal, older or not valid semver shows no
-  update notice.
+  same install route (download, SHA-256 check, safe zip unpack). It swaps the
+  files and state while the old module keeps running; if that step or saving
+  fails, the files and record roll back and the old host keeps running. After a
+  successful swap the old host is stopped. Settings, per-sound choices, declared
+  secrets and `lastActivity` are kept. A successful update leaves the extension
+  off, with the toggle off and status `Off`; turn it on to run the new version.
+  If the update fails (for example a hash mismatch, a bad package or an
+  unavailable secret store), the old version stays installed and usable, and the
+  error is shown on the card and in the detail view. An index entry that is
+  equal, older or not valid semver shows no update notice.
 - `Clear data` in the detail view asks for confirmation with
   `Clear data for <name>? This deletes its extension-data folder and per-sound choices. Settings and saved secrets stay.`
   Confirming deletes `extension-data/<id>/`, clears the extension's `choices`
