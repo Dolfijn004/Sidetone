@@ -531,7 +531,7 @@ description, version when known, a status in plain words (`Off`, `Ready`,
 `Needs setup`, `Error`), the last error when there is one, and either an
 `Install` button or an on/off toggle. The `Details` view shows the icon, name,
 version, description, permissions in plain words with their reasons and a note
-that they are not enforced yet, a `Update available` notice with an `Update`
+that they are not enforced yet, an `Update available` notice with an `Update`
 button when the index has a newer release, the last error, a `Last activity`
 line when the extension has received a signal, the settings form, a `Secrets`
 section when the manifest declares secrets, a `Per sound` section, a `Data`

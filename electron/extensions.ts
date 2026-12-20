@@ -532,6 +532,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
           status: 'off',
           settings: extensionSettingsForHost(info.manifest.settings, previous?.settings ?? {}),
           choices: previous ? cloneChoices(previous.choices) : {},
+          ...(previous?.lastActivity ? { lastActivity: { ...previous.lastActivity } } : {}),
         };
         if (previousIndex >= 0) file.extensions[previousIndex] = record;
         else file.extensions.push(record);
