@@ -460,7 +460,7 @@ test('the production index lists the released webhook extension, and the test in
         repo: 'Dolfijn004/sidetone-webhook',
         releaseTag: 'v0.3.0',
         asset: 'sidetone-webhook-0.3.0.zip',
-        sha256: '72d4a20ca36fbec2411ceb0759ec43c81680c2d7ed7b7ada0742b82959a21df2',
+        sha256: 'a9eb009db317cf4568b74cd6e909a91439af5ffcdb6a5667609c7c201b050350',
       },
     ],
   });
