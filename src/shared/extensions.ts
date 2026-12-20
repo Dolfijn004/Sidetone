@@ -312,7 +312,7 @@ function isSoundPlaySource(value: unknown): value is SoundPlaySource {
   return typeof value === 'string' && (SOUND_PLAY_SOURCES as readonly string[]).includes(value);
 }
 
-function isErrorCode(value: unknown): value is ExtensionErrorCode {
+export function isExtensionErrorCode(value: unknown): value is ExtensionErrorCode {
   return typeof value === 'string' && (EXTENSION_ERROR_CODES as readonly string[]).includes(value);
 }
 
@@ -548,7 +548,7 @@ export function validateExtensionError(value: unknown): ValidationResult<Extensi
   rejectUnknown(value, ['state', 'code', 'message', 'recoverable'], '', errors);
 
   if (value.state !== 'error') errors.push('state must be "error"');
-  if (!isErrorCode(value.code)) {
+  if (!isExtensionErrorCode(value.code)) {
     errors.push(`code must be one of: ${EXTENSION_ERROR_CODES.join(', ')}`);
   }
   if (!isBoundedText(value.message, 1000)) {

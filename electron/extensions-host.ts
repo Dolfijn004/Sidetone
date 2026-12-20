@@ -4,21 +4,39 @@ import { pathToFileURL } from 'node:url';
 import {
   extensionError,
   extensionErrorMessage,
+  isExtensionErrorCode,
   type ExtensionError,
   type ExtensionManifest,
+  type ExtensionPermissionName,
 } from '../src/shared/extensions.js';
+
+export type ExtensionPermissionContext = {
+  /** Frozen list of permission names declared in the manifest. */
+  list: readonly ExtensionPermissionName[];
+  /** True when the manifest declares this permission name. */
+  has(name: string): boolean;
+};
+
+export type ExtensionLog = (message: unknown) => void;
 
 export type ExtensionEnableContext = {
   id: string;
   version: string;
   directory: string;
+  /** Writable folder outside the install folder; kept across reinstall and removal. */
+  dataDirectory: string;
   settings: Record<string, unknown>;
+  permissions: ExtensionPermissionContext;
+  log: ExtensionLog;
 };
 
 export type ExtensionSignalContext = {
   choice: Record<string, unknown> | null;
   /** True only for the Test button signal, never for a real library sound. */
   test: boolean;
+  dataDirectory: string;
+  permissions: ExtensionPermissionContext;
+  log: ExtensionLog;
 };
 
 type ExtensionModule = {
@@ -27,13 +45,24 @@ type ExtensionModule = {
   onSignal?: (signal: unknown, context: ExtensionSignalContext) => unknown;
 };
 
-export type ExtensionHostResult = { ok: true } | { ok: false; error: ExtensionError };
+type ActiveExtension = {
+  module: ExtensionModule;
+  dataDirectory: string;
+  permissions: ExtensionPermissionContext;
+  log: ExtensionLog;
+};
+
+export type ExtensionHostResult =
+  | { ok: true; status?: 'needs_setup' }
+  | { ok: false; error: ExtensionError };
 
 export type ExtensionHost = {
   enable(input: {
     manifest: ExtensionManifest;
     directory: string;
     entryPath: string;
+    /** Writable folder outside the install folder; kept across reinstall and removal. */
+    dataDirectory: string;
     settings?: Record<string, unknown>;
   }): Promise<ExtensionHostResult>;
   disable(id: string): Promise<ExtensionHostResult>;
@@ -54,6 +83,7 @@ const nativeImport = new Function('specifier', 'return import(specifier)') as (
 
 export const DEFAULT_ENABLE_TIMEOUT_MS = 10_000;
 export const DEFAULT_DISABLE_TIMEOUT_MS = 5_000;
+export const MAX_EXTENSION_LOG_CHARS = 1000;
 const MAX_TIMER_MS = 60_000;
 let importSequence = 0;
 
@@ -72,6 +102,46 @@ function cloneContextSettings(value: unknown): Record<string, unknown> {
   } catch {
     return {};
   }
+}
+
+function createPermissions(manifest: ExtensionManifest): ExtensionPermissionContext {
+  const list = Object.freeze(manifest.permissions.map((entry) => entry.name));
+  return Object.freeze({
+    list,
+    has(name: string) {
+      return typeof name === 'string' && (list as readonly string[]).includes(name);
+    },
+  });
+}
+
+function createExtensionLog(id: string, sink: (message: string) => void): ExtensionLog {
+  return (message: unknown) => {
+    let text: string;
+    if (typeof message === 'string') {
+      text = message;
+    } else if (message instanceof Error) {
+      text = message.message || message.name;
+    } else {
+      try {
+        text = JSON.stringify(message) ?? String(message);
+      } catch {
+        text = String(message);
+      }
+    }
+    const clean = text.replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_EXTENSION_LOG_CHARS);
+    try {
+      sink(`[extensions:${id}] ${clean || '(empty message)'}`);
+    } catch {
+      /* a log sink must never break an extension */
+    }
+  };
+}
+
+function reportedHostError(id: string, action: string, err: unknown): ExtensionError {
+  const record = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
+  const code = record && isExtensionErrorCode(record.code) ? record.code : 'LOAD_FAILED';
+  const recoverable = record && typeof record.recoverable === 'boolean' ? record.recoverable : true;
+  return extensionError(code, `Extension "${id}" ${action}: ${extensionErrorMessage(err)}`, recoverable);
 }
 
 function boundedTimeout(value: number | undefined, fallback: number): number {
@@ -109,9 +179,11 @@ function withTimeout<T>(value: T | PromiseLike<T>, timeoutMs: number, label: str
  * a fresh ES module, calls onEnable if present and keeps the module active
  * until disable or stopAll. Extension modules have no imports from this file;
  * they only receive the fixed API: onEnable(context), onDisable(),
- * onSignal(signal, { choice, test }).
+ * onSignal(signal, { choice, test, dataDirectory, permissions, log }).
  * A lifecycle function that never settles is stopped by a timeout and fails
  * with LOAD_FAILED, so a broken extension cannot hang startup or toggle.
+ * A thrown Error with a known extension error code keeps that code; an onEnable
+ * return value of { status: 'needs_setup' } keeps the extension active but not ready.
  */
 export function createExtensionHost(
   options: { log?: (message: string) => void; enableTimeoutMs?: number; disableTimeoutMs?: number } = {},
@@ -119,7 +191,7 @@ export function createExtensionHost(
   const log = options.log ?? (() => undefined);
   const enableTimeoutMs = boundedTimeout(options.enableTimeoutMs, DEFAULT_ENABLE_TIMEOUT_MS);
   const disableTimeoutMs = boundedTimeout(options.disableTimeoutMs, DEFAULT_DISABLE_TIMEOUT_MS);
-  const active = new Map<string, ExtensionModule>();
+  const active = new Map<string, ActiveExtension>();
 
   async function cleanupAfterFailedEnable(module: ExtensionModule): Promise<void> {
     const onDisable = module.onDisable;
@@ -139,6 +211,7 @@ export function createExtensionHost(
     manifest: ExtensionManifest;
     directory: string;
     entryPath: string;
+    dataDirectory: string;
     settings?: Record<string, unknown>;
   }): Promise<ExtensionHostResult> {
     const id = input.manifest.id;
@@ -159,6 +232,28 @@ export function createExtensionHost(
       return {
         ok: false,
         error: extensionError('LOAD_FAILED', `The entry file for extension "${id}" is missing.`),
+      };
+    }
+
+    const rawDataDirectory = typeof input.dataDirectory === 'string' ? input.dataDirectory.trim() : '';
+    if (!rawDataDirectory) {
+      return {
+        ok: false,
+        error: extensionError('LOAD_FAILED', `The data folder for extension "${id}" is missing.`),
+      };
+    }
+    const dataDirectory = path.resolve(rawDataDirectory);
+    if (
+      dataDirectory === root ||
+      insideDirectory(root, dataDirectory) ||
+      insideDirectory(dataDirectory, root)
+    ) {
+      return {
+        ok: false,
+        error: extensionError(
+          'LOAD_FAILED',
+          `The data folder for extension "${id}" must be separate from its install folder.`,
+        ),
       };
     }
 
@@ -204,16 +299,35 @@ export function createExtensionHost(
           : undefined,
     };
 
+    const permissions = createPermissions(input.manifest);
+    const extensionLog = createExtensionLog(id, log);
+    try {
+      await fsp.mkdir(dataDirectory, { recursive: true });
+    } catch (err) {
+      return {
+        ok: false,
+        error: extensionError(
+          'LOAD_FAILED',
+          `Could not create the data folder for extension "${id}": ${extensionErrorMessage(err)}`,
+        ),
+      };
+    }
+
+    let needsSetup = false;
     const onEnable = module.onEnable;
     if (onEnable) {
+      let enableResult: unknown;
       try {
-        await withTimeout(
+        enableResult = await withTimeout(
           Promise.resolve().then(() =>
             onEnable({
               id,
               version: input.manifest.version,
               directory: root,
+              dataDirectory,
               settings: cloneContextSettings(input.settings),
+              permissions,
+              log: extensionLog,
             }),
           ),
           enableTimeoutMs,
@@ -223,20 +337,24 @@ export function createExtensionHost(
         await cleanupAfterFailedEnable(module);
         return {
           ok: false,
-          error: extensionError('LOAD_FAILED', `Extension "${id}" failed to enable: ${extensionErrorMessage(err)}`),
+          error: reportedHostError(id, 'failed to enable', err),
         };
       }
+      needsSetup =
+        typeof enableResult === 'object' &&
+        enableResult !== null &&
+        (enableResult as { status?: unknown }).status === 'needs_setup';
     }
 
-    active.set(id, module);
-    return { ok: true };
+    active.set(id, { module, dataDirectory, permissions, log: extensionLog });
+    return needsSetup ? { ok: true, status: 'needs_setup' } : { ok: true };
   }
 
   async function disable(id: string): Promise<ExtensionHostResult> {
-    const module = active.get(id);
-    if (!module) return { ok: true };
+    const activeEntry = active.get(id);
+    if (!activeEntry) return { ok: true };
     active.delete(id);
-    const onDisable = module.onDisable;
+    const onDisable = activeEntry.module.onDisable;
     if (!onDisable) return { ok: true };
     try {
       await withTimeout(
@@ -246,7 +364,7 @@ export function createExtensionHost(
       );
       return { ok: true };
     } catch (err) {
-      const error = extensionError('LOAD_FAILED', `Extension "${id}" failed to disable: ${extensionErrorMessage(err)}`);
+      const error = reportedHostError(id, 'failed to disable', err);
       log(`[extensions] ${error.message}`);
       return { ok: false, error };
     }
@@ -257,20 +375,26 @@ export function createExtensionHost(
     disable,
     isActive: (id) => active.has(id),
     emitSignal(id, signal, choice = null, test = false) {
-      const module = active.get(id);
-      if (!module) {
+      const activeEntry = active.get(id);
+      if (!activeEntry) {
         return { ok: false, error: extensionError('LOAD_FAILED', `Extension "${id}" is not loaded.`) };
       }
-      const onSignal = module.onSignal;
+      const onSignal = activeEntry.module.onSignal;
       if (!onSignal) return { ok: true };
-      const context: ExtensionSignalContext = { choice: choice ?? null, test: test === true };
+      const context: ExtensionSignalContext = {
+        choice: choice ?? null,
+        test: test === true,
+        dataDirectory: activeEntry.dataDirectory,
+        permissions: activeEntry.permissions,
+        log: activeEntry.log,
+      };
       let result: unknown;
       try {
         result = onSignal(signal, context);
       } catch (err) {
         return {
           ok: false,
-          error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
+          error: reportedHostError(id, 'onSignal failed', err),
         };
       }
       if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
@@ -278,7 +402,7 @@ export function createExtensionHost(
           () => ({ ok: true as const }),
           (err) => ({
             ok: false as const,
-            error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
+            error: reportedHostError(id, 'onSignal failed', err),
           }),
         );
       }

@@ -30,6 +30,7 @@ const {
   localExtensionFixturesDir,
 } = require('../dist/electron/extensions-dev.js');
 const {
+  extensionDataDir,
   extensionsDir,
   extensionsFilePath,
   normalizeExtensionsFile,
@@ -1131,6 +1132,358 @@ test('toggle off, enable and restart keep state and load the extension without n
   }
 });
 
+test('the host context exposes declared permissions, a persistent data folder and a bounded log channel', async () => {
+  const root = tempDir();
+  const logs = [];
+  const main = `
+import fs from 'node:fs';
+import path from 'node:path';
+export function onEnable(context) {
+  const marker = path.join(context.dataDirectory, 'marker.txt');
+  const kept = fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8') : 'none';
+  if (!fs.existsSync(marker)) fs.writeFileSync(marker, 'kept');
+  console.log('[context-ext] enable ' + JSON.stringify({
+    id: context.id,
+    version: context.version,
+    directory: context.directory,
+    dataDirectory: context.dataDirectory,
+    permissions: context.permissions.list,
+    hasObs: context.permissions.has('obs'),
+    hasNetwork: context.permissions.has('network'),
+    hasUnknown: context.permissions.has('camera'),
+    permissionsFrozen: Object.isFrozen(context.permissions),
+    listFrozen: Object.isFrozen(context.permissions.list),
+    kept,
+    hasLog: typeof context.log === 'function',
+  }));
+  context.log('line one' + String.fromCharCode(10) + 'line two ' + 'x'.repeat(1200));
+  context.log({ event: 'ready', count: 2 });
+}
+export function onSignal(signal, context) {
+  console.log('[context-ext] signal ' + JSON.stringify({
+    dataDirectory: context.dataDirectory,
+    permissions: context.permissions.list,
+    hasObs: context.permissions.has('obs'),
+    hasLog: typeof context.log === 'function',
+  }));
+  context.log('signal log');
+  return true;
+}
+`;
+  const permissions = [
+    { name: 'obs', reason: 'Connects to OBS to run the action you chose.' },
+    { name: 'network', reason: 'Uses the network for the action you chose.' },
+  ];
+  const zip = buildPackage({ manifestOverrides: { permissions }, main });
+  const fetch = fetchFor({ index: indexForZip(zip), zip });
+  const manager = managerFor(root, fetch, logs);
+  const installedFolder = path.join(extensionsDir(root), testId);
+  const dataFolder = path.join(extensionDataDir(root), testId);
+  const prefix = `[extensions:${testId}] `;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    await captureLogs(async (consoleLines) => {
+      const result = await manager.enable(testId);
+      assert.equal(result.ok, true, result.ok ? '' : result.error.message);
+      assert.equal(result.extension.status, 'ready');
+      const line = consoleLines.find((entry) => entry.includes('[context-ext] enable '));
+      assert.ok(line);
+      const context = JSON.parse(
+        line.slice(line.indexOf('[context-ext] enable ') + '[context-ext] enable '.length),
+      );
+      assert.equal(context.id, testId);
+      assert.equal(context.version, '0.1.0');
+      assert.equal(context.directory, installedFolder);
+      assert.equal(context.dataDirectory, dataFolder);
+      assert.deepEqual(context.permissions, ['obs', 'network']);
+      assert.equal(context.hasObs, true);
+      assert.equal(context.hasNetwork, true);
+      assert.equal(context.hasUnknown, false);
+      assert.equal(context.permissionsFrozen, true);
+      assert.equal(context.listFrozen, true);
+      assert.equal(context.kept, 'none');
+      assert.equal(context.hasLog, true);
+    });
+    assert.equal(fs.existsSync(path.join(dataFolder, 'marker.txt')), true);
+    const longLine = logs.find((line) => line.startsWith(prefix + 'line one line two '));
+    assert.ok(longLine, 'context.log writes through the manager log');
+    assert.equal(longLine.includes('\n'), false);
+    assert.equal(longLine.length, prefix.length + 1000, 'log text is cut to 1000 characters');
+    assert.equal(logs.includes(prefix + '{"event":"ready","count":2}'), true);
+
+    await captureLogs(async (consoleLines) => {
+      assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+      const line = consoleLines.find((entry) => entry.includes('[context-ext] signal '));
+      assert.ok(line);
+      const context = JSON.parse(
+        line.slice(line.indexOf('[context-ext] signal ') + '[context-ext] signal '.length),
+      );
+      assert.equal(context.dataDirectory, dataFolder);
+      assert.deepEqual(context.permissions, ['obs', 'network']);
+      assert.equal(context.hasObs, true);
+      assert.equal(context.hasLog, true);
+    });
+    assert.equal(logs.includes(prefix + 'signal log'), true);
+
+    const removed = await manager.removeExtension(testId);
+    assert.equal(removed.ok, true, removed.ok ? '' : removed.error.message);
+    assert.equal(fs.existsSync(installedFolder), false, 'remove deletes the install folder');
+    assert.equal(fs.readFileSync(path.join(dataFolder, 'marker.txt'), 'utf8'), 'kept', 'the data folder stays after remove');
+
+    const reinstalled = await manager.install(testId);
+    assert.equal(reinstalled.ok, true, reinstalled.ok ? '' : reinstalled.error.message);
+    await captureLogs(async (consoleLines) => {
+      const again = await manager.enable(testId);
+      assert.equal(again.ok, true, again.ok ? '' : again.error.message);
+      const line = consoleLines.find((entry) => entry.includes('[context-ext] enable '));
+      const context = JSON.parse(
+        line.slice(line.indexOf('[context-ext] enable ') + '[context-ext] enable '.length),
+      );
+      assert.equal(context.dataDirectory, dataFolder);
+      assert.equal(context.kept, 'kept', 'the extension finds its file after reinstall');
+    });
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an extension can report needs_setup and a known error code', async () => {
+  const root = tempDir();
+  const packages = [
+    {
+      id: 'needs-setup-extension',
+      name: 'Needs Setup Extension',
+      main: `
+let attempts = 0;
+export function onEnable() {
+  attempts += 1;
+  console.log('[needs-setup] enable ' + attempts);
+  return { status: 'needs_setup' };
+}
+export function onSignal() {
+  console.log('[needs-setup] signal');
+  return true;
+}
+`,
+    },
+    {
+      id: 'coded-enable-extension',
+      name: 'Coded Enable Extension',
+      main: `
+export function onEnable() {
+  const error = new Error('OBS is not running.');
+  error.code = 'OBS_NOT_CONNECTED';
+  error.recoverable = false;
+  throw error;
+}
+`,
+    },
+    {
+      id: 'unknown-code-extension',
+      name: 'Unknown Code Extension',
+      main: `
+export function onEnable() {
+  const error = new Error('plain failure');
+  error.code = 'NOT_A_REAL_CODE';
+  throw error;
+}
+`,
+    },
+    {
+      id: 'coded-signal-extension',
+      name: 'Coded Signal Extension',
+      main: `
+export function onSignal() {
+  const error = new Error('OBS refused the password.');
+  error.code = 'OBS_AUTH_FAILED';
+  error.recoverable = true;
+  throw error;
+}
+`,
+    },
+  ];
+  const fetch = fetchForPackages(packages);
+  const manager = managerFor(root, fetch, []);
+  let restarted;
+  try {
+    await manager.start();
+    for (const pkg of packages) assert.equal((await manager.install(pkg.id)).ok, true);
+
+    const needsSetup = await manager.enable('needs-setup-extension');
+    assert.equal(needsSetup.ok, true, needsSetup.ok ? '' : needsSetup.error.message);
+    assert.equal(needsSetup.extension.enabled, true);
+    assert.equal(needsSetup.extension.status, 'needs_setup');
+    assert.equal('error' in needsSetup.extension, false);
+    const needsDisk = readDiskState(root).extensions.find((entry) => entry.id === 'needs-setup-extension');
+    assert.equal(needsDisk.enabled, true);
+    assert.equal(needsDisk.status, 'needs_setup');
+
+    const again = await manager.enable('needs-setup-extension');
+    assert.equal(again.ok, true);
+    assert.equal(again.extension.status, 'needs_setup', 'enabling an active needs_setup extension keeps that status');
+    await captureLogs(async (consoleLines) => {
+      assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 }, 'needs_setup gets no signals');
+      assert.equal(consoleLines.some((entry) => entry.includes('[needs-setup] signal')), false);
+    });
+    const needsTest = await manager.testSignal('needs-setup-extension');
+    assert.equal(needsTest.ok, false);
+    assert.match(needsTest.error.message, /not active and ready/);
+
+    const resaved = await manager.saveSettings('needs-setup-extension', {});
+    assert.equal(resaved.ok, true, resaved.ok ? '' : resaved.error.message);
+    assert.equal(resaved.extension.enabled, true);
+    assert.equal(resaved.extension.status, 'needs_setup', 'a settings reload keeps needs_setup');
+    assert.equal('error' in resaved.extension, false);
+
+    const codedEnable = await manager.enable('coded-enable-extension');
+    assert.equal(codedEnable.ok, false);
+    assert.equal(codedEnable.error.code, 'OBS_NOT_CONNECTED');
+    assert.equal(codedEnable.error.recoverable, false);
+    assert.match(codedEnable.error.message, /OBS is not running/);
+    assert.equal(validateExtensionError(codedEnable.error).ok, true);
+    assert.equal(codedEnable.extension.enabled, false);
+    assert.equal(codedEnable.extension.status, 'error');
+    assert.deepEqual(codedEnable.extension.error, codedEnable.error);
+
+    const unknownCode = await manager.enable('unknown-code-extension');
+    assert.equal(unknownCode.ok, false);
+    assert.equal(unknownCode.error.code, 'LOAD_FAILED');
+    assert.match(unknownCode.error.message, /plain failure/);
+
+    const codedSignalEnable = await manager.enable('coded-signal-extension');
+    assert.equal(codedSignalEnable.ok, true, codedSignalEnable.ok ? '' : codedSignalEnable.error.message);
+    await captureLogs(async () => {
+      assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+    });
+    const codedSignal = manager.listInstalled().find((entry) => entry.id === 'coded-signal-extension');
+    assert.equal(codedSignal.enabled, true);
+    assert.equal(codedSignal.status, 'ready');
+    assert.equal(codedSignal.error.code, 'OBS_AUTH_FAILED');
+    assert.equal(codedSignal.error.recoverable, true);
+    assert.match(codedSignal.error.message, /OBS refused the password/);
+    const codedTest = await manager.testSignal('coded-signal-extension');
+    assert.equal(codedTest.ok, false);
+    assert.equal(codedTest.error.code, 'OBS_AUTH_FAILED');
+    assert.equal(codedTest.extension.status, 'ready');
+
+    await manager.shutdown();
+    restarted = managerFor(root, fetch, []);
+    await restarted.start();
+    const persisted = restarted.listInstalled().find((entry) => entry.id === 'needs-setup-extension');
+    assert.equal(persisted.enabled, true);
+    assert.equal(persisted.status, 'needs_setup');
+    assert.equal('error' in persisted, false);
+    assert.equal(
+      restarted.listInstalled().find((entry) => entry.id === 'coded-enable-extension').error.code,
+      'OBS_NOT_CONNECTED',
+    );
+    const off = await restarted.disable('needs-setup-extension');
+    assert.equal(off.ok, true);
+    assert.equal(off.extension.status, 'off');
+  } finally {
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('host error codes work for async onSignal and onDisable, and needs_setup clears a previous last error', async () => {
+  const root = tempDir();
+  const packages = [
+    {
+      id: 'coded-async-extension',
+      name: 'Coded Async Extension',
+      main: `
+export async function onSignal() {
+  const error = new Error('Overlay port is busy.');
+  error.code = 'OVERLAY_PORT_IN_USE';
+  error.recoverable = false;
+  throw error;
+}
+`,
+    },
+    {
+      id: 'coded-disable-extension',
+      name: 'Coded Disable Extension',
+      main: `
+export function onDisable() {
+  const error = new Error('Asset went missing.');
+  error.code = 'ASSET_MISSING';
+  error.recoverable = false;
+  throw error;
+}
+`,
+    },
+    {
+      id: 'status-reload-extension',
+      name: 'Status Reload Extension',
+      manifestOverrides: {
+        settings: {
+          type: 'object',
+          properties: { needsSetup: { type: 'boolean', title: 'Needs setup', default: false } },
+          additionalProperties: false,
+        },
+      },
+      main: `
+export function onEnable(context) {
+  if (context.settings.needsSetup === true) return { status: 'needs_setup' };
+  return undefined;
+}
+export function onSignal() {
+  const error = new Error('OBS dropped the connection.');
+  error.code = 'OBS_NOT_CONNECTED';
+  throw error;
+}
+`,
+    },
+  ];
+  const manager = managerFor(root, fetchForPackages(packages), []);
+  try {
+    await manager.start();
+    for (const pkg of packages) assert.equal((await manager.install(pkg.id)).ok, true);
+
+    assert.equal((await manager.enable('coded-async-extension')).ok, true);
+    const asyncTest = await manager.testSignal('coded-async-extension');
+    assert.equal(asyncTest.ok, false);
+    assert.equal(asyncTest.error.code, 'OVERLAY_PORT_IN_USE');
+    assert.equal(asyncTest.error.recoverable, false);
+    assert.match(asyncTest.error.message, /Overlay port is busy/);
+    assert.equal(asyncTest.extension.status, 'ready');
+    const asyncStored = manager.listInstalled().find((entry) => entry.id === 'coded-async-extension');
+    assert.equal(asyncStored.error.code, 'OVERLAY_PORT_IN_USE');
+
+    assert.equal((await manager.enable('coded-disable-extension')).ok, true);
+    const disabled = await manager.disable('coded-disable-extension');
+    assert.equal(disabled.ok, false);
+    assert.equal(disabled.error.code, 'ASSET_MISSING');
+    assert.equal(disabled.error.recoverable, false);
+    assert.match(disabled.error.message, /Asset went missing/);
+    assert.equal(disabled.extension.enabled, false);
+    assert.equal(disabled.extension.status, 'error');
+    assert.equal(disabled.extension.error.code, 'ASSET_MISSING');
+
+    assert.equal((await manager.enable('status-reload-extension')).ok, true);
+    const failed = await manager.testSignal('status-reload-extension');
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'OBS_NOT_CONNECTED');
+    assert.equal(failed.extension.status, 'ready');
+    assert.equal(failed.extension.error.code, 'OBS_NOT_CONNECTED');
+    const saved = await manager.saveSettings('status-reload-extension', { needsSetup: true });
+    assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+    assert.equal(saved.extension.enabled, true);
+    assert.equal(saved.extension.status, 'needs_setup');
+    assert.equal('error' in saved.extension, false, 'needs_setup drops the previous ready last-error');
+    const disk = readDiskState(root).extensions.find((entry) => entry.id === 'status-reload-extension');
+    assert.equal(disk.status, 'needs_setup');
+    assert.equal('error' in disk, false);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('turning an extension off stops its host module and clears its timer', async () => {
   const root = tempDir();
   const timerMain = `
@@ -1522,12 +1875,16 @@ test('the host calls onEnable, optional onSignal and onDisable and rejects entri
   assert.equal(validateExtensionManifest(fixtureManifest).ok, true);
   const directory = fileURLToPath(extensionDir);
   const entryPath = path.join(directory, fixtureManifest.entry);
+  const dataRoot = tempDir();
+  const dataDirectory = path.join(dataRoot, testId);
   const host = createExtensionHost();
-  await captureLogs(async (consoleLines) => {
+  try {
+    await captureLogs(async (consoleLines) => {
     const enabled = await host.enable({
       manifest: fixtureManifest,
       directory,
       entryPath,
+      dataDirectory,
       settings: { greeting: 'hi' },
     });
     assert.equal(enabled.ok, true);
@@ -1560,20 +1917,26 @@ test('the host calls onEnable, optional onSignal and onDisable and rejects entri
     manifest: fixtureManifest,
     directory,
     entryPath: path.join(tempDir(), 'main.mjs'),
+    dataDirectory,
   });
   assert.equal(outside.ok, false);
   assert.equal(outside.error.code, 'INVALID_PACKAGE');
   assert.equal(host.isActive(testId), false);
+  } finally {
+    fs.rmSync(dataRoot, { recursive: true, force: true });
+  }
 });
 
 test('a hanging onEnable or onDisable becomes a LOAD_FAILED error', async () => {
   const root = tempDir();
+  const dataRoot = tempDir();
+  const dataDirectory = path.join(dataRoot, testId);
   const entryPath = path.join(root, 'main.mjs');
   try {
     fs.writeFileSync(entryPath, 'export function onEnable() { return new Promise(() => {}); }\n');
     const host = createExtensionHost({ enableTimeoutMs: 30, disableTimeoutMs: 30 });
     const started = Date.now();
-    const enabled = await host.enable({ manifest: fixtureManifest, directory: root, entryPath });
+    const enabled = await host.enable({ manifest: fixtureManifest, directory: root, entryPath, dataDirectory });
     assert.equal(enabled.ok, false);
     assert.equal(enabled.error.code, 'LOAD_FAILED');
     assert.match(enabled.error.message, /timed out after 30 ms/);
@@ -1582,7 +1945,7 @@ test('a hanging onEnable or onDisable becomes a LOAD_FAILED error', async () => 
 
     fs.writeFileSync(entryPath, 'export async function onDisable() { return new Promise(() => {}); }\n');
     const host2 = createExtensionHost({ disableTimeoutMs: 30 });
-    const enabled2 = await host2.enable({ manifest: fixtureManifest, directory: root, entryPath });
+    const enabled2 = await host2.enable({ manifest: fixtureManifest, directory: root, entryPath, dataDirectory });
     assert.equal(enabled2.ok, true, enabled2.ok ? '' : enabled2.error.message);
     const disabled = await host2.disable(testId);
     assert.equal(disabled.ok, false);
@@ -1594,18 +1957,19 @@ test('a hanging onEnable or onDisable becomes a LOAD_FAILED error', async () => 
     fs.writeFileSync(entryPath, 'await new Promise(() => {});\n');
     const host3 = createExtensionHost({ enableTimeoutMs: 30, disableTimeoutMs: 30 });
     const importStarted = Date.now();
-    const imported = await host3.enable({ manifest: fixtureManifest, directory: root, entryPath });
+    const imported = await host3.enable({ manifest: fixtureManifest, directory: root, entryPath, dataDirectory });
     assert.equal(imported.ok, false);
     assert.equal(imported.error.code, 'LOAD_FAILED');
     assert.match(imported.error.message, /timed out after 30 ms/);
     assert.equal(host3.isActive(testId), false);
     assert.equal(Date.now() - importStarted < 2000, true, 'a hanging top-level import fails after the timeout');
     fs.writeFileSync(entryPath, 'export function onEnable() {}\n');
-    const recovered = await host3.enable({ manifest: fixtureManifest, directory: root, entryPath });
+    const recovered = await host3.enable({ manifest: fixtureManifest, directory: root, entryPath, dataDirectory });
     assert.equal(recovered.ok, true, recovered.ok ? '' : recovered.error.message);
     await host3.disable(testId);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dataRoot, { recursive: true, force: true });
   }
 });
 

@@ -33,6 +33,7 @@ import {
   cloneChoicesByExtensionId,
   cloneInstalledExtension,
   emptyExtensionsFile,
+  extensionDataDir,
   extensionsDir,
   extensionsFilePath,
   loadExtensionsFile,
@@ -109,6 +110,7 @@ function setOwn(target: Record<string, unknown>, key: string, value: unknown): v
 type ActivationOutcome = {
   error: ExtensionError | null;
   settings: Record<string, unknown> | null;
+  status: 'needs_setup' | null;
 };
 
 export function createExtensionsManager(options: ExtensionsManagerOptions): ExtensionsManager {
@@ -120,6 +122,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       : DEFAULT_SIGNAL_TIMEOUT_MS;
   const fetchImpl: FetchLike = options.fetchImpl ?? fetch;
   const rootDir = extensionsDir(userData);
+  const dataRootDir = extensionDataDir(userData);
   const stateFile = extensionsFilePath(userData);
   const host = createExtensionHost({ log });
   const removeDir =
@@ -373,11 +376,15 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return path.join(rootDir, id);
   }
 
+  function dataFolder(id: string): string {
+    return path.join(dataRootDir, id);
+  }
+
   async function activateRecordFromDisk(record: InstalledExtension): Promise<ActivationOutcome> {
     const loaded = readInstalledExtension(installFolder(record.id), record.id, record.version);
     if (!loaded.ok) {
       manifests.delete(record.id);
-      return { error: loaded.error, settings: null };
+      return { error: loaded.error, settings: null, status: null };
     }
     manifests.set(record.id, loaded.manifest);
     const settings = extensionSettingsForHost(loaded.manifest.settings, record.settings);
@@ -385,9 +392,14 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       manifest: loaded.manifest,
       directory: loaded.directory,
       entryPath: loaded.entryPath,
+      dataDirectory: dataFolder(record.id),
       settings,
     });
-    return { error: result.ok ? null : result.error, settings };
+    return {
+      error: result.ok ? null : result.error,
+      settings,
+      status: result.ok && result.status === 'needs_setup' ? 'needs_setup' : null,
+    };
   }
 
   function applyActivation(record: InstalledExtension, outcome: ActivationOutcome): void {
@@ -400,9 +412,11 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       log(`[extensions] enable ${record.id} failed: ${outcome.error.message}`);
     } else {
       record.enabled = true;
-      record.status = 'ready';
+      record.status = outcome.status === 'needs_setup' ? 'needs_setup' : 'ready';
       delete record.error;
-      log(`[extensions] enabled ${record.id} ${record.version}`);
+      log(
+        `[extensions] enabled ${record.id} ${record.version}${outcome.status === 'needs_setup' ? ' (needs setup)' : ''}`,
+      );
     }
   }
 
@@ -502,7 +516,11 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
     const record = findRecord(id);
     if (!record) return notFound(`Extension "${id}" is not installed.`);
-    if (record.enabled && record.status === 'ready' && host.isActive(id)) {
+    if (
+      record.enabled &&
+      (record.status === 'ready' || record.status === 'needs_setup') &&
+      host.isActive(id)
+    ) {
       return { ok: true, extension: cloneInstalledExtension(record) };
     }
 
@@ -604,14 +622,16 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
           manifest: loaded.manifest,
           directory: loaded.directory,
           entryPath: loaded.entryPath,
+          dataDirectory: dataFolder(id),
           settings: checked.value,
         });
         const outcome: ActivationOutcome = {
           error: enabled.ok ? null : enabled.error,
           settings: checked.value,
+          status: enabled.ok && enabled.status === 'needs_setup' ? 'needs_setup' : null,
         };
         applyActivation(record, outcome);
-        if (!outcome.error && previousError) record.error = previousError;
+        if (!outcome.error && outcome.status !== 'needs_setup' && previousError) record.error = previousError;
         activationError = outcome.error;
       }
       // Store the new ready or error state after the live restart.
@@ -751,7 +771,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       const outcome = await activateRecordFromDisk(record);
       applyActivation(record, outcome);
       // A ready extension keeps its last signal error across a restart.
-      if (!outcome.error && previousError) record.error = previousError;
+      if (!outcome.error && outcome.status !== 'needs_setup' && previousError) record.error = previousError;
       if (
         before !==
         JSON.stringify({

@@ -15,6 +15,7 @@ import {
 
 export const EXTENSIONS_FILE_NAME = 'extensions.json';
 export const EXTENSIONS_DIR_NAME = 'extensions';
+export const EXTENSION_DATA_DIR_NAME = 'extension-data';
 
 export function extensionsFilePath(userData: string): string {
   return path.join(userData, EXTENSIONS_FILE_NAME);
@@ -22,6 +23,11 @@ export function extensionsFilePath(userData: string): string {
 
 export function extensionsDir(userData: string): string {
   return path.join(userData, EXTENSIONS_DIR_NAME);
+}
+
+/** Writable per-extension folders that stay across reinstall and removal. */
+export function extensionDataDir(userData: string): string {
+  return path.join(userData, EXTENSION_DATA_DIR_NAME);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

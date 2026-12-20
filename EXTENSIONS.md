@@ -11,8 +11,9 @@ the public index until the repository and its release are public.
 The public index accepts only repositories from the first-party owners
 `Dolfijn004` and `GekkeTovie`. First-party extensions run in the app's main
 process with the same rights as Sidetone. Permission entries explain what an
-extension uses; the app shows them but does not enforce or refuse them until
-the sandbox for third-party extensions exists.
+extension uses; the app shows them and passes the declared names to the
+extension, but does not enforce or refuse them until the sandbox for
+third-party extensions exists.
 
 The types and validators are in `src/shared/extensions.ts`. That file and this
 document describe the same format. Invalid JSON is rejected, and unknown fields
@@ -48,10 +49,12 @@ A permission is an object with a `name` and a `reason`:
 
 The known permission names are `obs`, `local-overlay` and `network`. The app
 shows each permission in plain words (`Connect to OBS`, `Run a local overlay`
-and `Use the network`) with the manifest `reason` beside it. Permission entries
-are informational until the sandbox exists; they do not block a first-party
-extension from using the app's rights. A permission name can
-be used only once. New permission names, triggers and error codes are added to
+and `Use the network`) with the manifest `reason` beside it. The host passes the
+declared names to the extension as `context.permissions`: `list` is a frozen
+array of names and `has(name)` returns true or false (see Host API). Permission
+entries are informational until the sandbox exists; they do not block a
+first-party extension from using the app's rights. A permission name can be used
+only once. New permission names, triggers and error codes are added to
 `src/shared/extensions.ts` and this document together.
 
 The settings form reads `settings.properties` in declared order. It supports
@@ -63,6 +66,28 @@ plain message that the extension has no settings. The optional `soundSettings`
 field uses the same JSON Schema shape and field rules for the form on each
 sound row. Without `soundSettings` a sound row shows only `Use for this sound`,
 and its saved choice is `{}`.
+
+Property keys are flat names. A key such as `"obs.host"` is one key and its
+value is stored at `settings["obs.host"]`; a dot does not make a nested object.
+`required` and the title fallback use the exact key. Supply a `title` when a
+key with dots or unusual characters should read well in the form.
+
+In a schema, `type` must be one known JSON Schema type name or a non-empty
+array of them, for example `["string", "null"]`. An actual JSON `null` for
+`type`, or a non-string entry in the array, rejects the manifest. The simple
+form uses the first supported type in the array (`string`, `number`, `integer`
+or `boolean`). If the array has no supported type, or the type is `object`,
+`array` or `null`, the field is shown as unsupported and stays as saved. A
+non-empty `enum` uses the select control.
+
+A field without `default` and without a valid saved value is absent from
+`context.settings`; it is not filled with `null` or an empty string. In the
+form, such a field starts blank (an optional enum shows `Choose…`), and a
+boolean starts off. When the form is saved, blank number and enum fields are
+left out and blank text is saved as `""`. A required text or number field
+without a default fails validation until it has a value. A required enum
+without a default starts on its first option, and a boolean always saves its
+checkbox state. A default that fails the field rules is ignored.
 
 An `enum` field may also have two optional text lists next to `enum`:
 
@@ -217,6 +242,9 @@ The UI shows one of these labels. The app stores and checks the machine value.
 | Needs setup | `needs_setup` |
 | Error | `error` |
 
+An extension reports `needs_setup` by returning `{ status: 'needs_setup' }` from
+`onEnable`. The host sets the other statuses.
+
 ## Error object
 
 ```json
@@ -242,6 +270,20 @@ The core uses these codes for the index, install and host:
 - `INSTALL_FAILED`
 - `LOAD_FAILED`
 
+An extension can report a known error code from `onEnable` or `onSignal` (and
+from `onDisable`) by throwing an `Error` with a `code` property and an optional
+boolean `recoverable` property:
+
+```js
+const error = new Error('OBS is not running.');
+error.code = 'OBS_NOT_CONNECTED';
+error.recoverable = true;
+throw error;
+```
+
+A missing or unknown code becomes `LOAD_FAILED`. The host prefixes the message
+with the extension id and the failed action.
+
 ## Host API
 
 When an extension is on, the host loads its entry module and keeps it active
@@ -249,34 +291,52 @@ until the extension is turned off. The entry module may export these functions;
 all three are optional, so an extension without them is valid:
 
 - `export async function onEnable(context)` runs when the extension is turned on.
-  `context` is `{ id, version, directory, settings }`: `directory` is the
-  install folder and `settings` holds the saved values with schema defaults
-  filled in, as a fresh copy. Invalid or unknown saved values are ignored so a
-damaged file cannot stop the extension from loading.
+  `context` is `{ id, version, directory, dataDirectory, settings, permissions, log }`.
+  `directory` is the install folder. The host replaces it on reinstall, so do not
+  keep files there that must survive. `dataDirectory` is a writable folder for
+  such files at `extension-data/<id>/` in the Sidetone user data folder. The
+  host creates it before `onEnable`, and it stays when the extension is removed
+  or reinstalled. `settings` holds the saved values with schema defaults filled
+  in, as a fresh copy. Invalid or unknown saved values are ignored so a damaged
+  file cannot stop the extension from loading. `permissions` has `list`, a
+  frozen array of declared permission names, and `has(name)`, which returns true
+  or false. `log(message)` writes one line to the Sidetone log with the prefix
+  `[extensions:<id>]`. Text is kept, Errors use their message and other values
+  become JSON text when possible. Line breaks become spaces, the text is cut to
+  1000 characters, and a log failure never throws into the extension.
+  `onEnable` may return `{ status: 'needs_setup' }` to keep the extension on
+  with status `Needs setup`. It then gets no signals and shows no `Test` button
+  until it is turned off and on again or its settings are saved, which reloads
+  it. Any other return value means `ready`. To fail with a known error code,
+  throw an `Error` with a `code` and optional `recoverable` property as shown
+  above; an unknown code becomes `LOAD_FAILED`.
 - `export async function onDisable()` runs when the extension is turned off.
-- `export function onSignal(signal, { choice, test })` receives a signal such
-  as `sound.play`. `choice` is the saved object for that sound, or `null` when
-  the sound has no choice. It is a fresh copy. `test` is `true` only for the
-  Test button signal and `false` for every real library sound. It may return a
-  promise. A
-  synchronous throw or a rejected promise becomes the last `error` of that
-  extension, but the extension stays on and `ready` and keeps receiving
-  signals. Other extensions and the sound are not blocked; an asynchronous
-  handler runs in the background.
+- `export function onSignal(signal, { choice, test, dataDirectory, permissions, log })`
+  receives a signal such as `sound.play`. `choice` is the saved object for that
+  sound, or `null` when the sound has no choice. It is a fresh copy. `test` is
+  `true` only for the Test button signal and `false` for every real library
+  sound. `dataDirectory`, `permissions` and `log` work as in `onEnable`. It may
+  return a promise. A synchronous throw or a rejected promise becomes the last
+  `error` of that extension, with the code from the thrown `Error` when it is
+  known (otherwise `LOAD_FAILED`), but the extension stays on and `ready` and
+  keeps receiving signals. Other extensions and the sound are not blocked; an
+  asynchronous handler runs in the background.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
-with an error object above, and the toggle goes back to off (`enabled: false`).
-The saved record keeps the error, so the app does not retry at the next start;
-the card and detail view keep showing `Error` with the last message. Turning the
-extension off clears the error and resets the status to `off`. A lifecycle
-function that never finishes is stopped by a timeout and also becomes an error.
-Turning an extension off always stops it and removes it from the active host,
-even when `onDisable` fails.
+with an error object above (and the code from the thrown `Error` when it is
+known), and the toggle goes back to off (`enabled: false`). The saved record
+keeps the error, so the app does not retry at the next start; the card and
+detail view keep showing `Error` with the last message. Turning the extension
+off clears the error and resets the status to `off`. A lifecycle function that
+never finishes is stopped by a timeout and also becomes an error. Turning an
+extension off always stops it and removes it from the active host, even when
+`onDisable` fails. A known error code thrown by `onDisable` is kept too.
 
-A signal failure on a ready extension is stored in its `error` field with code
-`LOAD_FAILED` and kept across a restart. The card and detail view show `Ready`
-with `Last error: ...` below it. The last error stays across a restart until
-the extension is turned off or enabled again.
+A signal failure on a ready extension is stored in its `error` field with the
+known code from the thrown `Error` (or `LOAD_FAILED` when it has no known code)
+and kept across a restart. The card and detail view show `Ready` with
+`Last error: ...` below it. The last error stays across a restart until the
+extension is turned off or enabled again.
 
 ## Test button
 
@@ -284,11 +344,13 @@ The detail view of an installed extension that is on and `ready` has a `Test`
 button. It sends one test signal to that extension only, if the manifest lists
 `sound.play` in `triggers`: `type` is `sound.play`, `soundId` is `test`, `name`
 is `Test`, `tags` is `[]`, `volume` is `0.8`, `source` is `ui`, and `timestamp`
-is the current time. The test signal uses context `{ choice: null, test: true }`
-and is sent even when `sounds` does not list `test`. The button
-shows briefly whether the signal was delivered or which error came back. It
-waits at most 5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last
-error.
+is the current time. The test signal uses context
+`{ choice: null, test: true, dataDirectory, permissions, log }` and is sent
+even when `sounds` does not list `test`. The Test button belongs to the whole
+extension, not to one sound, so it never sends a per-sound choice; `choice` is
+always `null`. The button shows briefly whether the signal was delivered or
+which error came back. It waits at most 5000 ms for `onSignal`; a timeout
+becomes a `LOAD_FAILED` last error.
 
 ## Storage and behavior
 
@@ -331,7 +393,16 @@ error.
   error is kept, just like a failed enable. Saving while the extension is off
   only stores the values.
 - Installed files are unpacked under `extensions/<id>/` in the user data folder.
-- Per-sound choices are never stored in a soundpack. Secrets stay local.
+- Each extension has a writable data folder at `extension-data/<id>/` in the
+  user data folder. It is separate from the install folder, is created when the
+  extension is enabled, and stays when the extension is removed or reinstalled.
+  There is no button to clear it yet.
+- Per-sound choices are never stored in a soundpack. Settings, choices and
+  extension data files are plain text or plain files, not encrypted. Do not put
+  passwords, tokens or other secrets in settings or in `log` messages.
+  `extensions.json` is readable on disk and the settings form shows its values.
+  There is no encrypted secret store in the host yet; use an environment
+  variable for now (for example `SIDETONE_OBS_PASSWORD` for Camera FX).
 - A choice is an object with the values from `soundSettings`; an empty choice is
   `{}`. Saving checks the sound id against `sounds` and the choice against
   `soundSettings`, fills defaults and rejects invalid input with
@@ -345,7 +416,9 @@ error.
   connection, no triggers and no effect on the core app. Turning an extension
   off stops its connections and running actions at once.
 - Later, the detail page has a place for the extension's own HTML panel in a
-  separate sandboxed frame. Simple settings use the form from `settings`.
+  separate sandboxed frame. The manifest has no `panel` field yet; a manifest
+  with `panel` is rejected as an unknown field. Simple settings use the form
+  from `settings`.
 - Only first-party extensions come first. Third-party extensions come later in
   a sandboxed environment.
 
@@ -372,8 +445,9 @@ Installed icons come from the extension manifest
 The ZIP manifest is not downloaded before install, so the detail view of an
 uninstalled index entry shows the index data, `Off` and the `Install` button; the
 manifest permissions and settings become visible after install. `Needs setup`
-is shown when a stored record has status `needs_setup`; no step-3 flow sets it
-yet (it is reserved for later connection checks). The installed list waits for
+is shown when a stored record has status `needs_setup`, including when
+`onEnable` returned `{ status: 'needs_setup' }`. Such an enabled extension has
+no active signals and no `Test` button. The installed list waits for
 startup activation, so a failed enable during app start appears at once as
 `Error` with the toggle off instead of showing a stale `Ready`. The installed
 list reloads each time the Extensions page opens, so a new `Last error` from a
@@ -405,7 +479,7 @@ this contract. Its `sidetone-extension.json` is valid, with no permissions, the
 `sound.play` trigger, a settings schema with a string, number, integer, boolean
 and enum field and a `soundSettings` schema with a string, boolean and enum
 field. Its `main.mjs` exports `onEnable`, `onDisable` and `onSignal` and prints
-only lifecycle lines (including the context settings it receives) and
+only lifecycle lines (including the context it receives) and
 `sound.play` signals with their per-sound choice to the console. It does not
 use OBS, a network or a port.
 
