@@ -17,58 +17,53 @@ function assertTrustedSender(event: IpcMainInvokeEvent): void {
   }
 }
 
+/** Register one handler; the sender check runs once and synchronously before it. */
+function handleTrusted<TArgs extends unknown[]>(
+  channel: string,
+  handler: (...args: TArgs) => unknown,
+): void {
+  ipcMain.handle(channel, (event, ...args: unknown[]) => {
+    assertTrustedSender(event);
+    return handler(...(args as TArgs));
+  });
+}
+
 /** IPC layer for the Extensions page. All validation stays in the manager. */
 export function registerExtensionsIpc(manager: ExtensionsManager): void {
-  ipcMain.handle('extensions:listAvailable', (event) => {
-    assertTrustedSender(event);
-    return manager.listAvailable();
-  });
-  ipcMain.handle('extensions:listInstalled', async (event) => {
-    assertTrustedSender(event);
+  handleTrusted('extensions:listAvailable', () => manager.listAvailable());
+  handleTrusted('extensions:listInstalled', async () => {
     // Startup activation may still be running a slow onEnable; wait so the
     // page reads the final error or ready state instead of a stale record.
     await manager.ready();
     return manager.listInstalled();
   });
-  ipcMain.handle('extensions:storeWarning', async (event) => {
-    assertTrustedSender(event);
+  handleTrusted('extensions:storeWarning', async () => {
     await manager.ready();
     return manager.storeWarning();
   });
-  ipcMain.handle('extensions:details', (event, id: unknown) => {
-    assertTrustedSender(event);
-    return manager.getDetails(typeof id === 'string' ? id : '');
-  });
-  ipcMain.handle('extensions:install', (event, id: unknown) => {
-    assertTrustedSender(event);
-    return manager.install(typeof id === 'string' ? id : '');
-  });
-  ipcMain.handle('extensions:enable', (event, id: unknown) => {
-    assertTrustedSender(event);
-    return manager.enable(typeof id === 'string' ? id : '');
-  });
-  ipcMain.handle('extensions:disable', (event, id: unknown) => {
-    assertTrustedSender(event);
-    return manager.disable(typeof id === 'string' ? id : '');
-  });
-  ipcMain.handle('extensions:saveSettings', (event, id: unknown, settings: unknown) => {
-    assertTrustedSender(event);
-    return manager.saveSettings(typeof id === 'string' ? id : '', settings);
-  });
-  ipcMain.handle('extensions:remove', (event, id: unknown) => {
-    assertTrustedSender(event);
-    return manager.removeExtension(typeof id === 'string' ? id : '');
-  });
-  ipcMain.handle('extensions:saveChoice', (event, id: unknown, soundId: unknown, choice: unknown) => {
-    assertTrustedSender(event);
-    return manager.saveChoice(typeof id === 'string' ? id : '', soundId, choice);
-  });
-  ipcMain.handle('extensions:signal', (event, signal: unknown) => {
-    assertTrustedSender(event);
-    return manager.emitSignal(signal);
-  });
-  ipcMain.handle('extensions:testSignal', (event, id: unknown) => {
-    assertTrustedSender(event);
-    return manager.testSignal(typeof id === 'string' ? id : '');
-  });
+  handleTrusted('extensions:details', (id: unknown) =>
+    manager.getDetails(typeof id === 'string' ? id : ''),
+  );
+  handleTrusted('extensions:install', (id: unknown) =>
+    manager.install(typeof id === 'string' ? id : ''),
+  );
+  handleTrusted('extensions:enable', (id: unknown) =>
+    manager.enable(typeof id === 'string' ? id : ''),
+  );
+  handleTrusted('extensions:disable', (id: unknown) =>
+    manager.disable(typeof id === 'string' ? id : ''),
+  );
+  handleTrusted('extensions:saveSettings', (id: unknown, settings: unknown) =>
+    manager.saveSettings(typeof id === 'string' ? id : '', settings),
+  );
+  handleTrusted('extensions:remove', (id: unknown) =>
+    manager.removeExtension(typeof id === 'string' ? id : ''),
+  );
+  handleTrusted('extensions:saveChoice', (id: unknown, soundId: unknown, choice: unknown) =>
+    manager.saveChoice(typeof id === 'string' ? id : '', soundId, choice),
+  );
+  handleTrusted('extensions:signal', (signal: unknown) => manager.emitSignal(signal));
+  handleTrusted('extensions:testSignal', (id: unknown) =>
+    manager.testSignal(typeof id === 'string' ? id : ''),
+  );
 }

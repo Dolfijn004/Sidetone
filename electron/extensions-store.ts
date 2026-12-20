@@ -196,6 +196,21 @@ function readErrorDetail(err: unknown): string {
   return err instanceof Error && err.message ? err.message : 'unknown error';
 }
 
+/** Back up a damaged state file and return the empty state plus the exact warning text. */
+function damagedStateWarning(
+  filePath: string,
+  now: Date,
+  problem: string,
+  detail?: string,
+): ExtensionsFileLoad {
+  const backup = backupCorruptExtensionsFile(filePath, now);
+  const reason = detail === undefined ? problem : `${problem} (${detail})`;
+  const warning = backup
+    ? `The saved extensions file ${reason}. A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
+    : `The saved extensions file ${reason} and no backup could be made. Installed extensions start empty.`;
+  return { file: emptyExtensionsFile(), warning };
+}
+
 function hasExtensionsFileStructure(raw: unknown): raw is Record<string, unknown> {
   if (!isRecord(raw) || !Array.isArray(raw.extensions)) return false;
   if (
@@ -220,39 +235,21 @@ export function loadExtensionsFile(filePath: string, now: Date = new Date()): Ex
     if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
       return { file: emptyExtensionsFile() };
     }
-    const backup = backupCorruptExtensionsFile(filePath, now);
-    const detail = readErrorDetail(err);
-    const warning = backup
-      ? `The saved extensions file could not be read (${detail}). A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
-      : `The saved extensions file could not be read (${detail}) and no backup could be made. Installed extensions start empty.`;
-    return { file: emptyExtensionsFile(), warning };
+    return damagedStateWarning(filePath, now, 'could not be read', readErrorDetail(err));
   }
 
   let raw: unknown;
   try {
     raw = JSON.parse(contents);
   } catch (err) {
-    const backup = backupCorruptExtensionsFile(filePath, now);
-    const detail = readErrorDetail(err);
-    const warning = backup
-      ? `The saved extensions file is not valid JSON (${detail}). A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
-      : `The saved extensions file is not valid JSON (${detail}) and no backup could be made. Installed extensions start empty.`;
-    return { file: emptyExtensionsFile(), warning };
+    return damagedStateWarning(filePath, now, 'is not valid JSON', readErrorDetail(err));
   }
   if (!hasExtensionsFileStructure(raw)) {
-    const backup = backupCorruptExtensionsFile(filePath, now);
-    const warning = backup
-      ? `The saved extensions file has an invalid structure. A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
-      : 'The saved extensions file has an invalid structure and no backup could be made. Installed extensions start empty.';
-    return { file: emptyExtensionsFile(), warning };
+    return damagedStateWarning(filePath, now, 'has an invalid structure');
   }
   const normalized = normalizeExtensionsFileReport(raw);
   if (normalized.invalidEntries) {
-    const backup = backupCorruptExtensionsFile(filePath, now);
-    const warning = backup
-      ? `The saved extensions file contains invalid extension data. A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
-      : 'The saved extensions file contains invalid extension data and no backup could be made. Installed extensions start empty.';
-    return { file: emptyExtensionsFile(), warning };
+    return damagedStateWarning(filePath, now, 'contains invalid extension data');
   }
   return { file: normalized.file };
 }
