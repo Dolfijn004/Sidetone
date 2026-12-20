@@ -301,14 +301,27 @@ test('invalid manifests are rejected with useful errors', () => {
   assert.match(manifestErrors({ extra: true }), /extra is not allowed/);
 });
 
-test('the production index is valid and empty, and the test index lists only the fixture', () => {
+test('the production index lists the released webhook extension, and the test index lists only the fixture', () => {
   const production = json(new URL('../extensions/index.json', import.meta.url));
   const productionResult = validateExtensionIndex(production);
-  assert.equal(productionResult.ok, true);
-  assert.deepEqual(production, { schemaVersion: 1, extensions: [] });
+  assert.equal(productionResult.ok, true, productionResult.ok ? '' : productionResult.errors.join('; '));
+  assert.deepEqual(production, {
+    schemaVersion: 1,
+    extensions: [
+      {
+        id: 'sidetone-webhook',
+        name: 'Webhook',
+        description: 'Sends an HTTP request when a sound plays.',
+        repo: 'Dolfijn004/sidetone-webhook',
+        releaseTag: 'v0.1.0',
+        asset: 'sidetone-webhook-0.1.0.zip',
+        sha256: 'effb640376791390b808c78a6d3855ce2d900754db54c00a97c609ec8be34df4',
+      },
+    ],
+  });
   assert.deepEqual(
     production.extensions.map((entry) => entry.id),
-    [],
+    ['sidetone-webhook'],
     'the test extension is never in the production index',
   );
 

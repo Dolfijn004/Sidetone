@@ -89,7 +89,8 @@ Example extension file:
 ## Index
 
 `extensions/index.json` lives in the Sidetone repository on `main`. Later the app
-reads the raw file from `main`. The production index starts empty:
+reads the raw file from `main`. The production index lists released, public
+extensions. An empty production index looks like this:
 
 ```json
 { "schemaVersion": 1, "extensions": [] }
@@ -344,7 +345,7 @@ the card and in the dialog.
 same effect. In this mode the app reads the index and release zip from
 `tests/fixtures/extensions/` instead of GitHub, so the test extension appears in
 the Available list without network access and the production
-`extensions/index.json` stays empty. Set `SIDETONE_USER_DATA` to a separate
+`extensions/index.json` is not read. Set `SIDETONE_USER_DATA` to a separate
 folder to test with a clean profile. Packaged apps ignore test mode.
 
 ## Test extension
@@ -360,8 +361,8 @@ use OBS, a network or a port.
 
 `tests/fixtures/extensions/test-index.json` is a test index with this extension.
 The matching `sidetone-test-extension-0.1.0.zip` and `.sha256` show the release
-shape and hash rule. The production `extensions/index.json` stays empty and
-never lists the test extension.
+shape and hash rule. The production `extensions/index.json` never lists the test
+extension.
 
 The host loads `main.mjs` as an ES module. The entry loading API is the fixed
 host API above. The test extension uses the step-1 skeleton and the step-2
