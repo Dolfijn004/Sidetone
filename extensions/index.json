@@ -6,9 +6,9 @@
       "name": "Webhook",
       "description": "Sends an HTTP request when a sound plays.",
       "repo": "Dolfijn004/sidetone-webhook",
-      "releaseTag": "v0.1.0",
-      "asset": "sidetone-webhook-0.1.0.zip",
-      "sha256": "effb640376791390b808c78a6d3855ce2d900754db54c00a97c609ec8be34df4"
+      "releaseTag": "v0.2.0",
+      "asset": "sidetone-webhook-0.2.0.zip",
+      "sha256": "062f83ba90335b80cfc4a6994ab34fb14b0cc934ed1025b7c67b94ce0e2c52a9"
     }
   ]
 }
