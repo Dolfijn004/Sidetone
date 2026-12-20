@@ -3353,3 +3353,311 @@ test('a damaged secrets file adds one startup warning and keeps the extension us
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+test('last activity and the context.log ring buffer are saved, shown, cleared by Clear data and removed', async () => {
+  const root = tempDir();
+  const main = `
+export function onEnable(context) {
+  context.log('boot ' + context.version);
+}
+export function onSignal(signal, context) {
+  if (signal.soundId === 'boom') throw new Error('boom failed');
+  if (signal.soundId === 'spam') {
+    for (let i = 0; i < 60; i += 1) context.log('spam ' + i);
+    return { result: 'spam done' };
+  }
+  if (context.test) return { result: 'test ok' };
+  context.log('signal ' + signal.soundId);
+  return { result: 'sent, 200' };
+}
+`;
+  const packages = [
+    {
+      id: 'activity-extension',
+      name: 'Activity Extension',
+      main,
+      manifestOverrides: { secrets: [{ name: 'api.token', title: 'API token' }] },
+    },
+  ];
+  const fake = fakeSecretCipher();
+  const manager = managerFor(root, fetchForPackages(packages), [], { secretCipher: fake.cipher });
+  let second;
+  try {
+    await manager.start();
+    assert.equal((await manager.install('activity-extension')).ok, true);
+    assert.equal((await manager.enable('activity-extension')).ok, true);
+    assert.deepEqual(manager.getLog('activity-extension'), { ok: true, lines: ['boot 0.1.0'] });
+
+    assert.equal((await manager.saveSettings('activity-extension', { label: 'Kept' })).ok, true);
+    assert.equal(
+      (await manager.saveChoice('activity-extension', 'abc123', { label: 'Saved', loud: true, mode: 'long' })).ok,
+      true,
+    );
+    assert.equal((await manager.saveSecret('activity-extension', 'api.token', 'api-secret-value')).ok, true);
+
+    assert.deepEqual(manager.clearLog('activity-extension'), { ok: true });
+    assert.deepEqual(manager.getLog('activity-extension'), { ok: true, lines: [] });
+
+    const before = Date.now();
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+    await waitForCondition(() => manager.listInstalled()[0].lastActivity?.ok === true, 'last activity success');
+    const first = manager.listInstalled()[0].lastActivity;
+    assert.equal(first.detail, 'sent, 200');
+    assert.ok(Date.parse(first.at) >= before && Date.parse(first.at) <= Date.now());
+    assert.deepEqual(manager.getLog('activity-extension'), { ok: true, lines: ['signal abc123'] });
+
+    const tested = await manager.testSignal('activity-extension');
+    assert.equal(tested.ok, true);
+    assert.equal(tested.extension.lastActivity.detail, 'test ok');
+
+    await manager.emitSignal({ ...validSignal, soundId: 'boom' });
+    await waitForCondition(() => manager.listInstalled()[0].lastActivity?.ok === false, 'last activity failure');
+    assert.equal(manager.listInstalled()[0].lastActivity.code, 'LOAD_FAILED');
+    assert.equal(manager.listInstalled()[0].error.code, 'LOAD_FAILED');
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].lastActivity.ok, false);
+    assert.equal(disk.extensions[0].lastActivity.code, 'LOAD_FAILED');
+
+    assert.equal((await manager.emitSignal({ ...validSignal, soundId: 'spam' })).ok, true);
+    await waitForCondition(
+      () => manager.getLog('activity-extension').lines.includes('spam 59'),
+      'spam log lines',
+    );
+    const spamLines = manager.getLog('activity-extension').lines;
+    assert.equal(spamLines.length, 50);
+    assert.equal(spamLines[0], 'spam 10');
+    assert.equal(spamLines[spamLines.length - 1], 'spam 59');
+    await waitForCondition(() => manager.listInstalled()[0].lastActivity?.detail === 'spam done', 'spam activity');
+
+    await manager.shutdown();
+    second = managerFor(root, fetchForPackages(packages), [], { secretCipher: fake.cipher });
+    await second.start();
+    const restored = second.listInstalled()[0];
+    assert.equal(restored.lastActivity.ok, true);
+    assert.equal(restored.lastActivity.detail, 'spam done');
+    assert.deepEqual(
+      second.getLog('activity-extension'),
+      { ok: true, lines: ['boot 0.1.0'] },
+      'the old log buffer is gone; the fresh enable logs once',
+    );
+
+    const dataFolder = path.join(extensionDataDir(root), 'activity-extension');
+    fs.writeFileSync(path.join(dataFolder, 'note.txt'), 'bye');
+    const cleared = await second.clearData('activity-extension');
+    assert.equal(cleared.ok, true, cleared.ok ? '' : cleared.error.message);
+    assert.equal(cleared.extension.lastActivity, undefined);
+    assert.deepEqual(cleared.extension.choices, {});
+    assert.equal(cleared.extension.settings.label, 'Kept');
+    assert.equal(cleared.extension.enabled, true);
+    assert.equal(cleared.extension.status, 'ready');
+    assert.equal(fs.existsSync(path.join(dataFolder, 'note.txt')), false);
+    assert.equal(fs.readdirSync(dataFolder).length, 0, 'the active extension gets a clean data folder');
+    assert.equal(
+      Object.prototype.hasOwnProperty.call(readDiskState(root).choicesByExtensionId, 'activity-extension'),
+      false,
+    );
+    const details = await second.getDetails('activity-extension');
+    assert.equal(details.secrets[0].configured, true);
+    assert.equal(fs.readFileSync(extensionSecretsFilePath(root), 'utf8').includes('api-secret-value'), false);
+
+    fs.writeFileSync(path.join(dataFolder, 'again.txt'), 'x');
+    assert.equal((await second.disable('activity-extension')).ok, true);
+    const clearedOff = await second.clearData('activity-extension');
+    assert.equal(clearedOff.ok, true);
+    assert.equal(clearedOff.extension.enabled, false);
+    assert.equal(fs.existsSync(dataFolder), false, 'an inactive extension data folder stays removed');
+    assert.equal(readDiskState(root).extensions[0].settings.label, 'Kept');
+
+    assert.equal(second.getLog('activity-extension').ok, true);
+    assert.equal((await second.removeExtension('activity-extension')).ok, true);
+    const goneLog = second.getLog('activity-extension');
+    assert.equal(goneLog.ok, false);
+    assert.equal(goneLog.error.code, 'EXTENSION_NOT_FOUND');
+    assert.deepEqual(second.listInstalled(), []);
+  } finally {
+    await manager.shutdown();
+    if (second) await second.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+test('an in-place update migrates a setting with migrateFrom into encrypted storage', async () => {
+  const root = tempDir();
+  const oldSettings = {
+    type: 'object',
+    properties: {
+      headerName: { type: 'string', default: 'X-Auth' },
+      headerValue: { type: 'string', default: '' },
+    },
+    additionalProperties: false,
+  };
+  const newSettings = {
+    type: 'object',
+    properties: { headerName: { type: 'string', default: 'X-Auth' } },
+    additionalProperties: false,
+  };
+  const oldMain = 'export function onEnable() {}\nexport function onSignal() { return true; }\n';
+  const newMain = `export async function onEnable(context) {
+  context.log('token ' + JSON.stringify(await context.secrets.get('header.value')));
+}
+export function onSignal() { return { result: 'sent, 200' }; }
+`;
+  const oldZip = buildPackage({
+    manifestOverrides: {
+      id: 'migrate-extension',
+      name: 'Migrate Extension',
+      version: '0.1.0',
+      settings: oldSettings,
+    },
+    main: oldMain,
+  });
+  const newZip = buildPackage({
+    manifestOverrides: {
+      id: 'migrate-extension',
+      name: 'Migrate Extension',
+      version: '0.2.0',
+      settings: newSettings,
+      secrets: [{ name: 'header.value', title: 'Header value', migrateFrom: 'headerValue' }],
+    },
+    main: newMain,
+  });
+  const entryFor = (zip, version) => ({
+    ...testEntry,
+    id: 'migrate-extension',
+    name: 'Migrate Extension',
+    releaseTag: `v${version}`,
+    asset: `migrate-extension-${version}.zip`,
+    sha256: sha256(zip),
+  });
+  let current = { entry: entryFor(oldZip, '0.1.0'), zip: oldZip };
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target === EXTENSION_INDEX_URL) return jsonResponse({ schemaVersion: 1, extensions: [current.entry] });
+    if (target === extensionAssetUrl(current.entry)) return new Response(current.zip, { status: 200 });
+    return new Response('not found', { status: 404 });
+  };
+  const fake = fakeSecretCipher();
+  const manager = managerFor(root, fetchImpl, [], { secretCipher: fake.cipher });
+  try {
+    await manager.start();
+    assert.equal((await manager.install('migrate-extension')).ok, true);
+    const saved = await manager.saveSettings('migrate-extension', {
+      headerName: 'X-Token',
+      headerValue: 'plain-secret',
+    });
+    assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+    assert.equal(saved.extension.settings.headerValue, 'plain-secret');
+    assert.equal(fs.existsSync(extensionSecretsFilePath(root)), false);
+
+    current = { entry: entryFor(newZip, '0.2.0'), zip: newZip };
+    const updated = await manager.install('migrate-extension');
+    assert.equal(updated.ok, true, updated.ok ? '' : updated.error.message);
+    assert.equal(updated.extension.version, '0.2.0');
+    assert.equal(updated.extension.enabled, false);
+    assert.deepEqual(updated.extension.settings, { headerName: 'X-Token' });
+    assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8').includes('plain-secret'), false);
+    const rawSecrets = fs.readFileSync(extensionSecretsFilePath(root), 'utf8');
+    assert.equal(rawSecrets.includes('plain-secret'), false);
+    const disk = JSON.parse(rawSecrets);
+    const stored = disk.extensions['migrate-extension']['header.value'];
+    assert.equal(stored.scheme, EXTENSION_SECRET_SCHEME);
+    assert.equal(fake.cipher.decrypt(Buffer.from(stored.value, 'base64')), 'plain-secret');
+    const details = await manager.getDetails('migrate-extension');
+    assert.equal(details.secrets[0].configured, true);
+    assert.equal(details.secrets[0].unreadable, false);
+
+    const enabled = await manager.enable('migrate-extension');
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    assert.deepEqual(manager.getLog('migrate-extension'), { ok: true, lines: ['token "plain-secret"'] });
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+test('a failed secret migration refuses the update and keeps the old version running', async () => {
+  const root = tempDir();
+  const oldSettings = {
+    type: 'object',
+    properties: {
+      headerName: { type: 'string', default: 'X-Auth' },
+      headerValue: { type: 'string', default: '' },
+    },
+    additionalProperties: false,
+  };
+  const newSettings = {
+    type: 'object',
+    properties: { headerName: { type: 'string', default: 'X-Auth' } },
+    additionalProperties: false,
+  };
+  const oldMain = 'export function onEnable() {}\nexport function onSignal() { return true; }\n';
+  const newMain = 'export function onEnable() {}\nexport function onSignal() { return true; }\n';
+  const oldZip = buildPackage({
+    manifestOverrides: {
+      id: 'migrate-fail-extension',
+      name: 'Migrate Fail Extension',
+      version: '0.1.0',
+      settings: oldSettings,
+    },
+    main: oldMain,
+  });
+  const newZip = buildPackage({
+    manifestOverrides: {
+      id: 'migrate-fail-extension',
+      name: 'Migrate Fail Extension',
+      version: '0.2.0',
+      settings: newSettings,
+      secrets: [{ name: 'header.value', title: 'Header value', migrateFrom: 'headerValue' }],
+    },
+    main: newMain,
+  });
+  const entryFor = (zip, version) => ({
+    ...testEntry,
+    id: 'migrate-fail-extension',
+    name: 'Migrate Fail Extension',
+    releaseTag: `v${version}`,
+    asset: `migrate-fail-extension-${version}.zip`,
+    sha256: sha256(zip),
+  });
+  let current = { entry: entryFor(oldZip, '0.1.0'), zip: oldZip };
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target === EXTENSION_INDEX_URL) return jsonResponse({ schemaVersion: 1, extensions: [current.entry] });
+    if (target === extensionAssetUrl(current.entry)) return new Response(current.zip, { status: 200 });
+    return new Response('not found', { status: 404 });
+  };
+  const fake = fakeSecretCipher();
+  const manager = managerFor(root, fetchImpl, [], { secretCipher: fake.cipher });
+  try {
+    await manager.start();
+    assert.equal((await manager.install('migrate-fail-extension')).ok, true);
+    const saved = await manager.saveSettings('migrate-fail-extension', {
+      headerName: 'X-Token',
+      headerValue: 'plain-secret',
+    });
+    assert.equal(saved.ok, true);
+    const enabled = await manager.enable('migrate-fail-extension');
+    assert.equal(enabled.ok, true);
+
+    fake.setAvailable(false);
+    current = { entry: entryFor(newZip, '0.2.0'), zip: newZip };
+    const updated = await manager.install('migrate-fail-extension');
+    assert.equal(updated.ok, false);
+    assert.equal(updated.error.code, 'SECRET_STORE_UNAVAILABLE');
+
+    const installed = manager.listInstalled()[0];
+    assert.equal(installed.version, '0.1.0');
+    assert.equal(installed.enabled, true);
+    assert.equal(installed.status, 'ready');
+    assert.equal(installed.settings.headerValue, 'plain-secret');
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].version, '0.1.0');
+    assert.equal(disk.extensions[0].enabled, true);
+    assert.equal(disk.extensions[0].settings.headerValue, 'plain-secret');
+    const manifestOnDisk = JSON.parse(
+      fs.readFileSync(path.join(extensionsDir(root), 'migrate-fail-extension', 'sidetone-extension.json'), 'utf8'),
+    );
+    assert.equal(manifestOnDisk.version, '0.1.0');
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

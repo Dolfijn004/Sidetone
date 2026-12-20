@@ -10,6 +10,7 @@ import {
   EXTENSION_ICON_MAX_BYTES,
   EXTENSION_INDEX_FILE,
   EXTENSION_INDEX_SCHEMA_VERSION,
+  EXTENSION_LOG_BUFFER_LINES,
   EXTENSION_MANIFEST_FILE,
   EXTENSION_MANIFEST_MAX_BYTES,
   EXTENSION_MAX_SECRETS,
@@ -21,7 +22,9 @@ import {
   EXTENSION_TRIGGERS,
   EXTENSION_TRUSTED_OWNERS,
   SOUND_PLAY_SOURCES,
+  compareExtensionVersions,
   extensionStatusLabel,
+  isNewerExtensionRelease,
   isExtensionSecretName,
   isExtensionStatus,
   isSemver,
@@ -134,6 +137,7 @@ test('the contract constants use the agreed names and values', () => {
   assert.equal(EXTENSION_MANIFEST_MAX_BYTES, 256 * 1024);
   assert.equal(EXTENSION_ICON_MAX_BYTES, 2 * 1024 * 1024);
   assert.equal(EXTENSION_SCHEMA_MAX_PROPERTIES, 100);
+  assert.equal(EXTENSION_LOG_BUFFER_LINES, 50);
   assert.deepEqual(SOUND_PLAY_SOURCES, ['deck', 'hotkey', 'ui', 'preview']);
   assert.deepEqual(EXTENSION_STATUSES, ['off', 'ready', 'needs_setup', 'error']);
   assert.deepEqual(EXTENSION_STATUS_LABELS, {
@@ -215,9 +219,10 @@ test('secrets are optional declared names with strict limits', () => {
     { name: 'obs.password', title: 'OBS WebSocket password', description: 'Used to log in to OBS WebSocket.' },
     { name: 'obs-username', title: 'OBS username' },
   ];
-  const valid = validateExtensionManifest({ ...validManifest, secrets });
+  const migrated = [{ name: 'header.value', title: 'Header value', migrateFrom: 'headerValue' }];
+  const valid = validateExtensionManifest({ ...validManifest, secrets: [...secrets, ...migrated] });
   assert.equal(valid.ok, true, valid.ok ? '' : valid.errors.join('; '));
-  assert.deepEqual(valid.value.secrets, secrets);
+  assert.deepEqual(valid.value.secrets, [...secrets, ...migrated]);
   assert.equal(validateExtensionManifest({ ...validManifest, secrets: [] }).ok, true);
   assert.equal(validateExtensionManifest(validManifest).ok, true, 'secrets may be omitted');
 
@@ -246,6 +251,15 @@ test('secrets are optional declared names with strict limits', () => {
     [[{ name: 'obs.password', title: 'OBS', description: 7 }], /secrets\[0\]\.description must be/],
     [[{ name: 'obs.password', title: 'OBS', description: 'x'.repeat(201) }], /secrets\[0\]\.description must be/],
     [[{ name: 'obs.password', title: 'OBS', extra: true }], /secrets\[0\]\.extra is not allowed/],
+    [
+      [{ name: 'header.value', title: 'Header', migrateFrom: 'header value' }],
+      /secrets\[0\]\.migrateFrom must be a flat settings key/,
+    ],
+    [
+      [{ name: 'header.value', title: 'Header', migrateFrom: 'x'.repeat(81) }],
+      /secrets\[0\]\.migrateFrom must be a flat settings key/,
+    ],
+    [[{ name: 'header.value', title: 'Header', migrateFrom: 7 }], /secrets\[0\]\.migrateFrom must be a flat settings key/],
   ]) {
     assert.match(manifestErrors({ secrets: value }), pattern, JSON.stringify(value));
   }
@@ -263,6 +277,26 @@ test('semver versions are checked strictly', () => {
   for (const value of ['1', '1.0', 'v0.1.0', '01.0.0', '1.0.0-01', '1.0.0-', '1.0.0.0', 1, null]) {
     assert.equal(isSemver(value), false, String(value));
   }
+});
+
+test('extension versions compare in semver order for update notices', () => {
+  assert.equal(compareExtensionVersions('0.2.0', '0.1.0') > 0, true);
+  assert.equal(compareExtensionVersions('0.1.0', '0.2.0') < 0, true);
+  assert.equal(compareExtensionVersions('1.0.0', '1.0.0'), 0);
+  assert.equal(compareExtensionVersions('0.10.0', '0.9.0') > 0, true);
+  assert.equal(compareExtensionVersions('1.0.0', '1.0.0-rc.1') > 0, true);
+  assert.equal(compareExtensionVersions('1.0.0-rc.1', '1.0.0-beta.2') > 0, true);
+  assert.equal(compareExtensionVersions('1.0.0-alpha.2', '1.0.0-alpha.10') < 0, true);
+  assert.equal(compareExtensionVersions('not-a-version', '0.1.0'), null);
+  assert.equal(isNewerExtensionRelease('v0.2.0', '0.1.0'), true);
+  assert.equal(isNewerExtensionRelease('0.2.0', '0.1.0'), true);
+  assert.equal(isNewerExtensionRelease('v0.1.0', '0.1.0'), false);
+  assert.equal(isNewerExtensionRelease('v0.0.9', '0.1.0'), false);
+  assert.equal(isNewerExtensionRelease('v1.0.0-beta.1', '0.9.0'), true);
+  assert.equal(isNewerExtensionRelease('v1.0.0-beta.1', '1.0.0'), false);
+  assert.equal(isNewerExtensionRelease('v0.2.0', 'not-semver'), false);
+  assert.equal(isNewerExtensionRelease('not-semver', '0.1.0'), false);
+  assert.equal(isNewerExtensionRelease('', '0.1.0'), false);
 });
 
 test('invalid manifests are rejected with useful errors', () => {

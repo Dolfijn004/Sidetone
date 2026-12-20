@@ -3,6 +3,8 @@ import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
   ExtensionIndexResult,
+  ExtensionLogClearResult,
+  ExtensionLogResult,
   ExtensionRemoveResult,
   ExtensionSecretActionResult,
   ExtensionSignalResult,
@@ -325,6 +327,12 @@ export interface Api {
   saveExtensionSecret(id: string, name: string, value: string): Promise<ExtensionSecretActionResult>;
   /** Removes one declared secret. */
   clearExtensionSecret(id: string, name: string): Promise<ExtensionSecretActionResult>;
+  /** Clears extension-data, per-sound choices and last activity. Settings and secrets stay. */
+  clearExtensionData(id: string): Promise<ExtensionActionResult>;
+  /** Reads the in-memory context.log lines for an installed extension. */
+  getExtensionLog(id: string): Promise<ExtensionLogResult>;
+  /** Clears the in-memory context.log lines for an installed extension. */
+  clearExtensionLog(id: string): Promise<ExtensionLogClearResult>;
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
   emitExtensionSignal(signal: unknown): Promise<ExtensionSignalResult>;
   testExtensionSignal(id: string): Promise<ExtensionTestSignalResult>;

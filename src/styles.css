@@ -5805,6 +5805,100 @@ input[type="range"]::-webkit-slider-thumb {
   margin: 14px 0 0;
 }
 
+.extensionUpdateAvailable {
+  margin: 0;
+  color: var(--warn);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.extensionUpdateNotice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.extensionUpdateCopy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.extensionUpdateTitle {
+  color: var(--warn);
+  font-size: 11.5px;
+}
+
+.extensionUpdateVersion {
+  margin: 0;
+}
+
+.extensionUpdateNotice .btn {
+  flex: none;
+}
+
+.extensionActivity {
+  margin: 0;
+  color: #c2cbdd;
+}
+
+.extensionDataSection,
+.extensionLogSection {
+  align-items: flex-start;
+}
+
+.extensionLogActions {
+  display: flex;
+  gap: 8px;
+}
+
+.extensionLog {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 180px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  color: #c2cbdd;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.extensionLog[hidden],
+.extensionLogEmpty[hidden],
+.extensionLogStatus:empty {
+  display: none;
+}
+
+.extensionLogEmpty,
+.extensionLogStatus {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.extensionLogStatus {
+  color: var(--ok);
+}
+
+.extensionLogStatusBad {
+  color: #ffb3bd;
+}
+
+
 .extensionDialogActions {
   display: flex;
   justify-content: flex-end;
@@ -5812,11 +5906,13 @@ input[type="range"]::-webkit-slider-thumb {
   margin-top: 16px;
 }
 
-.extensionRemoveSection {
+.extensionRemoveSection,
+.extensionDataSection {
   align-items: flex-start;
 }
 
-.extensionRemoveConfirm {
+.extensionRemoveConfirm,
+.extensionDataConfirm {
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -5828,11 +5924,14 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .extensionRemoveConfirm[hidden],
-.extensionRemoveBtn[hidden] {
+.extensionRemoveBtn[hidden],
+.extensionDataConfirm[hidden],
+.extensionDataSection .btn[hidden] {
   display: none;
 }
 
-.extensionRemoveQuestion {
+.extensionRemoveQuestion,
+.extensionDataQuestion {
   margin: 0;
   color: #ffd0d7;
   font-size: 11.5px;
@@ -5840,15 +5939,18 @@ input[type="range"]::-webkit-slider-thumb {
   overflow-wrap: anywhere;
 }
 
-.extensionRemoveError {
+.extensionRemoveError,
+.extensionDataError {
   margin: 0;
 }
 
-.extensionRemoveError:empty {
+.extensionRemoveError:empty,
+.extensionDataError:empty {
   display: none;
 }
 
-.extensionRemoveActions {
+.extensionRemoveActions,
+.extensionDataActions {
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;

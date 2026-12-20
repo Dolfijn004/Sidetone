@@ -2,6 +2,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
+  EXTENSION_LOG_BUFFER_LINES,
   extensionError,
   extensionErrorMessage,
   isExtensionErrorCode,
@@ -64,7 +65,7 @@ type ActiveExtension = {
 };
 
 export type ExtensionHostResult =
-  | { ok: true; status?: 'needs_setup' }
+  | { ok: true; status?: 'needs_setup'; result?: string }
   | { ok: false; error: ExtensionError };
 
 export type ExtensionHost = {
@@ -86,6 +87,9 @@ export type ExtensionHost = {
     test?: boolean,
   ): ExtensionHostResult | Promise<ExtensionHostResult>;
   stopAll(): Promise<void>;
+  /** Last context.log lines for one extension, oldest first. Memory only. */
+  logs(id: string): string[];
+  clearLogs(id: string): void;
 };
 
 const nativeImport = new Function('specifier', 'return import(specifier)') as (
@@ -125,7 +129,11 @@ function createPermissions(manifest: ExtensionManifest): ExtensionPermissionCont
   });
 }
 
-function createExtensionLog(id: string, sink: (message: string) => void): ExtensionLog {
+function createExtensionLog(
+  id: string,
+  sink: (message: string) => void,
+  onLine?: (line: string) => void,
+): ExtensionLog {
   return (message: unknown) => {
     let text: string;
     if (typeof message === 'string') {
@@ -140,12 +148,29 @@ function createExtensionLog(id: string, sink: (message: string) => void): Extens
       }
     }
     const clean = text.replace(/[\r\n]+/g, ' ').trim().slice(0, MAX_EXTENSION_LOG_CHARS);
+    const line = clean || '(empty message)';
+    if (onLine) {
+      try {
+        onLine(line);
+      } catch {
+        /* the log buffer must never break an extension */
+      }
+    }
     try {
-      sink(`[extensions:${id}] ${clean || '(empty message)'}`);
+      sink(`[extensions:${id}] ${line}`);
     } catch {
       /* a log sink must never break an extension */
     }
   };
+}
+
+/** Extract the optional short result summary an onSignal may return. */
+function signalResultSummary(value: unknown): string | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const raw = (value as { result?: unknown }).result;
+  if (typeof raw !== 'string') return undefined;
+  const clean = raw.replace(/[\r\n]+/g, ' ').trim().slice(0, 120);
+  return clean || undefined;
 }
 
 function reportedHostError(id: string, action: string, err: unknown): ExtensionError {
@@ -211,6 +236,14 @@ export function createExtensionHost(
   const readSecret: ExtensionSecretReader = options.readSecret ?? (() => null);
   const activity = options.activity;
   const active = new Map<string, ActiveExtension>();
+  const logBuffers = new Map<string, string[]>();
+
+  function appendLogLine(id: string, line: string): void {
+    const lines = logBuffers.get(id) ?? [];
+    lines.push(line);
+    if (lines.length > EXTENSION_LOG_BUFFER_LINES) lines.splice(0, lines.length - EXTENSION_LOG_BUFFER_LINES);
+    logBuffers.set(id, lines);
+  }
 
   async function cleanupAfterFailedEnable(module: ExtensionModule): Promise<void> {
     const onDisable = module.onDisable;
@@ -322,7 +355,7 @@ export function createExtensionHost(
 
     const permissions = createPermissions(input.manifest);
     const secrets = createSecrets(id, input.manifest, readSecret, activity);
-    const extensionLog = createExtensionLog(id, log);
+    const extensionLog = createExtensionLog(id, log, (line) => appendLogLine(id, line));
     try {
       await fsp.mkdir(dataDirectory, { recursive: true });
     } catch (err) {
@@ -425,14 +458,22 @@ export function createExtensionHost(
       }
       if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
         return Promise.resolve(result).then(
-          () => ({ ok: true as const }),
+          (resolved) => {
+            const summary = signalResultSummary(resolved);
+            return summary ? { ok: true as const, result: summary } : { ok: true as const };
+          },
           (err) => ({
             ok: false as const,
             error: reportedHostError(id, 'onSignal failed', err),
           }),
         );
       }
-      return { ok: true };
+      const summary = signalResultSummary(result);
+      return summary ? { ok: true, result: summary } : { ok: true };
+    },
+    logs: (id) => [...(logBuffers.get(id) ?? [])],
+    clearLogs: (id) => {
+      logBuffers.delete(id);
     },
     async stopAll() {
       const ids = [...active.keys()];

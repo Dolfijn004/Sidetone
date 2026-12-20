@@ -64,14 +64,20 @@ const backend = {
   testCalls: [],
   secretSaveCalls: [],
   secretClearCalls: [],
+  clearDataCalls: [],
+  logCalls: [],
+  clearLogCalls: [],
   secretsAvailable: true,
   secretValues: new Map(),
   unreadableSecrets: new Set(),
+  logLines: new Map(),
   failEnable: new Set(),
   failInstall: new Map(),
   failRemove: new Map(),
   failTest: new Map(),
   failChoice: new Map(),
+  failClearData: new Map(),
+  failLog: new Map(),
 };
 
 function installedRecord(overrides = {}) {
@@ -151,19 +157,41 @@ const dom = installAppDom({
       if (failed) return { ok: false, error: failed };
       const entry = backend.available.extensions.find((item) => item.id === id) ?? testEntry;
       const manifest = manifestFor(id);
-      const record = installedRecord({
-        id,
-        name: entry.name,
-        description: entry.description,
-        version: manifest.version,
-        source: {
-          repo: entry.repo,
-          releaseTag: entry.releaseTag,
-          asset: entry.asset,
-          sha256: entry.sha256,
-        },
-        settings: extensionSettingsDefaults(manifest.settings),
-      });
+      const existing = backend.installed.find((item) => item.id === id);
+      let record;
+      if (existing) {
+        record = {
+          ...clone(existing),
+          name: entry.name,
+          description: entry.description,
+          version: manifest.version,
+          enabled: false,
+          status: 'off',
+          source: {
+            repo: entry.repo,
+            releaseTag: entry.releaseTag,
+            asset: entry.asset,
+            sha256: entry.sha256,
+          },
+          settings: clone(existing.settings),
+          choices: clone(existing.choices),
+        };
+        delete record.error;
+      } else {
+        record = installedRecord({
+          id,
+          name: entry.name,
+          description: entry.description,
+          version: manifest.version,
+          source: {
+            repo: entry.repo,
+            releaseTag: entry.releaseTag,
+            asset: entry.asset,
+            sha256: entry.sha256,
+          },
+          settings: extensionSettingsDefaults(manifest.settings),
+        });
+      }
       putInstalled(record);
       return { ok: true, extension: clone(record) };
     },
@@ -314,6 +342,30 @@ const dom = installAppDom({
         },
       };
     },
+    clearExtensionData: async (id) => {
+      backend.clearDataCalls.push(id);
+      const record = backend.installed.find((entry) => entry.id === id);
+      if (!record) return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'Missing extension.') };
+      const failed = backend.failClearData.get(id);
+      if (failed) return { ok: false, extension: clone(record), error: failed };
+      const next = { ...clone(record), choices: {} };
+      delete next.lastActivity;
+      putInstalled(next);
+      return { ok: true, extension: clone(next) };
+    },
+    getExtensionLog: async (id) => {
+      backend.logCalls.push(id);
+      const failed = backend.failLog.get(id);
+      if (failed) return { ok: false, error: failed };
+      return { ok: true, lines: [...(backend.logLines.get(id) ?? [])] };
+    },
+    clearExtensionLog: async (id) => {
+      backend.clearLogCalls.push(id);
+      const failed = backend.failLog.get(id);
+      if (failed) return { ok: false, error: failed };
+      backend.logLines.set(id, []);
+      return { ok: true };
+    },
     removeExtension: async (id) => {
       backend.removeCalls.push(id);
       const record = backend.installed.find((entry) => entry.id === id);
@@ -380,14 +432,20 @@ function resetBackend() {
   backend.testCalls.length = 0;
   backend.secretSaveCalls.length = 0;
   backend.secretClearCalls.length = 0;
+  backend.clearDataCalls.length = 0;
+  backend.logCalls.length = 0;
+  backend.clearLogCalls.length = 0;
   backend.secretsAvailable = true;
   backend.secretValues = new Map();
   backend.unreadableSecrets = new Set();
+  backend.logLines = new Map();
   backend.failEnable = new Set();
   backend.failInstall = new Map();
   backend.failRemove = new Map();
   backend.failTest = new Map();
   backend.failChoice = new Map();
+  backend.failClearData = new Map();
+  backend.failLog = new Map();
 }
 
 function resetUi() {
@@ -1796,4 +1854,251 @@ test('a damaged extensions.json warning is shown as a banner', async () => {
   assert.match(banner.textContent, /saved extension state was damaged/i);
   assert.match(banner.textContent, /extensions\.json\.corrupt-/);
   assert.match(dom.get('extensionsSummary').textContent, /0 installed/);
+});
+test('an update keeps settings, choices and secrets, leaves the extension off and removes the notice', async () => {
+  const nextManifest = { ...manifestWithSecrets(), version: '0.2.0' };
+  backend.manifests.set(testId, nextManifest);
+  backend.available = {
+    ok: true,
+    extensions: [{ ...clone(testEntry), releaseTag: 'v0.2.0', asset: 'sidetone-test-extension-0.2.0.zip' }],
+  };
+  backend.secretValues.set(testId, new Map([['obs.password', 'hunter2']]));
+  const settings = { ...extensionSettingsDefaults(fixtureManifest.settings), label: 'Kept' };
+  const choices = { 'sound-1': { label: 'Saved', loud: true, mode: 'long' } };
+  putInstalled(
+    installedRecord({ version: '0.1.0', enabled: true, status: 'ready', settings, choices }),
+  );
+  await openExtensionsPage();
+  assert.equal(
+    card(testId).querySelector('.extensionUpdateAvailable').textContent,
+    'Update available: v0.2.0',
+  );
+  assert.ok(card(testId).querySelector('[data-extension-action="update"]'));
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionUpdateTitle').textContent, 'Update available');
+  assert.match(dialogPart('.extensionUpdateVersion').textContent, /v0\.2\.0/);
+  assert.ok(dialogPart('[data-extension-action="update"]'));
+
+  dialogPart('[data-extension-action="update"]').click();
+  await waitFor(() => backend.installCalls.length === 1, 'the update call');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the update to finish');
+  await waitFor(() => !dialogPart('.extensionUpdateTitle'), 'the update notice to disappear');
+  assert.deepEqual(backend.installCalls, [testId]);
+  const updated = backend.installed[0];
+  assert.equal(updated.version, '0.2.0');
+  assert.equal(updated.enabled, false);
+  assert.equal(updated.status, 'off');
+  assert.deepEqual(updated.settings, settings);
+  assert.deepEqual(updated.choices, choices);
+  assert.equal(backend.secretValues.get(testId).get('obs.password'), 'hunter2');
+  assert.equal(dialogPart('.extensionVersion').textContent, 'Version v0.2.0');
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Off');
+  assert.equal(dialogPart('[data-extension-action="update"]'), null);
+  assert.equal(card(testId).querySelector('.extensionUpdateAvailable'), null);
+  assert.equal(card(testId).querySelector('[data-extension-action="update"]'), null);
+});
+
+test('a failed update shows the error in the card and detail and keeps the old version ready', async () => {
+  backend.manifests.set(testId, { ...manifestWithSecrets(), version: '0.2.0' });
+  backend.available = {
+    ok: true,
+    extensions: [{ ...clone(testEntry), releaseTag: 'v0.2.0', asset: 'sidetone-test-extension-0.2.0.zip' }],
+  };
+  putInstalled(installedRecord({ version: '0.1.0', enabled: true, status: 'ready' }));
+  backend.failInstall.set(
+    testId,
+    extensionError('HASH_MISMATCH', 'The extension download does not match the expected SHA-256 hash.'),
+  );
+  await openExtensionsPage();
+  card(testId).querySelector('[data-extension-action="update"]').click();
+  await waitFor(() => backend.installCalls.length === 1, 'the update attempt');
+  await waitFor(
+    () => /expected SHA-256 hash/.test(card(testId).querySelector('.extensionCardError')?.textContent ?? ''),
+    'the update error on the card',
+  );
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the failed update to finish');
+  assert.equal(backend.installed[0].version, '0.1.0');
+  assert.equal(backend.installed[0].enabled, true);
+  assert.equal(backend.installed[0].status, 'ready');
+  assert.equal(card(testId).querySelector('.extensionStatus').textContent, 'Ready');
+  assert.ok(card(testId).querySelector('.extensionUpdateAvailable'), 'the old version still offers the update');
+  await extensions.openExtensionDetail(testId);
+  assert.match(dialogPart('.extensionError').textContent, /expected SHA-256 hash/);
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Ready');
+  assert.equal(dialogPart('.extensionUpdateTitle').textContent, 'Update available');
+});
+test('Clear data asks for confirmation, clears choices and last activity and keeps settings and secrets', async () => {
+  backend.manifests.set(testId, manifestWithSecrets());
+  backend.secretValues.set(testId, new Map([['obs.password', 'hunter2']]));
+  const settings = { ...extensionSettingsDefaults(fixtureManifest.settings), label: 'Kept' };
+  putInstalled(
+    installedRecord({
+      enabled: true,
+      status: 'ready',
+      settings,
+      choices: { 'sound-1': { label: 'Saved', loud: true, mode: 'long' } },
+      lastActivity: { at: '2026-01-02T17:05:00.000Z', ok: true, detail: 'sent, 200' },
+    }),
+  );
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const openBtn = dialogPart('[data-extension-action="clear-data-open"]');
+  const confirmPanel = dialogPart('.extensionDataConfirm');
+  const question = dialogPart('.extensionDataQuestion');
+  assert.equal(openBtn.textContent, 'Clear data');
+  assert.equal(confirmPanel.hidden, true);
+  assert.equal(
+    question.textContent,
+    `Clear data for ${fixtureManifest.name}? This deletes its extension-data folder and per-sound choices. Settings and saved secrets stay.`,
+  );
+
+  openBtn.click();
+  assert.equal(confirmPanel.hidden, false);
+  assert.equal(openBtn.hidden, true);
+  assert.equal(backend.clearDataCalls.length, 0, 'opening the confirmation does not clear yet');
+  dialogPart('[data-extension-action="clear-data-cancel"]').click();
+  assert.equal(confirmPanel.hidden, true);
+  assert.equal(openBtn.hidden, false);
+  assert.equal(backend.clearDataCalls.length, 0, 'Cancel keeps the data');
+
+  openBtn.click();
+  dialogPart('[data-extension-action="clear-data-confirm"]').click();
+  await waitFor(() => backend.clearDataCalls.length === 1, 'the clear data call');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the clear data to finish');
+  await waitFor(() => detailDialog() && !detailDialog().querySelector('.extensionActivity'), 'the cleared detail');
+  assert.deepEqual(backend.clearDataCalls, [testId]);
+  const cleared = backend.installed[0];
+  assert.deepEqual(cleared.choices, {});
+  assert.equal(cleared.lastActivity, undefined);
+  assert.deepEqual(cleared.settings, settings);
+  assert.equal(backend.secretValues.get(testId).get('obs.password'), 'hunter2');
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Ready');
+  assert.equal(dialogPart('.extensionActivity'), null);
+  assert.equal(dialogPart('.extensionDataConfirm').hidden, true);
+});
+
+test('a failed Clear data shows the error and keeps choices and last activity', async () => {
+  const lastActivity = { at: '2026-01-02T17:05:00.000Z', ok: true, detail: 'sent, 200' };
+  putInstalled(
+    installedRecord({
+      enabled: true,
+      status: 'ready',
+      choices: { 'sound-1': { label: 'Saved', loud: true, mode: 'long' } },
+      lastActivity,
+    }),
+  );
+  backend.failClearData.set(testId, extensionError('INSTALL_FAILED', 'Could not clear data: folder is locked'));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  dialogPart('[data-extension-action="clear-data-open"]').click();
+  dialogPart('[data-extension-action="clear-data-confirm"]').click();
+  await waitFor(() => backend.clearDataCalls.length === 1, 'the clear data attempt');
+  await waitFor(
+    () => /folder is locked/.test(dialogPart('.extensionDataError')?.textContent ?? ''),
+    'the clear data error',
+  );
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the failed clear data to finish');
+  assert.match(dialogPart('.extensionDataError').textContent, /folder is locked/);
+  assert.equal(dialogPart('[data-extension-action="clear-data-confirm"]').disabled, false);
+  assert.equal(dialogPart('.extensionActivity').textContent.includes('sent, 200'), true);
+  assert.deepEqual(backend.installed[0].choices, {
+    'sound-1': { label: 'Saved', loud: true, mode: 'long' },
+  });
+  assert.deepEqual(backend.installed[0].lastActivity, lastActivity);
+});
+
+test('the detail view shows Last activity with ok, result detail or error code', async () => {
+  const at = '2026-01-02T17:05:00.000Z';
+  const date = new Date(at);
+  const time = `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  putInstalled(
+    installedRecord({ enabled: true, status: 'ready', lastActivity: { at, ok: true } }),
+  );
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionActivity').textContent, `Last activity: ${time}, ok`);
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  backend.installed[0] = {
+    ...backend.installed[0],
+    lastActivity: { at, ok: true, detail: 'sent, 200' },
+  };
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionActivity').textContent, `Last activity: ${time}, sent, 200`);
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  backend.installed[0] = {
+    ...backend.installed[0],
+    lastActivity: { at, ok: false, code: 'OBS_AUTH_FAILED' },
+  };
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(
+    dialogPart('.extensionActivity').textContent,
+    `Last activity: ${time}, error (OBS_AUTH_FAILED)`,
+  );
+});
+test('Show log fetches the host ring buffer, Hide log closes it and Clear log empties it', async () => {
+  backend.logLines.set(testId, [
+    '[sidetone-webhook] sending POST',
+    '[sidetone-webhook] POST origin -> 200',
+  ]);
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const output = dialogPart('.extensionLog');
+  const empty = dialogPart('.extensionLogEmpty');
+  const showBtn = dialogPart('[data-extension-action="log-show"]');
+  const clearBtn = dialogPart('[data-extension-action="log-clear"]');
+  assert.equal(output.hidden, true);
+  assert.equal(empty.hidden, true);
+  assert.equal(showBtn.textContent, 'Show log');
+  assert.equal(clearBtn.textContent, 'Clear log');
+
+  showBtn.click();
+  await waitFor(() => backend.logCalls.length === 1, 'the log fetch');
+  await waitFor(() => output.hidden === false, 'the log to show');
+  assert.equal(
+    output.textContent,
+    '[sidetone-webhook] sending POST\n[sidetone-webhook] POST origin -> 200',
+  );
+  assert.equal(showBtn.textContent, 'Hide log');
+  assert.equal(empty.hidden, true);
+
+  showBtn.click();
+  assert.equal(output.hidden, true);
+  assert.equal(showBtn.textContent, 'Show log');
+  assert.equal(backend.logCalls.length, 1, 'hiding does not fetch again');
+
+  clearBtn.click();
+  await waitFor(() => backend.clearLogCalls.length === 1, 'the clear log call');
+  await waitFor(() => output.textContent === '', 'the empty log');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the clear log to finish');
+  assert.equal(output.hidden, true);
+  assert.equal(empty.hidden, true);
+  assert.deepEqual(backend.logLines.get(testId), []);
+
+  showBtn.click();
+  await waitFor(() => output.hidden === false, 'the empty log to show');
+  assert.equal(output.textContent, '');
+  assert.equal(empty.hidden, false);
+  assert.equal(empty.textContent, 'No log lines yet.');
+});
+
+test('a log fetch error is shown in the log section', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  backend.failLog.set(testId, extensionError('EXTENSION_NOT_FOUND', 'Log unavailable'));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  dialogPart('[data-extension-action="log-show"]').click();
+  await waitFor(() => backend.logCalls.length === 1, 'the log fetch attempt');
+  await waitFor(
+    () => dialogPart('.extensionLogStatus')?.textContent === 'Log unavailable',
+    'the log error',
+  );
+  assert.match(dialogPart('.extensionLogStatus').className, /extensionLogStatusBad/);
+  assert.equal(dialogPart('.extensionLog').hidden, true);
 });

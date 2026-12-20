@@ -68,6 +68,15 @@ export function registerExtensionsIpc(manager: ExtensionsManager): void {
   handleTrusted('extensions:clearSecret', (id: unknown, name: unknown) =>
     manager.clearSecret(typeof id === 'string' ? id : '', name),
   );
+  handleTrusted('extensions:clearData', (id: unknown) =>
+    manager.clearData(typeof id === 'string' ? id : ''),
+  );
+  handleTrusted('extensions:getLog', (id: unknown) =>
+    manager.getLog(typeof id === 'string' ? id : ''),
+  );
+  handleTrusted('extensions:clearLog', (id: unknown) =>
+    manager.clearLog(typeof id === 'string' ? id : ''),
+  );
   handleTrusted('extensions:signal', (signal: unknown) => manager.emitSignal(signal));
   handleTrusted('extensions:testSignal', (id: unknown) =>
     manager.testSignal(typeof id === 'string' ? id : ''),

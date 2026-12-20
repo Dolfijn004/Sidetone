@@ -56,6 +56,7 @@ export const EXTENSION_SCHEMA_MAX_PROPERTIES = 100;
 export const EXTENSION_SCHEMA_MAX_NODES = 1000;
 export const EXTENSION_MAX_SECRETS = 10;
 export const EXTENSION_SECRET_VALUE_MAX_CHARS = 4096;
+export const EXTENSION_LOG_BUFFER_LINES = 50;
 /** The public index accepts only first-party owners until third-party sandboxing exists. */
 export const EXTENSION_TRUSTED_OWNERS = ['Dolfijn004', 'GekkeTovie'] as const;
 
@@ -68,6 +69,19 @@ export type ExtensionSecretDeclaration = {
   name: string;
   title: string;
   description?: string;
+  /** Legacy settings key moved into this secret during an in-place update, when storage is available. */
+  migrateFrom?: string;
+};
+
+/** The last signal delivery for an extension. Saved in extensions.json. */
+export type ExtensionLastActivity = {
+  /** ISO time when the signal arrived at the host. */
+  at: string;
+  ok: boolean;
+  /** The error code when ok is false. */
+  code?: ExtensionErrorCode;
+  /** Short safe summary from onSignal, for example sent, 200. */
+  detail?: string;
 };
 
 /** Metadata for one declared secret on the details page. Never holds the value. */
@@ -158,6 +172,8 @@ export type InstalledExtension = {
   settings: Record<string, unknown>;
   /** Per-sound choices keyed by sound id. Mirrored from choicesByExtensionId. */
   choices: Record<string, unknown>;
+  /** Last signal arrival and outcome, when a signal has reached this extension. */
+  lastActivity?: ExtensionLastActivity;
 };
 
 export type ExtensionsFile = {
@@ -198,6 +214,14 @@ export type ExtensionTestSignalResult =
   | { ok: true; extension: InstalledExtension }
   | { ok: false; extension?: InstalledExtension; error: ExtensionError };
 
+export type ExtensionLogResult =
+  | { ok: true; lines: string[] }
+  | { ok: false; error: ExtensionError };
+
+export type ExtensionLogClearResult =
+  | { ok: true }
+  | { ok: false; error: ExtensionError };
+
 export type ExtensionDetailsResult =
   | {
       ok: true;
@@ -227,6 +251,7 @@ export function extensionError(code: ExtensionErrorCode, message: string, recove
 
 const EXTENSION_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const EXTENSION_SECRET_NAME_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+const EXTENSION_SETTING_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$|clock\$)(?:\..*)?$/i;
 const TRUSTED_OWNER_KEYS = new Set(EXTENSION_TRUSTED_OWNERS.map((owner) => owner.toLowerCase()));
 const SEMVER_RE =
@@ -334,6 +359,53 @@ export function isExtensionSecretName(value: unknown): value is string {
 
 export function isSemver(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 64 && SEMVER_RE.test(value);
+}
+
+function semverParts(value: string): { core: number[]; pre: string[] } | null {
+  if (!isSemver(value)) return null;
+  const [withoutBuild] = value.split('+');
+  const dash = withoutBuild.indexOf('-');
+  const coreText = dash >= 0 ? withoutBuild.slice(0, dash) : withoutBuild;
+  const preText = dash >= 0 ? withoutBuild.slice(dash + 1) : '';
+  return {
+    core: coreText.split('.').map(Number),
+    pre: preText ? preText.split('.') : [],
+  };
+}
+
+/** Compare two semver strings; build metadata is ignored. Returns null for invalid input. */
+export function compareExtensionVersions(left: unknown, right: unknown): number | null {
+  if (!isSemver(left) || !isSemver(right)) return null;
+  const a = semverParts(left);
+  const b = semverParts(right);
+  if (!a || !b) return null;
+  for (let index = 0; index < 3; index += 1) {
+    if (a.core[index] !== b.core[index]) return a.core[index] < b.core[index] ? -1 : 1;
+  }
+  if (a.pre.length === 0 || b.pre.length === 0) {
+    if (a.pre.length === b.pre.length) return 0;
+    return a.pre.length === 0 ? 1 : -1;
+  }
+  for (let index = 0; index < Math.max(a.pre.length, b.pre.length); index += 1) {
+    const leftPart = a.pre[index];
+    const rightPart = b.pre[index];
+    if (leftPart === undefined) return -1;
+    if (rightPart === undefined) return 1;
+    if (leftPart === rightPart) continue;
+    const leftNumeric = /^\d+$/.test(leftPart);
+    const rightNumeric = /^\d+$/.test(rightPart);
+    if (leftNumeric && rightNumeric) return Number(leftPart) < Number(rightPart) ? -1 : 1;
+    if (leftNumeric !== rightNumeric) return leftNumeric ? -1 : 1;
+    return leftPart < rightPart ? -1 : 1;
+  }
+  return 0;
+}
+
+/** True when an index release tag names a semver newer than the installed version. */
+export function isNewerExtensionRelease(releaseTag: unknown, installedVersion: unknown): boolean {
+  if (typeof releaseTag !== 'string' || !isSemver(installedVersion)) return false;
+  const candidate = releaseTag.startsWith('v') ? releaseTag.slice(1) : releaseTag;
+  return compareExtensionVersions(candidate, installedVersion) === 1;
 }
 
 export function isSha256(value: unknown): value is string {
@@ -501,7 +573,7 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
           errors.push(`${path} must be an object with name and title`);
           return;
         }
-        rejectUnknown(entry, ['name', 'title', 'description'], path, errors);
+        rejectUnknown(entry, ['name', 'title', 'description', 'migrateFrom'], path, errors);
         if (!isExtensionSecretName(entry.name)) {
           errors.push(
             `${path}.name must be lowercase letters and digits with single dots or hyphens (at most 64 characters)`,
@@ -516,6 +588,12 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
         }
         if ('description' in entry && (typeof entry.description !== 'string' || entry.description.length > 200)) {
           errors.push(`${path}.description must be a string of at most 200 characters`);
+        }
+        if (
+          'migrateFrom' in entry &&
+          (typeof entry.migrateFrom !== 'string' || !EXTENSION_SETTING_KEY_RE.test(entry.migrateFrom))
+        ) {
+          errors.push(`${path}.migrateFrom must be a flat settings key of at most 80 characters`);
         }
       });
     }

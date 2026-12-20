@@ -12,6 +12,9 @@ import {
   type ExtensionDetailsResult,
   type ExtensionError,
   type ExtensionIndexResult,
+  type ExtensionLastActivity,
+  type ExtensionLogClearResult,
+  type ExtensionLogResult,
   type ExtensionManifest,
   type ExtensionRemoveResult,
   type ExtensionSecretActionResult,
@@ -90,6 +93,12 @@ export type ExtensionsManager = {
   saveSecret(id: string, name: unknown, value: unknown): Promise<ExtensionSecretActionResult>;
   /** Remove one declared secret and reload the extension when it is active. */
   clearSecret(id: string, name: unknown): Promise<ExtensionSecretActionResult>;
+  /** Clear the extension data folder, per-sound choices and last activity. Settings and secrets stay. */
+  clearData(id: string): Promise<ExtensionActionResult>;
+  /** Read the in-memory context.log ring buffer for one installed extension. */
+  getLog(id: string): ExtensionLogResult;
+  /** Clear the in-memory context.log ring buffer for one installed extension. */
+  clearLog(id: string): ExtensionLogClearResult;
   /** Stop the host, delete the extension folder, secrets and record. Keeps per-sound choices. */
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
   /** Send one sound.play signal to every active, ready extension without waiting for handlers. */
@@ -258,16 +267,34 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return record.enabled && record.status === 'ready' && host.isActive(record.id);
   }
 
-  async function recordSignalError(id: string, error: ExtensionError): Promise<void> {
+  function signalActivity(
+    at: string,
+    outcome: ExtensionHostResult,
+  ): ExtensionLastActivity {
+    if (outcome.ok) {
+      return { at, ok: true, ...(outcome.result ? { detail: outcome.result } : {}) };
+    }
+    return { at, ok: false, code: outcome.error.code };
+  }
+
+  async function recordSignalOutcome(
+    id: string,
+    installedAt: string,
+    at: string,
+    outcome: ExtensionHostResult,
+  ): Promise<void> {
     const record = findRecord(id);
-    if (!record || !acceptsSignals(record)) return;
-    record.error = copyError(error);
-    log(`[extensions] ${error.message}`);
+    if (!record || record.installedAt !== installedAt) return;
     await runExclusive(async () => {
       const current = findRecord(id);
-      if (!current || !acceptsSignals(current)) return;
+      if (!current || current.installedAt !== installedAt) return;
+      current.lastActivity = signalActivity(at, outcome);
+      if (!outcome.ok && acceptsSignals(current)) {
+        current.error = copyError(outcome.error);
+        log(`[extensions] ${outcome.error.message}`);
+      }
       const saveError = await saveState();
-      if (saveError) log(`[extensions] could not save the last error for ${id}: ${saveError.message}`);
+      if (saveError) log(`[extensions] could not save the last activity for ${id}: ${saveError.message}`);
     });
   }
 
@@ -312,6 +339,8 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         continue;
       }
       delivered += 1;
+      const installedAt = record.installedAt;
+      const receivedAt = new Date().toISOString();
       const copy: SoundPlaySignal = { ...signal, tags: [...signal.tags] };
       const choice = storedChoiceFor(record, signal.soundId);
       let outcome: ExtensionHostResult | Promise<ExtensionHostResult>;
@@ -324,20 +353,20 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         };
       }
       if (isPromiseLike(outcome)) {
-        // Async handlers run in the background; a failure becomes the last error when it settles.
+        // Async handlers run in the background; the outcome becomes the last activity when it settles.
         Promise.resolve(outcome).then(
           (result) => {
-            if (!result.ok) void recordSignalError(record.id, result.error);
+            void recordSignalOutcome(record.id, installedAt, receivedAt, result);
           },
           (err) => {
-            void recordSignalError(
-              record.id,
-              extensionError('LOAD_FAILED', `Extension "${record.id}" onSignal failed: ${extensionErrorMessage(err)}`),
-            );
+            void recordSignalOutcome(record.id, installedAt, receivedAt, {
+              ok: false,
+              error: extensionError('LOAD_FAILED', `Extension "${record.id}" onSignal failed: ${extensionErrorMessage(err)}`),
+            });
           },
         );
-      } else if (!outcome.ok) {
-        immediateSaves.push(recordSignalError(record.id, outcome.error));
+      } else {
+        immediateSaves.push(recordSignalOutcome(record.id, installedAt, receivedAt, outcome));
       }
     }
     if (delivered > 0) log(`[extensions] sound.play ${signal.soundId} sent to ${delivered} extension(s)`);
@@ -369,6 +398,8 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         error: extensionError('INVALID_CONFIG', `Extension "${id}" does not declare the sound.play trigger.`),
       };
     }
+    const installedAt = record.installedAt;
+    const receivedAt = new Date().toISOString();
     let outcome: ExtensionHostResult;
     try {
       outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), null, true), id);
@@ -378,6 +409,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
       };
     }
+    await recordSignalOutcome(id, installedAt, receivedAt, outcome);
     const current = findRecord(id);
     if (!current) {
       return {
@@ -386,15 +418,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       };
     }
     if (!outcome.ok) {
-      await recordSignalError(id, outcome.error);
-      const latest = findRecord(id);
-      if (!latest) {
-        return {
-          ok: false,
-          error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" was removed before the test finished.`),
-        };
-      }
-      return { ok: false, extension: cloneInstalledExtension(latest), error: copyError(outcome.error) };
+      return { ok: false, extension: cloneInstalledExtension(current), error: copyError(outcome.error) };
     }
     return { ok: true, extension: cloneInstalledExtension(current) };
   }
@@ -516,6 +540,22 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         try {
           await secretStore.prune(id, new Set((info.manifest.secrets ?? []).map((secret) => secret.name)));
           secretsTouched = true;
+          for (const declaration of info.manifest.secrets ?? []) {
+            if (!declaration.migrateFrom) continue;
+            const savedValue = previous?.settings?.[declaration.migrateFrom];
+            if (typeof savedValue !== 'string' || savedValue.trim().length === 0) continue;
+            if (!secretStore.describe(id, declaration).configured) {
+              if (savedValue.length > EXTENSION_SECRET_VALUE_MAX_CHARS) {
+                return extensionError(
+                  'INVALID_CONFIG',
+                  `The saved setting "${declaration.migrateFrom}" for extension "${id}" is too long to move into secret "${declaration.name}".`,
+                );
+              }
+              await secretStore.saveSecret(id, declaration.name, savedValue);
+              secretsTouched = true;
+            }
+            delete record.settings[declaration.migrateFrom];
+          }
         } catch (err) {
           return secretError(err, `Could not update the secrets for extension "${id}"`);
         }
@@ -1078,8 +1118,86 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       log(`[extensions] remove ${id}: files deleted but state could not be saved`);
       return { ok: false, extension: cloneInstalledExtension(record), error: copyError(error) };
     }
+    host.clearLogs(id);
     log(`[extensions] removed ${id}`);
     return { ok: true, id };
+  }
+
+  async function clearDataInner(rawId: unknown): Promise<ExtensionActionResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    const record = findRecord(id);
+    if (!record) return notFound(`Extension "${id}" is not installed.`);
+    const loaded = readInstalledExtension(installFolder(id), id, record.version);
+    if (!loaded.ok) {
+      manifests.delete(id);
+      return { ok: false, extension: cloneInstalledExtension(record), error: loaded.error };
+    }
+    manifests.set(id, loaded.manifest);
+    try {
+      await fsp.rm(dataFolder(id), { recursive: true, force: true });
+    } catch (err) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError(
+          'INSTALL_FAILED',
+          `Could not clear the extension data for "${id}": ${extensionErrorMessage(err)}.`,
+        ),
+      };
+    }
+    const hadTop = Object.prototype.hasOwnProperty.call(file.choicesByExtensionId, id);
+    const previousTop = hadTop ? cloneChoices(file.choicesByExtensionId[id]) : null;
+    const previousChoices = cloneChoices(record.choices);
+    const previousActivity = record.lastActivity ? { ...record.lastActivity } : undefined;
+    if (hadTop) delete file.choicesByExtensionId[id];
+    record.choices = {};
+    delete record.lastActivity;
+    const wasActive = record.enabled && host.isActive(id);
+    let activationError: ExtensionError | null = null;
+    if (wasActive) {
+      const previousError = record.error ? copyError(record.error) : null;
+      activationError = await reloadActiveRecord(record, loaded, record.settings, previousError);
+    }
+    const saveError = await saveState();
+    if (saveError) {
+      if (hadTop && previousTop) setOwn(file.choicesByExtensionId, id, previousTop);
+      else delete file.choicesByExtensionId[id];
+      record.choices = previousChoices;
+      if (previousActivity) record.lastActivity = previousActivity;
+      else delete record.lastActivity;
+      return { ok: false, extension: cloneInstalledExtension(record), error: saveError };
+    }
+    if (activationError) {
+      return { ok: false, extension: cloneInstalledExtension(record), error: copyError(activationError) };
+    }
+    log(`[extensions] cleared data for ${id}`);
+    return { ok: true, extension: cloneInstalledExtension(record) };
+  }
+
+  function getLogInner(rawId: unknown): ExtensionLogResult {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    if (!findRecord(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`) };
+    }
+    return { ok: true, lines: host.logs(id) };
+  }
+
+  function clearLogInner(rawId: unknown): ExtensionLogClearResult {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    if (!findRecord(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`) };
+    }
+    host.clearLogs(id);
+    return { ok: true };
   }
 
   async function details(rawId: string): Promise<ExtensionDetailsResult> {
@@ -1155,6 +1273,9 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     saveChoice: (id, soundId, choice) => runExclusive(() => saveChoiceInner(id, soundId, choice)),
     saveSecret: (id, name, value) => runExclusive(() => saveSecretInner(id, name, value)),
     clearSecret: (id, name) => runExclusive(() => clearSecretInner(id, name)),
+    clearData: (id) => runExclusive(() => clearDataInner(id)),
+    getLog: (id) => getLogInner(id),
+    clearLog: (id) => clearLogInner(id),
     removeExtension: (id) => runExclusive(() => removeExtensionInner(id)),
     emitSignal: (signal) => emitSignalInner(signal),
     testSignal: (id) => testSignalInner(id),

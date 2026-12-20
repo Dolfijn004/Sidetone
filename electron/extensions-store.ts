@@ -3,12 +3,14 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import {
   EXTENSIONS_FILE_VERSION,
+  isExtensionErrorCode,
   isExtensionId,
   isExtensionStatus,
   isSha256,
   validateExtensionError,
   type ExtensionError,
   type ExtensionsFile,
+  type ExtensionLastActivity,
   type ExtensionSource,
   type InstalledExtension,
 } from '../src/shared/extensions.js';
@@ -96,6 +98,24 @@ function normalizeSource(raw: unknown): ExtensionSource {
   };
 }
 
+function normalizeLastActivity(raw: unknown): ExtensionLastActivity | undefined {
+  if (!isRecord(raw)) return undefined;
+  if (typeof raw.at !== 'string' || raw.at.length === 0 || raw.at.length > 40) return undefined;
+  if (Number.isNaN(Date.parse(raw.at))) return undefined;
+  if (typeof raw.ok !== 'boolean') return undefined;
+  const activity: ExtensionLastActivity = { at: raw.at, ok: raw.ok };
+  if (raw.code !== undefined) {
+    if (!isExtensionErrorCode(raw.code)) return undefined;
+    activity.code = raw.code;
+  }
+  if (raw.detail !== undefined) {
+    if (typeof raw.detail !== 'string' || raw.detail.length > 120) return undefined;
+    const detail = raw.detail.replace(/[\r\n]+/g, ' ').trim();
+    if (detail) activity.detail = detail;
+  }
+  return activity;
+}
+
 function normalizeRecord(raw: unknown): InstalledExtension | null {
   if (!isRecord(raw) || !isExtensionId(raw.id)) return null;
   const enabled = raw.enabled === true;
@@ -108,6 +128,7 @@ function normalizeRecord(raw: unknown): InstalledExtension | null {
   }
   if (!enabled && status === 'ready') status = 'off';
   const id = raw.id;
+  const lastActivity = normalizeLastActivity(raw.lastActivity);
   return {
     id,
     name: text(raw.name, id),
@@ -118,6 +139,7 @@ function normalizeRecord(raw: unknown): InstalledExtension | null {
     source: normalizeSource(raw.source),
     status,
     ...(error ? { error } : {}),
+    ...(lastActivity ? { lastActivity } : {}),
     settings: cloneChoices(raw.settings),
     choices: cloneChoices(raw.choices),
   };
@@ -281,6 +303,7 @@ export function cloneInstalledExtension(record: InstalledExtension): InstalledEx
     ...record,
     source: { ...record.source },
     ...(record.error ? { error: { ...record.error } } : {}),
+    ...(record.lastActivity ? { lastActivity: { ...record.lastActivity } } : {}),
     settings: cloneChoices(record.settings),
     choices: cloneChoices(record.choices),
   };

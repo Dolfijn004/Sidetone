@@ -145,6 +145,15 @@ through `settings`; it reads the value with `context.secrets.get(name)` as
 described under Host API. Values are stored by the host in an encrypted store
 separate from `extensions.json` (see Storage and behavior).
 
+A secret declaration may have an optional `migrateFrom` field: the name of a
+plain setting key from an older version (for example `headerValue`). During an
+in-place update, if that old setting holds a non-empty text value and the secret
+is not configured yet, the host moves the value into the encrypted store and
+removes the old key from the new record. If the secret is already configured,
+the old plain setting is only removed. If the encrypted store is unavailable or
+the write fails, the update fails with `SECRET_STORE_UNAVAILABLE` and the old
+version keeps its files, record and plain setting.
+
 ## Index
 
 `extensions/index.json` lives in the Sidetone repository on `main`. Later the app
@@ -320,7 +329,12 @@ all three are optional, so an extension without them is valid:
   `log(message)` writes one line to the Sidetone log with the prefix
   `[extensions:<id>]`. Text is kept, Errors use their message and other values
   become JSON text when possible. Line breaks become spaces, the text is cut to
-  1000 characters, and a log failure never throws into the extension.
+  1000 characters, and a log failure never throws into the extension. The host
+  also keeps the last 50 `log` lines per extension in memory for the `Show log`
+  button in the details view (see Extensions page). The buffer is cleared by
+  `Clear log`, by a successful `Remove` and at app exit; it is not written to
+  disk. The host does not filter secrets out of log text, so log only messages
+  that contain no secret values.
   `onEnable` may return `{ status: 'needs_setup' }` to keep the extension on
   with status `Needs setup`. It then gets no signals and shows no `Test` button
   until it is turned off and on again, or its settings are saved, or a secret is
@@ -337,7 +351,12 @@ all three are optional, so an extension without them is valid:
   `error` of that extension, with the code from the thrown `Error` when it is
   known (otherwise `LOAD_FAILED`), but the extension stays on and `ready` and
   keeps receiving signals. Other extensions and the sound are not blocked; an
-  asynchronous handler runs in the background.
+  asynchronous handler runs in the background. `onSignal` may return (or
+  resolve to) `{ result: 'sent, 200' }` with a short success summary: line
+  breaks become spaces, it is cut to 120 characters, and the host stores it as
+  the `detail` of the last activity. `true`, `false`, `undefined` or any other
+  value means success without a detail. A return value never changes the
+  existing last-error behavior.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
 with an error object above (and the code from the thrown `Error` when it is
@@ -355,6 +374,15 @@ and kept across a restart. The card and detail view show `Ready` with
 `Last error: ...` below it. The last error stays across a restart until the
 extension is turned off or enabled again.
 
+Every delivered signal, including a Test signal, also records the last
+activity of the extension: the time the signal arrived and whether handling
+succeeded. The detail view shows a line like `Last activity: 17:05, ok`,
+`Last activity: 17:05, sent, 200` when `onSignal` returned a `result` summary,
+or `Last activity: 17:05, error (OBS_NOT_CONNECTED)` on failure. The record is
+`lastActivity: { at, ok, code?, detail? }` in `extensions.json`; `at` is an ISO
+timestamp and the optional `code` is the error code. It survives a restart and
+is cleared by `Clear data` and by a successful `Remove`.
+
 ## Test button
 
 The detail view of an installed extension that is on and `ready` has a `Test`
@@ -367,7 +395,8 @@ even when `sounds` does not list `test`. The Test button belongs to the whole
 extension, not to one sound, so it never sends a per-sound choice; `choice` is
 always `null`. The button shows briefly whether the signal was delivered or
 which error came back. It waits at most 5000 ms for `onSignal`; a timeout
-becomes a `LOAD_FAILED` last error.
+becomes a `LOAD_FAILED` last error. The Test signal also updates the
+extension's last activity and log buffer.
 
 ## Storage and behavior
 
@@ -377,7 +406,8 @@ becomes a `LOAD_FAILED` last error.
   per-sound choices per extension id. Each installed record keeps `id`, `name`,
   `description`, `version`, `enabled`, `installedAt`, `source` (`repo`,
   `releaseTag`, `asset`, `sha256`), the last `status`, the optional `error`
-  (for an `error` status or the last signal error of a `ready` extension), a
+  (for an `error` status or the last signal error of a `ready` extension), the
+  optional `lastActivity` (`at`, `ok`, optional `code` or `detail`), a
   `settings` object with the saved form values, and a `choices` copy for that
   extension. `choicesByExtensionId` is the lasting copy: it stays when the
   extension is removed and is restored on a later reinstall. Old files without
@@ -397,13 +427,36 @@ becomes a `LOAD_FAILED` last error.
   saved `settings` and restores `choices` from `choicesByExtensionId`, and fills
   defaults for new fields. Saving the form validates against the manifest schema
   before writing; invalid input fails with `INVALID_CONFIG` and changes nothing.
-  An in-place update keeps secrets whose names the new manifest still declares
-  and deletes entries whose names are gone before it reports success. If that
-  secret write fails, the update fails and the previous version and secrets
-  stay.
+  An in-place update keeps secrets whose names the new manifest still declares,
+  runs any `migrateFrom` moves described under Secrets, and deletes entries
+  whose names are gone before it reports success. If that secret write fails,
+  the update fails and the previous version, files, record and secrets stay.
+- The Extensions page compares each installed version with the index entry's
+  `releaseTag` using semver. When the index release is newer, the card and the
+  detail view show `Update available` with an `Update` button. Update uses the
+  same install route (download, SHA-256 check, safe zip unpack) and stops the old
+  host first. Settings, per-sound choices and declared secrets are kept. A
+  successful update leaves the extension off, with the toggle off and status
+  `Off`; turn it on to run the new version. If the update fails (for example a
+  hash mismatch, a bad package or an unavailable secret store), the old version
+  stays installed and usable, and the error is shown on the card and in the
+  detail view. An index entry that is equal, older or not valid semver shows no
+  update notice.
+- `Clear data` in the detail view asks for confirmation with
+  `Clear data for <name>? This deletes its extension-data folder and per-sound choices. Settings and saved secrets stay.`
+  Confirming deletes `extension-data/<id>/`, clears the extension's `choices`
+  and its entry in `choicesByExtensionId`, and clears `lastActivity`. Settings
+  and saved secrets stay, and the extension stays installed and keeps its
+  on/off state. An active extension is reloaded so `onEnable` starts with a
+  clean, empty data folder; for an inactive extension the folder stays removed
+  until the next enable recreates it. If the folder cannot be deleted or
+  `extensions.json` cannot be written, the error is shown in the dialog and the
+  stored choices and last activity stay. The log buffer is not cleared by
+  `Clear data`; use `Clear log` for that.
 - Removing an extension stops the host first, deletes `extensions/<id>/`, deletes
-  its secret entries and removes the install record from the list. Per-sound
-  choices stay in `choicesByExtensionId`. The confirmation says
+  its secret entries, clears its in-memory log buffer and removes the install
+  record from the list (including its `lastActivity`). Per-sound choices stay in
+  `choicesByExtensionId`. The confirmation says
   `Remove <name>? This deletes the installed files and saved secrets. Your
   per-sound choices stay.` If deleting the folder fails, the record stays
   installed with the toggle off and status `Error`, and the error has code
@@ -421,7 +474,8 @@ becomes a `LOAD_FAILED` last error.
 - Each extension has a writable data folder at `extension-data/<id>/` in the
   user data folder. It is separate from the install folder, is created when the
   extension is enabled, and stays when the extension is removed or reinstalled.
-  There is no button to clear it yet.
+  The detail view's `Clear data` button deletes the folder, the per-sound
+  choices and the last activity; settings and secrets stay.
 - Declared secrets live in `<userData>/extension-secrets.json`, separate from
   `extensions.json`. Each value is encrypted with Electron `safeStorage` (DPAPI
   on Windows, Keychain on macOS, `gnome_libsecret` or KWallet on Linux) and stored
@@ -444,7 +498,9 @@ becomes a `LOAD_FAILED` last error.
   passwords, tokens or other secrets in settings or in `log` messages.
   `extensions.json` is readable on disk and the settings form shows its values.
   Put secrets in the encrypted store instead of an environment variable such as
-  `SIDETONE_OBS_PASSWORD`. The design notes are in
+  `SIDETONE_OBS_PASSWORD`. The same warning applies to `Show log`: the host
+  stores and shows `context.log` text as written, and only the extension knows
+  which values are secret. The design notes are in
   `docs/extension-secrets-design.md`.
 - A choice is an object with the values from `soundSettings`; an empty choice is
   `{}`. Saving checks the sound id against `sounds` and the choice against
@@ -475,8 +531,16 @@ description, version when known, a status in plain words (`Off`, `Ready`,
 `Needs setup`, `Error`), the last error when there is one, and either an
 `Install` button or an on/off toggle. The `Details` view shows the icon, name,
 version, description, permissions in plain words with their reasons and a note
-that they are not enforced yet, the last error, the settings form, a `Secrets`
-section when the manifest declares secrets, and a `Per sound` section. The
+that they are not enforced yet, a `Update available` notice with an `Update`
+button when the index has a newer release, the last error, a `Last activity`
+line when the extension has received a signal, the settings form, a `Secrets`
+section when the manifest declares secrets, a `Per sound` section, a `Data`
+section with `Clear data`, a `Log` section with `Show log` and `Clear log`, and
+for installed extensions a `Remove` button. `Show log` fetches the last 50
+`context.log` lines from the host memory buffer and shows them as plain text;
+`Hide log` closes them again and `Clear log` empties the buffer. The log is
+empty after an app restart. The section notes that the host does not remove
+secrets from log lines. The
 `Secrets` section shows the title, description, a masked input with no
 completion or spellcheck, `Save` and `Clear`, and a status of `Not set`,
 `Saved` or `Saved, but cannot be read`. The page receives only metadata, never a

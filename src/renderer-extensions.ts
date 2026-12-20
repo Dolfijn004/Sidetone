@@ -5,9 +5,11 @@ import {
   extensionError,
   extensionErrorMessage,
   extensionStatusLabel,
+  isNewerExtensionRelease,
   type ExtensionDetailsResult,
   type ExtensionError,
   type ExtensionIndexEntry,
+  type ExtensionLastActivity,
   type ExtensionManifest,
   type ExtensionSecretInfo,
   type ExtensionStatus,
@@ -80,6 +82,13 @@ function availableById(id: string): ExtensionIndexEntry | undefined {
   return extensionsState.available.find((entry) => entry.id === id);
 }
 
+function indexUpdateFor(entry: InstalledExtension): ExtensionIndexEntry | undefined {
+  const indexEntry = availableById(entry.id);
+  return indexEntry && isNewerExtensionRelease(indexEntry.releaseTag, entry.version)
+    ? indexEntry
+    : undefined;
+}
+
 function upsertInstalled(extension: InstalledExtension): void {
   const index = extensionsState.installed.findIndex((entry) => entry.id === extension.id);
   if (index < 0) extensionsState.installed = [...extensionsState.installed, extension];
@@ -125,6 +134,19 @@ function displayVersion(raw: string | undefined): string {
   const text = typeof raw === 'string' ? raw.trim() : '';
   if (!text) return 'unknown';
   return text.startsWith('v') || text.startsWith('V') ? text : `v${text}`;
+}
+
+function formatLastActivity(activity: ExtensionLastActivity): string {
+  const date = new Date(activity.at);
+  const time = Number.isNaN(date.getTime())
+    ? ''
+    : `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+  if (activity.ok) {
+    const tail = activity.detail || 'ok';
+    return `Last activity: ${time ? `${time}, ${tail}` : tail}`;
+  }
+  const code = activity.code ?? 'LOAD_FAILED';
+  return `Last activity: ${time ? `${time}, error (${code})` : `error (${code})`}`;
 }
 
 function enumLabel(value: unknown): string {
@@ -425,6 +447,7 @@ function renderExtensionsPage(): void {
 function installedCard(entry: InstalledExtension): HTMLElement {
   const detail = extensionsState.details.get(entry.id);
   const busy = extensionsState.busy.has(entry.id);
+  const updateEntry = indexUpdateFor(entry);
   const card = h('article', { class: 'card extensionCard', 'data-extension-id': entry.id });
   const titleRow = h(
     'div',
@@ -445,6 +468,15 @@ function installedCard(entry: InstalledExtension): HTMLElement {
   );
   card.append(head);
   card.append(statusAndError(entry));
+  if (updateEntry) {
+    card.append(
+      h('p', {
+        class: 'extensionUpdateAvailable',
+        role: 'status',
+        text: `Update available: ${displayVersion(updateEntry.releaseTag)}`,
+      }),
+    );
+  }
 
   const cardError = extensionsState.cardErrors.get(entry.id);
   if (cardError) {
@@ -482,7 +514,23 @@ function installedCard(entry: InstalledExtension): HTMLElement {
       void openExtensionDetail(entry.id);
     },
   }) as HTMLButtonElement;
-  card.append(h('div', { class: 'extensionCardActions' }, toggleLabel, detailsBtn));
+  const actions: HTMLElement[] = [toggleLabel];
+  if (updateEntry) {
+    const updateBtn = h('button', {
+      class: 'btn primary small',
+      type: 'button',
+      text: busy ? 'Updating…' : 'Update',
+      'data-extension-action': 'update',
+      disabled: busy,
+      onclick: () => {
+        void updateExtensionById(entry.id);
+      },
+    }) as HTMLButtonElement;
+    updateBtn.disabled = busy;
+    actions.push(updateBtn);
+  }
+  actions.push(detailsBtn);
+  card.append(h('div', { class: 'extensionCardActions' }, ...actions));
   return card;
 }
 
@@ -537,29 +585,39 @@ function availableCard(entry: ExtensionIndexEntry): HTMLElement {
   return card;
 }
 
-export async function installExtensionById(id: string): Promise<void> {
+async function installOrUpdateExtension(id: string, update: boolean): Promise<void> {
   if (extensionsState.busy.has(id)) return;
   extensionsState.busy.add(id);
   extensionsState.cardErrors.delete(id);
   renderExtensionsPage();
+  const verb = update ? 'update' : 'install';
   try {
     const result = await window.api.installExtension(id);
     if (result.extension) upsertInstalled(result.extension);
     if (result.ok) {
       await fetchDetails(id);
-      toast(`Installed ${result.extension.name}`);
+      const name = result.extension?.name ?? installedById(id)?.name ?? id;
+      toast(update ? `Updated ${name}` : `Installed ${name}`);
     } else {
       extensionsState.cardErrors.set(id, result.error.message);
-      toast(`Could not install: ${result.error.message}`, true);
+      toast(`Could not ${verb}: ${result.error.message}`, true);
     }
   } catch (err) {
     const message = extensionErrorMessage(err);
     extensionsState.cardErrors.set(id, message);
-    toast(`Could not install: ${message}`, true);
+    toast(`Could not ${verb}: ${message}`, true);
   } finally {
     extensionsState.busy.delete(id);
     renderExtensionsPage();
   }
+}
+
+export async function installExtensionById(id: string): Promise<void> {
+  await installOrUpdateExtension(id, false);
+}
+
+export async function updateExtensionById(id: string): Promise<void> {
+  await installOrUpdateExtension(id, true);
 }
 
 export async function setExtensionEnabled(id: string, enabled: boolean): Promise<void> {
@@ -672,6 +730,15 @@ function paintDialogStatus(): void {
   }
   if (entry) {
     statusEl.append(statusAndError(entry));
+    if (entry.lastActivity) {
+      statusEl.append(
+        h('p', {
+          class: 'hint extensionActivity',
+          role: 'status',
+          text: formatLastActivity(entry.lastActivity),
+        }),
+      );
+    }
     return;
   }
   statusEl.append(h('div', { class: 'extensionStatusBox' }, statusPill('off')));
@@ -1477,6 +1544,205 @@ async function testExtensionFromDialog(id: string): Promise<void> {
   }
 }
 
+function buildDataSection(entry: InstalledExtension): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionDataSection' });
+  section.append(h('h3', { text: 'Data' }));
+  const question = h('p', {
+    class: 'extensionDataQuestion',
+    text: `Clear data for ${entry.name}? This deletes its extension-data folder and per-sound choices. Settings and saved secrets stay.`,
+  });
+  const errorEl = h('p', { class: 'extensionError extensionDataError', role: 'status' });
+  const openBtn = h('button', {
+    class: 'btn danger small',
+    type: 'button',
+    text: 'Clear data',
+    'data-extension-action': 'clear-data-open',
+    'aria-label': `Clear data for ${entry.name}`,
+  }) as HTMLButtonElement;
+  const cancelBtn = h('button', {
+    class: 'btn ghost',
+    type: 'button',
+    text: 'Cancel',
+    'data-extension-action': 'clear-data-cancel',
+  }) as HTMLButtonElement;
+  const confirmBtn = h('button', {
+    class: 'btn danger',
+    type: 'button',
+    text: 'Clear extension data',
+    'data-extension-action': 'clear-data-confirm',
+  }) as HTMLButtonElement;
+  const confirm = h(
+    'div',
+    {
+      class: 'extensionDataConfirm',
+      role: 'group',
+      'aria-label': `Confirm clearing data for ${entry.name}`,
+    },
+    question,
+    errorEl,
+    h('div', { class: 'extensionDataActions' }, cancelBtn, confirmBtn),
+  );
+  confirm.hidden = true;
+  openBtn.addEventListener('click', () => {
+    openBtn.hidden = true;
+    confirm.hidden = false;
+    errorEl.textContent = '';
+    cancelBtn.disabled = false;
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Clear extension data';
+  });
+  cancelBtn.addEventListener('click', () => {
+    confirm.hidden = true;
+    openBtn.hidden = false;
+    errorEl.textContent = '';
+    cancelBtn.disabled = false;
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = 'Clear extension data';
+  });
+  const setBusy = (busy: boolean) => {
+    confirmBtn.disabled = busy;
+    cancelBtn.disabled = busy;
+    confirmBtn.textContent = busy ? 'Clearing…' : 'Clear extension data';
+  };
+  confirmBtn.addEventListener('click', () => {
+    void (async () => {
+      if (extensionsState.busy.has(`clear-data:${entry.id}`)) return;
+      const current = installedById(entry.id);
+      if (!current) return;
+      extensionsState.busy.add(`clear-data:${entry.id}`);
+      errorEl.textContent = '';
+      setBusy(true);
+      let cleared = false;
+      try {
+        const result = await window.api.clearExtensionData(entry.id);
+        if (result.extension) {
+          upsertInstalled(result.extension);
+          updateDetailExtension(result.extension);
+        }
+        if (result.ok) {
+          cleared = true;
+          extensionsState.cardErrors.delete(entry.id);
+          await fetchDetails(entry.id);
+          toast(`${current.name} data cleared`);
+          renderExtensionsPage();
+          if (dialogState?.id === entry.id) buildDetailDialog(entry.id);
+          return;
+        }
+        errorEl.textContent = result.error.message;
+        toast(`Could not clear data for ${current.name}: ${result.error.message}`, true);
+        paintDialogStatus();
+        renderExtensionsPage();
+      } catch (err) {
+        const message = extensionErrorMessage(err);
+        errorEl.textContent = message;
+        toast(`Could not clear data for ${current.name}: ${message}`, true);
+      } finally {
+        extensionsState.busy.delete(`clear-data:${entry.id}`);
+        if (!cleared) {
+          setBusy(false);
+          renderExtensionsPage();
+        }
+      }
+    })();
+  });
+  section.append(openBtn, confirm);
+  return section;
+}
+
+function buildLogSection(entry: InstalledExtension): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionLogSection' });
+  section.append(h('h3', { text: 'Log' }));
+  section.append(
+    h('p', {
+      class: 'hint',
+      text: 'Last lines written with context.log. Do not log secrets; the host does not remove them from this buffer.',
+    }),
+  );
+  const statusEl = h('p', { class: 'extensionLogStatus', role: 'status' });
+  const output = h('pre', { class: 'extensionLog', 'data-extension-log': '', hidden: true });
+  const empty = h('p', { class: 'hint extensionLogEmpty', text: 'No log lines yet.' });
+  empty.hidden = true;
+  const showBtn = h('button', {
+    class: 'btn small',
+    type: 'button',
+    text: 'Show log',
+    'data-extension-action': 'log-show',
+  }) as HTMLButtonElement;
+  const clearBtn = h('button', {
+    class: 'btn ghost small',
+    type: 'button',
+    text: 'Clear log',
+    'data-extension-action': 'log-clear',
+  }) as HTMLButtonElement;
+  let shown = false;
+  let lines: string[] = [];
+  let busy = false;
+  const paint = () => {
+    showBtn.textContent = shown ? 'Hide log' : 'Show log';
+    showBtn.disabled = busy;
+    clearBtn.disabled = busy;
+    output.hidden = !shown;
+    output.textContent = lines.join('\n');
+    empty.hidden = !shown || lines.length > 0;
+  };
+  const setStatus = (text: string, bad = false) => {
+    statusEl.textContent = text;
+    statusEl.className = bad ? 'extensionLogStatus extensionLogStatusBad' : 'extensionLogStatus';
+  };
+  showBtn.addEventListener('click', () => {
+    void (async () => {
+      if (busy) return;
+      if (shown) {
+        shown = false;
+        paint();
+        return;
+      }
+      busy = true;
+      setStatus('');
+      paint();
+      try {
+        const result = await window.api.getExtensionLog(entry.id);
+        if (result.ok) {
+          lines = result.lines.slice();
+          shown = true;
+        } else {
+          setStatus(result.error.message, true);
+        }
+      } catch (err) {
+        setStatus(extensionErrorMessage(err), true);
+      } finally {
+        busy = false;
+        paint();
+      }
+    })();
+  });
+  clearBtn.addEventListener('click', () => {
+    void (async () => {
+      if (busy) return;
+      busy = true;
+      setStatus('');
+      paint();
+      try {
+        const result = await window.api.clearExtensionLog(entry.id);
+        if (result.ok) {
+          lines = [];
+          if (shown) setStatus('Log cleared.');
+        } else {
+          setStatus(result.error.message, true);
+        }
+      } catch (err) {
+        setStatus(extensionErrorMessage(err), true);
+      } finally {
+        busy = false;
+        paint();
+      }
+    })();
+  });
+  paint();
+  section.append(h('div', { class: 'extensionLogActions' }, showBtn, clearBtn), output, empty, statusEl);
+  return section;
+}
+
 function buildRemoveSection(entry: InstalledExtension): HTMLElement {
   const section = h('section', { class: 'extensionDialogSection extensionRemoveSection' });
   section.append(h('h3', { text: 'Remove' }));
@@ -1635,6 +1901,42 @@ function buildDetailDialog(id: string): void {
   const description = entry?.description ?? indexEntry?.description ?? '';
   dialog.append(h('p', { class: 'extensionDialogDescription', text: description }));
 
+  const updateEntry = entry ? indexUpdateFor(entry) : undefined;
+  if (entry && updateEntry) {
+    const updating = extensionsState.busy.has(id);
+    const updateBtn = h('button', {
+      class: 'btn primary small',
+      type: 'button',
+      text: updating ? 'Updating…' : 'Update',
+      'data-extension-action': 'update',
+      onclick: () => {
+        void (async () => {
+          updateBtn.disabled = true;
+          updateBtn.textContent = 'Updating…';
+          await updateExtensionById(id);
+          if (extensionsState.selectedId === id && dialogState?.id === id) buildDetailDialog(id);
+        })();
+      },
+    }) as HTMLButtonElement;
+    updateBtn.disabled = updating;
+    dialog.append(
+      h(
+        'div',
+        { class: 'extensionUpdateNotice', role: 'status' },
+        h(
+          'div',
+          { class: 'extensionUpdateCopy' },
+          h('strong', { class: 'extensionUpdateTitle', text: 'Update available' }),
+          h('span', {
+            class: 'hint extensionUpdateVersion',
+            text: `Version ${displayVersion(updateEntry.releaseTag)} is available.`,
+          }),
+        ),
+        updateBtn,
+      ),
+    );
+  }
+
   const cardError = extensionsState.cardErrors.get(id);
   if (cardError) {
     detailErrorEl.append(h('p', { class: 'extensionError', role: 'status', text: cardError }));
@@ -1666,6 +1968,8 @@ function buildDetailDialog(id: string): void {
       dialog.append(buildSoundSection(detail.manifest, entry));
     }
     if (isActiveInstalled(entry)) dialog.append(buildTestSection(entry));
+    dialog.append(buildDataSection(entry));
+    dialog.append(buildLogSection(entry));
     dialog.append(buildRemoveSection(entry));
   } else {
     const installBtn = h('button', {

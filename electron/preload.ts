@@ -21,6 +21,9 @@ const api = {
     ipcRenderer.invoke('extensions:saveSecret', id, name, value),
   clearExtensionSecret: (id: string, name: string) =>
     ipcRenderer.invoke('extensions:clearSecret', id, name),
+  clearExtensionData: (id: string) => ipcRenderer.invoke('extensions:clearData', id),
+  getExtensionLog: (id: string) => ipcRenderer.invoke('extensions:getLog', id),
+  clearExtensionLog: (id: string) => ipcRenderer.invoke('extensions:clearLog', id),
   removeExtension: (id: string) => ipcRenderer.invoke('extensions:remove', id),
   emitExtensionSignal: (signal: unknown) => ipcRenderer.invoke('extensions:signal', signal),
   testExtensionSignal: (id: string) => ipcRenderer.invoke('extensions:testSignal', id),
