@@ -8,6 +8,12 @@ Only first-party extensions come first. Third-party extensions need a sandbox
 and come later. `GekkeTovie/sidetone-camera-fx` is private and must not be in
 the public index until the repository and its release are public.
 
+The public index accepts only repositories from the first-party owners
+`Dolfijn004` and `GekkeTovie`. First-party extensions run in the app's main
+process with the same rights as Sidetone. Permission entries explain what an
+extension uses; the app shows them but does not enforce or refuse them until
+the sandbox for third-party extensions exists.
+
 The types and validators are in `src/shared/extensions.ts`. That file and this
 document describe the same format. Invalid JSON is rejected, and unknown fields
 are not allowed.
@@ -26,7 +32,7 @@ the root of the release zip.
 | `icon` | Relative path to a `.png` file, for example `icon.png`. |
 | `entry` | Relative path to a `.mjs` or `.js` file, for example `main.mjs`. |
 | `permissions` | List of permission objects. May be empty. |
-| `triggers` | List of signal types. May be empty. The only known type now is `sound.play`. |
+| `triggers` | List of signal types. May be empty. The only known type now is `sound.play`. Signals are sent only to extensions that list the signal type. |
 | `sounds` | `"any"` or a list of sound ids. |
 | `settings` | JSON Schema object for the simple settings form. `type` must be `object`. |
 | `soundSettings` | Optional JSON Schema object for the settings of one sound. `type` must be `object`. Without it a sound only has an on/off choice. |
@@ -42,8 +48,9 @@ A permission is an object with a `name` and a `reason`:
 
 The known permission names are `obs`, `local-overlay` and `network`. The app
 shows each permission in plain words (`Connect to OBS`, `Run a local overlay`
-and `Use the network`) with the manifest `reason` beside it, and the user can
-refuse it. A permission name can
+and `Use the network`) with the manifest `reason` beside it. Permission entries
+are informational until the sandbox exists; they do not block a first-party
+extension from using the app's rights. A permission name can
 be used only once. New permission names, triggers and error codes are added to
 `src/shared/extensions.ts` and this document together.
 
@@ -70,6 +77,10 @@ An `enum` field may also have two optional text lists next to `enum`:
 Both lists are optional. Schemas without them behave as before, and only the
 entries at indexes that exist in `enum` are used. A label never changes the
 value sent to the extension or kept in `extensions.json`.
+
+A manifest file is at most 256 KB. A `settings` or `soundSettings` schema may
+have at most 100 properties, at most 1000 schema nodes and a depth of at most
+20. Larger manifests and schemas are rejected.
 
 Example extension file:
 
@@ -104,7 +115,8 @@ Example extension file:
 
 `extensions/index.json` lives in the Sidetone repository on `main`. Later the app
 reads the raw file from `main`. The production index lists released, public
-extensions. An empty production index looks like this:
+extensions from the first-party owners `Dolfijn004` and `GekkeTovie`. An empty
+production index looks like this:
 
 ```json
 { "schemaVersion": 1, "extensions": [] }
@@ -136,7 +148,8 @@ Example entry:
 }
 ```
 
-Do not add an entry for a private repository to the public index.
+The `repo` owner must be one of the first-party owners (`Dolfijn004` or
+`GekkeTovie`). Do not add an entry for a private repository to the public index.
 
 ## Release
 
@@ -154,6 +167,9 @@ The zip root holds `sidetone-extension.json`, the entry, the icon and the
 extension assets. It has no enclosing folder. A license file is optional for
 now. Release notes and the release tag use the same version as the extension
 file (`0.1.0` and tag `v0.1.0`).
+
+The app refuses an index entry whose `asset` is not exactly
+`<id>-<version>.zip`. The icon must be a PNG of at most 2 MB.
 
 ## Sound play signal
 
@@ -182,8 +198,9 @@ file (`0.1.0` and tag `v0.1.0`).
 - `timestamp` is a whole number of milliseconds since the Unix epoch.
 
 The app sends one signal for each sound start to every extension that is on and
-ready and whose `sounds` field matches the sound id. An extension that is off,
-in `error` or not loaded gets no signal. A sound without a choice still sends
+ready, lists `sound.play` in `triggers`, and whose `sounds` field matches the
+sound id. An extension that is off, in `error`, has no matching trigger or is
+not loaded gets no signal. A sound without a choice still sends
 the signal to an extension that matches it; the extension gets `choice: null`
 and decides itself whether to act. The signal is sent at the start of playback;
 the audio waits for no extension, and each extension gets its own copy of the
@@ -237,9 +254,11 @@ all three are optional, so an extension without them is valid:
   filled in, as a fresh copy. Invalid or unknown saved values are ignored so a
 damaged file cannot stop the extension from loading.
 - `export async function onDisable()` runs when the extension is turned off.
-- `export function onSignal(signal, { choice })` receives a signal such as
-  `sound.play`. `choice` is the saved object for that sound, or `null` when the
-  sound has no choice. It is a fresh copy. It may return a promise. A
+- `export function onSignal(signal, { choice, test })` receives a signal such
+  as `sound.play`. `choice` is the saved object for that sound, or `null` when
+  the sound has no choice. It is a fresh copy. `test` is `true` only for the
+  Test button signal and `false` for every real library sound. It may return a
+  promise. A
   synchronous throw or a rejected promise becomes the last `error` of that
   extension, but the extension stays on and `ready` and keeps receiving
   signals. Other extensions and the sound are not blocked; an asynchronous
@@ -262,10 +281,11 @@ the extension is turned off or enabled again.
 ## Test button
 
 The detail view of an installed extension that is on and `ready` has a `Test`
-button. It sends one test signal to that extension only: `type` is `sound.play`,
-`soundId` is `test`, `name` is `Test`, `tags` is `[]`, `volume` is `0.8`,
-`source` is `ui`, and `timestamp` is the current time. The test signal uses
-`choice: null` and is sent even when `sounds` does not list `test`. The button
+button. It sends one test signal to that extension only, if the manifest lists
+`sound.play` in `triggers`: `type` is `sound.play`, `soundId` is `test`, `name`
+is `Test`, `tags` is `[]`, `volume` is `0.8`, `source` is `ui`, and `timestamp`
+is the current time. The test signal uses context `{ choice: null, test: true }`
+and is sent even when `sounds` does not list `test`. The button
 shows briefly whether the signal was delivered or which error came back. It
 waits at most 5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last
 error.
@@ -284,6 +304,16 @@ error.
   extension is removed and is restored on a later reinstall. Old files without
   `settings` or with choices only on the record are moved into the new shapes
   when loaded; the next state save writes the new shape.
+- If `extensions.json` is damaged (not valid JSON, not a state object with
+  an `extensions` list and an object `choicesByExtensionId`, or it contains
+  invalid extension entries) or unreadable at startup, the app copies it
+  aside as `extensions.json.corrupt-<timestamp>`, logs the backup name and
+  starts with no installed extensions. The backup keeps the old data; the
+  Extensions page shows a warning banner with the backup file name.
+- If an update was ready and the installer could not start after extensions
+  were stopped, the app reactivates the enabled extensions so the app keeps
+  working. A repeated install click while extensions are shutting down is
+  ignored.
 - Installing fills `settings` with valid schema defaults. Reinstalling keeps
   saved `settings` and restores `choices` from `choicesByExtensionId`, and fills
   defaults for new fields. Saving the form validates against the manifest schema
@@ -328,11 +358,13 @@ shows a banner or a clean empty page. Each card shows the icon, name, short
 description, version when known, a status in plain words (`Off`, `Ready`,
 `Needs setup`, `Error`), the last error when there is one, and either an
 `Install` button or an on/off toggle. The `Details` view shows the icon, name,
-version, description, permissions in plain words with their reasons, the last
-error, the settings form and a `Per sound` section. The `Per sound` section lists
-only library sounds that match the manifest `sounds` field. Each row has a
-`Use for this sound` checkbox and, when `soundSettings` exists, a form built
-from that schema. An enum field can show its selected option's help line under
+version, description, permissions in plain words with their reasons and a note
+that they are not enforced yet, the last error, the settings form and a
+`Per sound` section. The `Per sound` section lists only library sounds that
+match the manifest `sounds` field. Each row has a `Use for this sound` checkbox.
+When `soundSettings` exists, the row builds its form from that schema the first
+time it is used, or at once when it already has a saved choice. An enum field
+can show its selected option's help line under
 the select (see `enumDescriptions` above). Changes save to `extensions.json`
 directly; a sound without a choice stays in the list and has no action.
 Installed icons come from the extension manifest
@@ -343,7 +375,9 @@ manifest permissions and settings become visible after install. `Needs setup`
 is shown when a stored record has status `needs_setup`; no step-3 flow sets it
 yet (it is reserved for later connection checks). The installed list waits for
 startup activation, so a failed enable during app start appears at once as
-`Error` with the toggle off instead of showing a stale `Ready`.
+`Error` with the toggle off instead of showing a stale `Ready`. The installed
+list reloads each time the Extensions page opens, so a new `Last error` from a
+signal shows at once; the index stays cached after it loaded once.
 
 An installed extension has a `Remove` button in its detail view; an available
 index entry does not. The button opens a confirmation with the extension name:

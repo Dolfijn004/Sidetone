@@ -112,9 +112,37 @@ let tray: Tray | null = null;
 let quitting = false;
 let autoBackups: AutoBackupRunner | null = null;
 let extensions: ExtensionsManager | null = null;
+let extensionManager: ExtensionsManager | null = null;
 let extensionsShutdownDone = false;
-let extensionsShutdownRunning = false;
+let extensionsShutdownPromise: Promise<void> | null = null;
 let installingUpdate = false;
+
+function stopExtensions(): Promise<void> {
+  if (extensionsShutdownDone) return Promise.resolve();
+  if (extensionsShutdownPromise) return extensionsShutdownPromise;
+  const current = extensions;
+  if (!current) {
+    extensionsShutdownDone = true;
+    return Promise.resolve();
+  }
+  extensions = null;
+  extensionsShutdownPromise = current
+    .shutdown()
+    .catch((err) => log(`[extensions] could not stop extensions: ${(err as Error).message}`))
+    .finally(() => {
+      extensionsShutdownDone = true;
+    });
+  return extensionsShutdownPromise;
+}
+
+function restartExtensionsAfterFailedUpdate(): void {
+  const manager = extensionManager;
+  if (!manager) return;
+  extensions = manager;
+  extensionsShutdownDone = false;
+  extensionsShutdownPromise = null;
+  void manager.restart().catch((err) => log(`[extensions] could not restart: ${(err as Error).message}`));
+}
 
 function showWindow(): void {
   const win = getWin();
@@ -465,6 +493,20 @@ function createWindow(): void {
     },
   });
 
+  created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  created.webContents.on('will-navigate', (event, url) => {
+    let target: URL | null = null;
+    try {
+      target = new URL(url);
+    } catch {
+      target = null;
+    }
+    if (!target || target.protocol !== 'app:' || target.host !== 'soundboard') {
+      event.preventDefault();
+      log('[navigation] blocked navigation away from the app');
+    }
+  });
+
   setWin(created);
   created.once('ready-to-show', () => getWin()?.show());
   created.on('closed', () => {
@@ -705,6 +747,7 @@ if (!app.requestSingleInstanceLock()) {
       log,
       ...(extensionFetch ? { fetchImpl: extensionFetch } : {}),
     });
+    extensionManager = manager;
     extensions = manager;
     // Start activation now so the page can wait for it through ready(). The
     // window is still created below without waiting on a slow extension.
@@ -713,13 +756,15 @@ if (!app.requestSingleInstanceLock()) {
     registerExtensionsIpc(manager);
     const updater = createUpdater({
       log,
-      beforeInstall: () => {
+      beforeInstall: async () => {
         quitting = true;
+        await stopExtensions();
         installingUpdate = true;
       },
       installFailed: () => {
         quitting = false;
         installingUpdate = false;
+        restartExtensionsAfterFailedUpdate();
       },
     });
     updaterStateReader = updater.getState;
@@ -758,26 +803,17 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', (event) => {
     quitting = true;
     killChildren();
-    // The updater must be able to quit and start its installer without waiting.
+    // The updater stops extensions before it calls quitAndInstall.
     if (installingUpdate) return;
     if (extensionsShutdownDone) return;
-    if (extensionsShutdownRunning) {
-      event.preventDefault();
+    if (!extensions && !extensionsShutdownPromise) {
+      extensionsShutdownDone = true;
       return;
     }
-    if (!extensions) return;
     event.preventDefault();
-    extensionsShutdownRunning = true;
-    const current = extensions;
-    extensions = null;
-    void current
-      .shutdown()
-      .catch((err) => log(`[extensions] could not stop extensions: ${(err as Error).message}`))
-      .finally(() => {
-        extensionsShutdownDone = true;
-        extensionsShutdownRunning = false;
-        app.quit();
-      });
+    void stopExtensions().finally(() => {
+      app.quit();
+    });
   });
 
   app.on('will-quit', () => {

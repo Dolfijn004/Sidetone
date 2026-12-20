@@ -21,6 +21,14 @@ export type FetchLike = typeof fetch;
 
 type FetchResult = { ok: true; bytes: Buffer } | { ok: false; message: string };
 
+async function cancelBody(response: Response): Promise<void> {
+  try {
+    await response.body?.cancel();
+  } catch {
+    /* the response is already closed or unreadable */
+  }
+}
+
 async function fetchLimited(
   url: string,
   maxBytes: number,
@@ -31,11 +39,46 @@ async function fetchLimited(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetchImpl(url, { redirect: 'follow', signal: controller.signal });
-    if (!response.ok) return { ok: false, message: `HTTP ${response.status}` };
+    if (!response.ok) {
+      await cancelBody(response);
+      return { ok: false, message: `HTTP ${response.status}` };
+    }
     const contentLength = response.headers?.get?.('content-length');
     const declared = contentLength ? Number(contentLength) : NaN;
     if (Number.isFinite(declared) && declared > maxBytes) {
+      await cancelBody(response);
       return { ok: false, message: `the download is larger than ${maxBytes} bytes` };
+    }
+    const reader =
+      response.body && typeof response.body.getReader === 'function'
+        ? response.body.getReader()
+        : null;
+    if (reader) {
+      const chunks: Buffer[] = [];
+      let total = 0;
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || value.byteLength === 0) continue;
+          total += value.byteLength;
+          if (total > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            return { ok: false, message: `the download is larger than ${maxBytes} bytes` };
+          }
+          chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+        }
+      } catch (err) {
+        await reader.cancel().catch(() => undefined);
+        throw err;
+      } finally {
+        try {
+          reader.releaseLock();
+        } catch {
+          /* already released */
+        }
+      }
+      return { ok: true, bytes: Buffer.concat(chunks, total) };
     }
     const data = Buffer.from(await response.arrayBuffer());
     if (data.length > maxBytes) {

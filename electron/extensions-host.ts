@@ -17,6 +17,8 @@ export type ExtensionEnableContext = {
 
 export type ExtensionSignalContext = {
   choice: Record<string, unknown> | null;
+  /** True only for the Test button signal, never for a real library sound. */
+  test: boolean;
 };
 
 type ExtensionModule = {
@@ -41,6 +43,7 @@ export type ExtensionHost = {
     id: string,
     signal: unknown,
     choice?: Record<string, unknown> | null,
+    test?: boolean,
   ): ExtensionHostResult | Promise<ExtensionHostResult>;
   stopAll(): Promise<void>;
 };
@@ -106,7 +109,7 @@ function withTimeout<T>(value: T | PromiseLike<T>, timeoutMs: number, label: str
  * a fresh ES module, calls onEnable if present and keeps the module active
  * until disable or stopAll. Extension modules have no imports from this file;
  * they only receive the fixed API: onEnable(context), onDisable(),
- * onSignal(signal, { choice }).
+ * onSignal(signal, { choice, test }).
  * A lifecycle function that never settles is stopped by a timeout and fails
  * with LOAD_FAILED, so a broken extension cannot hang startup or toggle.
  */
@@ -162,7 +165,11 @@ export function createExtensionHost(
     let loaded: unknown;
     try {
       const url = `${pathToFileURL(entry).href}?sidetone=${++importSequence}`;
-      loaded = await nativeImport(url);
+      loaded = await withTimeout(
+        nativeImport(url),
+        enableTimeoutMs,
+        `Extension "${id}" load`,
+      );
     } catch (err) {
       return {
         ok: false,
@@ -249,14 +256,14 @@ export function createExtensionHost(
     enable,
     disable,
     isActive: (id) => active.has(id),
-    emitSignal(id, signal, choice = null) {
+    emitSignal(id, signal, choice = null, test = false) {
       const module = active.get(id);
       if (!module) {
         return { ok: false, error: extensionError('LOAD_FAILED', `Extension "${id}" is not loaded.`) };
       }
       const onSignal = module.onSignal;
       if (!onSignal) return { ok: true };
-      const context: ExtensionSignalContext = { choice: choice ?? null };
+      const context: ExtensionSignalContext = { choice: choice ?? null, test: test === true };
       let result: unknown;
       try {
         result = onSignal(signal, context);

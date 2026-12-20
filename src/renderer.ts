@@ -153,8 +153,15 @@ export function bindEvents(): void {
     void (async () => {
       try {
         if (action.status === 'available') await window.api.downloadUpdate();
-        else if (action.status === 'ready') await window.api.installUpdate();
-        else await window.api.checkForUpdates();
+        else if (action.status === 'ready') {
+          updateActionBtn.disabled = true;
+          updateActionBtn.textContent = 'Restarting…';
+          try {
+            await window.api.installUpdate();
+          } finally {
+            if (update.state) renderUpdateState(update.state);
+          }
+        } else await window.api.checkForUpdates();
       } catch (err) {
         toast(`Update failed: ${(err as Error).message}`, true);
       }

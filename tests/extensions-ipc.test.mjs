@@ -42,10 +42,17 @@ require.cache[electronEntry] = {
 const { registerExtensionsIpc } = require('../dist/electron/ipc-extensions.js');
 require('../dist/electron/preload.js');
 
+function trustedEvent() {
+  return {
+    sender: { isDestroyed: () => true, send() {} },
+    senderFrame: { url: 'app://soundboard/index.html', parent: null },
+  };
+}
+
 async function invoke(channel, ...args) {
   const handler = handlers.get(channel);
   assert.ok(handler, `handler registered: ${channel}`);
-  return handler({ sender: { isDestroyed: () => true, send() {} } }, ...args);
+  return handler(trustedEvent(), ...args);
 }
 
 test('extension IPC registers list, install, enable and disable handlers', async () => {
@@ -69,6 +76,10 @@ test('extension IPC registers list, install, enable and disable handlers', async
     listInstalled() {
       calls.push(['listInstalled']);
       return [];
+    },
+    storeWarning() {
+      calls.push(['storeWarning']);
+      return null;
     },
     async getDetails(id) {
       calls.push(['getDetails', id]);
@@ -122,6 +133,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
       'extensions:saveChoice',
       'extensions:saveSettings',
       'extensions:signal',
+      'extensions:storeWarning',
       'extensions:testSignal',
     ],
   );
@@ -134,6 +146,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   releaseReady();
   assert.deepEqual(await pendingInstalled, []);
   assert.equal(readyDone, true);
+  assert.equal(await invoke('extensions:storeWarning'), null);
   assert.equal((await invoke('extensions:details', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:install', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:enable', 'sidetone-test-extension')).ok, false);
@@ -153,6 +166,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   assert.deepEqual(calls, [
     ['listAvailable'],
     ['listInstalled'],
+    ['storeWarning'],
     ['getDetails', 'sidetone-test-extension'],
     ['install', 'sidetone-test-extension'],
     ['enable', 'sidetone-test-extension'],
@@ -187,12 +201,43 @@ test('extension IPC registers list, install, enable and disable handlers', async
   ]);
 });
 
+test('extension IPC rejects calls from an untrusted page or a subframe', async () => {
+  const untrustedEvents = [
+    {
+      sender: { isDestroyed: () => true, send() {} },
+      senderFrame: { url: 'https://evil.example/', parent: null },
+    },
+    {
+      sender: { isDestroyed: () => true, send() {} },
+      senderFrame: { url: 'app://soundboard/index.html', parent: {} },
+    },
+    {
+      sender: { isDestroyed: () => true, send() {} },
+      senderFrame: { url: 'not a url', parent: null },
+    },
+    { sender: { isDestroyed: () => true, send() {} }, senderFrame: null },
+  ];
+  for (const event of untrustedEvents) {
+    for (const [channel, handler] of handlers) {
+      let result;
+      try {
+        result = handler(event, 'sidetone-test-extension', null, null);
+      } catch (err) {
+        assert.match(String(err?.message), /not allowed/, channel);
+        continue;
+      }
+      await assert.rejects(Promise.resolve(result), /not allowed/, channel);
+    }
+  }
+});
+
 test('the preload API exposes the extension methods and invokes the right channels', async () => {
   const api = exposed.api;
   assert.ok(api, 'the preload exposes the api object');
   for (const name of [
     'listAvailableExtensions',
     'listInstalledExtensions',
+    'getExtensionStoreWarning',
     'getExtensionDetails',
     'installExtension',
     'enableExtension',
@@ -210,6 +255,7 @@ test('the preload API exposes the extension methods and invokes the right channe
   invoked.length = 0;
   await api.listAvailableExtensions();
   await api.listInstalledExtensions();
+  await api.getExtensionStoreWarning();
   await api.getExtensionDetails('sidetone-test-extension');
   await api.installExtension('sidetone-test-extension');
   await api.enableExtension('sidetone-test-extension');
@@ -223,6 +269,7 @@ test('the preload API exposes the extension methods and invokes the right channe
   assert.deepEqual(invoked, [
     ['extensions:listAvailable'],
     ['extensions:listInstalled'],
+    ['extensions:storeWarning'],
     ['extensions:details', 'sidetone-test-extension'],
     ['extensions:install', 'sidetone-test-extension'],
     ['extensions:enable', 'sidetone-test-extension'],

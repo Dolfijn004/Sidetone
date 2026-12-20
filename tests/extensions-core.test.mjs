@@ -18,6 +18,7 @@ const {
   fetchExtensionIndex,
 } = require('../dist/electron/extensions-index.js');
 const {
+  installExtensionPackage,
   releaseTagMatchesVersion,
   verifyExtensionSha256,
 } = require('../dist/electron/extensions-package.js');
@@ -36,6 +37,8 @@ const {
   writeExtensionsFile,
 } = require('../dist/electron/extensions-store.js');
 const {
+  EXTENSION_ICON_MAX_BYTES,
+  EXTENSION_MANIFEST_MAX_BYTES,
   validateExtensionError,
   validateExtensionManifest,
   validateSoundPlaySignal,
@@ -229,7 +232,7 @@ test('the index URL, release URL and tag rules use one fixed place', () => {
   );
   assert.equal(
     testReleaseUrl,
-    'https://github.com/example/sidetone-test-extension/releases/download/v0.1.0/sidetone-test-extension-0.1.0.zip',
+    'https://github.com/Dolfijn004/sidetone-test-extension/releases/download/v0.1.0/sidetone-test-extension-0.1.0.zip',
   );
   assert.equal(releaseTagMatchesVersion('v0.1.0', '0.1.0'), true);
   assert.equal(releaseTagMatchesVersion('0.1.0', '0.1.0'), true);
@@ -413,6 +416,45 @@ test('bad hash, bad packages and unsafe paths fail without installing anything',
     message: /not a PNG image/,
   });
   await expectInstallFailure({
+    zip: buildPackage({ icon: Buffer.concat([fixtureIcon, Buffer.alloc(EXTENSION_ICON_MAX_BYTES)]) }),
+    code: 'INVALID_PACKAGE',
+    message: /icon file "icon\.png" is larger than 2 MB/,
+  });
+  await expectInstallFailure({
+    zip: buildPackage({ manifestOverrides: { padding: 'x'.repeat(EXTENSION_MANIFEST_MAX_BYTES) } }),
+    code: 'INVALID_PACKAGE',
+    message: /larger than 262144 bytes/,
+  });
+  await expectInstallFailure({
+    zip: buildPackage({
+      manifestOverrides: {
+        settings: {
+          type: 'object',
+          properties: Object.fromEntries(
+            Array.from({ length: 101 }, (_, index) => [`field${index}`, { type: 'string' }]),
+          ),
+        },
+      },
+    }),
+    code: 'INVALID_PACKAGE',
+    message: /manifest for "sidetone-test-extension" is invalid/,
+  });
+  await expectInstallFailure({
+    entryOverrides: { asset: 'payload.zip' },
+    code: 'INVALID_PACKAGE',
+    message: /release asset "payload\.zip" does not match the required name/,
+  });
+  await expectInstallFailure({
+    zip: buildPackage({ extraFiles: [{ name: 'MAIN.MJS', data: Buffer.from('duplicate') }] }),
+    code: 'INVALID_PACKAGE',
+    message: /Duplicate path in extension package: MAIN\.MJS/,
+  });
+  await expectInstallFailure({
+    zip: buildPackage({ extraFiles: [{ name: 'CONIN$', data: Buffer.from('device') }] }),
+    code: 'INVALID_PACKAGE',
+    message: /Unsafe path in extension package: CONIN\$/,
+  });
+  await expectInstallFailure({
     zip: Buffer.from('this is not a zip'),
     code: 'INVALID_PACKAGE',
     message: /is invalid/,
@@ -564,9 +606,168 @@ test('extensions.json tolerates old, partial and corrupt state files', async () 
     const manager = managerFor(root, offline);
     await manager.start();
     assert.deepEqual(manager.listInstalled(), []);
+    assert.match(manager.storeWarning() ?? '', /not valid JSON.*copy is kept as extensions\.json\.corrupt-/);
+    const backups = fs.readdirSync(root).filter((name) => name.startsWith('extensions.json.corrupt-'));
+    assert.equal(backups.length, 1, 'the damaged state file is copied aside');
+    assert.equal(fs.readFileSync(path.join(root, backups[0]), 'utf8'), '{broken');
     await manager.shutdown();
     assert.deepEqual(offline.calls, [], 'startup never calls the network');
+
+    const replacing = managerFor(root, fetchFor());
+    try {
+      await replacing.start();
+      assert.equal((await replacing.install(testId)).ok, true, 'a new install can still be saved');
+      assert.equal(fs.readFileSync(path.join(root, backups[0]), 'utf8'), '{broken', 'the backup survives the next save');
+      assert.equal(readDiskState(root).extensions.length, 1);
+    } finally {
+      await replacing.shutdown();
+    }
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a state file with valid JSON but the wrong structure is backed up and reported', async () => {
+  for (const [label, raw] of [
+    ['root array', '[]'],
+    ['root null', 'null'],
+    ['extensions not a list', '{"version":1,"extensions":"oops"}'],
+    ['choices not an object', '{"version":1,"extensions":[],"choicesByExtensionId":[]}'],
+  ]) {
+    const root = tempDir();
+    try {
+      fs.writeFileSync(extensionsFilePath(root), raw, 'utf8');
+      const manager = managerFor(root, fetchFor());
+      try {
+        await manager.start();
+        assert.deepEqual(manager.listInstalled(), [], label);
+        assert.match(manager.storeWarning() ?? '', /invalid structure.*copy is kept as extensions\.json\.corrupt-/, label);
+        const backups = fs.readdirSync(root).filter((name) => name.startsWith('extensions.json.corrupt-'));
+        assert.equal(backups.length, 1, label);
+        assert.equal(fs.readFileSync(path.join(root, backups[0]), 'utf8'), raw, label);
+        assert.equal((await manager.install(testId)).ok, true, label);
+        assert.equal(fs.readFileSync(path.join(root, backups[0]), 'utf8'), raw, `${label}: the backup survives the next save`);
+        await manager.shutdown();
+
+        const offline = offlineFetch();
+        const clean = managerFor(root, offline);
+        try {
+          await clean.start();
+          assert.equal(clean.storeWarning(), null, `${label}: a valid saved state gives no warning`);
+          assert.equal(clean.listInstalled().length, 1, label);
+          assert.deepEqual(offline.calls, [], label);
+        } finally {
+          await clean.shutdown();
+        }
+      } finally {
+        await manager.shutdown();
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('a state file with invalid extension entries is backed up and reported', async () => {
+  const validRecord = {
+    id: 'good-ext',
+    name: 'Good',
+    description: 'Good extension',
+    version: '0.1.0',
+    enabled: false,
+    installedAt: '2026-01-01T00:00:00.000Z',
+    source: {
+      repo: 'Dolfijn004/x',
+      releaseTag: 'v0.1.0',
+      asset: 'x-0.1.0.zip',
+      sha256: 'a'.repeat(64),
+    },
+    status: 'off',
+    settings: {},
+    choices: {},
+  };
+  const cases = [
+    [
+      'invalid id in extensions',
+      { version: 1, extensions: [{ ...validRecord, id: 'Bad Id' }], choicesByExtensionId: {} },
+    ],
+    [
+      'duplicate extension id',
+      {
+        version: 1,
+        extensions: [validRecord, { ...validRecord, name: 'Second copy' }],
+        choicesByExtensionId: {},
+      },
+    ],
+    [
+      'invalid choices key',
+      { version: 1, extensions: [validRecord], choicesByExtensionId: { 'Bad Id': {} } },
+    ],
+    [
+      'invalid choices value',
+      { version: 1, extensions: [validRecord], choicesByExtensionId: { 'good-ext': [] } },
+    ],
+  ];
+  for (const [label, state] of cases) {
+    const raw = JSON.stringify(state);
+    const root = tempDir();
+    try {
+      fs.writeFileSync(extensionsFilePath(root), raw, 'utf8');
+      const manager = managerFor(root, fetchFor());
+      try {
+        await manager.start();
+        assert.deepEqual(manager.listInstalled(), [], label);
+        assert.match(
+          manager.storeWarning() ?? '',
+          /invalid extension data.*copy is kept as extensions\.json\.corrupt-/,
+          label,
+        );
+        const backups = fs.readdirSync(root).filter((name) => name.startsWith('extensions.json.corrupt-'));
+        assert.equal(backups.length, 1, label);
+        assert.equal(fs.readFileSync(path.join(root, backups[0]), 'utf8'), raw, label);
+        assert.equal((await manager.install(testId)).ok, true, label);
+        assert.equal(
+          fs.readFileSync(path.join(root, backups[0]), 'utf8'),
+          raw,
+          `${label}: the backup survives the next save`,
+        );
+      } finally {
+        await manager.shutdown();
+      }
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('restart reactivates enabled extensions after a shutdown and keeps off extensions off', async () => {
+  const root = tempDir();
+  const manager = managerFor(root, fetchFor());
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    assert.equal((await manager.enable(testId)).ok, true);
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+    await manager.shutdown();
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 });
+
+    const restarting = manager.restart();
+    await manager.ready();
+    await restarting;
+    const record = manager.listInstalled().find((entry) => entry.id === testId);
+    assert.equal(record.enabled, true);
+    assert.equal(record.status, 'ready');
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+
+    assert.equal((await manager.disable(testId)).ok, true);
+    await manager.shutdown();
+    await manager.restart();
+    const offRecord = manager.listInstalled().find((entry) => entry.id === testId);
+    assert.equal(offRecord.enabled, false);
+    assert.equal(offRecord.status, 'off');
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 });
+  } finally {
+    await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
@@ -1389,6 +1590,20 @@ test('a hanging onEnable or onDisable becomes a LOAD_FAILED error', async () => 
     assert.match(disabled.error.message, /timed out after 30 ms/);
     assert.equal(host2.isActive(testId), false);
     await host2.stopAll();
+
+    fs.writeFileSync(entryPath, 'await new Promise(() => {});\n');
+    const host3 = createExtensionHost({ enableTimeoutMs: 30, disableTimeoutMs: 30 });
+    const importStarted = Date.now();
+    const imported = await host3.enable({ manifest: fixtureManifest, directory: root, entryPath });
+    assert.equal(imported.ok, false);
+    assert.equal(imported.error.code, 'LOAD_FAILED');
+    assert.match(imported.error.message, /timed out after 30 ms/);
+    assert.equal(host3.isActive(testId), false);
+    assert.equal(Date.now() - importStarted < 2000, true, 'a hanging top-level import fails after the timeout');
+    fs.writeFileSync(entryPath, 'export function onEnable() {}\n');
+    const recovered = await host3.enable({ manifest: fixtureManifest, directory: root, entryPath });
+    assert.equal(recovered.ok, true, recovered.ok ? '' : recovered.error.message);
+    await host3.disable(testId);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -1988,6 +2203,306 @@ test('a Test result for an extension removed while the test is pending has no st
     assert.equal(manager.listInstalled().some((entry) => entry.id === 'pending-extension'), false);
   } finally {
     await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('downloads stop early when the body exceeds the limit without Content-Length', async () => {
+  let pulls = 0;
+  let cancelled = false;
+  const chunk = new Uint8Array(64 * 1024).fill(65);
+  const stream = new ReadableStream({
+    pull(controller) {
+      pulls += 1;
+      if (pulls > 32) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(chunk);
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const result = await fetchExtensionIndex(async () => new Response(stream, { status: 200 }));
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, 'INDEX_UNAVAILABLE');
+  assert.match(result.error.message, /larger than 524288 bytes/);
+  assert.equal(cancelled, true, 'the reader cancels as soon as the limit passes');
+  assert.equal(pulls <= 10, true, `only a bounded number of chunks is read (${pulls})`);
+});
+
+test('signals require the sound.play trigger and Test carries the host-only test marker', async () => {
+  const root = tempDir();
+  const contextLogger = `
+export function onSignal(signal, context) {
+  console.log('[triggered] event ' + JSON.stringify({ signal, choice: context ? context.choice : 'missing', test: context ? context.test : 'missing' }));
+  return true;
+}
+`;
+  const packages = [
+    { id: 'triggered-extension', name: 'Triggered Extension', main: contextLogger },
+    {
+      id: 'empty-trigger-extension',
+      name: 'Empty Trigger Extension',
+      main: "export function onSignal() { console.log('[empty-trigger] called'); return true; }\n",
+      manifestOverrides: { triggers: [] },
+    },
+  ];
+  const manager = managerFor(root, fetchForPackages(packages));
+  const marker = '[triggered] event ';
+  try {
+    await manager.start();
+    for (const id of ['triggered-extension', 'empty-trigger-extension']) {
+      assert.equal((await manager.install(id)).ok, true);
+      assert.equal((await manager.enable(id)).ok, true);
+    }
+    await captureLogs(async (lines) => {
+      assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+      assert.equal(lines.some((line) => line.includes('[empty-trigger] called')), false, 'an empty triggers list gets no signal');
+      const line = lines.find((entry) => entry.includes(marker));
+      assert.ok(line);
+      const event = JSON.parse(line.slice(line.indexOf(marker) + marker.length));
+      assert.deepEqual(event.signal, validSignal);
+      assert.equal(event.choice, null);
+      assert.equal(event.test, false);
+
+      const testResult = await manager.testSignal('triggered-extension');
+      assert.equal(testResult.ok, true, testResult.ok ? '' : testResult.error.message);
+      const testLine = lines.filter((entry) => entry.includes(marker)).pop();
+      const testEvent = JSON.parse(testLine.slice(testLine.indexOf(marker) + marker.length));
+      assert.equal(testEvent.signal.soundId, 'test');
+      assert.equal(testEvent.signal.name, 'Test');
+      assert.equal(testEvent.test, true, 'Test carries the host marker');
+    });
+    const triggered = manager.listInstalled().find((entry) => entry.id === 'triggered-extension');
+    assert.equal(triggered.error, undefined);
+    const emptyTest = await manager.testSignal('empty-trigger-extension');
+    assert.equal(emptyTest.ok, false);
+    assert.equal(emptyTest.error.code, 'INVALID_CONFIG');
+    assert.match(emptyTest.error.message, /sound\.play trigger/);
+    const empty = manager.listInstalled().find((entry) => entry.id === 'empty-trigger-extension');
+    assert.equal(empty.status, 'ready');
+    assert.equal(empty.error, undefined);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed onDisable during settings save turns the extension off and does not start a new instance', async () => {
+  const root = tempDir();
+  const main = `
+globalThis.__sidetoneDisableSaveEnables = (globalThis.__sidetoneDisableSaveEnables ?? 0) + 1;
+export function onEnable() {}
+export function onDisable() { throw new Error('disable exploded'); }
+export function onSignal() { return true; }
+`;
+  globalThis.__sidetoneDisableSaveEnables = 0;
+  const zip = buildPackage({ main });
+  const manager = managerFor(root, fetchFor({ index: indexForZip(zip), zip }));
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    assert.equal((await manager.enable(testId)).ok, true);
+    const saved = await manager.saveSettings(testId, { label: 'Changed' });
+    assert.equal(saved.ok, false);
+    assert.equal(saved.error.code, 'LOAD_FAILED');
+    assert.match(saved.error.message, /disable exploded/);
+    assert.equal(saved.extension.enabled, false);
+    assert.equal(saved.extension.status, 'error');
+    assert.deepEqual(saved.extension.error, saved.error);
+    assert.equal(saved.extension.settings.label, 'Changed');
+    assert.equal(globalThis.__sidetoneDisableSaveEnables, 1, 'no new instance started while onDisable failed');
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].enabled, false);
+    assert.equal(disk.extensions[0].status, 'error');
+    assert.equal(disk.extensions[0].settings.label, 'Changed');
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 });
+  } finally {
+    delete globalThis.__sidetoneDisableSaveEnables;
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed first install save removes the new folder and record', async () => {
+  const root = tempDir();
+  const manager = managerFor(root, fetchFor());
+  const tempPath = `${extensionsFilePath(root)}.tmp`;
+  try {
+    await manager.start();
+    fs.mkdirSync(tempPath);
+    const failed = await manager.install(testId);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'INSTALL_FAILED');
+    assert.match(failed.error.message, /Could not save the extension state/);
+    assert.deepEqual(manager.listInstalled(), []);
+    const dir = extensionsDir(root);
+    if (fs.existsSync(dir)) assert.deepEqual(fs.readdirSync(dir), [], 'the new folder is rolled back');
+    fs.rmSync(tempPath, { recursive: true, force: true });
+    const retried = await manager.install(testId);
+    assert.equal(retried.ok, true, retried.ok ? '' : retried.error.message);
+    assert.equal(manager.listInstalled().length, 1);
+  } finally {
+    fs.rmSync(tempPath, { recursive: true, force: true });
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a failed reinstall save restores the old files, record and running host', async () => {
+  const root = tempDir();
+  const v1Main = "export function onEnable() {}\nexport function onSignal() { console.log('[install-tx] v1 signal'); return true; }\n";
+  const v2Main = "export function onEnable() {}\nexport function onSignal() { console.log('[install-tx] v2 signal'); return true; }\n";
+  const v1Zip = buildPackage({ main: v1Main });
+  const v2Zip = buildPackage({ main: v2Main, manifestOverrides: { version: '0.2.0' } });
+  const entryV1 = {
+    ...testEntry,
+    releaseTag: 'v0.1.0',
+    asset: 'sidetone-test-extension-0.1.0.zip',
+    sha256: sha256(v1Zip),
+  };
+  const entryV2 = {
+    ...testEntry,
+    releaseTag: 'v0.2.0',
+    asset: 'sidetone-test-extension-0.2.0.zip',
+    sha256: sha256(v2Zip),
+  };
+  const assets = new Map([
+    [extensionAssetUrl(entryV1), v1Zip],
+    [extensionAssetUrl(entryV2), v2Zip],
+  ]);
+  let current = entryV1;
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target === EXTENSION_INDEX_URL) {
+      return jsonResponse({ schemaVersion: 1, extensions: [current] });
+    }
+    const zip = assets.get(target);
+    if (zip) return new Response(zip, { status: 200 });
+    return new Response('not found', { status: 404 });
+  };
+  const manager = managerFor(root, fetchImpl);
+  const tempPath = `${extensionsFilePath(root)}.tmp`;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(testId)).ok, true);
+    assert.equal((await manager.enable(testId)).ok, true);
+    assert.equal(fs.readFileSync(path.join(extensionsDir(root), testId, 'main.mjs'), 'utf8'), v1Main);
+
+    current = entryV2;
+    fs.mkdirSync(tempPath);
+    const before = readDiskState(root);
+    const failed = await manager.install(testId);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'INSTALL_FAILED');
+    assert.match(failed.error.message, /Could not save the extension state/);
+    assert.equal(
+      fs.readFileSync(path.join(extensionsDir(root), testId, 'main.mjs'), 'utf8'),
+      v1Main,
+      'old files are restored after a failed state save',
+    );
+    const after = manager.listInstalled();
+    assert.deepEqual(after, before.extensions, 'old record is restored');
+    assert.equal(after[0].enabled, true);
+    assert.equal(after[0].status, 'ready');
+    assert.deepEqual(fs.readdirSync(extensionsDir(root)), [testId], 'no backup or staging folder is left');
+    assert.deepEqual(readDiskState(root), before, 'the state file is untouched');
+    await captureLogs(async (lines) => {
+      assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+      await waitForCondition(() => lines.some((line) => line.includes('[install-tx] v1 signal')), 'the old host signal');
+    });
+
+    fs.rmSync(tempPath, { recursive: true, force: true });
+    const retried = await manager.install(testId);
+    assert.equal(retried.ok, true, retried.ok ? '' : retried.error.message);
+    assert.equal(retried.extension.version, '0.2.0');
+    assert.equal(retried.extension.enabled, false);
+    assert.equal(retried.extension.status, 'off');
+    assert.equal(fs.readFileSync(path.join(extensionsDir(root), testId, 'main.mjs'), 'utf8'), v2Main);
+    assert.deepEqual(fs.readdirSync(extensionsDir(root)), [testId], 'no backup folder is left after success');
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 }, 'reinstall leaves the new version off');
+    assert.equal((await manager.enable(testId)).ok, true);
+    await captureLogs(async (lines) => {
+      assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+      await waitForCondition(() => lines.some((line) => line.includes('[install-tx] v2 signal')), 'the new host signal');
+    });
+  } finally {
+    fs.rmSync(tempPath, { recursive: true, force: true });
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a rollback failure during reinstall is reported and keeps the old backup', async () => {
+  const root = tempDir();
+  const extensionsRoot = path.join(root, 'extensions');
+  const destination = path.join(extensionsRoot, testId);
+  fs.mkdirSync(destination, { recursive: true });
+  fs.writeFileSync(path.join(destination, 'old.txt'), 'old');
+  const zip = buildPackage({ main: 'export function onEnable() {}\n' });
+  const entry = { ...testEntry, sha256: sha256(zip) };
+  const commitError = {
+    state: 'error',
+    code: 'INSTALL_FAILED',
+    message: 'Could not save the extension state.',
+    recoverable: true,
+  };
+  try {
+    const failedRemove = await installExtensionPackage({
+      zip,
+      entry,
+      extensionsRoot,
+      commit: () => commitError,
+      rollbackFs: {
+        remove: async (target) => {
+          if (target === destination) throw new Error('file is in use');
+          await fs.promises.rm(target, { recursive: true, force: true });
+        },
+      },
+    });
+    assert.equal(failedRemove.ok, false);
+    assert.equal(failedRemove.error.code, 'INSTALL_FAILED');
+    assert.match(failedRemove.error.message, /Could not save the extension state\./);
+    assert.match(
+      failedRemove.error.message,
+      /Rollback incomplete: could not remove the new files \(file is in use\)/,
+    );
+    assert.match(failedRemove.error.message, /the previous files are kept as \.old-/);
+    assert.equal(fs.existsSync(destination), true, 'the new files remain after a failed remove');
+    const keptRemove = fs.readdirSync(extensionsRoot).filter((name) => name.startsWith('.old-'));
+    assert.equal(keptRemove.length, 1, 'the old copy is not deleted after a failed rollback');
+    assert.equal(fs.readFileSync(path.join(extensionsRoot, keptRemove[0], 'old.txt'), 'utf8'), 'old');
+    assert.equal(
+      fs.readdirSync(extensionsRoot).some((name) => name.startsWith('.staging-')),
+      false,
+      'staging is still cleaned',
+    );
+
+    fs.rmSync(destination, { recursive: true, force: true });
+    fs.renameSync(path.join(extensionsRoot, keptRemove[0]), destination);
+    const failedRename = await installExtensionPackage({
+      zip,
+      entry,
+      extensionsRoot,
+      commit: () => commitError,
+      rollbackFs: {
+        rename: async () => {
+          throw new Error('restore denied');
+        },
+      },
+    });
+    assert.equal(failedRename.ok, false);
+    assert.match(
+      failedRename.error.message,
+      /could not restore the previous files \(restore denied\); the backup is kept as \.old-/,
+    );
+    assert.equal(fs.existsSync(destination), false, 'the new files were removed before restore failed');
+    const keptRename = fs.readdirSync(extensionsRoot).filter((name) => name.startsWith('.old-'));
+    assert.equal(keptRename.length, 1);
+    assert.equal(fs.readFileSync(path.join(extensionsRoot, keptRename[0], 'old.txt'), 'utf8'), 'old');
+  } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

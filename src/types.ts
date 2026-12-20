@@ -308,6 +308,7 @@ export interface Api {
   /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;
+  getExtensionStoreWarning(): Promise<string | null>;
   getExtensionDetails(id: string): Promise<ExtensionDetailsResult>;
   installExtension(id: string): Promise<ExtensionActionResult>;
   enableExtension(id: string): Promise<ExtensionActionResult>;

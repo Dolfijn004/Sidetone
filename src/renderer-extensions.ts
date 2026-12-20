@@ -56,6 +56,7 @@ export const extensionsState = {
   installed: [] as InstalledExtension[],
   available: [] as ExtensionIndexEntry[],
   installedError: null as string | null,
+  storeWarning: null as string | null,
   indexError: null as ExtensionError | null,
   details: new Map<string, DetailOk>(),
   detailErrors: new Map<string, ExtensionError>(),
@@ -208,12 +209,13 @@ async function loadAllDetails(generation: number): Promise<void> {
  * in parallel. Installed cards appear as soon as the local file is read; a
  * broken or offline index only adds a banner and leaves installed entries be.
  */
-export function refreshExtensions(): Promise<void> {
+export function refreshExtensions(options: { refreshIndex?: boolean } = {}): Promise<void> {
   if (extensionsState.refreshPromise) return extensionsState.refreshPromise;
+  const refreshIndex = options.refreshIndex !== false;
   extensionsState.started = true;
   const generation = ++extensionsState.generation;
   extensionsState.loadingInstalled = true;
-  extensionsState.loadingIndex = true;
+  if (refreshIndex) extensionsState.loadingIndex = true;
   renderExtensionsPage();
 
   const task = (async () => {
@@ -235,41 +237,54 @@ export function refreshExtensions(): Promise<void> {
       }
     })();
 
-    const indexTask = (async () => {
+    const indexTask = refreshIndex
+      ? (async () => {
+          try {
+            const result = await window.api.listAvailableExtensions();
+            if (generation !== extensionsState.generation) return;
+            if (result && result.ok) {
+              extensionsState.available = result.extensions;
+              extensionsState.indexError = null;
+              extensionsState.indexOk = true;
+            } else {
+              extensionsState.available = [];
+              extensionsState.indexError =
+                result && !result.ok && result.error
+                  ? result.error
+                  : extensionError('INDEX_UNAVAILABLE', 'Could not read the extension index.');
+              extensionsState.indexOk = false;
+            }
+          } catch (err) {
+            if (generation !== extensionsState.generation) return;
+            extensionsState.available = [];
+            extensionsState.indexError = extensionError(
+              'INDEX_UNAVAILABLE',
+              `Could not read the extension index: ${extensionErrorMessage(err)}`,
+            );
+            extensionsState.indexOk = false;
+          }
+          if (generation !== extensionsState.generation) return;
+          extensionsState.loadingIndex = false;
+          renderExtensionsPage();
+        })()
+      : Promise.resolve();
+
+    const warningTask = (async () => {
       try {
-        const result = await window.api.listAvailableExtensions();
+        const warning = await window.api.getExtensionStoreWarning();
         if (generation !== extensionsState.generation) return;
-        if (result && result.ok) {
-          extensionsState.available = result.extensions;
-          extensionsState.indexError = null;
-          extensionsState.indexOk = true;
-        } else {
-          extensionsState.available = [];
-          extensionsState.indexError =
-            result && !result.ok && result.error
-              ? result.error
-              : extensionError('INDEX_UNAVAILABLE', 'Could not read the extension index.');
-          extensionsState.indexOk = false;
-        }
-      } catch (err) {
-        if (generation !== extensionsState.generation) return;
-        extensionsState.available = [];
-        extensionsState.indexError = extensionError(
-          'INDEX_UNAVAILABLE',
-          `Could not read the extension index: ${extensionErrorMessage(err)}`,
-        );
-        extensionsState.indexOk = false;
+        extensionsState.storeWarning = typeof warning === 'string' && warning.trim() ? warning : null;
+      } catch {
+        /* The warning channel is optional; installed extensions still load. */
       }
-      if (generation !== extensionsState.generation) return;
-      extensionsState.loadingIndex = false;
-      renderExtensionsPage();
     })();
 
-    await Promise.all([installedTask, indexTask]);
+    await Promise.all([installedTask, indexTask, warningTask]);
+    if (generation === extensionsState.generation) renderExtensionsPage();
   })().finally(() => {
     if (generation === extensionsState.generation) {
       extensionsState.loadingInstalled = false;
-      extensionsState.loadingIndex = false;
+      if (refreshIndex) extensionsState.loadingIndex = false;
       extensionsState.refreshPromise = null;
     }
   });
@@ -306,6 +321,16 @@ function renderExtensionsPage(): void {
         { class: 'extensionBanner extensionBannerWarn', role: 'status' },
         h('strong', { text: 'Could not read installed extensions.' }),
         h('span', { text: extensionsState.installedError }),
+      ),
+    );
+  }
+  if (extensionsState.storeWarning) {
+    nodes.push(
+      h(
+        'div',
+        { class: 'extensionBanner extensionBannerWarn', role: 'status' },
+        h('strong', { text: 'The saved extension state was damaged.' }),
+        h('span', { text: extensionsState.storeWarning }),
       ),
     );
   }
@@ -695,6 +720,12 @@ function permissionsSection(manifest: ExtensionManifest): HTMLElement {
     );
   }
   section.append(list);
+  section.append(
+    h('p', {
+      class: 'hint extensionPermissionsNote',
+      text: 'Permission labels show what the extension uses. They are not enforced until extensions run in a sandbox.',
+    }),
+  );
   return section;
 }
 
@@ -871,7 +902,9 @@ function collectFormSettings(
     const raw = input.value;
     const blank = raw.trim() === '';
     if (blank) {
-      if (field.required && field.kind === 'string') setOwnValue(payload, field.key, raw);
+      // Send an empty string so an optional string field with a schema default
+      // can be cleared; the schema validation decides whether '' is allowed.
+      if (field.kind === 'string') setOwnValue(payload, field.key, raw);
       continue;
     }
     if (field.kind === 'number' || field.kind === 'integer') {
@@ -1018,32 +1051,45 @@ function buildSoundSection(manifest: ExtensionManifest, entry: InstalledExtensio
 
     const controls: FormControl[] = [];
     let fieldsWrap: HTMLElement | null = null;
+    let fieldsBuilt = false;
     if (withSettings) {
       fieldsWrap = h('div', { class: 'extensionSoundFields' });
       fieldsWrap.hidden = !hasChoice;
-      if (fields.length === 0) {
-        fieldsWrap.append(
-          h('p', { class: 'hint extensionNoSoundSettings', text: 'This extension has no per-sound settings.' }),
-        );
-      } else {
-        const values = extensionSettingsForHost(manifest.soundSettings, saved ?? {});
-        fields.forEach((field, fieldIndex) => {
-          const hasValue = Object.prototype.hasOwnProperty.call(values, field.key);
-          const built = buildSettingControl(
-            field,
-            values[field.key],
-            hasValue,
-            `extChoice_${soundIndex}_${fieldIndex}`,
-            'data-choice-key',
-          );
-          controls.push(built.control);
-          fieldsWrap?.append(built.node);
-        });
-      }
       row.append(fieldsWrap);
     }
     const rowStatusEl = h('p', { class: 'extensionChoiceStatus', role: 'status' });
     row.append(rowStatusEl);
+
+    const buildFields = (): void => {
+      const wrap = fieldsWrap;
+      if (!withSettings || fieldsBuilt || !wrap) return;
+      fieldsBuilt = true;
+      if (fields.length === 0) {
+        wrap.append(
+          h('p', { class: 'hint extensionNoSoundSettings', text: 'This extension has no per-sound settings.' }),
+        );
+        return;
+      }
+      const values = extensionSettingsForHost(manifest.soundSettings, saved ?? {});
+      fields.forEach((field, fieldIndex) => {
+        const hasValue = Object.prototype.hasOwnProperty.call(values, field.key);
+        const built = buildSettingControl(
+          field,
+          values[field.key],
+          hasValue,
+          `extChoice_${soundIndex}_${fieldIndex}`,
+          'data-choice-key',
+        );
+        controls.push(built.control);
+        wrap.append(built.node);
+        if (built.control.input) {
+          built.control.input.addEventListener('change', () => {
+            if (!checkbox.checked) return;
+            void persist(true, true);
+          });
+        }
+      });
+    };
 
     let rowBusy = false;
     const persist = async (desiredChecked: boolean, previousChecked: boolean) => {
@@ -1051,6 +1097,7 @@ function buildSoundSection(manifest: ExtensionManifest, entry: InstalledExtensio
       let choice: Record<string, unknown> | null;
       if (desiredChecked) {
         if (withSettings) {
+          buildFields();
           const collected = collectFormSettings(controls, manifest.soundSettings);
           if (!collected.ok) {
             if (fieldsWrap) fieldsWrap.hidden = false;
@@ -1123,15 +1170,10 @@ function buildSoundSection(manifest: ExtensionManifest, entry: InstalledExtensio
 
     checkbox.addEventListener('change', () => {
       const desired = checkbox.checked;
+      if (desired) buildFields();
       void persist(desired, !desired);
     });
-    for (const control of controls) {
-      if (!control.input) continue;
-      control.input.addEventListener('change', () => {
-        if (!checkbox.checked) return;
-        void persist(true, true);
-      });
-    }
+    if (hasChoice) buildFields();
     list.append(row);
   });
   section.append(list);
@@ -1464,10 +1506,11 @@ function buildDetailDialog(id: string): void {
 export function initExtensionsView(): void {
   viewHooks.extensions = () => {
     renderExtensionsPage();
-    const needsLoad =
-      !extensionsState.started ||
-      (!extensionsState.refreshPromise && (!extensionsState.indexOk || extensionsState.installedError !== null));
-    if (needsLoad) void refreshExtensions();
+    if (extensionsState.refreshPromise) return;
+    // Reload installed state every time the page opens so a new Last error is
+    // visible at once. The index stays cached unless the first load failed.
+    const refreshIndex = !extensionsState.started || !extensionsState.indexOk;
+    void refreshExtensions({ refreshIndex });
   };
   const refreshBtn = $<HTMLButtonElement>('btnExtensionsRefresh');
   if (refreshBtn) {

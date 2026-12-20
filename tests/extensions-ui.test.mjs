@@ -49,6 +49,9 @@ const backend = {
   installed: [],
   available: { ok: true, extensions: [clone(testEntry)] },
   availableThrows: false,
+  storeWarning: null,
+  installedCalls: 0,
+  availableCalls: 0,
   manifests: new Map([[testId, clone(fixtureManifest)]]),
   icons: new Map([[testId, iconDataUrl]]),
   installCalls: [],
@@ -99,11 +102,16 @@ function manifestFor(id) {
 
 const dom = installAppDom({
   api: {
-    listInstalledExtensions: async () => clone(backend.installed),
+    listInstalledExtensions: async () => {
+      backend.installedCalls += 1;
+      return clone(backend.installed);
+    },
     listAvailableExtensions: async () => {
+      backend.availableCalls += 1;
       if (backend.availableThrows) throw new Error('network is offline');
       return clone(backend.available);
     },
+    getExtensionStoreWarning: async () => backend.storeWarning,
     getExtensionDetails: async (id) => {
       backend.detailCalls.push(id);
       const record = backend.installed.find((entry) => entry.id === id);
@@ -267,6 +275,9 @@ function resetBackend() {
   backend.installed = [];
   backend.available = { ok: true, extensions: [clone(testEntry)] };
   backend.availableThrows = false;
+  backend.storeWarning = null;
+  backend.installedCalls = 0;
+  backend.availableCalls = 0;
   backend.manifests = new Map([[testId, clone(fixtureManifest)]]);
   backend.icons = new Map([[testId, iconDataUrl]]);
   backend.installCalls.length = 0;
@@ -294,6 +305,7 @@ function resetUi() {
   state.installed = [];
   state.available = [];
   state.installedError = null;
+  state.storeWarning = null;
   state.indexError = null;
   state.details.clear();
   state.detailErrors.clear();
@@ -318,7 +330,10 @@ async function waitForChoiceSaved(count) {
   await waitFor(() => backend.choiceCalls.length === count, `choice call ${count}`);
   await waitFor(() => extensions.extensionsState.busy.size === 0, `choice call ${count} to finish`);
   await waitFor(
-    () => dialogPart('.extensionChoiceStatus')?.textContent === 'Saved.',
+    () =>
+      Array.from(detailDialog()?.querySelectorAll('.extensionChoiceStatus') ?? []).some(
+        (status) => status.textContent === 'Saved.',
+      ),
     `saved choice ${count}`,
   );
 }
@@ -867,15 +882,19 @@ test('enum fields show custom option labels and a help line for the selected opt
     null,
     'an enum without descriptions shows no help line',
   );
-  const plainRowMode = dialogPart('.extensionSoundRow[data-sound-id="sound-1"] [data-choice-key="mode"]');
+  const plainRow = dialogPart('.extensionSoundRow[data-sound-id="sound-1"]');
+  assert.equal(plainRow.querySelector('[data-choice-key="mode"]'), null, 'an unused row builds no controls');
+  const plainChoiceCount = backend.choiceCalls.length;
+  const plainToggle = plainRow.querySelector('[data-extension-action="choice-toggle"]');
+  plainToggle.checked = true;
+  plainToggle.dispatch('change');
+  await waitForChoiceSaved(plainChoiceCount + 1);
+  const plainRowMode = plainRow.querySelector('[data-choice-key="mode"]');
   assert.deepEqual(
     Array.from(plainRowMode.querySelectorAll('option')).map((option) => option.textContent),
     ['short', 'long'],
   );
-  assert.equal(
-    dialogPart('.extensionSoundRow[data-sound-id="sound-1"] [data-field-key="mode"] .extensionOptionHint'),
-    null,
-  );
+  assert.equal(plainRow.querySelector('[data-field-key="mode"] .extensionOptionHint'), null);
 });
 
 test('an optional enum without a default shows no help line for Choose… and links the hint to the select', async () => {
@@ -1179,16 +1198,27 @@ test('the Per sound section lists matching library sounds with a form per row', 
     'sounds "any" lists every library sound',
   );
   const row2 = dialogPart('.extensionSoundRow[data-sound-id="sound-2"]');
-  assert.equal(row2.querySelector('[data-extension-action="choice-toggle"]').checked, false);
+  const row2Toggle = row2.querySelector('[data-extension-action="choice-toggle"]');
+  assert.equal(row2Toggle.checked, false);
+  assert.equal(row2.querySelector('.extensionSoundFields').hidden, true, 'an unused row keeps its form closed');
+  assert.equal(row2.querySelector('[data-choice-key]'), null, 'an unused row builds no form controls yet');
+  row2Toggle.checked = true;
+  row2Toggle.dispatch('change');
+  await waitForChoiceSaved(1);
+  assert.equal(row2.querySelector('.extensionSoundFields').hidden, false, 'using a row builds and opens its form');
   assert.equal(row2.querySelector('[data-choice-key="label"]').value, 'Hello');
   assert.equal(row2.querySelector('[data-choice-key="loud"]').checked, false);
   assert.equal(row2.querySelector('[data-choice-key="mode"]').value, '0');
-  assert.equal(row2.querySelector('.extensionSoundFields').hidden, true, 'an unused row keeps its form closed');
   const controlIds = dialogPart('.extensionSoundSection')
     .querySelectorAll('[data-choice-key="label"]')
     .map((input) => input.getAttribute('id'));
-  assert.equal(controlIds.length, 3);
-  assert.equal(new Set(controlIds).size, controlIds.length, 'every row has unique control ids');
+  assert.equal(controlIds.length, 2);
+  assert.equal(new Set(controlIds).size, controlIds.length, 'every built row has unique control ids');
+  assert.equal(
+    dialogPart('.extensionSoundRow[data-sound-id="sound-3"] [data-choice-key]'),
+    null,
+    'rows that stay unused build no form controls',
+  );
 });
 
 test('an extension without soundSettings shows only an on/off checkbox per sound', async () => {
@@ -1332,9 +1362,10 @@ test('per-sound choices save automatically, validate, clear and reload from exte
   await extensions.openExtensionDetail(testId);
   assert.equal(row1().querySelector('[data-extension-action="choice-toggle"]').checked, false);
   assert.equal(row1().querySelector('.extensionSoundFields').hidden, true, 'a cleared row stays compact after reload');
-  assert.equal(row1().querySelector('[data-choice-key="label"]').value, 'Hello');
+  assert.equal(row1().querySelector('[data-choice-key="label"]'), null, 'a cleared row builds no controls after reload');
   assert.equal(row2().querySelector('[data-extension-action="choice-toggle"]').checked, true);
   assert.equal(row2().querySelector('.extensionSoundFields').hidden, false);
+  assert.equal(row2().querySelector('[data-choice-key="label"]').value, 'Hello');
 
   backend.failChoice.set(`${testId}:sound-2`, extensionError('INSTALL_FAILED', 'backend exploded'));
   const failingToggle = row2().querySelector('[data-extension-action="choice-toggle"]');
@@ -1373,12 +1404,13 @@ test('an extension with an empty soundSettings schema shows its form area when u
   const fields = row.querySelector('.extensionSoundFields');
   assert.ok(fields);
   assert.equal(fields.hidden, true);
-  assert.match(fields.querySelector('.extensionNoSoundSettings').textContent, /no per-sound settings/);
+  assert.equal(fields.querySelector('.extensionNoSoundSettings'), null, 'an unused row stays empty');
   const toggle = row.querySelector('[data-extension-action="choice-toggle"]');
   toggle.checked = true;
   toggle.dispatch('change');
   await waitForChoiceSaved(1);
   assert.equal(fields.hidden, false);
+  assert.match(fields.querySelector('.extensionNoSoundSettings').textContent, /no per-sound settings/);
   assert.deepEqual(backend.choiceCalls[0], { id: plainId, soundId: 'sound-1', choice: {} });
 });
 
@@ -1402,4 +1434,65 @@ test('per-sound rows follow the manifest sounds filter and show a hint when none
   await extensions.openExtensionDetail(testId);
   assert.equal(dialogPart('.extensionSoundRow'), null);
   assert.match(dialogPart('.extensionNoSounds').textContent, /No sounds in the library match this extension/);
+});
+
+test('an optional string field with a default can be cleared and saved as empty', async () => {
+  const manifest = clone(fixtureManifest);
+  manifest.settings.properties.note = { type: 'string', title: 'Note', default: 'Hello' };
+  backend.manifests.set(testId, manifest);
+  putInstalled(installedRecord({ settings: extensionSettingsDefaults(manifest.settings) }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const note = dialogPart('[data-setting-key="note"]');
+  assert.equal(note.value, 'Hello');
+  note.value = '';
+  dialogPart('.extensionForm').dispatch('submit');
+  await waitFor(() => backend.saveCalls.length === 1, 'the save call');
+  await waitFor(() => dialogPart('.extensionFormStatus')?.textContent === 'Saved.', 'the saved status');
+  assert.equal(backend.saveCalls[0].settings.note, '');
+  assert.equal(backend.installed[0].settings.note, '');
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('[data-setting-key="note"]').value, '', 'the cleared value stays empty after reopening');
+});
+
+test('reopening the Extensions view reloads installed state while keeping the cached index', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  assert.equal(card(testId).querySelector('.extensionError'), null);
+  const installedCalls = backend.installedCalls;
+  const availableCalls = backend.availableCalls;
+  backend.installed[0] = {
+    ...backend.installed[0],
+    error: extensionError(
+      'LOAD_FAILED',
+      'Extension "sidetone-test-extension" onSignal failed: webhook timed out',
+    ),
+  };
+  core.setView('sounds');
+  core.setView('extensions');
+  const pending = extensions.extensionsState.refreshPromise;
+  assert.ok(pending, 'opening the view starts a refresh');
+  await pending;
+  await waitFor(
+    () => /webhook timed out/.test(card(testId).querySelector('.extensionError')?.textContent ?? ''),
+    'the new last error',
+  );
+  assert.equal(card(testId).querySelector('.extensionStatus').textContent, 'Ready');
+  assert.equal(backend.installedCalls, installedCalls + 1, 'installed state is read again');
+  assert.equal(backend.availableCalls, availableCalls, 'the cached index is not fetched again');
+});
+
+test('a damaged extensions.json warning is shown as a banner', async () => {
+  backend.storeWarning =
+    'The saved extensions file has an invalid structure. A copy is kept as extensions.json.corrupt-2026-12-20T10-00-00-000Z. Installed extensions start empty.';
+  await openExtensionsPage();
+  const banner = body().querySelector('.extensionBanner');
+  assert.ok(banner);
+  assert.match(banner.textContent, /saved extension state was damaged/i);
+  assert.match(banner.textContent, /extensions\.json\.corrupt-/);
+  assert.match(dom.get('extensionsSummary').textContent, /0 installed/);
 });

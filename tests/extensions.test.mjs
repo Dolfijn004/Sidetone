@@ -7,14 +7,18 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import {
   EXTENSION_ERROR_CODES,
+  EXTENSION_ICON_MAX_BYTES,
   EXTENSION_INDEX_FILE,
   EXTENSION_INDEX_SCHEMA_VERSION,
   EXTENSION_MANIFEST_FILE,
+  EXTENSION_MANIFEST_MAX_BYTES,
   EXTENSION_PERMISSION_LABELS,
   EXTENSION_PERMISSIONS,
+  EXTENSION_SCHEMA_MAX_PROPERTIES,
   EXTENSION_STATUSES,
   EXTENSION_STATUS_LABELS,
   EXTENSION_TRIGGERS,
+  EXTENSION_TRUSTED_OWNERS,
   SOUND_PLAY_SOURCES,
   extensionStatusLabel,
   isExtensionStatus,
@@ -124,6 +128,10 @@ test('the contract constants use the agreed names and values', () => {
     network: 'Use the network',
   });
   assert.deepEqual(EXTENSION_TRIGGERS, ['sound.play']);
+  assert.deepEqual(EXTENSION_TRUSTED_OWNERS, ['Dolfijn004', 'GekkeTovie']);
+  assert.equal(EXTENSION_MANIFEST_MAX_BYTES, 256 * 1024);
+  assert.equal(EXTENSION_ICON_MAX_BYTES, 2 * 1024 * 1024);
+  assert.equal(EXTENSION_SCHEMA_MAX_PROPERTIES, 100);
   assert.deepEqual(SOUND_PLAY_SOURCES, ['deck', 'hotkey', 'ui', 'preview']);
   assert.deepEqual(EXTENSION_STATUSES, ['off', 'ready', 'needs_setup', 'error']);
   assert.deepEqual(EXTENSION_STATUS_LABELS, {
@@ -229,10 +237,13 @@ test('invalid manifests are rejected with useful errors', () => {
     'C:icon.png',
     'assets./icon.png',
     'con.png',
+    'CONIN$.png',
+    'CONOUT$.png',
+    'CLOCK$.png',
   ]) {
     assert.match(manifestErrors({ icon }), /icon must be/, icon);
   }
-  for (const entry of ['../main.mjs', '/main.mjs', 'main.cjs', 'main.json', 'lib\\main.mjs', 'con/main.mjs']) {
+  for (const entry of ['../main.mjs', '/main.mjs', 'main.cjs', 'main.json', 'lib\\main.mjs', 'con/main.mjs', 'CONIN$/main.mjs']) {
     assert.match(manifestErrors({ entry }), /entry must be a relative path/, entry);
   }
 
@@ -301,6 +312,57 @@ test('invalid manifests are rejected with useful errors', () => {
   assert.match(manifestErrors({ extra: true }), /extra is not allowed/);
 });
 
+test('settings schemas have a property, node and depth limit', () => {
+  const many = (count) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [`field${index}`, { type: 'string' }]),
+    );
+  const atLimit = validateExtensionManifest({
+    ...validManifest,
+    settings: { type: 'object', properties: many(EXTENSION_SCHEMA_MAX_PROPERTIES) },
+    soundSettings: { type: 'object', properties: many(EXTENSION_SCHEMA_MAX_PROPERTIES) },
+  });
+  assert.equal(atLimit.ok, true, atLimit.ok ? '' : atLimit.errors.join('; '));
+
+  for (const key of ['settings', 'soundSettings']) {
+    assert.match(
+      manifestErrors({ [key]: { type: 'object', properties: many(EXTENSION_SCHEMA_MAX_PROPERTIES + 1) } }),
+      new RegExp(`${key} must be a JSON Schema object with type \\"object\\"`),
+      key,
+    );
+    let deep = { type: 'string' };
+    for (let depth = 0; depth < 21; depth += 1) deep = { type: 'object', additionalProperties: deep };
+    assert.match(
+      manifestErrors({ [key]: deep }),
+      new RegExp(`${key} must be a JSON Schema object with type \\"object\\"`),
+      `${key} depth`,
+    );
+  }
+
+  const nested = () => {
+    let node = { type: 'string' };
+    for (let level = 0; level < 9; level += 1) {
+      node = { type: 'object', additionalProperties: node };
+    }
+    return node;
+  };
+  const nestedProperties = (count) =>
+    Object.fromEntries(
+      Array.from({ length: count }, (_, index) => [`field${index}`, nested()]),
+    );
+  // 99 * 10 nodes + the root stays inside the 1000-node budget; 100 * 10 + 1 is over it.
+  const insideNodes = validateExtensionManifest({
+    ...validManifest,
+    settings: { type: 'object', properties: nestedProperties(99) },
+  });
+  assert.equal(insideNodes.ok, true, insideNodes.ok ? '' : insideNodes.errors.join('; '));
+  assert.match(
+    manifestErrors({ settings: { type: 'object', properties: nestedProperties(100) } }),
+    /settings must be a JSON Schema object with type "object"/,
+    'node budget',
+  );
+});
+
 test('the production index lists the released webhook extension, and the test index lists only the fixture', () => {
   const production = json(new URL('../extensions/index.json', import.meta.url));
   const productionResult = validateExtensionIndex(production);
@@ -347,6 +409,18 @@ test('invalid index files and entries are rejected', () => {
   for (const repo of ['https://github.com/a/b', 'onlyname', 'a/b/c', 'owner/..', '/repo']) {
     assert.match(indexErrors({ repo }), /extensions\[0\]\.repo must be "owner\/repo"/, repo);
   }
+  for (const repo of ['example/sidetone-webhook', 'attacker/sidetone-camera-fx']) {
+    assert.match(indexErrors({ repo }), /extensions\[0\]\.repo must belong to a first-party owner/, repo);
+  }
+  assert.equal(
+    validateExtensionIndex({
+      schemaVersion: 1,
+      extensions: [{ ...validIndexEntry, repo: 'Dolfijn004/sidetone-webhook' }],
+    }).ok,
+    true,
+    'Dolfijn004 is a first-party owner',
+  );
+  assert.equal(validateExtensionIndex(validIndex).ok, true, 'GekkeTovie is a first-party owner');
   for (const releaseTag of ['v 0.1.0', '../v0.1.0', '', 7]) {
     assert.match(indexErrors({ releaseTag }), /extensions\[0\]\.releaseTag must be/, String(releaseTag));
   }
@@ -528,7 +602,7 @@ test('the fixture release zip, checksum file and test index agree', () => {
   assert.equal(entry.id, 'sidetone-test-extension');
   assert.equal(entry.asset, asset);
   assert.equal(entry.releaseTag, 'v0.1.0');
-  assert.equal(entry.repo, 'example/sidetone-test-extension');
+  assert.equal(entry.repo, 'Dolfijn004/sidetone-test-extension');
   assert.equal(entry.sha256, hash, 'the index hash matches the exact zip bytes');
   assert.equal(fixture(`${asset}.sha256`).toString('utf8'), `${hash}  ${asset}\n`);
   assert.equal(validateExtensionIndex(testIndex).ok, true);

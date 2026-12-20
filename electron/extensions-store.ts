@@ -46,16 +46,6 @@ export function cloneChoices(value: unknown): Record<string, unknown> {
   }
 }
 
-function normalizeChoicesByExtensionId(raw: unknown): Record<string, Record<string, unknown>> {
-  const result: Record<string, Record<string, unknown>> = {};
-  if (!isRecord(raw)) return result;
-  for (const [id, choices] of Object.entries(raw)) {
-    if (!isExtensionId(id) || !isRecord(choices)) continue;
-    setOwn(result, id, cloneChoices(choices));
-  }
-  return result;
-}
-
 export function cloneChoicesByExtensionId(
   map: Record<string, Record<string, unknown>>,
 ): Record<string, Record<string, unknown>> {
@@ -127,16 +117,34 @@ function normalizeRecord(raw: unknown): InstalledExtension | null {
   };
 }
 
-/** Accept an extensions.json written by this version or a damaged/older one without crashing. */
-export function normalizeExtensionsFile(raw: unknown): ExtensionsFile {
+function normalizeExtensionsFileReport(raw: unknown): { file: ExtensionsFile; invalidEntries: boolean } {
   const value = isRecord(raw) ? raw : {};
-  const choicesByExtensionId = normalizeChoicesByExtensionId(value.choicesByExtensionId);
+  let invalidEntries = false;
+  const choicesByExtensionId: Record<string, Record<string, unknown>> = {};
+  if (isRecord(value.choicesByExtensionId)) {
+    for (const [id, choices] of Object.entries(value.choicesByExtensionId)) {
+      if (!isExtensionId(id) || !isRecord(choices)) {
+        invalidEntries = true;
+        continue;
+      }
+      setOwn(choicesByExtensionId, id, cloneChoices(choices));
+    }
+  } else if (value.choicesByExtensionId !== undefined) {
+    invalidEntries = true;
+  }
   const seen = new Set<string>();
   const extensions: InstalledExtension[] = [];
   if (Array.isArray(value.extensions)) {
     for (const entry of value.extensions) {
       const record = normalizeRecord(entry);
-      if (!record || seen.has(record.id)) continue;
+      if (!record) {
+        invalidEntries = true;
+        continue;
+      }
+      if (seen.has(record.id)) {
+        invalidEntries = true;
+        continue;
+      }
       seen.add(record.id);
       const hasSaved = Object.prototype.hasOwnProperty.call(choicesByExtensionId, record.id);
       // Old files kept choices on the record only; move them to the top-level map.
@@ -148,16 +156,109 @@ export function normalizeExtensionsFile(raw: unknown): ExtensionsFile {
       record.choices = cloneChoices(merged);
       extensions.push(record);
     }
+  } else if (value.extensions !== undefined) {
+    invalidEntries = true;
   }
-  return { version: EXTENSIONS_FILE_VERSION, extensions, choicesByExtensionId };
+  return {
+    file: { version: EXTENSIONS_FILE_VERSION, extensions, choicesByExtensionId },
+    invalidEntries,
+  };
+}
+
+/** Accept an extensions.json written by this version or a damaged/older one without crashing. */
+export function normalizeExtensionsFile(raw: unknown): ExtensionsFile {
+  return normalizeExtensionsFileReport(raw).file;
+}
+
+export type ExtensionsFileLoad = {
+  file: ExtensionsFile;
+  /** Set when extensions.json was damaged or unreadable, so the UI can show a warning. */
+  warning?: string;
+};
+
+function backupCorruptExtensionsFile(filePath: string, now: Date): string | null {
+  const stamp = now.toISOString().replace(/[:.]/g, '-');
+  const base = `${filePath}.corrupt-${stamp}`;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const target = attempt === 0 ? base : `${base}-${attempt}`;
+    try {
+      if (fs.existsSync(target)) continue;
+      fs.copyFileSync(filePath, target, fs.constants.COPYFILE_EXCL);
+      return target;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function readErrorDetail(err: unknown): string {
+  return err instanceof Error && err.message ? err.message : 'unknown error';
+}
+
+function hasExtensionsFileStructure(raw: unknown): raw is Record<string, unknown> {
+  if (!isRecord(raw) || !Array.isArray(raw.extensions)) return false;
+  if (
+    Object.prototype.hasOwnProperty.call(raw, 'choicesByExtensionId') &&
+    !isRecord(raw.choicesByExtensionId)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Read the stored extension state. A missing file is normal and starts empty.
+ * A damaged or unreadable file is copied aside as extensions.json.corrupt-*,
+ * so a later save can never destroy the only copy of the old state silently.
+ */
+export function loadExtensionsFile(filePath: string, now: Date = new Date()): ExtensionsFileLoad {
+  let contents: string;
+  try {
+    contents = fs.readFileSync(filePath, 'utf8');
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      return { file: emptyExtensionsFile() };
+    }
+    const backup = backupCorruptExtensionsFile(filePath, now);
+    const detail = readErrorDetail(err);
+    const warning = backup
+      ? `The saved extensions file could not be read (${detail}). A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
+      : `The saved extensions file could not be read (${detail}) and no backup could be made. Installed extensions start empty.`;
+    return { file: emptyExtensionsFile(), warning };
+  }
+
+  let raw: unknown;
+  try {
+    raw = JSON.parse(contents);
+  } catch (err) {
+    const backup = backupCorruptExtensionsFile(filePath, now);
+    const detail = readErrorDetail(err);
+    const warning = backup
+      ? `The saved extensions file is not valid JSON (${detail}). A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
+      : `The saved extensions file is not valid JSON (${detail}) and no backup could be made. Installed extensions start empty.`;
+    return { file: emptyExtensionsFile(), warning };
+  }
+  if (!hasExtensionsFileStructure(raw)) {
+    const backup = backupCorruptExtensionsFile(filePath, now);
+    const warning = backup
+      ? `The saved extensions file has an invalid structure. A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
+      : 'The saved extensions file has an invalid structure and no backup could be made. Installed extensions start empty.';
+    return { file: emptyExtensionsFile(), warning };
+  }
+  const normalized = normalizeExtensionsFileReport(raw);
+  if (normalized.invalidEntries) {
+    const backup = backupCorruptExtensionsFile(filePath, now);
+    const warning = backup
+      ? `The saved extensions file contains invalid extension data. A copy is kept as ${path.basename(backup)}. Installed extensions start empty.`
+      : 'The saved extensions file contains invalid extension data and no backup could be made. Installed extensions start empty.';
+    return { file: emptyExtensionsFile(), warning };
+  }
+  return { file: normalized.file };
 }
 
 export function readExtensionsFile(filePath: string): ExtensionsFile {
-  try {
-    return normalizeExtensionsFile(JSON.parse(fs.readFileSync(filePath, 'utf8')));
-  } catch {
-    return emptyExtensionsFile();
-  }
+  return loadExtensionsFile(filePath).file;
 }
 
 export async function writeExtensionsFile(filePath: string, file: ExtensionsFile): Promise<void> {

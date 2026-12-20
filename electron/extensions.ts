@@ -2,6 +2,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import {
   EXTENSIONS_FILE_VERSION,
+  EXTENSION_ICON_MAX_BYTES,
   extensionError,
   extensionErrorMessage,
   isExtensionId,
@@ -34,8 +35,8 @@ import {
   emptyExtensionsFile,
   extensionsDir,
   extensionsFilePath,
+  loadExtensionsFile,
   mergeChoices,
-  readExtensionsFile,
   writeExtensionsFile,
 } from './extensions-store.js';
 
@@ -56,9 +57,13 @@ export type ExtensionsManager = {
   ready(): Promise<void>;
   /** Stop all active extension modules without changing the stored on/off choice. */
   shutdown(): Promise<void>;
+  /** Reactivate the enabled extensions after a shutdown that did not end in a quit (for example a failed updater install). */
+  restart(): Promise<void>;
   /** Read the raw main index. A broken or unavailable index returns an error result. */
   listAvailable(): Promise<ExtensionIndexResult>;
   listInstalled(): InstalledExtension[];
+  /** Warning when extensions.json was damaged or unreadable at startup, else null. */
+  storeWarning(): string | null;
   /** Read the installed manifest and icon for the detail page. */
   getDetails(id: string): Promise<ExtensionDetailsResult>;
   install(id: string): Promise<ExtensionActionResult>;
@@ -76,7 +81,7 @@ export type ExtensionsManager = {
   testSignal(id: string): Promise<ExtensionTestSignalResult>;
 };
 
-const MAX_DETAIL_ICON_BYTES = 2 * 1024 * 1024;
+const MAX_DETAIL_ICON_BYTES = EXTENSION_ICON_MAX_BYTES;
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 export const DEFAULT_SIGNAL_TIMEOUT_MS = 5_000;
 const MAX_SIGNAL_TIMEOUT_MS = 60_000;
@@ -127,6 +132,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
   let queue: Promise<unknown> = Promise.resolve();
   let writeChain: Promise<void> = Promise.resolve();
   let startPromise: Promise<void> | null = null;
+  let storeWarning: string | null = null;
 
   function runExclusive<T>(task: () => Promise<T>): Promise<T> {
     const next = queue.then(task, task);
@@ -268,7 +274,13 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     for (const record of file.extensions) {
       if (!acceptsSignals(record)) continue;
       const manifest = manifestForRecord(record);
-      if (!manifest || !soundAllowed(manifest, signal.soundId)) continue;
+      if (
+        !manifest ||
+        !manifest.triggers.includes(signal.type) ||
+        !soundAllowed(manifest, signal.soundId)
+      ) {
+        continue;
+      }
       delivered += 1;
       const copy: SoundPlaySignal = { ...signal, tags: [...signal.tags] };
       const choice = storedChoiceFor(record, signal.soundId);
@@ -319,9 +331,17 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         error: extensionError('LOAD_FAILED', `Extension "${id}" is not active and ready.`),
       };
     }
+    const manifest = manifestForRecord(record);
+    if (!manifest || !manifest.triggers.includes('sound.play')) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError('INVALID_CONFIG', `Extension "${id}" does not declare the sound.play trigger.`),
+      };
+    }
     let outcome: ExtensionHostResult;
     try {
-      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), null), id);
+      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), null, true), id);
     } catch (err) {
       outcome = {
         ok: false,
@@ -413,52 +433,63 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       log(`[extensions] download ${id} failed: ${download.error.message}`);
       return { ok: false, error: download.error };
     }
+    const previousIndex = file.extensions.findIndex((item) => item.id === id);
+    const previous = previousIndex >= 0 ? cloneInstalledExtension(file.extensions[previousIndex]) : null;
+    const previousManifest = manifests.get(id);
+    const hadTopChoices = Object.prototype.hasOwnProperty.call(file.choicesByExtensionId, id);
+    const previousTopChoices = hadTopChoices ? cloneChoices(file.choicesByExtensionId[id]) : null;
+
+    const restoreInstallState = (): void => {
+      if (previousIndex >= 0 && previous) file.extensions[previousIndex] = previous;
+      else file.extensions = file.extensions.filter((item) => item.id !== id);
+      if (previousManifest) manifests.set(id, previousManifest);
+      else manifests.delete(id);
+      if (hadTopChoices && previousTopChoices) setOwn(file.choicesByExtensionId, id, previousTopChoices);
+      else delete file.choicesByExtensionId[id];
+    };
+
     const installed = await installExtensionPackage({
       zip: download.bytes,
       entry,
       extensionsRoot: rootDir,
+      commit: async (info) => {
+        manifests.set(id, info.manifest);
+        const record: InstalledExtension = {
+          id,
+          name: info.manifest.name,
+          description: info.manifest.description,
+          version: info.manifest.version,
+          enabled: false,
+          installedAt: info.installedAt,
+          source: info.source,
+          status: 'off',
+          settings: extensionSettingsForHost(info.manifest.settings, previous?.settings ?? {}),
+          choices: previous ? cloneChoices(previous.choices) : {},
+        };
+        if (previousIndex >= 0) file.extensions[previousIndex] = record;
+        else file.extensions.push(record);
+        // Restore choices saved for this id, also when the extension was removed before.
+        keepChoicesFor(record);
+        return saveState();
+      },
     });
     if (!installed.ok) {
+      // The package hook rolled the files back; restore the in-memory state too.
+      restoreInstallState();
       log(`[extensions] install ${id} failed: ${installed.error.message}`);
       return { ok: false, error: installed.error };
     }
 
-    const previousIndex = file.extensions.findIndex((item) => item.id === id);
-    const previous = previousIndex >= 0 ? file.extensions[previousIndex] : null;
-    const previousManifest = manifests.get(id);
-    manifests.set(id, installed.manifest);
-    if (previous?.enabled) {
-      const stopped = await host.disable(id);
-      if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
-    }
-    const record: InstalledExtension = {
-      id,
-      name: installed.manifest.name,
-      description: installed.manifest.description,
-      version: installed.manifest.version,
-      enabled: false,
-      installedAt: installed.installedAt,
-      source: installed.source,
-      status: 'off',
-      settings: extensionSettingsForHost(installed.manifest.settings, previous?.settings ?? {}),
-      choices: previous ? cloneChoices(previous.choices) : {},
-    };
-    if (previousIndex >= 0) file.extensions[previousIndex] = record;
-    else file.extensions.push(record);
-    // Restore choices saved for this id, also when the extension was removed before.
-    keepChoicesFor(record);
-
-    const saveError = await saveState();
-    if (saveError) {
-      if (previousIndex >= 0 && previous) {
-        file.extensions[previousIndex] = previous;
-        if (previousManifest) manifests.set(id, previousManifest);
-        else manifests.delete(id);
-      } else {
-        file.extensions = file.extensions.filter((item) => item.id !== id);
-        manifests.delete(id);
-      }
-      return { ok: false, error: saveError };
+    // Reinstalling always leaves the extension off. The old module kept running
+    // while the files and state were swapped, so a failed save never stopped it.
+    const stopped = await host.disable(id);
+    if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
+    const record = findRecord(id);
+    if (!record) {
+      return {
+        ok: false,
+        error: extensionError('INSTALL_FAILED', `Extension "${id}" disappeared after install.`),
+      };
     }
     log(`[extensions] installed ${id} ${record.version}`);
     return { ok: true, extension: cloneInstalledExtension(record) };
@@ -561,20 +592,28 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       // Restart an active extension so the new settings reach onEnable at once.
       const previousError = record.error ? copyError(record.error) : null;
       const stopped = await host.disable(id);
-      if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
-      const enabled = await host.enable({
-        manifest: loaded.manifest,
-        directory: loaded.directory,
-        entryPath: loaded.entryPath,
-        settings: checked.value,
-      });
-      const outcome: ActivationOutcome = {
-        error: enabled.ok ? null : enabled.error,
-        settings: checked.value,
-      };
-      applyActivation(record, outcome);
-      if (!outcome.error && previousError) record.error = previousError;
-      activationError = outcome.error;
+      if (!stopped.ok) {
+        // Do not start the new instance while the old onDisable failed.
+        record.enabled = false;
+        record.status = 'error';
+        record.error = copyError(stopped.error);
+        log(`[extensions] reload ${id} failed: ${stopped.error.message}`);
+        activationError = stopped.error;
+      } else {
+        const enabled = await host.enable({
+          manifest: loaded.manifest,
+          directory: loaded.directory,
+          entryPath: loaded.entryPath,
+          settings: checked.value,
+        });
+        const outcome: ActivationOutcome = {
+          error: enabled.ok ? null : enabled.error,
+          settings: checked.value,
+        };
+        applyActivation(record, outcome);
+        if (!outcome.error && previousError) record.error = previousError;
+        activationError = outcome.error;
+      }
       // Store the new ready or error state after the live restart.
       const followUpError = await saveState();
       if (followUpError) {
@@ -691,8 +730,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return { ok: true, extension: cloneInstalledExtension(record) };
   }
 
-  async function startInner(): Promise<void> {
-    file = readExtensionsFile(stateFile);
+  async function activateStoredExtensions(): Promise<void> {
     let changed = false;
     for (const record of file.extensions) {
       if (!record.enabled) {
@@ -727,6 +765,14 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       }
     }
     if (changed) await saveState();
+  }
+
+  async function startInner(): Promise<void> {
+    const loadedFile = loadExtensionsFile(stateFile);
+    file = loadedFile.file;
+    storeWarning = loadedFile.warning ?? null;
+    if (storeWarning) log(`[extensions] ${storeWarning}`);
+    await activateStoredExtensions();
   }
 
   async function removeExtensionInner(rawId: string): Promise<ExtensionRemoveResult> {
@@ -829,12 +875,21 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       runExclusive(async () => {
         await host.stopAll();
       }),
+    restart: () => {
+      const task = runExclusive(async () => {
+        await host.stopAll();
+        await activateStoredExtensions();
+      });
+      startPromise = task;
+      return task;
+    },
     async listAvailable() {
       const result = await fetchExtensionIndex(fetchImpl);
       if (!result.ok) log(`[extensions] index unavailable: ${result.error.message}`);
       return result;
     },
     listInstalled: () => file.extensions.map(cloneInstalledExtension),
+    storeWarning: () => storeWarning,
     getDetails: (id) => details(id),
     install: (id) => runExclusive(() => installInner(id)),
     enable: (id) => runExclusive(() => enableInner(id)),

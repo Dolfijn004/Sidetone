@@ -49,6 +49,12 @@ export type ExtensionErrorCode = (typeof EXTENSION_ERROR_CODES)[number];
 
 export const EXTENSIONS_FILE_VERSION = 1;
 export const EXTENSION_PACKAGE_MAX_BYTES = 64 * 1024 * 1024;
+export const EXTENSION_MANIFEST_MAX_BYTES = 256 * 1024;
+export const EXTENSION_ICON_MAX_BYTES = 2 * 1024 * 1024;
+export const EXTENSION_SCHEMA_MAX_PROPERTIES = 100;
+export const EXTENSION_SCHEMA_MAX_NODES = 1000;
+/** The public index accepts only first-party owners until third-party sandboxing exists. */
+export const EXTENSION_TRUSTED_OWNERS = ['Dolfijn004', 'GekkeTovie'] as const;
 
 export type ExtensionPermission = {
   name: ExtensionPermissionName;
@@ -185,7 +191,8 @@ export function extensionError(code: ExtensionErrorCode, message: string, recove
 }
 
 const EXTENSION_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
-const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i;
+const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$|clock\$)(?:\..*)?$/i;
+const TRUSTED_OWNER_KEYS = new Set(EXTENSION_TRUSTED_OWNERS.map((owner) => owner.toLowerCase()));
 const SEMVER_RE =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const REPO_PART_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -239,8 +246,15 @@ function isRelativeFile(value: unknown, extensions: readonly string[]): value is
 
 const JSON_SCHEMA_TYPES = ['object', 'array', 'string', 'number', 'integer', 'boolean', 'null'];
 
-function isJsonSchemaNode(value: unknown, depth = 0): value is Record<string, unknown> {
-  if (depth > 20 || !isRecord(value)) return false;
+type SchemaBudget = { nodes: number; properties: number };
+
+function isJsonSchemaNode(
+  value: unknown,
+  depth = 0,
+  budget: SchemaBudget = { nodes: 0, properties: 0 },
+): value is Record<string, unknown> {
+  budget.nodes += 1;
+  if (budget.nodes > EXTENSION_SCHEMA_MAX_NODES || depth > 20 || !isRecord(value)) return false;
   if ('type' in value) {
     const type = value.type;
     const single = typeof type === 'string' && JSON_SCHEMA_TYPES.includes(type);
@@ -252,9 +266,12 @@ function isJsonSchemaNode(value: unknown, depth = 0): value is Record<string, un
   }
   if ('properties' in value) {
     if (!isRecord(value.properties)) return false;
-    if (!Object.values(value.properties).every((schema) => isJsonSchemaNode(schema, depth + 1))) return false;
+    const entries = Object.entries(value.properties);
+    budget.properties += entries.length;
+    if (budget.properties > EXTENSION_SCHEMA_MAX_PROPERTIES) return false;
+    if (!entries.every(([, schema]) => isJsonSchemaNode(schema, depth + 1, budget))) return false;
   }
-  if ('items' in value && !isJsonSchemaNode(value.items, depth + 1)) return false;
+  if ('items' in value && !isJsonSchemaNode(value.items, depth + 1, budget)) return false;
   if ('required' in value) {
     if (!Array.isArray(value.required) || value.required.some((name) => !isBoundedText(name, 80))) {
       return false;
@@ -262,13 +279,13 @@ function isJsonSchemaNode(value: unknown, depth = 0): value is Record<string, un
   }
   if ('additionalProperties' in value) {
     const extra = value.additionalProperties;
-    if (typeof extra !== 'boolean' && !isJsonSchemaNode(extra, depth + 1)) return false;
+    if (typeof extra !== 'boolean' && !isJsonSchemaNode(extra, depth + 1, budget)) return false;
   }
   return true;
 }
 
 function isSettingsSchema(value: unknown): value is Record<string, unknown> {
-  return isJsonSchemaNode(value) && value.type === 'object';
+  return isJsonSchemaNode(value, 0, { nodes: 0, properties: 0 }) && value.type === 'object';
 }
 
 export function isExtensionId(value: unknown): value is string {
@@ -467,6 +484,10 @@ export function validateExtensionIndex(value: unknown): ValidationResult<Extensi
       }
       if (!isRepo(entry.repo)) {
         errors.push(`${path}.repo must be "owner/repo"`);
+      } else if (!TRUSTED_OWNER_KEYS.has(entry.repo.split('/')[0].toLowerCase())) {
+        errors.push(
+          `${path}.repo must belong to a first-party owner (${EXTENSION_TRUSTED_OWNERS.join(', ')})`,
+        );
       }
       if (!isReleaseTag(entry.releaseTag)) {
         errors.push(`${path}.releaseTag must be a release tag such as v0.1.0`);

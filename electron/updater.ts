@@ -31,7 +31,7 @@ export type UpdateState = {
 
 type UpdaterOptions = {
   log: (message: string) => void;
-  beforeInstall: () => void;
+  beforeInstall: () => void | Promise<void>;
   /** Called when the installer could not start, so the app keeps acting normally. */
   installFailed?: () => void;
 };
@@ -80,6 +80,7 @@ export function createUpdater(options: UpdaterOptions) {
   const disabled = mode === 'none' || process.env.SOUNDBOARD_DISABLE_UPDATES === '1';
   let checkInFlight = false;
   let downloadInFlight = false;
+  let installInFlight = false;
 
   let state: UpdateState = {
     status: disabled ? 'unavailable' : 'idle',
@@ -265,7 +266,7 @@ export function createUpdater(options: UpdaterOptions) {
     }
   }
 
-  function install(): void {
+  async function install(): Promise<void> {
     if (state.status !== 'ready') {
       // Package mode: show the release and put the command on the clipboard,
       // because the package manager has to do the install.
@@ -276,13 +277,20 @@ export function createUpdater(options: UpdaterOptions) {
       }
       return;
     }
+    // A second click while extensions are shutting down must not call quitAndInstall twice.
+    if (installInFlight) return;
+    installInFlight = true;
     options.log(`[updater] installing ${state.availableVersion ?? 'update'}`);
-    options.beforeInstall();
     try {
+      // Stop extensions and await their bounded shutdown before the updater quits.
+      await options.beforeInstall();
       autoUpdater.quitAndInstall(true, true);
     } catch (error) {
       options.installFailed?.();
       fail(error);
+    } finally {
+      // If quitAndInstall returns without quitting, the user can try the install again.
+      installInFlight = false;
     }
   }
 
@@ -315,8 +323,8 @@ export function createUpdater(options: UpdaterOptions) {
     ipcMain.handle('updates:download', async () => {
       await download();
     });
-    ipcMain.handle('updates:install', () => {
-      install();
+    ipcMain.handle('updates:install', async () => {
+      await install();
     });
   }
 
