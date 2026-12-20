@@ -17,6 +17,10 @@ const api = {
     ipcRenderer.invoke('extensions:saveSettings', id, settings),
   saveExtensionChoice: (id: string, soundId: string, choice: Record<string, unknown> | null) =>
     ipcRenderer.invoke('extensions:saveChoice', id, soundId, choice),
+  saveExtensionSecret: (id: string, name: string, value: string) =>
+    ipcRenderer.invoke('extensions:saveSecret', id, name, value),
+  clearExtensionSecret: (id: string, name: string) =>
+    ipcRenderer.invoke('extensions:clearSecret', id, name),
   removeExtension: (id: string) => ipcRenderer.invoke('extensions:remove', id),
   emitExtensionSignal: (signal: unknown) => ipcRenderer.invoke('extensions:signal', signal),
   testExtensionSignal: (id: string) => ipcRenderer.invoke('extensions:testSignal', id),

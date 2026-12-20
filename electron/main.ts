@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   protocol,
+  safeStorage,
   session,
   Tray,
 } from 'electron';
@@ -48,6 +49,7 @@ import { registerTtsIpc, ttsDir } from './ipc-tts.js';
 import { registerLinkIpc } from './ipc-link.js';
 import { registerRecordIpc } from './ipc-record.js';
 import { createExtensionsManager, type ExtensionsManager } from './extensions.js';
+import { createSafeStorageCipher } from './extensions-secrets.js';
 import {
   createLocalExtensionFetch,
   isExtensionTestMode,
@@ -745,6 +747,7 @@ if (!app.requestSingleInstanceLock()) {
     const manager = createExtensionsManager({
       userData: app.getPath('userData'),
       log,
+      secretCipher: createSafeStorageCipher(safeStorage),
       ...(extensionFetch ? { fetchImpl: extensionFetch } : {}),
     });
     extensionManager = manager;

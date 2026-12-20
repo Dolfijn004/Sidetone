@@ -109,6 +109,14 @@ test('extension IPC registers list, install, enable and disable handlers', async
       calls.push(['saveChoice', id, soundId, choice]);
       return { ok: false, error };
     },
+    async saveSecret(id, name, value) {
+      calls.push(['saveSecret', id, name, value]);
+      return { ok: false, error, secretChanged: false };
+    },
+    async clearSecret(id, name) {
+      calls.push(['clearSecret', id, name]);
+      return { ok: false, error, secretChanged: false };
+    },
     async emitSignal(signal) {
       calls.push(['emitSignal', signal]);
       return { ok: true, delivered: 0 };
@@ -123,6 +131,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   assert.deepEqual(
     [...handlers.keys()].sort(),
     [
+      'extensions:clearSecret',
       'extensions:details',
       'extensions:disable',
       'extensions:enable',
@@ -131,6 +140,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
       'extensions:listInstalled',
       'extensions:remove',
       'extensions:saveChoice',
+      'extensions:saveSecret',
       'extensions:saveSettings',
       'extensions:signal',
       'extensions:storeWarning',
@@ -160,6 +170,14 @@ test('extension IPC registers list, install, enable and disable handlers', async
     (await invoke('extensions:saveChoice', 'sidetone-test-extension', 'sound-1', { label: 'Hi' })).ok,
     false,
   );
+  assert.equal(
+    (await invoke('extensions:saveSecret', 'sidetone-test-extension', 'obs.password', 'pw')).ok,
+    false,
+  );
+  assert.equal(
+    (await invoke('extensions:clearSecret', 'sidetone-test-extension', 'obs.password')).ok,
+    false,
+  );
   const signal = { type: 'sound.play', soundId: 'test', name: 'Test', tags: [], volume: 0.8, source: 'ui', timestamp: 1 };
   assert.deepEqual(await invoke('extensions:signal', signal), { ok: true, delivered: 0 });
   assert.equal((await invoke('extensions:testSignal', 'sidetone-test-extension')).ok, false);
@@ -174,6 +192,8 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
     ['removeExtension', 'sidetone-test-extension'],
     ['saveChoice', 'sidetone-test-extension', 'sound-1', { label: 'Hi' }],
+    ['saveSecret', 'sidetone-test-extension', 'obs.password', 'pw'],
+    ['clearSecret', 'sidetone-test-extension', 'obs.password'],
     ['emitSignal', signal],
     ['testSignal', 'sidetone-test-extension'],
   ]);
@@ -186,6 +206,8 @@ test('extension IPC registers list, install, enable and disable handlers', async
   await invoke('extensions:saveSettings', null, { label: 'x' });
   await invoke('extensions:remove', 42);
   await invoke('extensions:saveChoice', 42, 7, { label: 'x' });
+  await invoke('extensions:saveSecret', null, 7, { value: 'x' });
+  await invoke('extensions:clearSecret', 42, 9);
   await invoke('extensions:testSignal', 42);
   await invoke('extensions:signal', { type: 'bad' });
   assert.deepEqual(calls, [
@@ -196,6 +218,8 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['saveSettings', '', { label: 'x' }],
     ['removeExtension', ''],
     ['saveChoice', '', 7, { label: 'x' }],
+    ['saveSecret', '', 7, { value: 'x' }],
+    ['clearSecret', '', 9],
     ['testSignal', ''],
     ['emitSignal', { type: 'bad' }],
   ]);
@@ -244,6 +268,8 @@ test('the preload API exposes the extension methods and invokes the right channe
     'disableExtension',
     'saveExtensionSettings',
     'saveExtensionChoice',
+    'saveExtensionSecret',
+    'clearExtensionSecret',
     'removeExtension',
     'emitExtensionSignal',
     'testExtensionSignal',
@@ -262,6 +288,8 @@ test('the preload API exposes the extension methods and invokes the right channe
   await api.disableExtension('sidetone-test-extension');
   await api.saveExtensionSettings('sidetone-test-extension', { label: 'Hi' });
   await api.saveExtensionChoice('sidetone-test-extension', 'sound-1', { label: 'Hi' });
+  await api.saveExtensionSecret('sidetone-test-extension', 'obs.password', 'pw');
+  await api.clearExtensionSecret('sidetone-test-extension', 'obs.password');
   await api.removeExtension('sidetone-test-extension');
   await api.saveExtensionChoice('sidetone-test-extension', 'sound-1', null);
   await api.emitExtensionSignal(signal);
@@ -276,6 +304,8 @@ test('the preload API exposes the extension methods and invokes the right channe
     ['extensions:disable', 'sidetone-test-extension'],
     ['extensions:saveSettings', 'sidetone-test-extension', { label: 'Hi' }],
     ['extensions:saveChoice', 'sidetone-test-extension', 'sound-1', { label: 'Hi' }],
+    ['extensions:saveSecret', 'sidetone-test-extension', 'obs.password', 'pw'],
+    ['extensions:clearSecret', 'sidetone-test-extension', 'obs.password'],
     ['extensions:remove', 'sidetone-test-extension'],
     ['extensions:saveChoice', 'sidetone-test-extension', 'sound-1', null],
     ['extensions:signal', signal],

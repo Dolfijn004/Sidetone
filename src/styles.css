@@ -5627,6 +5627,60 @@ input[type="range"]::-webkit-slider-thumb {
   justify-content: flex-end;
 }
 
+.extensionSecretList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.extensionSecretRow {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 9px 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--surface-2);
+}
+
+.extensionSecretHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.extensionSecretStatus {
+  color: var(--muted);
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.extensionSecretActions {
+  justify-content: flex-start;
+  gap: 8px;
+}
+
+.extensionSecretFeedback {
+  margin: 0;
+  color: var(--ok);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.extensionSecretFeedback[hidden] {
+  display: none;
+}
+
+.extensionSecretFeedbackBad {
+  color: #ffb3bd;
+}
+
+.extensionSecretsUnavailable {
+  color: var(--warn);
+}
+
 .extensionFormStatus {
   min-height: 15px;
   margin: 0;

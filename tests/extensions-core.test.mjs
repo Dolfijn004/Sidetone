@@ -29,6 +29,7 @@ const {
   isExtensionTestMode,
   localExtensionFixturesDir,
 } = require('../dist/electron/extensions-dev.js');
+const { EXTENSION_SECRET_SCHEME, extensionSecretsFilePath } = require('../dist/electron/extensions-secrets.js');
 const {
   extensionDataDir,
   extensionsDir,
@@ -198,6 +199,35 @@ async function captureLogs(fn) {
 
 function readDiskState(root) {
   return JSON.parse(fs.readFileSync(extensionsFilePath(root), 'utf8'));
+}
+
+function fakeSecretCipher() {
+  let available = true;
+  let failDecrypt = false;
+  const state = { encryptCalls: 0, decryptCalls: 0 };
+  return {
+    cipher: {
+      isAvailable: () => available,
+      encrypt(text) {
+        state.encryptCalls += 1;
+        return Buffer.from(`fake:${Buffer.from(text, 'utf8').toString('base64')}`, 'utf8');
+      },
+      decrypt(bytes) {
+        state.decryptCalls += 1;
+        if (failDecrypt) throw new Error('cannot decrypt');
+        const raw = bytes.toString('utf8');
+        if (!raw.startsWith('fake:')) throw new Error('wrong format');
+        return Buffer.from(raw.slice(5), 'base64').toString('utf8');
+      },
+    },
+    setAvailable(value) {
+      available = value;
+    },
+    setFailDecrypt(value) {
+      failDecrypt = value;
+    },
+    state,
+  };
 }
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -2867,6 +2897,459 @@ test('a rollback failure during reinstall is reported and keeps the old backup',
     assert.equal(keptRename.length, 1);
     assert.equal(fs.readFileSync(path.join(extensionsRoot, keptRename[0], 'old.txt'), 'utf8'), 'old');
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('extension secrets use the host store, are read-only, reload active extensions and never leak', async () => {
+  const root = tempDir();
+  const declarations = [
+    { name: 'obs.password', title: 'OBS WebSocket password', description: 'Used to log in to OBS WebSocket.' },
+    { name: 'obs.username', title: 'OBS username' },
+  ];
+  const main = `
+const read = async (context) => {
+  const api = context.secrets;
+  let password;
+  let username;
+  let undeclared = null;
+  let invalid = null;
+  try { password = await api.get('obs.password'); } catch (err) { password = 'ERR:' + err.code; }
+  try { username = await api.get('obs.username'); } catch (err) { username = 'ERR:' + err.code; }
+  try { await api.get('other.secret'); } catch (err) { undeclared = err.code; }
+  try { await api.get('Bad_Name'); } catch (err) { invalid = err.code; }
+  return { password, username, undeclared, invalid, frozen: Object.isFrozen(api), keys: Object.keys(api).sort() };
+};
+export async function onEnable(context) {
+  const seen = await read(context);
+  console.log('[secret-ext] enable ' + JSON.stringify(seen));
+  return seen.password === null ? { status: 'needs_setup' } : undefined;
+}
+export async function onSignal(signal, context) {
+  console.log('[secret-ext] signal ' + JSON.stringify({ username: await context.secrets.get('obs.username'), test: context.test }));
+  return true;
+}
+`;
+  const packages = [
+    { id: 'secret-extension', name: 'Secret Extension', main, manifestOverrides: { secrets: declarations } },
+  ];
+  const fake = fakeSecretCipher();
+  const managerLogs = [];
+  const manager = managerFor(root, fetchForPackages(packages), managerLogs, { secretCipher: fake.cipher });
+  const errors = [];
+  const originalError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(' '));
+  try {
+    await manager.start();
+    assert.equal((await manager.install('secret-extension')).ok, true);
+    const initial = await manager.getDetails('secret-extension');
+    assert.equal(initial.ok, true);
+    assert.equal(initial.secureStorageAvailable, true);
+    assert.deepEqual(
+      initial.secrets,
+      declarations.map((entry) => ({ ...entry, description: entry.description ?? '', configured: false, unreadable: false })),
+    );
+    assert.equal(JSON.stringify(initial).includes('obs-secret'), false);
+
+    for (const [name, value, pattern] of [
+      ['obs.password', '', /must not be empty/],
+      ['obs.password', 'x'.repeat(4097), /longer than 4096/],
+      ['other.secret', 'x', /not declared/],
+    ]) {
+      const bad = await manager.saveSecret('secret-extension', name, value);
+      assert.equal(bad.ok, false);
+      assert.equal(bad.error.code, 'INVALID_CONFIG');
+      assert.equal(bad.secretChanged, false);
+      assert.match(bad.error.message, pattern);
+    }
+    assert.equal(fs.existsSync(extensionSecretsFilePath(root)), false, 'a rejected save writes nothing');
+
+    const secret = '  obs-secret, 1  ';
+    await captureLogs(async (lines) => {
+      const enabled = await manager.enable('secret-extension');
+      assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+      assert.equal(enabled.extension.status, 'needs_setup');
+      const line = lines.find((entry) => entry.startsWith('[secret-ext] enable '));
+      const seen = JSON.parse(line.slice('[secret-ext] enable '.length));
+      assert.equal(seen.password, null);
+      assert.equal(seen.username, null);
+      assert.equal(seen.undeclared, 'INVALID_CONFIG');
+      assert.equal(seen.invalid, 'INVALID_CONFIG');
+      assert.equal(seen.frozen, true);
+      assert.deepEqual(seen.keys, ['get']);
+    });
+
+    await captureLogs(async (lines) => {
+      const saved = await manager.saveSecret('secret-extension', 'obs.password', secret);
+      assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+      assert.equal(saved.secret.configured, true);
+      assert.equal(saved.extension.status, 'ready');
+      const line = lines.filter((entry) => entry.startsWith('[secret-ext] enable ')).pop();
+      assert.equal(JSON.parse(line.slice('[secret-ext] enable '.length)).password, secret);
+    });
+    const file = extensionSecretsFilePath(root);
+    const fileText = fs.readFileSync(file, 'utf8');
+    assert.equal(fileText.includes('obs-secret'), false, 'the secrets file has no plaintext');
+    assert.equal(
+      JSON.parse(fileText).extensions['secret-extension']['obs.password'].scheme,
+      EXTENSION_SECRET_SCHEME,
+    );
+    assert.equal(JSON.stringify(readDiskState(root)).includes('obs-secret'), false);
+    assert.equal(managerLogs.join('\n').includes('obs-secret'), false);
+    assert.equal(errors.join('\n').includes('obs-secret'), false);
+
+    await captureLogs(async (lines) => {
+      const saved = await manager.saveSecret('secret-extension', 'obs.username', 'obs-user');
+      assert.equal(saved.ok, true);
+      assert.equal(saved.secret.configured, true);
+      const line = lines.filter((entry) => entry.startsWith('[secret-ext] enable ')).pop();
+      const seen = JSON.parse(line.slice('[secret-ext] enable '.length));
+      assert.equal(seen.password, secret);
+      assert.equal(seen.username, 'obs-user');
+    });
+
+    await captureLogs(async (lines) => {
+      assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+      await waitForCondition(() => lines.some((line) => line.startsWith('[secret-ext] signal ')), 'the secret signal');
+      const line = lines.find((entry) => entry.startsWith('[secret-ext] signal '));
+      assert.deepEqual(JSON.parse(line.slice('[secret-ext] signal '.length)), {
+        username: 'obs-user',
+        test: false,
+      });
+    });
+
+    const afterSave = await manager.getDetails('secret-extension');
+    assert.deepEqual(
+      afterSave.secrets.map((entry) => [entry.name, entry.configured, entry.unreadable]),
+      [
+        ['obs.password', true, false],
+        ['obs.username', true, false],
+      ],
+    );
+    assert.equal(JSON.stringify(afterSave).includes('obs-secret'), false);
+    assert.equal(JSON.stringify(afterSave).includes('obs-user'), false);
+
+    await captureLogs(async (lines) => {
+      const cleared = await manager.clearSecret('secret-extension', 'obs.password');
+      assert.equal(cleared.ok, true);
+      assert.equal(cleared.secret.configured, false);
+      assert.equal(cleared.extension.status, 'needs_setup');
+      const line = lines.filter((entry) => entry.startsWith('[secret-ext] enable ')).pop();
+      assert.equal(JSON.parse(line.slice('[secret-ext] enable '.length)).password, null);
+    });
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).extensions['secret-extension']['obs.password'], undefined);
+
+    assert.equal((await manager.disable('secret-extension')).ok, true);
+    await captureLogs(async (lines) => {
+      const saved = await manager.saveSecret('secret-extension', 'obs.password', 'off-secret');
+      assert.equal(saved.ok, true);
+      assert.equal(saved.extension.enabled, false);
+      assert.equal(lines.some((line) => line.startsWith('[secret-ext] enable ')), false, 'saving while off does not load the module');
+    });
+    await captureLogs(async (lines) => {
+      assert.equal((await manager.enable('secret-extension')).ok, true);
+      const line = lines.find((entry) => entry.startsWith('[secret-ext] enable '));
+      assert.equal(JSON.parse(line.slice('[secret-ext] enable '.length)).password, 'off-secret');
+    });
+
+    assert.equal((await manager.removeExtension('secret-extension')).ok, true);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).extensions['secret-extension'], undefined);
+    assert.equal(manager.listInstalled().length, 0);
+  } finally {
+    console.error = originalError;
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('secret storage reports unavailable storage, unreadable entries and recovery after a save', async () => {
+  const root = tempDir();
+  const declarations = [{ name: 'obs.password', title: 'OBS WebSocket password' }];
+  const main = `
+export async function onEnable(context) {
+  const value = await context.secrets.get('obs.password');
+  console.log('[secret-unavailable] enable ' + JSON.stringify(value));
+  return value === null ? { status: 'needs_setup' } : undefined;
+}
+export function onSignal() { return true; }
+`;
+  const packages = [
+    {
+      id: 'secret-unavailable-extension',
+      name: 'Secret Unavailable Extension',
+      main,
+      manifestOverrides: { secrets: declarations },
+    },
+  ];
+  const fake = fakeSecretCipher();
+  const managerLogs = [];
+  const manager = managerFor(root, fetchForPackages(packages), managerLogs, { secretCipher: fake.cipher });
+  const file = extensionSecretsFilePath(root);
+  try {
+    await manager.start();
+    assert.equal((await manager.install('secret-unavailable-extension')).ok, true);
+    fake.setAvailable(false);
+    let details = await manager.getDetails('secret-unavailable-extension');
+    assert.equal(details.secureStorageAvailable, false);
+    assert.equal(details.secrets[0].configured, false);
+    assert.equal(details.secrets[0].unreadable, false);
+    let result = await manager.saveSecret('secret-unavailable-extension', 'obs.password', 'pw');
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, 'SECRET_STORE_UNAVAILABLE');
+    assert.equal(result.secretChanged, false);
+    assert.equal(fs.existsSync(file), false, 'no plaintext fallback file is created');
+    assert.equal((await manager.clearSecret('secret-unavailable-extension', 'obs.password')).ok, true);
+    fake.setAvailable(true);
+
+    await captureLogs(async (lines) => {
+      const saved = await manager.saveSecret('secret-unavailable-extension', 'obs.password', 'right');
+      assert.equal(saved.ok, true);
+      const enabled = await manager.enable('secret-unavailable-extension');
+      assert.equal(enabled.ok, true);
+      assert.equal(enabled.extension.status, 'ready');
+      const line = lines.find((entry) => entry.startsWith('[secret-unavailable] enable '));
+      assert.equal(line, '[secret-unavailable] enable "right"');
+    });
+
+    fake.setFailDecrypt(true);
+    assert.equal((await manager.disable('secret-unavailable-extension')).ok, true);
+    await captureLogs(async (lines) => {
+      const enabled = await manager.enable('secret-unavailable-extension');
+      assert.equal(enabled.ok, true);
+      assert.equal(enabled.extension.status, 'needs_setup');
+      const line = lines.find((entry) => entry.startsWith('[secret-unavailable] enable '));
+      assert.equal(line, '[secret-unavailable] enable null');
+    });
+    details = await manager.getDetails('secret-unavailable-extension');
+    assert.equal(details.secrets[0].configured, true);
+    assert.equal(details.secrets[0].unreadable, true);
+    const decryptCalls = fake.state.decryptCalls;
+    await manager.getDetails('secret-unavailable-extension');
+    assert.equal(fake.state.decryptCalls, decryptCalls, 'details never decrypts values');
+    assert.ok(
+      managerLogs.some((line) => line.includes('could not decrypt secret "obs.password"')),
+      'the decrypt failure is reported',
+    );
+    assert.equal(managerLogs.join('\n').includes('right'), false);
+    assert.equal(fs.readFileSync(file, 'utf8').includes('right'), false, 'the ciphertext is kept');
+
+    fake.setFailDecrypt(false);
+    await captureLogs(async (lines) => {
+      const saved = await manager.saveSecret('secret-unavailable-extension', 'obs.password', 'new');
+      assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+      assert.equal(saved.secret.configured, true);
+      assert.equal(saved.secret.unreadable, false);
+      assert.equal(saved.extension.status, 'ready');
+      const line = lines.find((entry) => entry.startsWith('[secret-unavailable] enable '));
+      assert.equal(line, '[secret-unavailable] enable "new"');
+    });
+    assert.equal((await manager.getDetails('secret-unavailable-extension')).secrets[0].unreadable, false);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an extension update prunes undeclared secrets, restores them on failure and Remove retries secret cleanup', async () => {
+  const root = tempDir();
+  const id = 'secret-update-extension';
+  const declarations = [
+    { name: 'obs.password', title: 'OBS password' },
+    { name: 'obs.username', title: 'OBS username' },
+  ];
+  const main = 'export function onEnable() {}\n';
+  const makeZip = (version, secrets) =>
+    buildPackage({
+      manifestOverrides: { id, name: 'Secret Update Extension', version, secrets },
+      main,
+    });
+  const v1Zip = makeZip('0.1.0', declarations);
+  const v2Zip = makeZip('0.2.0', [declarations[0]]);
+  const makeEntry = (version, zip) => ({
+    ...testEntry,
+    id,
+    name: 'Secret Update Extension',
+    description: fixtureManifest.description,
+    releaseTag: `v${version}`,
+    asset: `${id}-${version}.zip`,
+    sha256: sha256(zip),
+  });
+  const v1Entry = makeEntry('0.1.0', v1Zip);
+  const v2Entry = makeEntry('0.2.0', v2Zip);
+  let current = v1Entry;
+  const assets = new Map([
+    [extensionAssetUrl(v1Entry), v1Zip],
+    [extensionAssetUrl(v2Entry), v2Zip],
+  ]);
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target === EXTENSION_INDEX_URL) return jsonResponse({ schemaVersion: 1, extensions: [current] });
+    const zip = assets.get(target);
+    if (zip) return new Response(zip, { status: 200 });
+    return new Response('not found', { status: 404 });
+  };
+  const fake = fakeSecretCipher();
+  const manager = managerFor(root, fetchImpl, [], { secretCipher: fake.cipher });
+  const file = extensionSecretsFilePath(root);
+  const secretsTemp = `${file}.tmp`;
+  const stateTemp = `${extensionsFilePath(root)}.tmp`;
+  const manifestFile = path.join(extensionsDir(root), id, 'sidetone-extension.json');
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    assert.equal((await manager.saveSecret(id, 'obs.password', 'pw-one')).ok, true);
+    assert.equal((await manager.saveSecret(id, 'obs.username', 'user-one')).ok, true);
+    let entries = JSON.parse(fs.readFileSync(file, 'utf8')).extensions[id];
+    assert.deepEqual(Object.keys(entries).sort(), ['obs.password', 'obs.username']);
+
+    current = v2Entry;
+    fs.mkdirSync(secretsTemp);
+    let failed = await manager.install(id);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'INSTALL_FAILED');
+    assert.match(failed.error.message, /Could not update the secrets/);
+    assert.equal(manager.listInstalled()[0].version, '0.1.0');
+    assert.equal(JSON.parse(fs.readFileSync(manifestFile, 'utf8')).version, '0.1.0');
+    entries = JSON.parse(fs.readFileSync(file, 'utf8')).extensions[id];
+    assert.deepEqual(Object.keys(entries).sort(), ['obs.password', 'obs.username']);
+    assert.equal((await manager.getDetails(id)).secrets[1].configured, true);
+    fs.rmSync(secretsTemp, { recursive: true, force: true });
+
+    fs.mkdirSync(stateTemp);
+    failed = await manager.install(id);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'INSTALL_FAILED');
+    assert.match(failed.error.message, /Could not save the extension state/);
+    assert.equal(manager.listInstalled()[0].version, '0.1.0');
+    assert.equal(JSON.parse(fs.readFileSync(manifestFile, 'utf8')).version, '0.1.0');
+    entries = JSON.parse(fs.readFileSync(file, 'utf8')).extensions[id];
+    assert.deepEqual(Object.keys(entries).sort(), ['obs.password', 'obs.username'], 'a failed update restores pruned secrets');
+    assert.equal((await manager.getDetails(id)).secrets[1].configured, true);
+    fs.rmSync(stateTemp, { recursive: true, force: true });
+
+    const updated = await manager.install(id);
+    assert.equal(updated.ok, true, updated.ok ? '' : updated.error.message);
+    assert.equal(updated.extension.version, '0.2.0');
+    entries = JSON.parse(fs.readFileSync(file, 'utf8')).extensions[id];
+    assert.deepEqual(Object.keys(entries), ['obs.password']);
+    const details = await manager.getDetails(id);
+    assert.deepEqual(details.secrets.map((entry) => [entry.name, entry.configured]), [['obs.password', true]]);
+
+    fs.mkdirSync(secretsTemp);
+    failed = await manager.removeExtension(id);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'INSTALL_FAILED');
+    assert.match(failed.error.message, /Could not remove the secrets/);
+    assert.equal(fs.existsSync(path.join(extensionsDir(root), id)), false, 'the files are already gone');
+    const failedRecord = manager.listInstalled()[0];
+    assert.equal(failedRecord.enabled, false);
+    assert.equal(failedRecord.status, 'error');
+    assert.equal(
+      JSON.parse(fs.readFileSync(file, 'utf8')).extensions[id]['obs.password'].scheme,
+      EXTENSION_SECRET_SCHEME,
+      'the secrets stay until Clear or a Remove retry',
+    );
+    fs.rmSync(secretsTemp, { recursive: true, force: true });
+    const retried = await manager.removeExtension(id);
+    assert.equal(retried.ok, true, retried.ok ? '' : retried.error.message);
+    assert.equal(manager.listInstalled().length, 0);
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).extensions[id], undefined);
+
+    assert.equal((await manager.install(id)).ok, true);
+    const fresh = await manager.getDetails(id);
+    assert.equal(fresh.secrets[0].configured, false, 'a fresh install after removal starts with no secrets');
+  } finally {
+    fs.rmSync(secretsTemp, { recursive: true, force: true });
+    fs.rmSync(stateTemp, { recursive: true, force: true });
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a secret save whose reload fails returns secretChanged and stores the error', async () => {
+  const root = tempDir();
+  const id = 'secret-reload-fail-extension';
+  const main = `
+export async function onEnable(context) {
+  const value = await context.secrets.get('obs.password');
+  if (value === 'wrong') {
+    const error = new Error('OBS refused the password.');
+    error.code = 'OBS_AUTH_FAILED';
+    throw error;
+  }
+  return value === null ? { status: 'needs_setup' } : undefined;
+}
+export function onSignal() { return true; }
+`;
+  const packages = [
+    {
+      id,
+      name: 'Secret Reload Fail Extension',
+      main,
+      manifestOverrides: { secrets: [{ name: 'obs.password', title: 'OBS password' }] },
+    },
+  ];
+  const fake = fakeSecretCipher();
+  const manager = managerFor(root, fetchForPackages(packages), [], { secretCipher: fake.cipher });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true);
+    assert.equal(enabled.extension.status, 'needs_setup');
+
+    const saved = await manager.saveSecret(id, 'obs.password', 'wrong');
+    assert.equal(saved.ok, false);
+    assert.equal(saved.error.code, 'OBS_AUTH_FAILED');
+    assert.match(saved.error.message, /OBS refused the password/);
+    assert.equal(saved.secretChanged, true);
+    assert.equal(saved.secret.configured, true);
+    assert.equal(saved.extension.enabled, false);
+    assert.equal(saved.extension.status, 'error');
+    assert.equal(saved.extension.error.code, 'OBS_AUTH_FAILED');
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].enabled, false);
+    assert.equal(disk.extensions[0].status, 'error');
+    assert.equal(disk.extensions[0].error.code, 'OBS_AUTH_FAILED');
+    const details = await manager.getDetails(id);
+    assert.equal(details.secrets[0].configured, true);
+    assert.equal(details.secrets[0].unreadable, false);
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 });
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a damaged secrets file adds one startup warning and keeps the extension usable', async () => {
+  const root = tempDir();
+  const file = extensionSecretsFilePath(root);
+  fs.writeFileSync(file, '{broken', 'utf8');
+  const fake = fakeSecretCipher();
+  const packages = [
+    {
+      id: 'secret-damaged-extension',
+      name: 'Secret Damaged Extension',
+      main: 'export function onEnable() {}\n',
+      manifestOverrides: { secrets: [{ name: 'obs.password', title: 'OBS password' }] },
+    },
+  ];
+  const manager = managerFor(root, fetchForPackages(packages), [], { secretCipher: fake.cipher });
+  try {
+    await manager.start();
+    assert.match(
+      manager.storeWarning() ?? '',
+      /extension secrets file is not valid JSON.*copy is kept as extension-secrets\.json\.corrupt-/,
+    );
+    const backups = fs.readdirSync(root).filter((name) => name.startsWith('extension-secrets.json.corrupt-'));
+    assert.equal(backups.length, 1);
+    assert.equal(fs.readFileSync(path.join(root, backups[0]), 'utf8'), '{broken');
+    assert.equal((await manager.install('secret-damaged-extension')).ok, true);
+    const saved = await manager.saveSecret('secret-damaged-extension', 'obs.password', 'after');
+    assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+    assert.equal(fs.readFileSync(file, 'utf8').includes('after'), false);
+  } finally {
+    await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

@@ -37,6 +37,7 @@ the root of the release zip.
 | `sounds` | `"any"` or a list of sound ids. |
 | `settings` | JSON Schema object for the simple settings form. `type` must be `object`. |
 | `soundSettings` | Optional JSON Schema object for the settings of one sound. `type` must be `object`. Without it a sound only has an on/off choice. |
+| `secrets` | Optional list of secret declarations. May be empty. Each entry has a flat `name` (lowercase letters and digits with single dots or hyphens, at most 64 characters), a required `title` (at most 80 characters) and an optional `description` (at most 200 characters). At most 10 per extension; names are unique and unknown fields are rejected. |
 
 A permission is an object with a `name` and a `reason`:
 
@@ -135,6 +136,14 @@ Example extension file:
   }
 }
 ```
+
+## Secrets
+
+A manifest may declare secrets for passwords or tokens. The details page shows
+one masked input per declared secret. The extension never receives the value
+through `settings`; it reads the value with `context.secrets.get(name)` as
+described under Host API. Values are stored by the host in an encrypted store
+separate from `extensions.json` (see Storage and behavior).
 
 ## Index
 
@@ -269,6 +278,7 @@ The core uses these codes for the index, install and host:
 - `INVALID_PACKAGE`
 - `INSTALL_FAILED`
 - `LOAD_FAILED`
+- `SECRET_STORE_UNAVAILABLE`
 
 An extension can report a known error code from `onEnable` or `onSignal` (and
 from `onDisable`) by throwing an `Error` with a `code` property and an optional
@@ -291,7 +301,7 @@ until the extension is turned off. The entry module may export these functions;
 all three are optional, so an extension without them is valid:
 
 - `export async function onEnable(context)` runs when the extension is turned on.
-  `context` is `{ id, version, directory, dataDirectory, settings, permissions, log }`.
+  `context` is `{ id, version, directory, dataDirectory, settings, permissions, secrets, log }`.
   `directory` is the install folder. The host replaces it on reinstall, so do not
   keep files there that must survive. `dataDirectory` is a writable folder for
   such files at `extension-data/<id>/` in the Sidetone user data folder. The
@@ -300,22 +310,29 @@ all three are optional, so an extension without them is valid:
   in, as a fresh copy. Invalid or unknown saved values are ignored so a damaged
   file cannot stop the extension from loading. `permissions` has `list`, a
   frozen array of declared permission names, and `has(name)`, which returns true
-  or false. `log(message)` writes one line to the Sidetone log with the prefix
+  or false. `secrets` is a frozen read-only handle with `get(name)`, which
+  returns a promise with the decrypted value for a declared secret, or `null`
+  when it is not set, cleared, unreadable or storage is unavailable. An invalid
+  or undeclared name rejects with `INVALID_CONFIG`. It has no list, set or
+  delete, never exposes another extension's secrets, and is not available in
+  `onDisable`. Read a secret in `onEnable` and keep it in memory only while
+  active; do not write it to `dataDirectory`, settings, logs or errors.
+  `log(message)` writes one line to the Sidetone log with the prefix
   `[extensions:<id>]`. Text is kept, Errors use their message and other values
   become JSON text when possible. Line breaks become spaces, the text is cut to
   1000 characters, and a log failure never throws into the extension.
   `onEnable` may return `{ status: 'needs_setup' }` to keep the extension on
   with status `Needs setup`. It then gets no signals and shows no `Test` button
-  until it is turned off and on again or its settings are saved, which reloads
-  it. Any other return value means `ready`. To fail with a known error code,
+  until it is turned off and on again, or its settings are saved, or a secret is
+  saved or cleared, which reloads it. Any other return value means `ready`. To fail with a known error code,
   throw an `Error` with a `code` and optional `recoverable` property as shown
   above; an unknown code becomes `LOAD_FAILED`.
 - `export async function onDisable()` runs when the extension is turned off.
-- `export function onSignal(signal, { choice, test, dataDirectory, permissions, log })`
+- `export function onSignal(signal, { choice, test, dataDirectory, permissions, secrets, log })`
   receives a signal such as `sound.play`. `choice` is the saved object for that
   sound, or `null` when the sound has no choice. It is a fresh copy. `test` is
   `true` only for the Test button signal and `false` for every real library
-  sound. `dataDirectory`, `permissions` and `log` work as in `onEnable`. It may
+  sound. `dataDirectory`, `permissions`, `secrets` and `log` work as in `onEnable`. It may
   return a promise. A synchronous throw or a rejected promise becomes the last
   `error` of that extension, with the code from the thrown `Error` when it is
   known (otherwise `LOAD_FAILED`), but the extension stays on and `ready` and
@@ -345,7 +362,7 @@ button. It sends one test signal to that extension only, if the manifest lists
 `sound.play` in `triggers`: `type` is `sound.play`, `soundId` is `test`, `name`
 is `Test`, `tags` is `[]`, `volume` is `0.8`, `source` is `ui`, and `timestamp`
 is the current time. The test signal uses context
-`{ choice: null, test: true, dataDirectory, permissions, log }` and is sent
+`{ choice: null, test: true, dataDirectory, permissions, secrets, log }` and is sent
 even when `sounds` does not list `test`. The Test button belongs to the whole
 extension, not to one sound, so it never sends a per-sound choice; `choice` is
 always `null`. The button shows briefly whether the signal was delivered or
@@ -380,14 +397,22 @@ becomes a `LOAD_FAILED` last error.
   saved `settings` and restores `choices` from `choicesByExtensionId`, and fills
   defaults for new fields. Saving the form validates against the manifest schema
   before writing; invalid input fails with `INVALID_CONFIG` and changes nothing.
-- Removing an extension stops the host first, deletes `extensions/<id>/` and
-  removes the install record from the list. Per-sound choices stay in
-  `choicesByExtensionId`. If deleting the folder fails, the record stays
+  An in-place update keeps secrets whose names the new manifest still declares
+  and deletes entries whose names are gone before it reports success. If that
+  secret write fails, the update fails and the previous version and secrets
+  stay.
+- Removing an extension stops the host first, deletes `extensions/<id>/`, deletes
+  its secret entries and removes the install record from the list. Per-sound
+  choices stay in `choicesByExtensionId`. The confirmation says
+  `Remove <name>? This deletes the installed files and saved secrets. Your
+  per-sound choices stay.` If deleting the folder fails, the record stays
   installed with the toggle off and status `Error`, and the error has code
-  `INSTALL_FAILED` with a clear message. If the folder is gone but writing
+  `INSTALL_FAILED` with a clear message; the secrets stay untouched so a retry
+  can finish. If the folder is gone but deleting secrets or writing
   `extensions.json` fails, the extension is shown as `Error` with the toggle off
-  and a clear message; a later Remove retry finishes the cleanup, so no stale
-  `Ready` record is shown.
+  and a clear message; a later Remove retry finishes the remaining steps, so no
+  stale `Ready` record is shown. A successful Remove leaves no folder, secret
+  entry or record behind.
 - Saving settings for an active extension stops and reloads it so `onEnable`
   gets the new values. If that reload fails, the toggle goes back to off and the
   error is kept, just like a failed enable. Saving while the extension is off
@@ -397,12 +422,30 @@ becomes a `LOAD_FAILED` last error.
   user data folder. It is separate from the install folder, is created when the
   extension is enabled, and stays when the extension is removed or reinstalled.
   There is no button to clear it yet.
+- Declared secrets live in `<userData>/extension-secrets.json`, separate from
+  `extensions.json`. Each value is encrypted with Electron `safeStorage` (DPAPI
+  on Windows, Keychain on macOS, `gnome_libsecret` or KWallet on Linux) and stored
+  as base64 with scheme `safeStorage-v1`; plaintext is never written. On Linux
+  the host refuses the `basic_text` and `unknown` backends and never calls
+  `setUsePlainTextEncryption`; a save then fails with
+  `SECRET_STORE_UNAVAILABLE` and there is no plaintext fallback. Clear still
+  works without a key store. Values are 1 to 4096 characters and are not
+  trimmed. Writes use a temp file with mode `0600` where supported. A damaged
+  file is copied aside as `extension-secrets.json.corrupt-<timestamp>` and
+  reported in the store warning. A value that cannot be decrypted keeps its
+  ciphertext, reads return `null`, and its metadata shows `unreadable` for that
+  run until Save, Clear or a restart; the details page never decrypts values.
+  Host code never logs values or ciphertext, and secrets do not enter settings,
+  choices, extension data, host error messages or profile and pack exports.
+  Turning an extension off keeps secrets. `Remove` deletes them, and a fresh
+  install after removal starts with none.
 - Per-sound choices are never stored in a soundpack. Settings, choices and
   extension data files are plain text or plain files, not encrypted. Do not put
   passwords, tokens or other secrets in settings or in `log` messages.
   `extensions.json` is readable on disk and the settings form shows its values.
-  There is no encrypted secret store in the host yet; use an environment
-  variable for now (for example `SIDETONE_OBS_PASSWORD` for Camera FX).
+  Put secrets in the encrypted store instead of an environment variable such as
+  `SIDETONE_OBS_PASSWORD`. The design notes are in
+  `docs/extension-secrets-design.md`.
 - A choice is an object with the values from `soundSettings`; an empty choice is
   `{}`. Saving checks the sound id against `sounds` and the choice against
   `soundSettings`, fills defaults and rejects invalid input with
@@ -432,8 +475,15 @@ description, version when known, a status in plain words (`Off`, `Ready`,
 `Needs setup`, `Error`), the last error when there is one, and either an
 `Install` button or an on/off toggle. The `Details` view shows the icon, name,
 version, description, permissions in plain words with their reasons and a note
-that they are not enforced yet, the last error, the settings form and a
-`Per sound` section. The `Per sound` section lists only library sounds that
+that they are not enforced yet, the last error, the settings form, a `Secrets`
+section when the manifest declares secrets, and a `Per sound` section. The
+`Secrets` section shows the title, description, a masked input with no
+completion or spellcheck, `Save` and `Clear`, and a status of `Not set`,
+`Saved` or `Saved, but cannot be read`. The page receives only metadata, never a
+saved value; the input is cleared after a save. Saving or clearing while the
+extension is active reloads it, like saving settings. If secure storage is
+unavailable, `Save` is disabled and the page explains that a system keyring is
+needed; status changes are read from the details metadata. The `Per sound` section lists only library sounds that
 match the manifest `sounds` field. Each row has a `Use for this sound` checkbox.
 When `soundSettings` exists, the row builds its form from that schema the first
 time it is used, or at once when it already has a saved choice. An enum field
@@ -455,7 +505,7 @@ signal shows at once; the index stays cached after it loaded once.
 
 An installed extension has a `Remove` button in its detail view; an available
 index entry does not. The button opens a confirmation with the extension name:
-`Remove <name>? This deletes the installed files. Your per-sound choices stay.`
+`Remove <name>? This deletes the installed files and saved secrets. Your per-sound choices stay.`
 `Cancel` keeps the extension. Confirming stops the host, removes the folder and
 the install record, closes the detail view and shows the extension in
 `Available` again when it is still in the index. If removal fails, the detail

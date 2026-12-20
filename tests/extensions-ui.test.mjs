@@ -62,6 +62,11 @@ const backend = {
   detailCalls: [],
   removeCalls: [],
   testCalls: [],
+  secretSaveCalls: [],
+  secretClearCalls: [],
+  secretsAvailable: true,
+  secretValues: new Map(),
+  unreadableSecrets: new Set(),
   failEnable: new Set(),
   failInstall: new Map(),
   failRemove: new Map(),
@@ -121,7 +126,22 @@ const dom = installAppDom({
           error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`),
         };
       }
-      const result = { ok: true, extension: clone(record), manifest: clone(manifestFor(id)) };
+      const manifest = manifestFor(id);
+      const values = backend.secretValues.get(id) ?? new Map();
+      const result = {
+        ok: true,
+        extension: clone(record),
+        manifest: clone(manifest),
+        secrets: (manifest.secrets ?? []).map((declaration) => ({
+          name: declaration.name,
+          title: declaration.title,
+          description: declaration.description ?? '',
+          configured: values.has(declaration.name),
+          unreadable:
+            values.has(declaration.name) && backend.unreadableSecrets.has(`${id}:${declaration.name}`),
+        })),
+        secureStorageAvailable: backend.secretsAvailable,
+      };
       if (backend.icons.has(id)) result.icon = backend.icons.get(id);
       return result;
     },
@@ -224,6 +244,76 @@ const dom = installAppDom({
       putInstalled(next);
       return { ok: true, extension: clone(next) };
     },
+    saveExtensionSecret: async (id, name, value) => {
+      backend.secretSaveCalls.push({ id, name, value });
+      const record = backend.installed.find((entry) => entry.id === id);
+      if (!record) {
+        return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'Missing extension.'), secretChanged: false };
+      }
+      const declaration = (manifestFor(id).secrets ?? []).find((entry) => entry.name === name);
+      if (!declaration) {
+        return {
+          ok: false,
+          extension: clone(record),
+          error: extensionError('INVALID_CONFIG', `The secret "${name}" is not declared.`),
+          secretChanged: false,
+        };
+      }
+      if (!backend.secretsAvailable) {
+        return {
+          ok: false,
+          extension: clone(record),
+          error: extensionError('SECRET_STORE_UNAVAILABLE', 'Secure storage is not available.'),
+          secretChanged: false,
+        };
+      }
+      let values = backend.secretValues.get(id);
+      if (!values) {
+        values = new Map();
+        backend.secretValues.set(id, values);
+      }
+      values.set(name, value);
+      return {
+        ok: true,
+        extension: clone(record),
+        secret: {
+          name: declaration.name,
+          title: declaration.title,
+          description: declaration.description ?? '',
+          configured: true,
+          unreadable: false,
+        },
+      };
+    },
+    clearExtensionSecret: async (id, name) => {
+      backend.secretClearCalls.push({ id, name });
+      const record = backend.installed.find((entry) => entry.id === id);
+      if (!record) {
+        return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'Missing extension.'), secretChanged: false };
+      }
+      const declaration = (manifestFor(id).secrets ?? []).find((entry) => entry.name === name);
+      if (!declaration) {
+        return {
+          ok: false,
+          extension: clone(record),
+          error: extensionError('INVALID_CONFIG', `The secret "${name}" is not declared.`),
+          secretChanged: false,
+        };
+      }
+      backend.secretValues.get(id)?.delete(name);
+      backend.unreadableSecrets.delete(`${id}:${name}`);
+      return {
+        ok: true,
+        extension: clone(record),
+        secret: {
+          name: declaration.name,
+          title: declaration.title,
+          description: declaration.description ?? '',
+          configured: false,
+          unreadable: false,
+        },
+      };
+    },
     removeExtension: async (id) => {
       backend.removeCalls.push(id);
       const record = backend.installed.find((entry) => entry.id === id);
@@ -288,6 +378,11 @@ function resetBackend() {
   backend.detailCalls.length = 0;
   backend.removeCalls.length = 0;
   backend.testCalls.length = 0;
+  backend.secretSaveCalls.length = 0;
+  backend.secretClearCalls.length = 0;
+  backend.secretsAvailable = true;
+  backend.secretValues = new Map();
+  backend.unreadableSecrets = new Set();
   backend.failEnable = new Set();
   backend.failInstall = new Map();
   backend.failRemove = new Map();
@@ -458,7 +553,7 @@ test('the Remove button in an installed detail asks for confirmation and removes
   assert.equal(removeBtn.hidden, true);
   assert.equal(
     dialogPart('.extensionRemoveQuestion').textContent,
-    `Remove ${fixtureManifest.name}? This deletes the installed files. Your per-sound choices stay.`,
+    `Remove ${fixtureManifest.name}? This deletes the installed files and saved secrets. Your per-sound choices stay.`,
   );
   assert.equal(backend.removeCalls.length, 0, 'opening the confirmation does not remove yet');
 
@@ -1008,6 +1103,212 @@ test('the settings form tells the user when the backend rejects a save', async (
     );
   } finally {
     dom.api.saveExtensionSettings = original;
+  }
+});
+
+function manifestWithSecrets() {
+  return {
+    ...clone(fixtureManifest),
+    secrets: [
+      { name: 'obs.password', title: 'OBS WebSocket password', description: 'Used to log in to OBS WebSocket.' },
+      { name: 'obs.username', title: 'OBS username' },
+    ],
+  };
+}
+
+test('the Secrets section shows declared fields, masked inputs and configured status without saved values', async () => {
+  const manifest = manifestWithSecrets();
+  backend.manifests.set(testId, manifest);
+  backend.secretValues.set(testId, new Map([['obs.password', 'hunter2']]));
+  putInstalled(installedRecord());
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const section = dialogPart('.extensionSecretsSection');
+  assert.ok(section);
+  assert.equal(section.querySelector('h3').textContent, 'Secrets');
+  assert.equal(section.querySelectorAll('.extensionSecretRow').length, 2);
+  const passwordRow = section.querySelector('.extensionSecretRow[data-secret-name="obs.password"]');
+  const usernameRow = section.querySelector('.extensionSecretRow[data-secret-name="obs.username"]');
+  const passwordInput = passwordRow.querySelector('[data-secret-input="obs.password"]');
+  assert.equal(passwordInput.getAttribute('type'), 'password');
+  assert.equal(passwordInput.getAttribute('autocomplete'), 'off');
+  assert.equal(passwordInput.getAttribute('spellcheck'), 'false');
+  assert.equal(passwordInput.value, '', 'a saved secret is never put in the input');
+  assert.equal(passwordRow.querySelector('.extensionSecretStatus').textContent, 'Saved');
+  assert.equal(usernameRow.querySelector('.extensionSecretStatus').textContent, 'Not set');
+  assert.equal(passwordRow.querySelector('[data-extension-action="secret-save"]').disabled, false);
+  assert.equal(passwordRow.querySelector('[data-extension-action="secret-clear"]').disabled, false);
+  assert.equal(usernameRow.querySelector('[data-extension-action="secret-save"]').disabled, false);
+  assert.equal(usernameRow.querySelector('[data-extension-action="secret-clear"]').disabled, true);
+  assert.equal(dialogPart('.extensionSecretsUnavailable').hidden, true);
+  assert.equal(detailDialog().textContent.includes('hunter2'), false, 'the saved value never reaches the dialog');
+});
+
+test('saving and clearing a secret calls IPC, clears the input and updates the status', async () => {
+  backend.manifests.set(testId, manifestWithSecrets());
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const row = dialogPart('.extensionSecretRow[data-secret-name="obs.password"]');
+  const input = row.querySelector('[data-secret-input="obs.password"]');
+  const saveBtn = row.querySelector('[data-extension-action="secret-save"]');
+  const clearBtn = row.querySelector('[data-extension-action="secret-clear"]');
+  const status = row.querySelector('.extensionSecretStatus');
+  const feedback = row.querySelector('.extensionSecretFeedback');
+
+  input.value = '  s3cret  ';
+  saveBtn.click();
+  await waitFor(() => backend.secretSaveCalls.length === 1, 'the secret save call');
+  await waitFor(() => status.textContent === 'Saved', 'the saved secret status');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the secret save to finish');
+  assert.deepEqual(backend.secretSaveCalls[0], {
+    id: testId,
+    name: 'obs.password',
+    value: '  s3cret  ',
+  });
+  assert.equal(input.value, '', 'the input is cleared after saving');
+  assert.equal(backend.secretValues.get(testId).get('obs.password'), '  s3cret  ', 'the value is not trimmed');
+  assert.equal(clearBtn.disabled, false);
+  assert.equal(feedback.hidden, true);
+  assert.equal(detailDialog().textContent.includes('s3cret'), false);
+
+  const saveCalls = backend.secretSaveCalls.length;
+  input.value = '';
+  saveBtn.click();
+  assert.equal(backend.secretSaveCalls.length, saveCalls, 'an empty value never reaches the backend');
+  assert.match(feedback.textContent, /Enter a value/);
+  assert.equal(feedback.hidden, false);
+  assert.match(feedback.className, /extensionSecretFeedbackBad/);
+
+  clearBtn.click();
+  await waitFor(() => backend.secretClearCalls.length === 1, 'the secret clear call');
+  await waitFor(() => status.textContent === 'Not set', 'the cleared secret status');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the secret clear to finish');
+  assert.deepEqual(backend.secretClearCalls[0], { id: testId, name: 'obs.password' });
+  assert.equal(backend.secretValues.get(testId).has('obs.password'), false);
+  assert.equal(clearBtn.disabled, true);
+});
+
+test('reopening Details after saving or clearing a secret shows the updated status', async () => {
+  backend.manifests.set(testId, manifestWithSecrets());
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const row = () => dialogPart('.extensionSecretRow[data-secret-name="obs.password"]');
+  let passwordRow = row();
+  passwordRow.querySelector('[data-secret-input="obs.password"]').value = 'one';
+  passwordRow.querySelector('[data-extension-action="secret-save"]').click();
+  await waitFor(() => backend.secretSaveCalls.length === 1, 'the secret save call');
+  await waitFor(() => row().querySelector('.extensionSecretStatus').textContent === 'Saved', 'the saved status');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the secret save to finish');
+
+  extensions.closeExtensionDetail();
+  await extensions.openExtensionDetail(testId);
+  passwordRow = row();
+  assert.equal(passwordRow.querySelector('.extensionSecretStatus').textContent, 'Saved');
+  assert.equal(passwordRow.querySelector('[data-secret-input="obs.password"]').value, '');
+  assert.equal(passwordRow.querySelector('[data-extension-action="secret-clear"]').disabled, false);
+
+  passwordRow.querySelector('[data-extension-action="secret-clear"]').click();
+  await waitFor(() => backend.secretClearCalls.length === 1, 'the secret clear call');
+  await waitFor(() => row().querySelector('.extensionSecretStatus').textContent === 'Not set', 'the cleared status');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the secret clear to finish');
+  extensions.closeExtensionDetail();
+  await extensions.openExtensionDetail(testId);
+  passwordRow = row();
+  assert.equal(passwordRow.querySelector('.extensionSecretStatus').textContent, 'Not set');
+  assert.equal(passwordRow.querySelector('[data-extension-action="secret-clear"]').disabled, true);
+  assert.equal(passwordRow.querySelector('[data-extension-action="secret-save"]').disabled, false);
+});
+
+test('secret fields show unreadable state and disable Save when secure storage is unavailable', async () => {
+  backend.manifests.set(testId, manifestWithSecrets());
+  backend.secretValues.set(testId, new Map([['obs.password', 'hunter2']]));
+  backend.unreadableSecrets.add(`${testId}:obs.password`);
+  backend.secretsAvailable = false;
+  putInstalled(installedRecord());
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const section = dialogPart('.extensionSecretsSection');
+  const passwordRow = section.querySelector('.extensionSecretRow[data-secret-name="obs.password"]');
+  const usernameRow = section.querySelector('.extensionSecretRow[data-secret-name="obs.username"]');
+  assert.equal(passwordRow.querySelector('.extensionSecretStatus').textContent, 'Saved, but cannot be read');
+  assert.equal(usernameRow.querySelector('.extensionSecretStatus').textContent, 'Not set');
+  const unavailable = section.querySelector('.extensionSecretsUnavailable');
+  assert.equal(unavailable.hidden, false);
+  assert.match(unavailable.textContent, /system keyring \(GNOME Keyring or KWallet\)/);
+  for (const row of [passwordRow, usernameRow]) {
+    assert.equal(row.querySelector('[data-secret-input]').disabled, true);
+    assert.equal(row.querySelector('[data-extension-action="secret-save"]').disabled, true);
+  }
+  assert.equal(passwordRow.querySelector('[data-extension-action="secret-clear"]').disabled, false, 'Clear still works');
+  assert.equal(usernameRow.querySelector('[data-extension-action="secret-clear"]').disabled, true);
+});
+
+test('a failed secret save keeps the input; a reload failure after saving shows Saved and the extension error', async () => {
+  backend.manifests.set(testId, manifestWithSecrets());
+  const record = installedRecord({ enabled: true, status: 'ready' });
+  putInstalled(record);
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const row = dialogPart('.extensionSecretRow[data-secret-name="obs.password"]');
+  const input = row.querySelector('[data-secret-input="obs.password"]');
+  const saveBtn = row.querySelector('[data-extension-action="secret-save"]');
+  const status = row.querySelector('.extensionSecretStatus');
+  const feedback = row.querySelector('.extensionSecretFeedback');
+  const original = dom.api.saveExtensionSecret;
+  try {
+    dom.api.saveExtensionSecret = async () => ({
+      ok: false,
+      extension: clone(record),
+      error: extensionError('INSTALL_FAILED', 'Could not save the secret.'),
+      secretChanged: false,
+    });
+    input.value = 'pw';
+    saveBtn.click();
+    await waitFor(() => /Could not save the secret/.test(feedback.textContent), 'the save error');
+    await waitFor(() => extensions.extensionsState.busy.size === 0, 'the failed save to finish');
+    assert.equal(input.value, 'pw', 'the input stays so the user can retry');
+    assert.equal(status.textContent, 'Not set');
+    assert.equal(feedback.hidden, false);
+    assert.match(feedback.className, /extensionSecretFeedbackBad/);
+
+    const error = extensionError(
+      'OBS_AUTH_FAILED',
+      `Extension "${testId}" failed to enable: wrong password`,
+    );
+    const failedRecord = { ...clone(record), enabled: false, status: 'error', error };
+    dom.api.saveExtensionSecret = async () => ({
+      ok: false,
+      extension: clone(failedRecord),
+      error,
+      secretChanged: true,
+      secret: {
+        name: 'obs.password',
+        title: 'OBS WebSocket password',
+        description: 'Used to log in to OBS WebSocket.',
+        configured: true,
+        unreadable: false,
+      },
+    });
+    saveBtn.click();
+    await waitFor(
+      () => status.textContent === 'Saved' && /wrong password/.test(feedback.textContent),
+      'the reload failure state',
+    );
+    await waitFor(() => extensions.extensionsState.busy.size === 0, 'the reload failure to finish');
+    assert.equal(input.value, '', 'the stored value is not kept in the input after a reload failure');
+    assert.match(feedback.textContent, /Saved, but the extension failed: .*wrong password/);
+    assert.match(feedback.className, /extensionSecretFeedbackBad/);
+    assert.equal(dialogPart('.extensionStatus').textContent, 'Error');
+    assert.match(dialogPart('.extensionError').textContent, /wrong password/);
+  } finally {
+    dom.api.saveExtensionSecret = original;
   }
 });
 

@@ -44,6 +44,7 @@ export const EXTENSION_ERROR_CODES = [
   'INVALID_PACKAGE',
   'INSTALL_FAILED',
   'LOAD_FAILED',
+  'SECRET_STORE_UNAVAILABLE',
 ] as const;
 export type ExtensionErrorCode = (typeof EXTENSION_ERROR_CODES)[number];
 
@@ -53,12 +54,29 @@ export const EXTENSION_MANIFEST_MAX_BYTES = 256 * 1024;
 export const EXTENSION_ICON_MAX_BYTES = 2 * 1024 * 1024;
 export const EXTENSION_SCHEMA_MAX_PROPERTIES = 100;
 export const EXTENSION_SCHEMA_MAX_NODES = 1000;
+export const EXTENSION_MAX_SECRETS = 10;
+export const EXTENSION_SECRET_VALUE_MAX_CHARS = 4096;
 /** The public index accepts only first-party owners until third-party sandboxing exists. */
 export const EXTENSION_TRUSTED_OWNERS = ['Dolfijn004', 'GekkeTovie'] as const;
 
 export type ExtensionPermission = {
   name: ExtensionPermissionName;
   reason: string;
+};
+
+export type ExtensionSecretDeclaration = {
+  name: string;
+  title: string;
+  description?: string;
+};
+
+/** Metadata for one declared secret on the details page. Never holds the value. */
+export type ExtensionSecretInfo = {
+  name: string;
+  title: string;
+  description: string;
+  configured: boolean;
+  unreadable: boolean;
 };
 
 export type ExtensionManifest = {
@@ -78,6 +96,8 @@ export type ExtensionManifest = {
   settings: Record<string, unknown>;
   /** Optional JSON Schema for the settings of one sound. */
   soundSettings?: Record<string, unknown>;
+  /** Optional secrets the user enters on the details page. */
+  secrets?: ExtensionSecretDeclaration[];
 };
 
 export type ExtensionIndexEntry = {
@@ -155,6 +175,17 @@ export type ExtensionActionResult =
   | { ok: true; extension: InstalledExtension }
   | { ok: false; extension?: InstalledExtension; error: ExtensionError };
 
+export type ExtensionSecretActionResult =
+  | { ok: true; extension: InstalledExtension; secret: ExtensionSecretInfo }
+  | {
+      ok: false;
+      extension?: InstalledExtension;
+      error: ExtensionError;
+      /** True when the secret was stored or cleared before a later step failed. */
+      secretChanged: boolean;
+      secret?: ExtensionSecretInfo;
+    };
+
 export type ExtensionRemoveResult =
   | { ok: true; id: string }
   | { ok: false; extension?: InstalledExtension; error: ExtensionError };
@@ -172,6 +203,10 @@ export type ExtensionDetailsResult =
       ok: true;
       extension: InstalledExtension;
       manifest: ExtensionManifest;
+      /** Metadata for declared secrets; never contains a secret value. */
+      secrets: ExtensionSecretInfo[];
+      /** Whether the OS key store can currently encrypt and decrypt secrets. */
+      secureStorageAvailable: boolean;
       /** PNG data URL for the extension icon, when it can be read. */
       icon?: string;
     }
@@ -191,6 +226,7 @@ export function extensionError(code: ExtensionErrorCode, message: string, recove
 }
 
 const EXTENSION_ID_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const EXTENSION_SECRET_NAME_RE = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 const WINDOWS_RESERVED_NAME_RE = /^(con|prn|aux|nul|com[1-9]|lpt[1-9]|conin\$|conout\$|clock\$)(?:\..*)?$/i;
 const TRUSTED_OWNER_KEYS = new Set(EXTENSION_TRUSTED_OWNERS.map((owner) => owner.toLowerCase()));
 const SEMVER_RE =
@@ -292,6 +328,10 @@ export function isExtensionId(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 64 && EXTENSION_ID_RE.test(value);
 }
 
+export function isExtensionSecretName(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 64 && EXTENSION_SECRET_NAME_RE.test(value);
+}
+
 export function isSemver(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 64 && SEMVER_RE.test(value);
 }
@@ -359,6 +399,7 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
       'sounds',
       'settings',
       'soundSettings',
+      'secrets',
     ],
     '',
     errors,
@@ -444,6 +485,40 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
   }
   if ('soundSettings' in value && !isSettingsSchema(value.soundSettings)) {
     errors.push('soundSettings must be a JSON Schema object with type "object"');
+  }
+
+  if ('secrets' in value) {
+    if (!Array.isArray(value.secrets)) {
+      errors.push('secrets must be a list');
+    } else {
+      if (value.secrets.length > EXTENSION_MAX_SECRETS) {
+        errors.push(`secrets may have at most ${EXTENSION_MAX_SECRETS} entries`);
+      }
+      const secretNames = new Set<string>();
+      value.secrets.forEach((entry, index) => {
+        const path = `secrets[${index}]`;
+        if (!isRecord(entry)) {
+          errors.push(`${path} must be an object with name and title`);
+          return;
+        }
+        rejectUnknown(entry, ['name', 'title', 'description'], path, errors);
+        if (!isExtensionSecretName(entry.name)) {
+          errors.push(
+            `${path}.name must be lowercase letters and digits with single dots or hyphens (at most 64 characters)`,
+          );
+        } else if (secretNames.has(entry.name)) {
+          errors.push(`${path}.name is used more than once`);
+        } else {
+          secretNames.add(entry.name);
+        }
+        if (!isBoundedText(entry.title, 80)) {
+          errors.push(`${path}.title must be a non-empty string of at most 80 characters`);
+        }
+        if ('description' in entry && (typeof entry.description !== 'string' || entry.description.length > 200)) {
+          errors.push(`${path}.description must be a string of at most 200 characters`);
+        }
+      });
+    }
   }
 
   return errors.length ? failed(errors) : { ok: true, value: value as unknown as ExtensionManifest };

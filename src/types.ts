@@ -4,6 +4,7 @@ import type {
   ExtensionDetailsResult,
   ExtensionIndexResult,
   ExtensionRemoveResult,
+  ExtensionSecretActionResult,
   ExtensionSignalResult,
   ExtensionTestSignalResult,
   InstalledExtension,
@@ -320,6 +321,10 @@ export interface Api {
     soundId: string,
     choice: Record<string, unknown> | null,
   ): Promise<ExtensionActionResult>;
+  /** Stores one declared secret; the value never comes back to the page. */
+  saveExtensionSecret(id: string, name: string, value: string): Promise<ExtensionSecretActionResult>;
+  /** Removes one declared secret. */
+  clearExtensionSecret(id: string, name: string): Promise<ExtensionSecretActionResult>;
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
   emitExtensionSignal(signal: unknown): Promise<ExtensionSignalResult>;
   testExtensionSignal(id: string): Promise<ExtensionTestSignalResult>;

@@ -1,6 +1,7 @@
 import { $, h, state, toast, viewHooks } from './renderer-core.js';
 import {
   EXTENSION_PERMISSION_LABELS,
+  EXTENSION_SECRET_VALUE_MAX_CHARS,
   extensionError,
   extensionErrorMessage,
   extensionStatusLabel,
@@ -8,6 +9,7 @@ import {
   type ExtensionError,
   type ExtensionIndexEntry,
   type ExtensionManifest,
+  type ExtensionSecretInfo,
   type ExtensionStatus,
   type InstalledExtension,
 } from './shared/extensions.js';
@@ -91,6 +93,16 @@ function upsertInstalled(extension: InstalledExtension): void {
 function updateDetailExtension(extension: InstalledExtension): void {
   const detail = extensionsState.details.get(extension.id);
   if (detail) extensionsState.details.set(extension.id, { ...detail, extension });
+}
+
+function updateDetailSecret(id: string, secret: ExtensionSecretInfo, available: boolean): void {
+  const detail = extensionsState.details.get(id);
+  if (!detail) return;
+  const secrets = Array.isArray(detail.secrets) ? detail.secrets : [];
+  const nextSecrets = secrets.some((entry) => entry.name === secret.name)
+    ? secrets.map((entry) => (entry.name === secret.name ? { ...secret } : entry))
+    : [...secrets, { ...secret }];
+  extensionsState.details.set(id, { ...detail, secrets: nextSecrets, secureStorageAvailable: available });
 }
 
 function sameJsonValue(left: unknown, right: unknown): boolean {
@@ -639,7 +651,8 @@ export function dismissExtensionDialog(): boolean {
 export async function openExtensionDetail(id: string): Promise<void> {
   extensionsState.selectedId = id;
   const entry = installedById(id);
-  if (entry && !extensionsState.details.has(id)) {
+  if (entry) {
+    // Always refresh details so secret status and storage availability are current.
     await fetchDetails(id);
   }
   if (extensionsState.selectedId !== id) return;
@@ -840,6 +853,209 @@ function buildSettingControl(
   if (optionHint) group.append(optionHint);
   if (field.description) group.append(h('p', { class: 'hint', text: field.description }));
   return { node: group, control };
+}
+
+function secretStatusText(info: ExtensionSecretInfo): string {
+  if (info.unreadable) return 'Saved, but cannot be read';
+  return info.configured ? 'Saved' : 'Not set';
+}
+
+function buildSecretsSection(
+  manifest: ExtensionManifest,
+  entry: InstalledExtension,
+  detail: DetailOk,
+): HTMLElement | null {
+  const declarations = Array.isArray(manifest.secrets) ? manifest.secrets : [];
+  if (declarations.length === 0) return null;
+  const infoByName = new Map<string, ExtensionSecretInfo>();
+  for (const info of Array.isArray(detail.secrets) ? detail.secrets : []) infoByName.set(info.name, info);
+  const ownerDialog = dialogState;
+  let available = detail.secureStorageAvailable === true;
+  const controls: (() => void)[] = [];
+
+  const section = h('section', { class: 'extensionDialogSection extensionSecretsSection' });
+  section.append(h('h3', { text: 'Secrets' }));
+  section.append(
+    h('p', {
+      class: 'hint',
+      text: 'Secrets are stored encrypted with your system keyring. Saved values are never shown again.',
+    }),
+  );
+  const unavailableEl = h('p', {
+    class: 'hint extensionSecretsUnavailable',
+    role: 'status',
+    text: 'Secure storage is not available. Unlock or install a system keyring (GNOME Keyring or KWallet) and restart Sidetone.',
+  });
+  unavailableEl.hidden = available;
+  section.append(unavailableEl);
+
+  const list = h('div', { class: 'extensionSecretList' });
+  declarations.forEach((declaration, index) => {
+    let info: ExtensionSecretInfo = {
+      name: declaration.name,
+      title: declaration.title,
+      description: declaration.description ?? '',
+      configured: false,
+      unreadable: false,
+      ...(infoByName.get(declaration.name) ?? {}),
+    };
+    const inputId = `extSecret_${index}`;
+    const row = h('div', { class: 'extensionSecretRow', 'data-secret-name': declaration.name });
+    const head = h(
+      'div',
+      { class: 'extensionSecretHead' },
+      h('label', { class: 'extensionFieldLabel', for: inputId, text: declaration.title }),
+    );
+    const statusEl = h('span', { class: 'extensionSecretStatus', role: 'status', text: secretStatusText(info) });
+    head.append(statusEl);
+    row.append(head);
+    if (declaration.description) row.append(h('p', { class: 'hint', text: declaration.description }));
+
+    const input = h('input', {
+      class: 'edInput extensionSettingInput extensionSecretInput',
+      id: inputId,
+      name: declaration.name,
+      type: 'password',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      maxlength: String(EXTENSION_SECRET_VALUE_MAX_CHARS),
+      placeholder: 'Enter a new value',
+      'data-secret-input': declaration.name,
+    }) as HTMLInputElement;
+    input.value = '';
+    row.append(input);
+
+    const actions = h('div', { class: 'extensionFormActions extensionSecretActions' });
+    const saveBtn = h('button', {
+      class: 'btn primary small',
+      type: 'button',
+      text: 'Save',
+      'data-extension-action': 'secret-save',
+      'data-secret-name': declaration.name,
+    }) as HTMLButtonElement;
+    const clearBtn = h('button', {
+      class: 'btn ghost small',
+      type: 'button',
+      text: 'Clear',
+      'data-extension-action': 'secret-clear',
+      'data-secret-name': declaration.name,
+      'aria-label': `Clear ${declaration.title}`,
+    }) as HTMLButtonElement;
+    actions.append(saveBtn, clearBtn);
+    row.append(actions);
+
+    const feedbackEl = h('p', { class: 'extensionSecretFeedback', role: 'status' });
+    feedbackEl.hidden = true;
+    row.append(feedbackEl);
+
+    let rowBusy = false;
+    const paint = () => {
+      statusEl.textContent = secretStatusText(info);
+    };
+    const setFeedback = (text: string, bad = false) => {
+      feedbackEl.textContent = text;
+      feedbackEl.className = bad
+        ? 'extensionSecretFeedback extensionSecretFeedbackBad'
+        : 'extensionSecretFeedback';
+      feedbackEl.hidden = !text;
+    };
+    const updateControls = () => {
+      unavailableEl.hidden = available;
+      input.disabled = !available || rowBusy;
+      saveBtn.disabled = !available || rowBusy;
+      clearBtn.disabled = !info.configured || rowBusy;
+    };
+
+    const run = async (kind: 'save' | 'clear') => {
+      if (rowBusy) return;
+      const value = input.value;
+      if (kind === 'save' && value.length === 0) {
+        setFeedback('Enter a value.', true);
+        return;
+      }
+      if (kind === 'save' && value.length > EXTENSION_SECRET_VALUE_MAX_CHARS) {
+        setFeedback(`Use at most ${EXTENSION_SECRET_VALUE_MAX_CHARS} characters.`, true);
+        return;
+      }
+      const busyKey = `secret:${entry.id}:${declaration.name}`;
+      if (extensionsState.busy.has(busyKey)) return;
+      rowBusy = true;
+      extensionsState.busy.add(busyKey);
+      setFeedback('');
+      updateControls();
+      try {
+        const result =
+          kind === 'save'
+            ? await window.api.saveExtensionSecret(entry.id, declaration.name, value)
+            : await window.api.clearExtensionSecret(entry.id, declaration.name);
+        if (result.secret) info = { ...result.secret };
+        else if (result.ok || result.secretChanged) {
+          info = { ...info, configured: kind === 'save', unreadable: false };
+        }
+        const sameDialog = dialogState === ownerDialog;
+        const sameInstall = installedById(entry.id)?.installedAt === entry.installedAt;
+        const unavailableNow = !result.ok && result.error.code === 'SECRET_STORE_UNAVAILABLE';
+        if (sameInstall && result.extension) {
+          upsertInstalled(result.extension);
+          updateDetailExtension(result.extension);
+        }
+        if (sameInstall) updateDetailSecret(entry.id, info, unavailableNow ? false : available);
+        if (sameDialog) {
+          if (result.ok) {
+            input.value = '';
+            setFeedback('');
+          } else if (result.secretChanged) {
+            input.value = '';
+            setFeedback(
+              `${kind === 'save' ? 'Saved' : 'Cleared'}, but the extension failed: ${result.error.message}`,
+              true,
+            );
+          } else {
+            setFeedback(result.error.message, true);
+            if (result.error.code === 'SECRET_STORE_UNAVAILABLE') {
+              available = false;
+              for (const update of controls) update();
+            }
+          }
+          paint();
+          updateControls();
+          paintDialogStatus();
+        }
+      } catch (err) {
+        if (dialogState === ownerDialog) {
+          setFeedback(extensionErrorMessage(err), true);
+          updateControls();
+        }
+      } finally {
+        rowBusy = false;
+        extensionsState.busy.delete(busyKey);
+        if (dialogState === ownerDialog) {
+          paint();
+          updateControls();
+          if (installedById(entry.id)?.installedAt === entry.installedAt) paintDialogStatus();
+        }
+        renderExtensionsPage();
+      }
+    };
+
+    saveBtn.addEventListener('click', () => {
+      void run('save');
+    });
+    clearBtn.addEventListener('click', () => {
+      void run('clear');
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        void run('save');
+      }
+    });
+    controls.push(updateControls);
+    updateControls();
+    list.append(row);
+  });
+  section.append(list);
+  return section;
 }
 
 function buildSettingsSection(manifest: ExtensionManifest, entry: InstalledExtension): HTMLElement {
@@ -1266,7 +1482,7 @@ function buildRemoveSection(entry: InstalledExtension): HTMLElement {
   section.append(h('h3', { text: 'Remove' }));
   const question = h('p', {
     class: 'extensionRemoveQuestion',
-    text: `Remove ${entry.name}? This deletes the installed files. Your per-sound choices stay.`,
+    text: `Remove ${entry.name}? This deletes the installed files and saved secrets. Your per-sound choices stay.`,
   });
   const errorEl = h('p', { class: 'extensionError extensionRemoveError', role: 'status' });
   const removeBtn = h('button', {
@@ -1445,6 +1661,8 @@ function buildDetailDialog(id: string): void {
     if (detail) {
       dialog.append(permissionsSection(detail.manifest));
       dialog.append(buildSettingsSection(detail.manifest, entry));
+      const secretsSection = buildSecretsSection(detail.manifest, entry, detail);
+      if (secretsSection) dialog.append(secretsSection);
       dialog.append(buildSoundSection(detail.manifest, entry));
     }
     if (isActiveInstalled(entry)) dialog.append(buildTestSection(entry));

@@ -3,6 +3,7 @@ import * as path from 'node:path';
 import {
   EXTENSIONS_FILE_VERSION,
   EXTENSION_ICON_MAX_BYTES,
+  EXTENSION_SECRET_VALUE_MAX_CHARS,
   extensionError,
   extensionErrorMessage,
   isExtensionId,
@@ -13,6 +14,8 @@ import {
   type ExtensionIndexResult,
   type ExtensionManifest,
   type ExtensionRemoveResult,
+  type ExtensionSecretActionResult,
+  type ExtensionSecretDeclaration,
   type ExtensionSignalResult,
   type ExtensionTestSignalResult,
   type ExtensionsFile,
@@ -28,6 +31,13 @@ import {
 import { downloadExtensionAsset, fetchExtensionIndex, type FetchLike } from './extensions-index.js';
 import { installExtensionPackage, readInstalledExtension } from './extensions-package.js';
 import { createExtensionHost, type ExtensionHostResult } from './extensions-host.js';
+import { createActivityPause, withTimeout } from './extensions-timeout.js';
+import {
+  createExtensionSecretsStore,
+  createUnavailableSecretCipher,
+  extensionSecretsFilePath,
+  type ExtensionSecretCipher,
+} from './extensions-secrets.js';
 import {
   cloneChoices,
   cloneChoicesByExtensionId,
@@ -49,6 +59,8 @@ export type ExtensionsManagerOptions = {
   removeDir?: (directory: string) => Promise<void>;
   /** How long the Test button waits for onSignal; defaults to 5000 ms. */
   signalTimeoutMs?: number;
+  /** OS key store adapter; tests inject a fake and production passes safeStorage. */
+  secretCipher?: ExtensionSecretCipher;
 };
 
 export type ExtensionsManager = {
@@ -63,7 +75,7 @@ export type ExtensionsManager = {
   /** Read the raw main index. A broken or unavailable index returns an error result. */
   listAvailable(): Promise<ExtensionIndexResult>;
   listInstalled(): InstalledExtension[];
-  /** Warning when extensions.json was damaged or unreadable at startup, else null. */
+  /** Warning when extensions.json or extension-secrets.json was damaged at startup, else null. */
   storeWarning(): string | null;
   /** Read the installed manifest and icon for the detail page. */
   getDetails(id: string): Promise<ExtensionDetailsResult>;
@@ -74,7 +86,11 @@ export type ExtensionsManager = {
   saveSettings(id: string, settings: unknown): Promise<ExtensionActionResult>;
   /** Validate and save one sound choice in extensions.json, or clear it with null. */
   saveChoice(id: string, soundId: unknown, choice: unknown): Promise<ExtensionActionResult>;
-  /** Stop the host, delete the extension folder and remove its record. Keeps per-sound choices. */
+  /** Store one declared secret encrypted and reload the extension when it is active. */
+  saveSecret(id: string, name: unknown, value: unknown): Promise<ExtensionSecretActionResult>;
+  /** Remove one declared secret and reload the extension when it is active. */
+  clearSecret(id: string, name: unknown): Promise<ExtensionSecretActionResult>;
+  /** Stop the host, delete the extension folder, secrets and record. Keeps per-sound choices. */
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
   /** Send one sound.play signal to every active, ready extension without waiting for handlers. */
   emitSignal(signal: unknown): Promise<ExtensionSignalResult>;
@@ -113,6 +129,22 @@ type ActivationOutcome = {
   status: 'needs_setup' | null;
 };
 
+type LoadedInstalled = {
+  manifest: ExtensionManifest;
+  directory: string;
+  entryPath: string;
+};
+
+type SecretActionTarget =
+  | {
+      ok: true;
+      id: string;
+      record: InstalledExtension;
+      loaded: LoadedInstalled;
+      declaration: ExtensionSecretDeclaration;
+    }
+  | { ok: false; result: ExtensionSecretActionResult };
+
 export function createExtensionsManager(options: ExtensionsManagerOptions): ExtensionsManager {
   const userData = options.userData;
   const log = options.log ?? (() => undefined);
@@ -124,7 +156,18 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
   const rootDir = extensionsDir(userData);
   const dataRootDir = extensionDataDir(userData);
   const stateFile = extensionsFilePath(userData);
-  const host = createExtensionHost({ log });
+  const activity = createActivityPause();
+  const secretStore = createExtensionSecretsStore({
+    filePath: extensionSecretsFilePath(userData),
+    cipher: options.secretCipher ?? createUnavailableSecretCipher(),
+    log,
+    activity,
+  });
+  const host = createExtensionHost({
+    log,
+    readSecret: (id, name) => secretStore.getSecret(id, name),
+    activity,
+  });
   const removeDir =
     options.removeDir ??
     ((directory: string) =>
@@ -233,33 +276,17 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     id: string,
   ): Promise<ExtensionHostResult> {
     if (!isPromiseLike(outcome)) return Promise.resolve(outcome);
-    return new Promise<ExtensionHostResult>((resolve) => {
-      let settled = false;
-      const timer = setTimeout(() => {
-        if (settled) return;
-        settled = true;
-        resolve({
-          ok: false,
-          error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal timed out after ${signalTimeoutMs} ms`),
-        });
-      }, signalTimeoutMs);
-      Promise.resolve(outcome).then(
-        (result) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          resolve(result);
-        },
-        (err) => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timer);
-          resolve({
-            ok: false,
-            error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
-          });
-        },
-      );
+    return withTimeout(outcome, signalTimeoutMs, `Extension "${id}" onSignal`, activity).catch((err) => {
+      const timedOut = (err as { timedOut?: boolean })?.timedOut === true;
+      return {
+        ok: false as const,
+        error: extensionError(
+          'LOAD_FAILED',
+          timedOut
+            ? extensionErrorMessage(err)
+            : `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`,
+        ),
+      };
     });
   }
 
@@ -450,8 +477,10 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     const previousIndex = file.extensions.findIndex((item) => item.id === id);
     const previous = previousIndex >= 0 ? cloneInstalledExtension(file.extensions[previousIndex]) : null;
     const previousManifest = manifests.get(id);
+    const previousSecrets = secretStore.snapshotExtension(id);
     const hadTopChoices = Object.prototype.hasOwnProperty.call(file.choicesByExtensionId, id);
     const previousTopChoices = hadTopChoices ? cloneChoices(file.choicesByExtensionId[id]) : null;
+    let secretsTouched = false;
 
     const restoreInstallState = (): void => {
       if (previousIndex >= 0 && previous) file.extensions[previousIndex] = previous;
@@ -484,10 +513,23 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         else file.extensions.push(record);
         // Restore choices saved for this id, also when the extension was removed before.
         keepChoicesFor(record);
+        try {
+          await secretStore.prune(id, new Set((info.manifest.secrets ?? []).map((secret) => secret.name)));
+          secretsTouched = true;
+        } catch (err) {
+          return secretError(err, `Could not update the secrets for extension "${id}"`);
+        }
         return saveState();
       },
     });
     if (!installed.ok) {
+      if (secretsTouched) {
+        try {
+          await secretStore.restoreExtension(previousSecrets);
+        } catch (err) {
+          log(`[extensions] could not restore secrets for ${id}: ${extensionErrorMessage(err)}`);
+        }
+      }
       // The package hook rolled the files back; restore the in-memory state too.
       restoreInstallState();
       log(`[extensions] install ${id} failed: ${installed.error.message}`);
@@ -750,6 +792,175 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return { ok: true, extension: cloneInstalledExtension(record) };
   }
 
+  function secretError(err: unknown, prefix: string): ExtensionError {
+    const code =
+      isRecord(err) && err.code === 'SECRET_STORE_UNAVAILABLE'
+        ? 'SECRET_STORE_UNAVAILABLE'
+        : 'INSTALL_FAILED';
+    const message = extensionErrorMessage(err).replace(/\.+$/, '');
+    return extensionError(code, `${prefix}: ${message}.`);
+  }
+
+  function resolveSecretTarget(rawId: unknown, rawName: unknown): SecretActionTarget {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, result: { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.'), secretChanged: false } };
+    }
+    const record = findRecord(id);
+    if (!record) {
+      return {
+        ok: false,
+        result: { ok: false, error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`), secretChanged: false },
+      };
+    }
+    const loaded = readInstalledExtension(installFolder(id), id, record.version);
+    if (!loaded.ok) {
+      manifests.delete(id);
+      return { ok: false, result: { ok: false, extension: cloneInstalledExtension(record), error: loaded.error, secretChanged: false } };
+    }
+    manifests.set(id, loaded.manifest);
+    const name = typeof rawName === 'string' ? rawName : '';
+    const declaration = (loaded.manifest.secrets ?? []).find((entry) => entry.name === name);
+    if (!declaration) {
+      return {
+        ok: false,
+        result: {
+          ok: false,
+          extension: cloneInstalledExtension(record),
+          error: extensionError(
+            'INVALID_CONFIG',
+            `The secret "${name.slice(0, 80)}" is not declared by extension "${id}".`,
+          ),
+          secretChanged: false,
+        },
+      };
+    }
+    return {
+      ok: true,
+      id,
+      record,
+      loaded: { manifest: loaded.manifest, directory: loaded.directory, entryPath: loaded.entryPath },
+      declaration,
+    };
+  }
+
+  async function reloadActiveRecord(
+    record: InstalledExtension,
+    loaded: LoadedInstalled,
+    settings: Record<string, unknown>,
+    previousError: ExtensionError | null,
+  ): Promise<ExtensionError | null> {
+    const stopped = await host.disable(record.id);
+    if (!stopped.ok) {
+      record.enabled = false;
+      record.status = 'error';
+      record.error = copyError(stopped.error);
+      log(`[extensions] reload ${record.id} failed: ${stopped.error.message}`);
+      return stopped.error;
+    }
+    const enabled = await host.enable({
+      manifest: loaded.manifest,
+      directory: loaded.directory,
+      entryPath: loaded.entryPath,
+      dataDirectory: dataFolder(record.id),
+      settings,
+    });
+    const outcome: ActivationOutcome = {
+      error: enabled.ok ? null : enabled.error,
+      settings,
+      status: enabled.ok && enabled.status === 'needs_setup' ? 'needs_setup' : null,
+    };
+    applyActivation(record, outcome);
+    if (!outcome.error && outcome.status !== 'needs_setup' && previousError) record.error = previousError;
+    return outcome.error;
+  }
+
+  async function finishSecretAction(
+    target: Extract<SecretActionTarget, { ok: true }>,
+    previousError: ExtensionError | null,
+    secret: ReturnType<typeof secretStore.describe>,
+    action: 'saved' | 'cleared',
+  ): Promise<ExtensionSecretActionResult> {
+    const { id, record, loaded, declaration } = target;
+    if (record.enabled && host.isActive(id)) {
+      const activationError = await reloadActiveRecord(record, loaded, record.settings, previousError);
+      const followUpError = await saveState();
+      if (followUpError) {
+        return { ok: false, extension: cloneInstalledExtension(record), error: followUpError, secretChanged: true, secret };
+      }
+      if (activationError) {
+        return {
+          ok: false,
+          extension: cloneInstalledExtension(record),
+          error: copyError(activationError),
+          secretChanged: true,
+          secret,
+        };
+      }
+    }
+    log(`[extensions] ${action} secret ${declaration.name} for ${id}`);
+    return { ok: true, extension: cloneInstalledExtension(record), secret };
+  }
+
+  async function saveSecretInner(
+    rawId: unknown,
+    rawName: unknown,
+    rawValue: unknown,
+  ): Promise<ExtensionSecretActionResult> {
+    const target = resolveSecretTarget(rawId, rawName);
+    if (!target.ok) return target.result;
+    const { id, record, declaration } = target;
+    if (typeof rawValue !== 'string' || rawValue.length === 0) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError('INVALID_CONFIG', 'The secret value must not be empty.'),
+        secretChanged: false,
+      };
+    }
+    if (rawValue.length > EXTENSION_SECRET_VALUE_MAX_CHARS) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError(
+          'INVALID_CONFIG',
+          `The secret value is longer than ${EXTENSION_SECRET_VALUE_MAX_CHARS} characters.`,
+        ),
+        secretChanged: false,
+      };
+    }
+    const previousError = record.error ? copyError(record.error) : null;
+    try {
+      await secretStore.saveSecret(id, declaration.name, rawValue);
+    } catch (err) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: secretError(err, `Could not save the secret for extension "${id}"`),
+        secretChanged: false,
+      };
+    }
+    return finishSecretAction(target, previousError, secretStore.describe(id, declaration), 'saved');
+  }
+
+  async function clearSecretInner(rawId: unknown, rawName: unknown): Promise<ExtensionSecretActionResult> {
+    const target = resolveSecretTarget(rawId, rawName);
+    if (!target.ok) return target.result;
+    const { id, record, declaration } = target;
+    const previousError = record.error ? copyError(record.error) : null;
+    try {
+      await secretStore.clearSecret(id, declaration.name);
+    } catch (err) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: secretError(err, `Could not clear the secret for extension "${id}"`),
+        secretChanged: false,
+      };
+    }
+    return finishSecretAction(target, previousError, secretStore.describe(id, declaration), 'cleared');
+  }
+
   async function activateStoredExtensions(): Promise<void> {
     let changed = false;
     for (const record of file.extensions) {
@@ -789,8 +1000,10 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
   async function startInner(): Promise<void> {
     const loadedFile = loadExtensionsFile(stateFile);
+    const loadedSecrets = secretStore.load();
     file = loadedFile.file;
-    storeWarning = loadedFile.warning ?? null;
+    const warnings = [loadedFile.warning, loadedSecrets.warning].filter((entry): entry is string => Boolean(entry));
+    storeWarning = warnings.length ? warnings.join(' ') : null;
     if (storeWarning) log(`[extensions] ${storeWarning}`);
     await activateStoredExtensions();
   }
@@ -830,6 +1043,23 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         }
         return { ok: false, extension: cloneInstalledExtension(record), error: copyError(error) };
       }
+    }
+
+    try {
+      await secretStore.removeExtension(id);
+    } catch (err) {
+      const error = secretError(err, `Could not remove the secrets for extension "${id}"`);
+      record.enabled = false;
+      record.status = 'error';
+      record.error = copyError(error);
+      log(`[extensions] remove ${id} failed: ${error.message}`);
+      const stateError = await saveState();
+      if (stateError) {
+        const combined = extensionError('INSTALL_FAILED', `${error.message} ${stateError.message}`);
+        record.error = copyError(combined);
+        return { ok: false, extension: cloneInstalledExtension(record), error: combined };
+      }
+      return { ok: false, extension: cloneInstalledExtension(record), error: copyError(error) };
     }
 
     file.extensions.splice(index, 1);
@@ -882,7 +1112,14 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     } catch {
       /* the icon is optional for the detail page */
     }
-    return { ok: true, extension, manifest: loaded.manifest, ...(icon ? { icon } : {}) };
+    return {
+      ok: true,
+      extension,
+      manifest: loaded.manifest,
+      secrets: secretStore.info(id, loaded.manifest.secrets ?? []),
+      secureStorageAvailable: secretStore.isAvailable(),
+      ...(icon ? { icon } : {}),
+    };
   }
 
   return {
@@ -916,6 +1153,8 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     disable: (id) => runExclusive(() => disableInner(id)),
     saveSettings: (id, settings) => runExclusive(() => saveSettingsInner(id, settings)),
     saveChoice: (id, soundId, choice) => runExclusive(() => saveChoiceInner(id, soundId, choice)),
+    saveSecret: (id, name, value) => runExclusive(() => saveSecretInner(id, name, value)),
+    clearSecret: (id, name) => runExclusive(() => clearSecretInner(id, name)),
     removeExtension: (id) => runExclusive(() => removeExtensionInner(id)),
     emitSignal: (signal) => emitSignalInner(signal),
     testSignal: (id) => testSignalInner(id),

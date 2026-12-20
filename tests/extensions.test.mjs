@@ -12,6 +12,7 @@ import {
   EXTENSION_INDEX_SCHEMA_VERSION,
   EXTENSION_MANIFEST_FILE,
   EXTENSION_MANIFEST_MAX_BYTES,
+  EXTENSION_MAX_SECRETS,
   EXTENSION_PERMISSION_LABELS,
   EXTENSION_PERMISSIONS,
   EXTENSION_SCHEMA_MAX_PROPERTIES,
@@ -21,6 +22,7 @@ import {
   EXTENSION_TRUSTED_OWNERS,
   SOUND_PLAY_SOURCES,
   extensionStatusLabel,
+  isExtensionSecretName,
   isExtensionStatus,
   isSemver,
   isSha256,
@@ -153,6 +155,7 @@ test('the contract constants use the agreed names and values', () => {
     'INVALID_PACKAGE',
     'INSTALL_FAILED',
     'LOAD_FAILED',
+    'SECRET_STORE_UNAVAILABLE',
   ]);
 });
 
@@ -204,6 +207,52 @@ test('soundSettings is an optional JSON Schema object for per-sound settings', (
     ],
   ]) {
     assert.match(manifestErrors({ soundSettings }), pattern, JSON.stringify(soundSettings));
+  }
+});
+
+test('secrets are optional declared names with strict limits', () => {
+  const secrets = [
+    { name: 'obs.password', title: 'OBS WebSocket password', description: 'Used to log in to OBS WebSocket.' },
+    { name: 'obs-username', title: 'OBS username' },
+  ];
+  const valid = validateExtensionManifest({ ...validManifest, secrets });
+  assert.equal(valid.ok, true, valid.ok ? '' : valid.errors.join('; '));
+  assert.deepEqual(valid.value.secrets, secrets);
+  assert.equal(validateExtensionManifest({ ...validManifest, secrets: [] }).ok, true);
+  assert.equal(validateExtensionManifest(validManifest).ok, true, 'secrets may be omitted');
+
+  const tooMany = Array.from({ length: EXTENSION_MAX_SECRETS + 1 }, (_, index) => ({
+    name: `secret-${index}`,
+    title: `Secret ${index}`,
+  }));
+  for (const [value, pattern] of [
+    ['obs.password', /secrets must be a list/],
+    [tooMany, /secrets may have at most 10 entries/],
+    [[null], /secrets\[0\] must be an object with name and title/],
+    [[{ name: 'OBS_PASSWORD', title: 'OBS' }], /secrets\[0\]\.name must be/],
+    [[{ name: 'obs..password', title: 'OBS' }], /secrets\[0\]\.name must be/],
+    [[{ name: '.obs', title: 'OBS' }], /secrets\[0\]\.name must be/],
+    [[{ name: 'obs/password', title: 'OBS' }], /secrets\[0\]\.name must be/],
+    [[{ name: 'a'.repeat(65), title: 'OBS' }], /secrets\[0\]\.name must be/],
+    [
+      [
+        { name: 'obs.password', title: 'One' },
+        { name: 'obs.password', title: 'Two' },
+      ],
+      /secrets\[1\]\.name is used more than once/,
+    ],
+    [[{ name: 'obs.password', title: '   ' }], /secrets\[0\]\.title must be/],
+    [[{ name: 'obs.password', title: 'x'.repeat(81) }], /secrets\[0\]\.title must be/],
+    [[{ name: 'obs.password', title: 'OBS', description: 7 }], /secrets\[0\]\.description must be/],
+    [[{ name: 'obs.password', title: 'OBS', description: 'x'.repeat(201) }], /secrets\[0\]\.description must be/],
+    [[{ name: 'obs.password', title: 'OBS', extra: true }], /secrets\[0\]\.extra is not allowed/],
+  ]) {
+    assert.match(manifestErrors({ secrets: value }), pattern, JSON.stringify(value));
+  }
+  assert.equal(isExtensionSecretName('obs.password'), true);
+  assert.equal(isExtensionSecretName('obs-username'), true);
+  for (const bad of ['', 'OBS', '.obs', 'obs.', 'obs..password', 'obs_password', 'a/b', 7, null]) {
+    assert.equal(isExtensionSecretName(bad), false, String(bad));
   }
 });
 

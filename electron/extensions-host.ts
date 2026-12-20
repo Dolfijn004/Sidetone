@@ -9,6 +9,7 @@ import {
   type ExtensionManifest,
   type ExtensionPermissionName,
 } from '../src/shared/extensions.js';
+import { withTimeout, type ActivityPause } from './extensions-timeout.js';
 
 export type ExtensionPermissionContext = {
   /** Frozen list of permission names declared in the manifest. */
@@ -19,6 +20,13 @@ export type ExtensionPermissionContext = {
 
 export type ExtensionLog = (message: unknown) => void;
 
+/** Read-only access to secrets that the manifest declares. */
+export type ExtensionSecretsContext = {
+  get(name: string): Promise<string | null>;
+};
+
+export type ExtensionSecretReader = (id: string, name: string) => string | null;
+
 export type ExtensionEnableContext = {
   id: string;
   version: string;
@@ -27,6 +35,7 @@ export type ExtensionEnableContext = {
   dataDirectory: string;
   settings: Record<string, unknown>;
   permissions: ExtensionPermissionContext;
+  secrets: ExtensionSecretsContext;
   log: ExtensionLog;
 };
 
@@ -36,6 +45,7 @@ export type ExtensionSignalContext = {
   test: boolean;
   dataDirectory: string;
   permissions: ExtensionPermissionContext;
+  secrets: ExtensionSecretsContext;
   log: ExtensionLog;
 };
 
@@ -49,6 +59,7 @@ type ActiveExtension = {
   module: ExtensionModule;
   dataDirectory: string;
   permissions: ExtensionPermissionContext;
+  secrets: ExtensionSecretsContext;
   log: ExtensionLog;
 };
 
@@ -149,28 +160,28 @@ function boundedTimeout(value: number | undefined, fallback: number): number {
   return Math.max(1, Math.min(MAX_TIMER_MS, Math.floor(value)));
 }
 
-function withTimeout<T>(value: T | PromiseLike<T>, timeoutMs: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    const timer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      reject(new Error(`${label} timed out after ${timeoutMs} ms`));
-    }, timeoutMs);
-    Promise.resolve(value).then(
-      (result) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        resolve(result);
-      },
-      (err) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer);
-        reject(err);
-      },
-    );
+function createSecrets(
+  id: string,
+  manifest: ExtensionManifest,
+  readSecret: ExtensionSecretReader,
+  activity?: ActivityPause,
+): ExtensionSecretsContext {
+  const declared = new Set((manifest.secrets ?? []).map((entry) => entry.name));
+  return Object.freeze({
+    async get(name: string): Promise<string | null> {
+      if (typeof name !== 'string' || !declared.has(name)) {
+        const label = typeof name === 'string' ? name.slice(0, 80) : '';
+        const error = new Error(`Secret "${label}" is not declared by extension "${id}".`);
+        (error as Error & { code?: string }).code = 'INVALID_CONFIG';
+        throw error;
+      }
+      try {
+        const value = activity ? activity.run(() => readSecret(id, name)) : readSecret(id, name);
+        return typeof value === 'string' ? value : null;
+      } catch {
+        return null;
+      }
+    },
   });
 }
 
@@ -179,18 +190,26 @@ function withTimeout<T>(value: T | PromiseLike<T>, timeoutMs: number, label: str
  * a fresh ES module, calls onEnable if present and keeps the module active
  * until disable or stopAll. Extension modules have no imports from this file;
  * they only receive the fixed API: onEnable(context), onDisable(),
- * onSignal(signal, { choice, test, dataDirectory, permissions, log }).
+ * onSignal(signal, { choice, test, dataDirectory, permissions, secrets, log }).
  * A lifecycle function that never settles is stopped by a timeout and fails
  * with LOAD_FAILED, so a broken extension cannot hang startup or toggle.
  * A thrown Error with a known extension error code keeps that code; an onEnable
  * return value of { status: 'needs_setup' } keeps the extension active but not ready.
  */
 export function createExtensionHost(
-  options: { log?: (message: string) => void; enableTimeoutMs?: number; disableTimeoutMs?: number } = {},
+  options: {
+    log?: (message: string) => void;
+    enableTimeoutMs?: number;
+    disableTimeoutMs?: number;
+    readSecret?: ExtensionSecretReader;
+    activity?: ActivityPause;
+  } = {},
 ): ExtensionHost {
   const log = options.log ?? (() => undefined);
   const enableTimeoutMs = boundedTimeout(options.enableTimeoutMs, DEFAULT_ENABLE_TIMEOUT_MS);
   const disableTimeoutMs = boundedTimeout(options.disableTimeoutMs, DEFAULT_DISABLE_TIMEOUT_MS);
+  const readSecret: ExtensionSecretReader = options.readSecret ?? (() => null);
+  const activity = options.activity;
   const active = new Map<string, ActiveExtension>();
 
   async function cleanupAfterFailedEnable(module: ExtensionModule): Promise<void> {
@@ -201,6 +220,7 @@ export function createExtensionHost(
         Promise.resolve().then(() => onDisable()),
         disableTimeoutMs,
         `Extension "onDisable"`,
+        activity,
       );
     } catch {
       /* best effort cleanup after a failed enable */
@@ -264,6 +284,7 @@ export function createExtensionHost(
         nativeImport(url),
         enableTimeoutMs,
         `Extension "${id}" load`,
+        activity,
       );
     } catch (err) {
       return {
@@ -300,6 +321,7 @@ export function createExtensionHost(
     };
 
     const permissions = createPermissions(input.manifest);
+    const secrets = createSecrets(id, input.manifest, readSecret, activity);
     const extensionLog = createExtensionLog(id, log);
     try {
       await fsp.mkdir(dataDirectory, { recursive: true });
@@ -327,11 +349,13 @@ export function createExtensionHost(
               dataDirectory,
               settings: cloneContextSettings(input.settings),
               permissions,
+              secrets,
               log: extensionLog,
             }),
           ),
           enableTimeoutMs,
           `Extension "${id}" onEnable`,
+          activity,
         );
       } catch (err) {
         await cleanupAfterFailedEnable(module);
@@ -346,7 +370,7 @@ export function createExtensionHost(
         (enableResult as { status?: unknown }).status === 'needs_setup';
     }
 
-    active.set(id, { module, dataDirectory, permissions, log: extensionLog });
+    active.set(id, { module, dataDirectory, permissions, secrets, log: extensionLog });
     return needsSetup ? { ok: true, status: 'needs_setup' } : { ok: true };
   }
 
@@ -361,6 +385,7 @@ export function createExtensionHost(
         Promise.resolve().then(() => onDisable()),
         disableTimeoutMs,
         `Extension "${id}" onDisable`,
+        activity,
       );
       return { ok: true };
     } catch (err) {
@@ -386,6 +411,7 @@ export function createExtensionHost(
         test: test === true,
         dataDirectory: activeEntry.dataDirectory,
         permissions: activeEntry.permissions,
+        secrets: activeEntry.secrets,
         log: activeEntry.log,
       };
       let result: unknown;
