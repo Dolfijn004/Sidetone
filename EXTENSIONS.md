@@ -40,9 +40,10 @@ A permission is an object with a `name` and a `reason`:
 ]
 ```
 
-The known permission names are `obs` and `local-overlay`. The app shows each
-permission in plain words (`Connect to OBS` and `Run a local overlay`) with the
-manifest `reason` beside it, and the user can refuse it. A permission name can
+The known permission names are `obs`, `local-overlay` and `network`. The app
+shows each permission in plain words (`Connect to OBS`, `Run a local overlay`
+and `Use the network`) with the manifest `reason` beside it, and the user can
+refuse it. A permission name can
 be used only once. New permission names, triggers and error codes are added to
 `src/shared/extensions.ts` and this document together.
 

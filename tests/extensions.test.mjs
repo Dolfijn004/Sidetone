@@ -117,7 +117,12 @@ test('the contract constants use the agreed names and values', () => {
   assert.equal(EXTENSION_MANIFEST_FILE, 'sidetone-extension.json');
   assert.equal(EXTENSION_INDEX_FILE, 'extensions/index.json');
   assert.equal(EXTENSION_INDEX_SCHEMA_VERSION, 1);
-  assert.deepEqual(EXTENSION_PERMISSIONS, ['obs', 'local-overlay']);
+  assert.deepEqual(EXTENSION_PERMISSIONS, ['obs', 'local-overlay', 'network']);
+  assert.deepEqual(EXTENSION_PERMISSION_LABELS, {
+    obs: 'Connect to OBS',
+    'local-overlay': 'Run a local overlay',
+    network: 'Use the network',
+  });
   assert.deepEqual(EXTENSION_TRIGGERS, ['sound.play']);
   assert.deepEqual(SOUND_PLAY_SOURCES, ['deck', 'hotkey', 'ui', 'preview']);
   assert.deepEqual(EXTENSION_STATUSES, ['off', 'ready', 'needs_setup', 'error']);
@@ -235,7 +240,7 @@ test('invalid manifests are rejected with useful errors', () => {
   assert.match(manifestErrors({ permissions: ['obs'] }), /permissions\[0\] must be an object/);
   assert.match(
     manifestErrors({ permissions: [{ name: 'screen', reason: 'Reads the screen.' }] }),
-    /permissions\[0\]\.name must be one of: obs, local-overlay/,
+    /permissions\[0\]\.name must be one of: obs, local-overlay, network/,
   );
   assert.match(
     manifestErrors({ permissions: [{ name: 'obs', reason: '   ' }] }),
@@ -261,6 +266,13 @@ test('invalid manifests are rejected with useful errors', () => {
     manifestErrors({ triggers: ['sound.play', 'sound.play'] }),
     /triggers\[1\] is used more than once/,
   );
+
+  const withNetwork = validateExtensionManifest({
+    ...validManifest,
+    permissions: [{ name: 'network', reason: 'Send sound events to your own webhook URL.' }],
+  });
+  assert.equal(withNetwork.ok, true, withNetwork.ok ? '' : withNetwork.errors.join('; '));
+  assert.equal(EXTENSION_PERMISSION_LABELS.network, 'Use the network');
 
   assert.match(manifestErrors({ sounds: 'all' }), /sounds must be "any" or a list of sound ids/);
   assert.match(manifestErrors({ sounds: ['abc123', ''] }), /sounds\[1\] must be a non-empty sound id/);

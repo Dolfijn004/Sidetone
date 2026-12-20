@@ -40,6 +40,7 @@ function manifestWithPermissions() {
     permissions: [
       { name: 'obs', reason: 'Shows and hides OBS sources when a sound plays.' },
       { name: 'local-overlay', reason: 'Serves a small overlay page on this computer.' },
+      { name: 'network', reason: 'Send sound events to your own webhook URL.' },
     ],
   };
 }
@@ -679,10 +680,11 @@ test('the detail view shows icon, version, description, plain-language permissio
   const reasons = dialogPart('.extensionPermissionList')
     .querySelectorAll('.extensionPermissionReason')
     .map((node) => node.textContent);
-  assert.deepEqual(names, ['Connect to OBS', 'Run a local overlay']);
+  assert.deepEqual(names, ['Connect to OBS', 'Run a local overlay', 'Use the network']);
   assert.deepEqual(reasons, [
     'Shows and hides OBS sources when a sound plays.',
     'Serves a small overlay page on this computer.',
+    'Send sound events to your own webhook URL.',
   ]);
   assert.ok(dialogPart('.extensionPermissions'));
   assert.ok(dialogPart('.extensionSettingsSection'));

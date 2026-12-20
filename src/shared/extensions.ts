@@ -7,11 +7,12 @@ export const EXTENSION_MANIFEST_FILE = 'sidetone-extension.json';
 export const EXTENSION_INDEX_FILE = 'extensions/index.json';
 export const EXTENSION_INDEX_SCHEMA_VERSION = 1;
 
-export const EXTENSION_PERMISSIONS = ['obs', 'local-overlay'] as const;
+export const EXTENSION_PERMISSIONS = ['obs', 'local-overlay', 'network'] as const;
 export type ExtensionPermissionName = (typeof EXTENSION_PERMISSIONS)[number];
 export const EXTENSION_PERMISSION_LABELS: Record<ExtensionPermissionName, string> = {
   obs: 'Connect to OBS',
   'local-overlay': 'Run a local overlay',
+  network: 'Use the network',
 };
 
 export const EXTENSION_TRIGGERS = ['sound.play'] as const;
