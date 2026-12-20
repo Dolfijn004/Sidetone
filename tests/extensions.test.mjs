@@ -458,9 +458,9 @@ test('the production index lists the released webhook extension, and the test in
         name: 'Webhook',
         description: 'Sends an HTTP request when a sound plays.',
         repo: 'Dolfijn004/sidetone-webhook',
-        releaseTag: 'v0.2.1',
-        asset: 'sidetone-webhook-0.2.1.zip',
-        sha256: '94ba17375df4143f969d8b0cf52541f4a347e82db774f6a750e8ad660e0ab32d',
+        releaseTag: 'v0.3.0',
+        asset: 'sidetone-webhook-0.3.0.zip',
+        sha256: '72d4a20ca36fbec2411ceb0759ec43c81680c2d7ed7b7ada0742b82959a21df2',
       },
     ],
   });
