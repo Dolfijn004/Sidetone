@@ -739,6 +739,7 @@ function buildSettingControl(
   }
 
   let input: HTMLInputElement | HTMLSelectElement;
+  let optionHint: HTMLElement | null = null;
   if (field.kind === 'string') {
     const attrs: Record<string, unknown> = {
       class: 'edInput extensionSettingInput',
@@ -779,12 +780,33 @@ function buildSettingControl(
     if (selected < 0 && field.required) selected = 0;
     if (selected < 0) input.append(h('option', { value: '', text: 'Choose…' }));
     field.enumValues.forEach((entry, index) => {
-      input.append(h('option', { value: String(index), text: enumLabel(entry) }));
+      const label = field.enumLabels[index]?.trim() || enumLabel(entry);
+      input.append(h('option', { value: String(index), text: label }));
     });
     input.value = selected >= 0 ? String(selected) : '';
+    if (field.enumDescriptions.some((text) => text)) {
+      const hintId = `${id}_option_hint`;
+      const hint = h('p', {
+        class: 'hint extensionOptionHint',
+        id: hintId,
+        'data-option-hint': field.key,
+      }) as HTMLElement;
+      const updateOptionHint = () => {
+        const raw = input.value;
+        const index = raw === '' ? -1 : Number(raw);
+        const text = Number.isInteger(index) && index >= 0 ? field.enumDescriptions[index] ?? '' : '';
+        hint.textContent = text;
+        hint.hidden = !text;
+      };
+      input.setAttribute('aria-describedby', hintId);
+      input.addEventListener('change', updateOptionHint);
+      updateOptionHint();
+      optionHint = hint;
+    }
   }
   control.input = input;
   group.append(input);
+  if (optionHint) group.append(optionHint);
   if (field.description) group.append(h('p', { class: 'hint', text: field.description }));
   return { node: group, control };
 }

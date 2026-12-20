@@ -797,6 +797,174 @@ test('the settings form validates, saves to extensions state, and shows the save
   assert.equal(dialogPart('[data-setting-key="mode"]').value, '2');
 });
 
+test('enum fields show custom option labels and a help line for the selected option', async () => {
+  const manifest = clone(fixtureManifest);
+  manifest.settings.properties.mode.enumLabels = ['Quiet (minimal)', 'Normal (balanced)', 'Loud (full)'];
+  manifest.settings.properties.mode.enumDescriptions = ['Level 1 output', 'Level 5 output', 'Level 9 output'];
+  manifest.soundSettings.properties.mode.enumLabels = ['Short (summary)', 'Long (full)'];
+  manifest.soundSettings.properties.mode.enumDescriptions = ['Summary line', 'Full detail'];
+  backend.manifests.set(testId, manifest);
+  setLibrarySounds();
+  putInstalled(installedRecord({ choices: { 'sound-1': { label: 'Saved', loud: false, mode: 'long' } } }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const globalMode = dialogPart('[data-setting-key="mode"]');
+  assert.deepEqual(
+    Array.from(globalMode.querySelectorAll('option')).map((option) => option.textContent),
+    ['Quiet (minimal)', 'Normal (balanced)', 'Loud (full)'],
+  );
+  const globalField = dialogPart('.extensionSettingsSection [data-field-key="mode"]');
+  const globalHint = globalField.querySelector('.extensionOptionHint');
+  assert.ok(globalHint);
+  assert.equal(globalHint.getAttribute('data-option-hint'), 'mode');
+  assert.equal(globalHint.textContent, 'Level 5 output', 'the default selected option shows its help line');
+  assert.equal(globalHint.hidden, false);
+  globalMode.value = '2';
+  globalMode.dispatch('change');
+  assert.equal(globalHint.textContent, 'Level 9 output', 'changing the select updates the help line');
+  globalMode.value = '0';
+  globalMode.dispatch('change');
+  assert.equal(globalHint.textContent, 'Level 1 output');
+  assert.equal(backend.saveCalls.length, 0, 'changing an option does not save settings before Save settings');
+
+  const row = dialogPart('.extensionSoundRow[data-sound-id="sound-1"]');
+  const rowMode = row.querySelector('[data-choice-key="mode"]');
+  assert.deepEqual(
+    Array.from(rowMode.querySelectorAll('option')).map((option) => option.textContent),
+    ['Short (summary)', 'Long (full)'],
+  );
+  assert.equal(rowMode.value, '1');
+  const rowHint = row.querySelector('[data-field-key="mode"] .extensionOptionHint');
+  assert.ok(rowHint);
+  assert.equal(rowHint.textContent, 'Full detail', 'the saved per-sound option shows its help line');
+  rowMode.value = '0';
+  rowMode.dispatch('change');
+  assert.equal(rowHint.textContent, 'Summary line');
+  await waitForChoiceSaved(1);
+  assert.deepEqual(backend.choiceCalls[0], {
+    id: testId,
+    soundId: 'sound-1',
+    choice: { label: 'Saved', loud: false, mode: 'short' },
+  });
+  assert.equal(backend.installed[0].choices['sound-1'].mode, 'short');
+
+  extensions.closeExtensionDetail();
+  resetUi();
+  setLibrarySounds();
+  backend.manifests.set(testId, clone(fixtureManifest));
+  putInstalled(installedRecord());
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const plainMode = dialogPart('[data-setting-key="mode"]');
+  assert.deepEqual(
+    Array.from(plainMode.querySelectorAll('option')).map((option) => option.textContent),
+    ['quiet', 'normal', 'loud'],
+    'an enum without labels still shows the raw values',
+  );
+  assert.equal(
+    dialogPart('.extensionSettingsSection [data-field-key="mode"]').querySelector('.extensionOptionHint'),
+    null,
+    'an enum without descriptions shows no help line',
+  );
+  const plainRowMode = dialogPart('.extensionSoundRow[data-sound-id="sound-1"] [data-choice-key="mode"]');
+  assert.deepEqual(
+    Array.from(plainRowMode.querySelectorAll('option')).map((option) => option.textContent),
+    ['short', 'long'],
+  );
+  assert.equal(
+    dialogPart('.extensionSoundRow[data-sound-id="sound-1"] [data-field-key="mode"] .extensionOptionHint'),
+    null,
+  );
+});
+
+test('an optional enum without a default shows no help line for Choose… and links the hint to the select', async () => {
+  const manifest = clone(fixtureManifest);
+  manifest.settings.properties.mode = {
+    type: 'string',
+    title: 'Mode',
+    enum: ['quiet', 'normal', 'loud'],
+    enumLabels: ['Quiet', '', 'Loud', 'ignored'],
+    enumDescriptions: ['First help', 'Second help'],
+  };
+  manifest.soundSettings.properties.mode = {
+    type: 'string',
+    title: 'Mode',
+    enum: ['short', 'long'],
+    enumDescriptions: ['', 'Long help'],
+  };
+  backend.manifests.set(testId, manifest);
+  setLibrarySounds();
+  putInstalled(
+    installedRecord({
+      settings: { label: 'Hello', volume: 0.5, repeat: 1, verbose: false },
+      choices: { 'sound-1': { label: 'Saved', loud: false } },
+    }),
+  );
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+
+  const globalMode = dialogPart('[data-setting-key="mode"]');
+  assert.deepEqual(
+    Array.from(globalMode.querySelectorAll('option')).map((option) => ({ value: option.value, text: option.textContent })),
+    [
+      { value: '', text: 'Choose…' },
+      { value: '0', text: 'Quiet' },
+      { value: '1', text: 'normal' },
+      { value: '2', text: 'Loud' },
+    ],
+    'no default starts on Choose…, empty labels fall back to the raw value and extra labels are ignored',
+  );
+  assert.equal(globalMode.value, '');
+  const globalHint = dialogPart('.extensionSettingsSection [data-field-key="mode"] .extensionOptionHint');
+  assert.ok(globalHint);
+  assert.equal(globalMode.getAttribute('aria-describedby'), globalHint.getAttribute('id'));
+  assert.equal(globalHint.hidden, true, 'Choose… must not show the first option help line');
+  assert.equal(globalHint.textContent, '');
+  globalMode.value = '0';
+  globalMode.dispatch('change');
+  assert.equal(globalHint.hidden, false);
+  assert.equal(globalHint.textContent, 'First help');
+  globalMode.value = '1';
+  globalMode.dispatch('change');
+  assert.equal(globalHint.textContent, 'Second help');
+  globalMode.value = '2';
+  globalMode.dispatch('change');
+  assert.equal(globalHint.hidden, true, 'a missing description hides the help line');
+  assert.equal(globalHint.textContent, '');
+  globalMode.value = '';
+  globalMode.dispatch('change');
+  assert.equal(globalHint.hidden, true, 'returning to Choose… never shows the first option help line');
+  assert.equal(globalHint.textContent, '');
+
+  const row = dialogPart('.extensionSoundRow[data-sound-id="sound-1"]');
+  const rowMode = row.querySelector('[data-choice-key="mode"]');
+  assert.deepEqual(
+    Array.from(rowMode.querySelectorAll('option')).map((option) => ({ value: option.value, text: option.textContent })),
+    [
+      { value: '', text: 'Choose…' },
+      { value: '0', text: 'short' },
+      { value: '1', text: 'long' },
+    ],
+  );
+  assert.equal(rowMode.value, '');
+  const rowHint = row.querySelector('[data-field-key="mode"] .extensionOptionHint');
+  assert.ok(rowHint);
+  assert.equal(rowMode.getAttribute('aria-describedby'), rowHint.getAttribute('id'));
+  assert.equal(rowHint.hidden, true, 'a saved choice without mode shows no first-option help');
+  rowMode.value = '0';
+  rowMode.dispatch('change');
+  assert.equal(rowHint.hidden, true, 'an empty entry for the selected option hides the help line');
+  await waitForChoiceSaved(1);
+  assert.deepEqual(backend.choiceCalls[0], { id: testId, soundId: 'sound-1', choice: { label: 'Saved', loud: false, mode: 'short' } });
+  rowMode.value = '1';
+  rowMode.dispatch('change');
+  assert.equal(rowHint.hidden, false);
+  assert.equal(rowHint.textContent, 'Long help');
+  await waitForChoiceSaved(2);
+  assert.deepEqual(backend.choiceCalls[1], { id: testId, soundId: 'sound-1', choice: { label: 'Saved', loud: false, mode: 'long' } });
+});
+
 test('the settings form tells the user when the backend rejects a save', async () => {
   putInstalled(installedRecord());
   await openExtensionsPage();

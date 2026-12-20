@@ -63,6 +63,39 @@ test('the settings fields describe supported types, titles, bounds and defaults'
   assert.deepEqual(extensionSettingsFields({ type: 'object' }), []);
 });
 
+test('enum labels and descriptions are optional, trimmed and aligned with enum values', () => {
+  const metaSchema = {
+    type: 'object',
+    properties: {
+      mode: {
+        type: 'string',
+        enum: ['quiet', 'normal', 'loud'],
+        enumLabels: [' Quiet mode ', 'Normal mode', 'Loud mode', 'Extra label'],
+        enumDescriptions: ['Example: {"level":1}', '', 'Example: {"level":9}'],
+        default: 'normal',
+      },
+      plain: { type: 'string', enum: ['a', 'b'] },
+      broken: {
+        type: 'string',
+        enum: ['x', 'y'],
+        enumLabels: 'not-a-list',
+        enumDescriptions: [7, 'Second description', 'ignored'],
+      },
+    },
+  };
+  const fields = extensionSettingsFields(metaSchema);
+  assert.deepEqual(fields[0].enumLabels, ['Quiet mode', 'Normal mode', 'Loud mode']);
+  assert.deepEqual(fields[0].enumDescriptions, ['Example: {"level":1}', '', 'Example: {"level":9}']);
+  assert.deepEqual(fields[1].enumLabels, [], 'a plain enum keeps the raw values as labels');
+  assert.deepEqual(fields[1].enumDescriptions, []);
+  assert.deepEqual(fields[2].enumLabels, [], 'a non-list label value is ignored');
+  assert.deepEqual(fields[2].enumDescriptions, ['', 'Second description'], 'non-text entries become empty help');
+  assert.deepEqual(mainSettings.extensionSettingsFields(metaSchema), fields, 'main and page copies agree');
+  assert.equal(validateExtensionSettings(metaSchema, { mode: 'loud' }).ok, true);
+  assert.deepEqual(extensionSettingsDefaults(metaSchema), { mode: 'normal' });
+  assert.equal(extensionSettingsForHost(metaSchema, { mode: 'quiet' }).mode, 'quiet');
+});
+
 test('settings validation accepts good values and rejects bad fields or extras', () => {
   const good = { title: 'Hi', level: 0.25, count: 3, verbose: true, mode: 'loud', tags: ['a'] };
   const checked = validateExtensionSettings(schema, good);

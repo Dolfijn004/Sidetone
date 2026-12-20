@@ -4,7 +4,10 @@ import type { ValidationResult } from './extensions.js';
  * Small JSON Schema helper shared by the main process and the Extensions page.
  * It covers the simple settings form: string, number, integer, boolean and
  * enum fields, with title, description, default, required, min/max, minLength
- * and maxLength. Other field types stay untouched and are shown as unsupported.
+ * and maxLength. Enum fields may also add optional enumLabels and
+ * enumDescriptions arrays next to enum: friendly option labels and short help
+ * text for the selected option. Other field types stay untouched and are shown
+ * as unsupported.
  */
 
 export type ExtensionSettingKind = 'string' | 'number' | 'integer' | 'boolean' | 'enum' | 'unsupported';
@@ -16,6 +19,10 @@ export type ExtensionSettingField = {
   description: string;
   required: boolean;
   enumValues: unknown[];
+  /** Display labels aligned with enumValues; an empty entry falls back to the value. */
+  enumLabels: string[];
+  /** Help text aligned with enumValues, shown under the select for the selected option. */
+  enumDescriptions: string[];
   hasDefault: boolean;
   defaultValue?: unknown;
   minimum?: number;
@@ -63,6 +70,11 @@ function finiteNumber(value: unknown): number | undefined {
 function enumValuesOf(property: Record<string, unknown>): unknown[] {
   if (!Array.isArray(property.enum)) return [];
   return property.enum.filter((value) => value !== undefined);
+}
+
+function enumTextListOf(value: unknown, count: number): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, count).map((entry) => (typeof entry === 'string' ? entry.trim() : ''));
 }
 
 function declaredType(property: Record<string, unknown>): string | null {
@@ -140,6 +152,9 @@ export function extensionSettingsFields(schema: unknown): ExtensionSettingField[
     if (!isRecord(raw)) continue;
     const kind = kindOf(raw);
     const enumValues = kind === 'enum' ? enumValuesOf(raw).map((entry) => cloneJson(entry)) : [];
+    const enumLabels = kind === 'enum' ? enumTextListOf(raw.enumLabels, enumValues.length) : [];
+    const enumDescriptions =
+      kind === 'enum' ? enumTextListOf(raw.enumDescriptions, enumValues.length) : [];
     const field: ExtensionSettingField = {
       key,
       kind,
@@ -147,6 +162,8 @@ export function extensionSettingsFields(schema: unknown): ExtensionSettingField[
       description: textOf(raw.description, ''),
       required: required.has(key),
       enumValues,
+      enumLabels,
+      enumDescriptions,
       hasDefault: false,
     };
     const minimum = finiteNumber(raw.minimum);

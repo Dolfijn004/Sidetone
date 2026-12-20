@@ -57,6 +57,20 @@ field uses the same JSON Schema shape and field rules for the form on each
 sound row. Without `soundSettings` a sound row shows only `Use for this sound`,
 and its saved choice is `{}`.
 
+An `enum` field may also have two optional text lists next to `enum`:
+
+- `enumLabels`: display labels aligned with `enum`. The select shows this label
+  for the matching option, while the saved value stays the `enum` entry. A
+  missing, empty or non-text label falls back to the raw enum value.
+- `enumDescriptions`: short help text aligned with `enum`. The form shows the
+  entry for the selected option under the select, for example
+  `Example body: {"content":"<sound name>"}`. It updates when the user picks
+  another option. A missing, empty or non-text entry shows no help line.
+
+Both lists are optional. Schemas without them behave as before, and only the
+entries at indexes that exist in `enum` are used. A label never changes the
+value sent to the extension or kept in `extensions.json`.
+
 Example extension file:
 
 ```json
@@ -318,8 +332,10 @@ version, description, permissions in plain words with their reasons, the last
 error, the settings form and a `Per sound` section. The `Per sound` section lists
 only library sounds that match the manifest `sounds` field. Each row has a
 `Use for this sound` checkbox and, when `soundSettings` exists, a form built
-from that schema. Changes save to `extensions.json` directly; a sound without a
-choice stays in the list and has no action. Installed icons come from the extension manifest
+from that schema. An enum field can show its selected option's help line under
+the select (see `enumDescriptions` above). Changes save to `extensions.json`
+directly; a sound without a choice stays in the list and has no action.
+Installed icons come from the extension manifest
 (PNG, at most 2 MB); cards without an installed manifest use a placeholder.
 The ZIP manifest is not downloaded before install, so the detail view of an
 uninstalled index entry shows the index data, `Off` and the `Install` button; the
