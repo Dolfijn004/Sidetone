@@ -122,6 +122,7 @@ const api = {
   onUpdateState: (cb: (state: unknown) => void) => {
     ipcRenderer.on('updates:state', (_event, state: unknown) => cb(state));
   },
+  getWhatsNew: () => ipcRenderer.invoke('whats-new:get'),
   listBackups: () => ipcRenderer.invoke('backup:list'),
   restoreBackup: (filePath: string) => ipcRenderer.invoke('backup:restore', { path: filePath }),
   openBackupsFolder: () => ipcRenderer.invoke('backup:openFolder'),

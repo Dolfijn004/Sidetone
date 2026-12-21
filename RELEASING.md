@@ -31,6 +31,9 @@ container, and fpm stops without it. The Arch package builds in a container when
    Source: https://github.com/Dolfijn004/Sidetone/tree/v<version>
    ```
 
+   The build copies every `.md` file in `release-notes/` into the app, so the **What's new**
+   window shows these notes. Keep the same Markdown layout.
+
 4. Run `npm run license:check`. Every line must show `ok`.
 5. Commit and push `main`.
 

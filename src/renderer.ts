@@ -12,6 +12,7 @@ import { assignHotkey, deleteSelected, favoriteSelected, globalHotkeyOwner, move
 import { closeBackup, closePack, closeProfile, exportLibrary, exportProfile, inspectLibraryPack, inspectProfile, openBackups, runPackImport, runProfileRestore } from './renderer-sharing.js';
 import { dismissTagDialog, openTagEditor } from './renderer-tags.js';
 import { closeTts, loadTtsVoices, openTts, saveSpeak, speak } from './renderer-tts.js';
+import { bindWhatsNew, dismissWhatsNew, startWhatsNew } from './renderer-whats-new.js';
 import { defaultSettings } from './types.js';
 import type { ImportResult, LinkFormat, SortBy } from './types.js';
 
@@ -168,6 +169,7 @@ export function bindEvents(): void {
     })();
   });
 
+  bindWhatsNew();
   exportBtn.addEventListener('click', () => void exportLibrary());
   importBtn.addEventListener('click', () => void inspectLibraryPack());
   profileBackupBtn.addEventListener('click', () => void exportProfile());
@@ -423,6 +425,11 @@ export function bindEvents(): void {
   window.addEventListener(
     'keydown',
     (event) => {
+      if (event.key === 'Escape' && dismissWhatsNew()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
       if (event.key === 'Escape' && dismissExtensionDialog()) {
         event.preventDefault();
         event.stopPropagation();
@@ -944,6 +951,7 @@ export async function boot(): Promise<void> {
 
   bindEvents();
   setView('sounds');
+  void startWhatsNew();
   await refreshDevices();
 
   if (state.lib.settings.micPassthrough) {

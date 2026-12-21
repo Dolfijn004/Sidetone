@@ -3032,6 +3032,180 @@ input[type="range"]::-webkit-slider-thumb {
   font-size: 11px;
 }
 
+/* -------------------------------------------------------------- what's new */
+
+.whatsNewDialog {
+  width: min(680px, calc(100vw - 32px));
+  max-height: calc(100vh - 40px);
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.whatsNewDialog[open] {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.whatsNewDialog::backdrop {
+  background: rgba(5, 7, 11, 0.7);
+  backdrop-filter: blur(3px);
+}
+
+.whatsNewHead {
+  display: flex;
+  flex: none;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.whatsNewHeadCopy {
+  min-width: 0;
+}
+
+.whatsNewKicker {
+  display: block;
+  margin-bottom: 4px;
+  color: var(--accent-text);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+.whatsNewHead h2 {
+  margin: 0;
+  font-size: 18px;
+  letter-spacing: -0.2px;
+}
+
+.whatsNewHead p {
+  margin: 4px 0 0;
+}
+
+.whatsNewPicker {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
+.whatsNewPicker label {
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+.whatsNewPicker .edSelect {
+  width: auto;
+  min-width: 150px;
+  padding: 7px 10px;
+}
+
+.whatsNewDialog .addRule {
+  flex: none;
+}
+
+.whatsNewBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 6px;
+  color: #c2cbdd;
+  font-size: 12px;
+  line-height: 1.55;
+  scrollbar-width: thin;
+  scrollbar-color: #333c50 transparent;
+  user-select: text;
+}
+
+.whatsNewBody:focus-visible {
+  outline-offset: 4px;
+}
+
+.whatsNewBody h2 {
+  margin: 20px 0 8px;
+  color: var(--text);
+  font-size: 14px;
+  letter-spacing: -0.1px;
+}
+
+.whatsNewBody h2:first-child {
+  margin-top: 0;
+}
+
+.whatsNewBody h3 {
+  margin: 14px 0 6px;
+  color: var(--accent-text);
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+
+.whatsNewBody p {
+  margin: 0 0 10px;
+}
+
+.whatsNewBody p:last-child {
+  margin-bottom: 0;
+}
+
+.whatsNewBody ul,
+.whatsNewBody ol {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+
+.whatsNewBody ul:last-child,
+.whatsNewBody ol:last-child {
+  margin-bottom: 0;
+}
+
+.whatsNewBody li {
+  padding-left: 2px;
+}
+
+.whatsNewBody strong {
+  color: var(--text);
+  font-weight: 650;
+}
+
+.whatsNewBody code {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--surface-2);
+  color: #d9d0ff;
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11px;
+}
+
+.whatsNewFoot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 2px;
+}
+
+.whatsNewEmpty {
+  padding: 18px 0;
+  color: var(--muted);
+  text-align: center;
+}
+
 /* ------------------------------------------------------------------- data */
 
 .profileWarnings {
