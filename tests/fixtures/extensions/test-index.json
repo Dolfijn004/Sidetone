@@ -5,6 +5,7 @@
       "id": "sidetone-test-extension",
       "name": "Sidetone Test Extension",
       "description": "Logs sound.play signals and shows the settings form for Sidetone extension tests.",
+      "iconUrl": "https://raw.githubusercontent.com/Dolfijn004/sidetone-test-extension/main/icon.png",
       "repo": "Dolfijn004/sidetone-test-extension",
       "releaseTag": "v0.1.0",
       "asset": "sidetone-test-extension-0.1.0.zip",

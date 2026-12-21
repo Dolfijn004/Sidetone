@@ -67,6 +67,10 @@ export const extensionsState = {
   indexError: null as ExtensionError | null,
   details: new Map<string, DetailOk>(),
   detailErrors: new Map<string, ExtensionError>(),
+  /** PNG data URLs downloaded from index icon URLs, keyed by id and URL. */
+  icons: new Map<string, string>(),
+  iconFailures: new Set<string>(),
+  iconRequests: new Set<string>(),
   busy: new Set<string>(),
   cardErrors: new Map<string, string>(),
   selectedId: null as string | null,
@@ -84,6 +88,58 @@ function installedById(id: string): InstalledExtension | undefined {
 
 function availableById(id: string): ExtensionIndexEntry | undefined {
   return extensionsState.available.find((entry) => entry.id === id);
+}
+
+function indexIconKey(entry: ExtensionIndexEntry): string {
+  return `${entry.id}\n${entry.iconUrl ?? ''}`;
+}
+
+function indexIconFor(entry: ExtensionIndexEntry | undefined): string | undefined {
+  if (!entry || typeof entry.iconUrl !== 'string' || entry.iconUrl.length === 0) return undefined;
+  return extensionsState.icons.get(indexIconKey(entry));
+}
+
+function extensionIconFor(id: string, detail: DetailOk | undefined): string | undefined {
+  if (detail?.icon) return detail.icon;
+  return indexIconFor(availableById(id));
+}
+
+async function loadAvailableIcons(entries: ExtensionIndexEntry[]): Promise<void> {
+  const jobs: Promise<void>[] = [];
+  for (const entry of entries) {
+    if (typeof entry.iconUrl !== 'string' || entry.iconUrl.length === 0) continue;
+    const key = indexIconKey(entry);
+    if (
+      extensionsState.icons.has(key) ||
+      extensionsState.iconFailures.has(key) ||
+      extensionsState.iconRequests.has(key)
+    ) {
+      continue;
+    }
+    extensionsState.iconRequests.add(key);
+    jobs.push(
+      (async () => {
+        try {
+          const result = await window.api.getExtensionIcon(entry.id);
+          if (
+            result &&
+            result.ok &&
+            typeof result.icon === 'string' &&
+            result.icon.startsWith('data:image/png;base64,')
+          ) {
+            extensionsState.icons.set(key, result.icon);
+          } else {
+            extensionsState.iconFailures.add(key);
+          }
+        } catch {
+          extensionsState.iconFailures.add(key);
+        } finally {
+          extensionsState.iconRequests.delete(key);
+        }
+      })(),
+    );
+  }
+  await Promise.all(jobs);
 }
 
 function indexUpdateFor(entry: InstalledExtension): ExtensionIndexEntry | undefined {
@@ -253,7 +309,10 @@ export function refreshExtensions(options: { refreshIndex?: boolean } = {}): Pro
   extensionsState.started = true;
   const generation = ++extensionsState.generation;
   extensionsState.loadingInstalled = true;
-  if (refreshIndex) extensionsState.loadingIndex = true;
+  if (refreshIndex) {
+    extensionsState.loadingIndex = true;
+    extensionsState.iconFailures.clear();
+  }
   renderExtensionsPage();
 
   const task = (async () => {
@@ -284,6 +343,11 @@ export function refreshExtensions(options: { refreshIndex?: boolean } = {}): Pro
               extensionsState.available = result.extensions;
               extensionsState.indexError = null;
               extensionsState.indexOk = true;
+              extensionsState.loadingIndex = false;
+              renderExtensionsPage();
+              await loadAvailableIcons(extensionsState.available);
+              if (generation !== extensionsState.generation) return;
+              if (extensionsState.selectedId) updateOpenDialogIcon(extensionsState.selectedId);
             } else {
               extensionsState.available = [];
               extensionsState.indexError =
@@ -462,7 +526,7 @@ function installedCard(entry: InstalledExtension): HTMLElement {
   const head = h(
     'div',
     { class: 'extensionCardHead' },
-    iconWrap(detail?.icon),
+    iconWrap(extensionIconFor(entry.id, detail)),
     h(
       'div',
       { class: 'extensionCardCopy' },
@@ -544,7 +608,7 @@ function availableCard(entry: ExtensionIndexEntry): HTMLElement {
   const head = h(
     'div',
     { class: 'extensionCardHead' },
-    iconWrap(undefined),
+    iconWrap(indexIconFor(entry)),
     h(
       'div',
       { class: 'extensionCardCopy' },
@@ -597,7 +661,10 @@ async function installOrUpdateExtension(id: string, update: boolean): Promise<vo
   const verb = update ? 'update' : 'install';
   try {
     const result = await window.api.installExtension(id);
-    if (result.extension) upsertInstalled(result.extension);
+    if (result.extension) {
+      upsertInstalled(result.extension);
+      updateDetailExtension(result.extension);
+    }
     if (result.ok) {
       await fetchDetails(id);
       const name = result.extension?.name ?? installedById(id)?.name ?? id;
@@ -780,7 +847,7 @@ function dialogHeader(id: string, detail: DetailOk | undefined): HTMLElement {
   return h(
     'div',
     { class: 'extensionDialogHead' },
-    iconWrap(detail?.icon, true),
+    iconWrap(extensionIconFor(id, detail), true),
     h(
       'div',
       { class: 'extensionDialogTitleCopy' },
@@ -789,6 +856,14 @@ function dialogHeader(id: string, detail: DetailOk | undefined): HTMLElement {
     ),
     closeBtn,
   );
+}
+
+function updateOpenDialogIcon(id: string): void {
+  if (!openDialog || !dialogState || dialogState.id !== id) return;
+  const wrap = openDialog.querySelector('.extensionDialogHead .extensionIconWrap');
+  if (!wrap) return;
+  const detail = installedById(id) ? extensionsState.details.get(id) : undefined;
+  wrap.replaceChildren(iconNode(extensionIconFor(id, detail), true));
 }
 
 function permissionsSection(manifest: ExtensionManifest): HTMLElement {

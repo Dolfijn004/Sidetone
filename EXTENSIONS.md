@@ -180,6 +180,7 @@ Each extension in the list has these fields:
 | `releaseTag` | Release tag for the version in the extension file, for example `v0.1.0`. |
 | `asset` | Release zip file name, for example `sidetone-camera-fx-0.1.0.zip`. |
 | `sha256` | SHA-256 of the exact zip bytes: 64 lowercase hex characters. |
+| `iconUrl` | Optional HTTPS URL to a PNG icon in the extension's own GitHub repository, for example `https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.png`. |
 
 Example entry:
 
@@ -191,12 +192,22 @@ Example entry:
   "repo": "GekkeTovie/sidetone-camera-fx",
   "releaseTag": "v0.1.0",
   "asset": "sidetone-camera-fx-0.1.0.zip",
-  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "iconUrl": "https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.png"
 }
 ```
 
 The `repo` owner must be one of the first-party owners (`Dolfijn004` or
 `GekkeTovie`). Do not add an entry for a private repository to the public index.
+`iconUrl` is optional. When present, it must use
+`https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>.png` with the same
+owner and repository as `repo`, no query, fragment, port, credentials or dot
+segments, and a `.png` file name. The icon lives in the extension's own
+repository and is downloaded by the app; icons are not bundled with Sidetone.
+The main process rejects redirects, limits the file to 2 MB, checks the PNG
+signature and passes only a PNG data URL to the page. The icon shows on the
+Available card and in Details before install and after Remove. When `iconUrl`
+is missing, or the download or PNG check fails, the page keeps the placeholder.
 
 ## Release
 
@@ -217,7 +228,9 @@ one larger than 512 KB, fails the install with `INVALID_PACKAGE`. Release notes 
 file (`0.1.0` and tag `v0.1.0`).
 
 The app refuses an index entry whose `asset` is not exactly
-`<id>-<version>.zip`. The icon must be a PNG of at most 2 MB.
+`<id>-<version>.zip`. The icon in the zip must be a PNG of at most 2 MB. The
+optional index `iconUrl` points to the same icon in the extension repository so
+the app can show it without installing the zip.
 
 ## Sound play signal
 
@@ -517,15 +530,25 @@ signal also updates the extension's last activity and log buffer.
   `releaseTag` using semver. When the index release is newer, the card and the
   detail view show `Update available` with an `Update` button. Update uses the
   same install route (download, SHA-256 check, safe zip unpack). It swaps the
-  files and state while the old module keeps running; if that step or saving
-  fails, the files and record roll back and the old host keeps running. After a
-  successful swap the old host is stopped. Settings, per-sound choices, declared
-  secrets and `lastActivity` are kept. A successful update leaves the extension
-  off, with the toggle off and status `Off`; turn it on to run the new version.
-  If the update fails (for example a hash mismatch, a bad package or an
-  unavailable secret store), the old version stays installed and usable, and the
-  error is shown on the card and in the detail view. An index entry that is
-  equal, older or not valid semver shows no update notice.
+  files and state while the old module keeps running. After the swap the old
+  host is stopped, and the extension keeps its previous on/off choice: an
+  extension that was on is activated again right away with the new version, the
+  toggle on and status `Ready` (or `Needs setup`); an extension that was off
+  stays off with the toggle off and status `Off`. Settings, per-sound choices,
+  declared secrets and `lastActivity` are kept. This applies to each extension
+  separately when several extensions update: every extension that was on before
+  the update is on again after it. If activating the new version fails, the
+  update rolls back to the previous version: the files, record and secrets are
+  restored and, when the extension was on, the previous version is started
+  again and keeps handling signals. The card and detail view show a clear error
+  naming the new version, the failure and the rollback. If the previous version
+  also cannot start again, the extension stays on the previous version with the
+  toggle off and status `Error`, and the error names both failures. If the
+  update fails earlier (for example a hash mismatch, a bad package, an
+  unavailable secret store or a failed state save), the old version stays
+  installed and usable, and the error is shown on the card and in the detail
+  view. An index entry that is equal, older or not valid semver shows no update
+  notice.
 - `Clear data` in the detail view asks for confirmation with
   `Clear data for <name>? This deletes its extension-data folder and per-sound choices. Settings and saved secrets stay.`
   Confirming deletes `extension-data/<id>/`, clears the extension's `choices`
@@ -641,9 +664,13 @@ can show its selected option's help line under
 the select (see `enumDescriptions` above). Changes save to `extensions.json`
 directly; a sound without a choice stays in the list and has no action.
 Installed icons come from the extension manifest
-(PNG, at most 2 MB); cards without an installed manifest use a placeholder.
-The ZIP manifest is not downloaded before install, so the detail view of an
-uninstalled index entry shows the index data, `Off` and the `Install` button; the
+(PNG, at most 2 MB, checked at install and load). An index entry can also have
+an `iconUrl` in its own repository; the app downloads that icon through the main
+process and shows it on the Available card and in Details, also after `Remove`.
+When neither icon is available (no `iconUrl`, a failed download or an invalid
+PNG), cards and Details use the placeholder. The ZIP manifest is not downloaded
+before install, so the detail view of an uninstalled index entry shows the
+index data, the index icon when available, `Off` and the `Install` button; the
 manifest permissions and settings become visible after install. `Needs setup`
 is shown when a stored record has status `needs_setup`, including when
 `onEnable` returned `{ status: 'needs_setup' }`. Such an enabled extension has
@@ -666,10 +693,12 @@ the card and in the dialog.
 
 `npm run start:extensions` builds and starts the dev app with
 `--test-extensions`. In an unpackaged app, `SIDETONE_EXTENSIONS_TEST=1` has the
-same effect. In this mode the app reads the index and release zip from
-`tests/fixtures/extensions/` instead of GitHub, so the test extension appears in
-the Available list without network access and the production
-`extensions/index.json` is not read. Set `SIDETONE_USER_DATA` to a separate
+same effect. In this mode the app reads the index, release zip and index icon
+from `tests/fixtures/extensions/` instead of GitHub, so the test extension
+appears in the Available list with its icon without network access and the
+production `extensions/index.json` is not read. An index `iconUrl` is served
+from `tests/fixtures/extensions/<extension id>/<file name>`, for example
+`sidetone-test-extension/icon.png`. Set `SIDETONE_USER_DATA` to a separate
 folder to test with a clean profile. Packaged apps ignore test mode.
 
 ## Test extension
@@ -683,10 +712,11 @@ only lifecycle lines (including the context it receives) and
 `sound.play` signals with their per-sound choice to the console. It does not
 use OBS, a network or a port.
 
-`tests/fixtures/extensions/test-index.json` is a test index with this extension.
-The matching `sidetone-test-extension-0.1.0.zip` and `.sha256` show the release
-shape and hash rule. The production `extensions/index.json` never lists the test
-extension.
+`tests/fixtures/extensions/test-index.json` is a test index with this extension,
+including an `iconUrl` in its own repository that test mode serves from
+`sidetone-test-extension/icon.png`. The matching
+`sidetone-test-extension-0.1.0.zip` and `.sha256` show the release shape and hash
+rule. The production `extensions/index.json` never lists the test extension.
 
 The host loads `main.mjs` as an ES module. The entry loading API is the fixed
 host API above. The test extension uses the step-1 skeleton and the step-2

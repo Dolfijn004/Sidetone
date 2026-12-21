@@ -44,6 +44,9 @@ export function registerExtensionsIpc(manager: ExtensionsManager): void {
   handleTrusted('extensions:details', (id: unknown) =>
     manager.getDetails(typeof id === 'string' ? id : ''),
   );
+  handleTrusted('extensions:icon', (id: unknown) =>
+    manager.getIcon(typeof id === 'string' ? id : ''),
+  );
   handleTrusted('extensions:install', (id: unknown) =>
     manager.install(typeof id === 'string' ? id : ''),
   );

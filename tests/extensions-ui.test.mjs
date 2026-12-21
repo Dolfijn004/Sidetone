@@ -54,6 +54,9 @@ const backend = {
   availableCalls: 0,
   manifests: new Map([[testId, clone(fixtureManifest)]]),
   icons: new Map([[testId, iconDataUrl]]),
+  indexIcons: new Map([[testId, iconDataUrl]]),
+  iconCalls: [],
+  failIndexIcon: new Set(),
   installCalls: [],
   enableCalls: [],
   disableCalls: [],
@@ -155,6 +158,17 @@ const dom = installAppDom({
       if (backend.icons.has(id)) result.icon = backend.icons.get(id);
       return result;
     },
+    getExtensionIcon: async (id) => {
+      backend.iconCalls.push(id);
+      if (backend.failIndexIcon.has(id)) {
+        return { ok: false, error: extensionError('DOWNLOAD_FAILED', 'Could not download the icon.') };
+      }
+      const icon = backend.indexIcons.get(id);
+      if (!icon) {
+        return { ok: false, error: extensionError('ASSET_MISSING', 'No icon URL in the index.') };
+      }
+      return { ok: true, icon };
+    },
     installExtension: async (id) => {
       backend.installCalls.push(id);
       const failed = backend.failInstall.get(id);
@@ -164,13 +178,14 @@ const dom = installAppDom({
       const existing = backend.installed.find((item) => item.id === id);
       let record;
       if (existing) {
+        const stayOn = existing.enabled === true;
         record = {
           ...clone(existing),
           name: entry.name,
           description: entry.description,
           version: manifest.version,
-          enabled: false,
-          status: 'off',
+          enabled: stayOn,
+          status: stayOn ? 'ready' : 'off',
           source: {
             repo: entry.repo,
             releaseTag: entry.releaseTag,
@@ -441,6 +456,9 @@ function resetBackend() {
   backend.availableCalls = 0;
   backend.manifests = new Map([[testId, clone(fixtureManifest)]]);
   backend.icons = new Map([[testId, iconDataUrl]]);
+  backend.indexIcons = new Map([[testId, iconDataUrl]]);
+  backend.iconCalls.length = 0;
+  backend.failIndexIcon = new Set();
   backend.installCalls.length = 0;
   backend.enableCalls.length = 0;
   backend.disableCalls.length = 0;
@@ -485,6 +503,9 @@ function resetUi() {
   state.indexError = null;
   state.details.clear();
   state.detailErrors.clear();
+  state.icons.clear();
+  state.iconFailures.clear();
+  state.iconRequests.clear();
   state.busy.clear();
   state.cardErrors.clear();
   state.selectedId = null;
@@ -594,6 +615,9 @@ test('an available extension shows its card with Install and Details and no togg
   assert.equal(availableCard.querySelector('.extensionDescription').textContent, fixtureManifest.description);
   assert.equal(availableCard.querySelector('.extensionVersion').textContent, 'Version v0.1.0');
   assert.equal(availableCard.querySelector('.extensionStatus').textContent, 'Off');
+  assert.ok(availableCard.querySelector('img.extensionIcon'), 'the available card shows the index icon');
+  assert.equal(availableCard.querySelector('.extensionIconFallback'), null);
+  assert.equal(backend.iconCalls.includes(testId), true);
   assert.ok(availableCard.querySelector('[data-extension-action="install"]'));
   assert.ok(availableCard.querySelector('[data-extension-action="details"]'));
   assert.equal(availableCard.querySelector('[data-extension-action="toggle"]'), null);
@@ -610,6 +634,8 @@ test('an uninstalled extension has a detail view with Install', async () => {
   assert.equal(dialogPart('.extensionVersion').textContent, 'Version v0.1.0');
   assert.equal(dialogPart('.extensionDialogDescription').textContent, fixtureManifest.description);
   assert.equal(dialogPart('.extensionStatus').textContent, 'Off');
+  assert.ok(dialogPart('img.extensionIcon'), 'the detail view shows the index icon before install');
+  assert.equal(dialogPart('.extensionIconFallback'), null);
   assert.ok(dialogPart('.extensionInstallHint'));
   assert.ok(dialogPart('[data-extension-action="install"]'));
   assert.equal(dialogPart('[data-extension-action="remove-open"]'), null);
@@ -654,8 +680,24 @@ test('the Remove button in an installed detail asks for confirmation and removes
   assert.ok(availableCard);
   assert.ok(availableCard.querySelector('[data-extension-action="install"]'), 'the extension is available again');
   assert.equal(availableCard.querySelector('[data-extension-action="toggle"]'), null);
+  assert.ok(availableCard.querySelector('img.extensionIcon'), 'the icon stays after Remove');
+  assert.equal(availableCard.querySelector('.extensionIconFallback'), null);
+  await extensions.openExtensionDetail(testId);
+  assert.ok(dialogPart('img.extensionIcon'), 'the detail view keeps the icon after Remove');
+  assert.equal(dialogPart('.extensionIconFallback'), null);
   assert.match(dom.get('extensionsSummary').textContent, /0 installed/);
   assert.match(dom.get('extensionsSummary').textContent, /1 available/);
+});
+
+test('an index icon that cannot be loaded falls back to the placeholder on the card and in Details', async () => {
+  backend.failIndexIcon.add(testId);
+  await openExtensionsPage();
+  const availableCard = card(testId);
+  assert.equal(availableCard.querySelector('img.extensionIcon'), null);
+  assert.ok(availableCard.querySelector('.extensionIconFallback'));
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('img.extensionIcon'), null);
+  assert.ok(dialogPart('.extensionIconFallback'));
 });
 
 test('a failed remove keeps the extension installed and shows the error', async () => {
@@ -1878,7 +1920,7 @@ test('a damaged extensions.json warning is shown as a banner', async () => {
   assert.match(banner.textContent, /extensions\.json\.corrupt-/);
   assert.match(dom.get('extensionsSummary').textContent, /0 installed/);
 });
-test('an update keeps settings, choices and secrets, leaves the extension off and removes the notice', async () => {
+test('an update keeps settings, choices, secrets and the on state and removes the notice', async () => {
   const nextManifest = { ...manifestWithSecrets(), version: '0.2.0' };
   backend.manifests.set(testId, nextManifest);
   backend.available = {
@@ -1909,16 +1951,36 @@ test('an update keeps settings, choices and secrets, leaves the extension off an
   assert.deepEqual(backend.installCalls, [testId]);
   const updated = backend.installed[0];
   assert.equal(updated.version, '0.2.0');
-  assert.equal(updated.enabled, false);
-  assert.equal(updated.status, 'off');
+  assert.equal(updated.enabled, true, 'the extension stays on after the update');
+  assert.equal(updated.status, 'ready');
   assert.deepEqual(updated.settings, settings);
   assert.deepEqual(updated.choices, choices);
   assert.equal(backend.secretValues.get(testId).get('obs.password'), 'hunter2');
   assert.equal(dialogPart('.extensionVersion').textContent, 'Version v0.2.0');
-  assert.equal(dialogPart('.extensionStatus').textContent, 'Off');
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Ready');
   assert.equal(dialogPart('[data-extension-action="update"]'), null);
   assert.equal(card(testId).querySelector('.extensionUpdateAvailable'), null);
   assert.equal(card(testId).querySelector('[data-extension-action="update"]'), null);
+  assert.equal(card(testId).querySelector('[data-extension-action="toggle"]').checked, true);
+});
+
+test('an update of an extension that was off keeps it off', async () => {
+  backend.manifests.set(testId, { ...fixtureManifest, version: '0.2.0' });
+  backend.available = {
+    ok: true,
+    extensions: [{ ...clone(testEntry), releaseTag: 'v0.2.0', asset: 'sidetone-test-extension-0.2.0.zip' }],
+  };
+  putInstalled(installedRecord({ version: '0.1.0', enabled: false, status: 'off' }));
+  await openExtensionsPage();
+  card(testId).querySelector('[data-extension-action="update"]').click();
+  await waitFor(() => backend.installCalls.length === 1, 'the update call');
+  await waitFor(() => extensions.extensionsState.busy.size === 0, 'the update to finish');
+  const updated = backend.installed[0];
+  assert.equal(updated.version, '0.2.0');
+  assert.equal(updated.enabled, false);
+  assert.equal(updated.status, 'off');
+  assert.equal(card(testId).querySelector('.extensionStatus').textContent, 'Off');
+  assert.equal(card(testId).querySelector('[data-extension-action="toggle"]').checked, false);
 });
 
 test('a failed update shows the error in the card and detail and keeps the old version ready', async () => {

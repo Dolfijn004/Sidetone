@@ -85,6 +85,10 @@ test('extension IPC registers list, install, enable and disable handlers', async
       calls.push(['getDetails', id]);
       return { ok: false, error };
     },
+    async getIcon(id) {
+      calls.push(['getIcon', id]);
+      return { ok: false, error };
+    },
     async install(id) {
       calls.push(['install', id]);
       return { ok: false, error };
@@ -157,6 +161,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
       'extensions:disable',
       'extensions:enable',
       'extensions:getLog',
+      'extensions:icon',
       'extensions:install',
       'extensions:listAvailable',
       'extensions:listInstalled',
@@ -182,6 +187,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   assert.equal(readyDone, true);
   assert.equal(await invoke('extensions:storeWarning'), null);
   assert.equal((await invoke('extensions:details', 'sidetone-test-extension')).ok, false);
+  assert.equal((await invoke('extensions:icon', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:install', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:enable', 'sidetone-test-extension')).ok, false);
   assert.equal((await invoke('extensions:disable', 'sidetone-test-extension')).ok, false);
@@ -222,6 +228,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['listInstalled'],
     ['storeWarning'],
     ['getDetails', 'sidetone-test-extension'],
+    ['getIcon', 'sidetone-test-extension'],
     ['install', 'sidetone-test-extension'],
     ['enable', 'sidetone-test-extension'],
     ['disable', 'sidetone-test-extension'],
@@ -242,6 +249,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
 
   calls.length = 0;
   await invoke('extensions:details', 42);
+  await invoke('extensions:icon', 42);
   await invoke('extensions:install', 42);
   await invoke('extensions:enable', null);
   await invoke('extensions:disable', { id: 'x' });
@@ -259,6 +267,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   await invoke('extensions:signal', { type: 'bad' });
   assert.deepEqual(calls, [
     ['getDetails', ''],
+    ['getIcon', ''],
     ['install', ''],
     ['enable', ''],
     ['disable', ''],
@@ -315,6 +324,7 @@ test('the preload API exposes the extension methods and invokes the right channe
     'listInstalledExtensions',
     'getExtensionStoreWarning',
     'getExtensionDetails',
+    'getExtensionIcon',
     'installExtension',
     'enableExtension',
     'disableExtension',
@@ -339,6 +349,7 @@ test('the preload API exposes the extension methods and invokes the right channe
   await api.listInstalledExtensions();
   await api.getExtensionStoreWarning();
   await api.getExtensionDetails('sidetone-test-extension');
+  await api.getExtensionIcon('sidetone-test-extension');
   await api.installExtension('sidetone-test-extension');
   await api.enableExtension('sidetone-test-extension');
   await api.disableExtension('sidetone-test-extension');
@@ -359,6 +370,7 @@ test('the preload API exposes the extension methods and invokes the right channe
     ['extensions:listInstalled'],
     ['extensions:storeWarning'],
     ['extensions:details', 'sidetone-test-extension'],
+    ['extensions:icon', 'sidetone-test-extension'],
     ['extensions:install', 'sidetone-test-extension'],
     ['extensions:enable', 'sidetone-test-extension'],
     ['extensions:disable', 'sidetone-test-extension'],

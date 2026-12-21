@@ -53,6 +53,20 @@ export function createLocalExtensionFetch(fixturesDir: string): FetchLike {
       const checked = validateExtensionIndex(readIndex());
       if (checked.ok) {
         for (const entry of checked.value.extensions) {
+          if (entry.iconUrl && url === entry.iconUrl) {
+            const fileName = path.basename(new URL(entry.iconUrl).pathname);
+            const iconPath = path.resolve(root, entry.id, fileName);
+            if (!isInside(root, iconPath)) return new Response('not found', { status: 404 });
+            try {
+              const bytes = fs.readFileSync(iconPath);
+              return new Response(new Uint8Array(bytes), {
+                status: 200,
+                headers: { 'content-type': 'image/png' },
+              });
+            } catch {
+              return new Response('not found', { status: 404 });
+            }
+          }
           if (url !== extensionAssetUrl(entry)) continue;
           const assetPath = path.resolve(root, entry.asset);
           if (!isInside(root, assetPath)) return new Response('not found', { status: 404 });

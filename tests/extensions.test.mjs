@@ -461,6 +461,7 @@ test('the production index lists the released webhook extension, and the test in
         releaseTag: 'v0.3.0',
         asset: 'sidetone-webhook-0.3.0.zip',
         sha256: 'a9eb009db317cf4568b74cd6e909a91439af5ffcdb6a5667609c7c201b050350',
+        iconUrl: 'https://raw.githubusercontent.com/Dolfijn004/sidetone-webhook/main/icon.png',
       },
     ],
   });
@@ -515,6 +516,53 @@ test('invalid index files and entries are rejected', () => {
       indexErrors({ sha256 }),
       /extensions\[0\]\.sha256 must be 64 lowercase hex characters/,
       String(sha256),
+    );
+  }
+  const iconRepo = 'GekkeTovie/sidetone-camera-fx';
+  const validIconUrl = `https://raw.githubusercontent.com/${iconRepo}/main/icon.png`;
+  assert.equal(
+    validateExtensionIndex({
+      schemaVersion: 1,
+      extensions: [{ ...validIndexEntry, iconUrl: validIconUrl }],
+    }).ok,
+    true,
+    'an icon URL in the extension own repository is valid',
+  );
+  assert.equal(
+    validateExtensionIndex({
+      schemaVersion: 1,
+      extensions: [
+        {
+          ...validIndexEntry,
+          iconUrl: 'https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/v0.1.0/assets/icon.png',
+        },
+      ],
+    }).ok,
+    true,
+    'a tag and nested icon path are valid',
+  );
+  for (const iconUrl of [
+    '',
+    7,
+    'http://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.png',
+    'https://github.com/GekkeTovie/sidetone-camera-fx/raw/main/icon.png',
+    'https://raw.githubusercontent.com.evil.test/GekkeTovie/sidetone-camera-fx/main/icon.png',
+    'https://user:pass@raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.png',
+    'https://raw.githubusercontent.com:443/GekkeTovie/sidetone-camera-fx/main/icon.png',
+    'https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.png?raw=1',
+    'https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.png#x',
+    'https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.svg',
+    'https://raw.githubusercontent.com/GekkeTovie/other-repo/main/icon.png',
+    'https://raw.githubusercontent.com/attacker/sidetone-camera-fx/main/icon.png',
+    'https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/../other/main/icon.png',
+    'https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/%2e%2e/icon.png',
+    'https://raw.githubusercontent.com/GekkeTovie/sidetone-camera-fx/main/icon.png/',
+    `https://raw.githubusercontent.com/${iconRepo}/main/${'a'.repeat(400)}.png`,
+  ]) {
+    assert.match(
+      indexErrors({ iconUrl }),
+      /extensions\[0\]\.iconUrl must be an HTTPS URL to a \.png file in the extension's own GitHub repository/,
+      String(iconUrl),
     );
   }
   assert.match(indexErrors({ extra: true }), /extensions\[0\]\.extra is not allowed/);

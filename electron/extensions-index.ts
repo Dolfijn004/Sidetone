@@ -1,4 +1,5 @@
 import {
+  EXTENSION_ICON_MAX_BYTES,
   EXTENSION_PACKAGE_MAX_BYTES,
   extensionError,
   extensionErrorMessage,
@@ -16,6 +17,8 @@ export const EXTENSION_INDEX_MAX_BYTES = 512 * 1024;
 export const EXTENSION_ASSET_MAX_BYTES = EXTENSION_PACKAGE_MAX_BYTES;
 const INDEX_TIMEOUT_MS = 15_000;
 const ASSET_TIMEOUT_MS = 60_000;
+const ICON_TIMEOUT_MS = 15_000;
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
 export type FetchLike = typeof fetch;
 
@@ -34,11 +37,12 @@ async function fetchLimited(
   maxBytes: number,
   timeoutMs: number,
   fetchImpl: FetchLike,
+  redirect: RequestRedirect = 'follow',
 ): Promise<FetchResult> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetchImpl(url, { redirect: 'follow', signal: controller.signal });
+    const response = await fetchImpl(url, { redirect, signal: controller.signal });
     if (!response.ok) {
       await cancelBody(response);
       return { ok: false, message: `HTTP ${response.status}` };
@@ -150,6 +154,56 @@ export async function downloadExtensionAsset(
     return {
       ok: false,
       error: extensionError('DOWNLOAD_FAILED', `Could not download extension "${entry.id}": ${response.message}.`),
+    };
+  }
+  return { ok: true, bytes: response.bytes };
+}
+
+export type ExtensionIconDownloadResult =
+  | { ok: true; bytes: Buffer }
+  | { ok: false; error: ExtensionError };
+
+/**
+ * Download the optional index icon from the extension's own GitHub repository.
+ * Redirects are rejected, the size is capped like the manifest icon and the
+ * bytes must start with the PNG signature. The page only ever receives a data URL.
+ */
+export async function downloadExtensionIcon(
+  entry: Pick<ExtensionIndexEntry, 'id' | 'iconUrl'>,
+  fetchImpl: FetchLike = fetch,
+): Promise<ExtensionIconDownloadResult> {
+  if (typeof entry.iconUrl !== 'string' || entry.iconUrl.length === 0) {
+    return {
+      ok: false,
+      error: extensionError('ASSET_MISSING', `Extension "${entry.id}" has no icon URL in the index.`),
+    };
+  }
+  const response = await fetchLimited(
+    entry.iconUrl,
+    EXTENSION_ICON_MAX_BYTES,
+    ICON_TIMEOUT_MS,
+    fetchImpl,
+    'error',
+  );
+  if (!response.ok) {
+    return {
+      ok: false,
+      error: extensionError(
+        'DOWNLOAD_FAILED',
+        `Could not download the icon for extension "${entry.id}": ${response.message}.`,
+      ),
+    };
+  }
+  if (
+    response.bytes.length < PNG_SIGNATURE.length ||
+    !response.bytes.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  ) {
+    return {
+      ok: false,
+      error: extensionError(
+        'DOWNLOAD_FAILED',
+        `The icon for extension "${entry.id}" is not a PNG image.`,
+      ),
     };
   }
   return { ok: true, bytes: response.bytes };

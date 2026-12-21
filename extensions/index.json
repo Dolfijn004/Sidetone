@@ -5,6 +5,7 @@
       "id": "sidetone-webhook",
       "name": "Webhook",
       "description": "Sends an HTTP request when a sound plays.",
+      "iconUrl": "https://raw.githubusercontent.com/Dolfijn004/sidetone-webhook/main/icon.png",
       "repo": "Dolfijn004/sidetone-webhook",
       "releaseTag": "v0.3.0",
       "asset": "sidetone-webhook-0.3.0.zip",

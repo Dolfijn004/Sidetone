@@ -65,6 +65,7 @@ const fixtureIcon = fixtureExtensionFile('icon.png');
 const fixtureZip = fixtureFile('sidetone-test-extension-0.1.0.zip');
 const testIndex = JSON.parse(fixtureFile('test-index.json').toString('utf8'));
 const testEntry = testIndex.extensions[0];
+const baseTestEntry = (({ iconUrl: _iconUrl, ...rest }) => rest)(testEntry);
 const testId = testEntry.id;
 const testReleaseUrl = extensionAssetUrl(testEntry);
 
@@ -1845,6 +1846,97 @@ test('extension details include the manifest, merged settings and the PNG icon a
   }
 });
 
+test('the index icon is downloaded as PNG, cached and missing or bad icons fail clearly', async () => {
+  const root = tempDir();
+  const iconUrlFor = (mode) =>
+    mode === 'ok' || mode === 'no-icon'
+      ? testEntry.iconUrl
+      : `https://raw.githubusercontent.com/Dolfijn004/sidetone-test-extension/main/icon-${mode}.png`;
+  const calls = [];
+  let mode = 'ok';
+  const fetchImpl = async (url, init) => {
+    const target = String(url);
+    calls.push({ url: target, init });
+    if (target === EXTENSION_INDEX_URL) {
+      const entry = mode === 'no-icon' ? baseTestEntry : { ...testEntry, iconUrl: iconUrlFor(mode) };
+      return jsonResponse({ schemaVersion: 1, extensions: [entry] });
+    }
+    if (target === iconUrlFor(mode)) {
+      if (mode === '404') return new Response('missing', { status: 404 });
+      if (mode === 'not-png') return new Response(Buffer.from('not a png'), { status: 200 });
+      if (mode === 'big') {
+        return new Response(Buffer.concat([fixtureIcon, Buffer.alloc(EXTENSION_ICON_MAX_BYTES)]), {
+          status: 200,
+        });
+      }
+      return new Response(fixtureIcon, { status: 200 });
+    }
+    return new Response('not found', { status: 404 });
+  };
+  const logs = [];
+  const manager = managerFor(root, fetchImpl, logs);
+  try {
+    await manager.start();
+    const invalid = await manager.getIcon('Bad Id');
+    assert.equal(invalid.ok, false);
+    assert.equal(invalid.error.code, 'EXTENSION_NOT_FOUND');
+    const missing = await manager.getIcon('sidetone-missing-extension');
+    assert.equal(missing.ok, false);
+    assert.equal(missing.error.code, 'EXTENSION_NOT_FOUND');
+    assert.match(missing.error.message, /not in the index/);
+    assert.equal(validateExtensionError(missing.error).ok, true);
+
+    assert.equal((await manager.listAvailable()).ok, true);
+    calls.length = 0;
+    const icon = await manager.getIcon(testId);
+    assert.equal(icon.ok, true, icon.ok ? '' : icon.error.message);
+    assert.match(icon.icon, /^data:image\/png;base64,/);
+    assert.deepEqual(
+      Buffer.from(icon.icon.slice('data:image/png;base64,'.length), 'base64'),
+      fixtureIcon,
+    );
+    assert.deepEqual(
+      calls.map((call) => call.url),
+      [testEntry.iconUrl],
+      'the cached index resolves the icon without another index fetch',
+    );
+    assert.equal(calls[0].init.redirect, 'error', 'the icon download rejects redirects');
+    const again = await manager.getIcon(testId);
+    assert.equal(again.ok, true);
+    assert.equal(again.icon, icon.icon);
+    assert.equal(calls.length, 1, 'the icon is cached in memory');
+
+    mode = 'no-icon';
+    assert.equal((await manager.listAvailable()).ok, true);
+    const noIcon = await manager.getIcon(testId);
+    assert.equal(noIcon.ok, false);
+    assert.equal(noIcon.error.code, 'ASSET_MISSING');
+    assert.match(noIcon.error.message, /no icon URL/);
+    assert.equal(validateExtensionError(noIcon.error).ok, true);
+
+    for (const [nextMode, pattern] of [
+      ['404', /HTTP 404/],
+      ['not-png', /not a PNG image/],
+      ['big', /larger than/],
+    ]) {
+      mode = nextMode;
+      assert.equal((await manager.listAvailable()).ok, true);
+      const failed = await manager.getIcon(testId);
+      assert.equal(failed.ok, false, nextMode);
+      assert.equal(failed.error.code, 'DOWNLOAD_FAILED');
+      assert.match(failed.error.message, pattern, nextMode);
+      assert.equal(validateExtensionError(failed.error).ok, true);
+    }
+    assert.equal(
+      logs.some((line) => line.includes('icon sidetone-test-extension failed')),
+      true,
+    );
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('test mode serves the test index and fixture zip locally without the network', async () => {
   assert.equal(isExtensionTestMode(['electron', '.', '--test-extensions'], {}, false), true);
   assert.equal(isExtensionTestMode(['electron', '.'], { SIDETONE_EXTENSIONS_TEST: '1' }, false), true);
@@ -1867,6 +1959,13 @@ test('test mode serves the test index and fixture zip locally without the networ
     const installed = await manager.install(testId);
     assert.equal(installed.ok, true, installed.ok ? '' : installed.error.message);
     assert.equal(installed.extension.id, testId);
+    const localIcon = await localFetch(testEntry.iconUrl);
+    assert.equal(localIcon.status, 200);
+    assert.deepEqual(Buffer.from(await localIcon.arrayBuffer()), fixtureIcon);
+    const icon = await manager.getIcon(testId);
+    assert.equal(icon.ok, true, icon.ok ? '' : icon.error.message);
+    assert.match(icon.icon, /^data:image\/png;base64,/);
+    assert.deepEqual(Buffer.from(icon.icon.slice('data:image/png;base64,'.length), 'base64'), fixtureIcon);
     const unknown = await localFetch('https://example.test/not-local.zip');
     assert.equal(unknown.status, 404, 'test mode never calls the real network');
   } finally {
@@ -2012,6 +2111,49 @@ test('a hanging onEnable or onDisable becomes a LOAD_FAILED error', async () => 
   }
 });
 
+function updateFetchFor(packages) {
+  const entries = new Map();
+  const assets = new Map();
+  const current = new Map();
+  for (const pkg of packages) {
+    const name = pkg.name ?? pkg.id;
+    for (const item of pkg.versions) {
+      const version = item.version;
+      const manifestOverrides = { id: pkg.id, name, version, ...(item.manifestOverrides ?? {}) };
+      const zip = buildPackage({ manifestOverrides, main: item.main });
+      const asset = `${pkg.id}-${version}.zip`;
+      const entry = {
+        ...baseTestEntry,
+        id: pkg.id,
+        name,
+        description: fixtureManifest.description,
+        releaseTag: `v${version}`,
+        asset,
+        sha256: sha256(zip),
+      };
+      entries.set(`${pkg.id}@${version}`, entry);
+      assets.set(extensionAssetUrl(entry), zip);
+    }
+    current.set(pkg.id, pkg.versions[0].version);
+  }
+  const fetchImpl = async (url) => {
+    const target = String(url);
+    if (target === EXTENSION_INDEX_URL) {
+      return jsonResponse({
+        schemaVersion: 1,
+        extensions: [...current.entries()].map(([id, version]) => entries.get(`${id}@${version}`)),
+      });
+    }
+    const zip = assets.get(target);
+    if (zip) return new Response(zip, { status: 200 });
+    return new Response('not found', { status: 404 });
+  };
+  fetchImpl.setVersion = (id, version) => {
+    current.set(id, version);
+  };
+  return fetchImpl;
+}
+
 function fetchForPackages(packages) {
   const entries = [];
   const assets = new Map();
@@ -2022,7 +2164,7 @@ function fetchForPackages(packages) {
     const zip = buildPackage({ manifestOverrides, main: pkg.main });
     const asset = `${pkg.id}-${version}.zip`;
     const entry = {
-      ...testEntry,
+      ...baseTestEntry,
       id: pkg.id,
       name,
       description: fixtureManifest.description,
@@ -2821,18 +2963,302 @@ test('a failed reinstall save restores the old files, record and running host', 
     const retried = await manager.install(testId);
     assert.equal(retried.ok, true, retried.ok ? '' : retried.error.message);
     assert.equal(retried.extension.version, '0.2.0');
-    assert.equal(retried.extension.enabled, false);
-    assert.equal(retried.extension.status, 'off');
+    assert.equal(retried.extension.enabled, true, 'the retry keeps the extension on');
+    assert.equal(retried.extension.status, 'ready');
     assert.equal(fs.readFileSync(path.join(extensionsDir(root), testId, 'main.mjs'), 'utf8'), v2Main);
     assert.deepEqual(fs.readdirSync(extensionsDir(root)), [testId], 'no backup folder is left after success');
-    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 }, 'reinstall leaves the new version off');
-    assert.equal((await manager.enable(testId)).ok, true);
     await captureLogs(async (lines) => {
       assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
       await waitForCondition(() => lines.some((line) => line.includes('[install-tx] v2 signal')), 'the new host signal');
     });
   } finally {
     fs.rmSync(tempPath, { recursive: true, force: true });
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an in-place update keeps an enabled extension on and runs the new version, while an off extension stays off', async () => {
+  const root = tempDir();
+  const logs = [];
+  const fetchImpl = updateFetchFor([
+    {
+      id: 'update-on-extension',
+      name: 'Update On Extension',
+      versions: [
+        {
+          version: '0.1.0',
+          main:
+            "export function onEnable() { console.log('[update-on] enable 0.1.0'); }\n" +
+            "export function onDisable() { console.log('[update-on] disable 0.1.0'); }\n" +
+            "export function onSignal() { return { result: 'old' }; }\n",
+        },
+        {
+          version: '0.2.0',
+          main:
+            "export function onEnable() { console.log('[update-on] enable 0.2.0'); }\n" +
+            "export function onDisable() { console.log('[update-on] disable 0.2.0'); }\n" +
+            "export function onSignal() { return { result: 'new' }; }\n",
+        },
+      ],
+    },
+    {
+      id: 'update-off-extension',
+      name: 'Update Off Extension',
+      versions: [
+        {
+          version: '0.1.0',
+          main: "export function onEnable() { console.log('[update-off] enable 0.1.0'); }\nexport function onSignal() { return true; }\n",
+        },
+        {
+          version: '0.2.0',
+          main: "export function onEnable() { console.log('[update-off] enable 0.2.0'); }\nexport function onSignal() { return true; }\n",
+        },
+      ],
+    },
+  ]);
+  const manager = managerFor(root, fetchImpl, logs);
+  try {
+    await manager.start();
+    assert.equal((await manager.install('update-on-extension')).ok, true);
+    assert.equal((await manager.install('update-off-extension')).ok, true);
+    const enabled = await manager.enable('update-on-extension');
+    assert.equal(enabled.ok, true);
+    const tested = await manager.testSignal('update-on-extension');
+    assert.equal(tested.ok, true);
+    const lastActivity = manager.listInstalled().find((entry) => entry.id === 'update-on-extension').lastActivity;
+    assert.equal(lastActivity.detail, 'old');
+
+    fetchImpl.setVersion('update-on-extension', '0.2.0');
+    fetchImpl.setVersion('update-off-extension', '0.2.0');
+    const captured = await captureLogs(async (lines) => {
+      const [onResult, offResult] = await Promise.all([
+        manager.install('update-on-extension'),
+        manager.install('update-off-extension'),
+      ]);
+      return { onResult, offResult, lines };
+    });
+    const { onResult, offResult } = captured.result;
+    assert.equal(onResult.ok, true, onResult.ok ? '' : onResult.error.message);
+    assert.equal(onResult.extension.version, '0.2.0');
+    assert.equal(onResult.extension.enabled, true);
+    assert.equal(onResult.extension.status, 'ready');
+    assert.equal('error' in onResult.extension, false);
+    assert.deepEqual(onResult.extension.lastActivity, lastActivity);
+    assert.equal(offResult.ok, true, offResult.ok ? '' : offResult.error.message);
+    assert.equal(offResult.extension.version, '0.2.0');
+    assert.equal(offResult.extension.enabled, false);
+    assert.equal(offResult.extension.status, 'off');
+    const consoleLines = captured.logs;
+    const stoppedAt = consoleLines.findIndex((line) => line.includes('[update-on] disable 0.1.0'));
+    const startedAt = consoleLines.findIndex((line) => line.includes('[update-on] enable 0.2.0'));
+    assert.ok(stoppedAt >= 0, 'the old version is stopped');
+    assert.ok(startedAt > stoppedAt, 'the new version starts right after the old one stops');
+    assert.equal(
+      consoleLines.some((line) => line.includes('[update-off] enable 0.2.0')),
+      false,
+      'an extension that was off is never started',
+    );
+
+    const onRecord = manager.listInstalled().find((entry) => entry.id === 'update-on-extension');
+    const offRecord = manager.listInstalled().find((entry) => entry.id === 'update-off-extension');
+    assert.equal(onRecord.enabled, true);
+    assert.equal(onRecord.status, 'ready');
+    assert.equal(offRecord.enabled, false);
+    assert.equal(offRecord.status, 'off');
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions.find((entry) => entry.id === 'update-on-extension').enabled, true);
+    assert.equal(disk.extensions.find((entry) => entry.id === 'update-on-extension').version, '0.2.0');
+    assert.equal(disk.extensions.find((entry) => entry.id === 'update-off-extension').enabled, false);
+    assert.equal(disk.extensions.find((entry) => entry.id === 'update-off-extension').version, '0.2.0');
+    assert.deepEqual(
+      fs.readdirSync(extensionsDir(root)).sort(),
+      ['update-off-extension', 'update-on-extension'],
+      'no staging or backup folder is left',
+    );
+
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+    const retested = await manager.testSignal('update-on-extension');
+    assert.equal(retested.ok, true);
+    assert.equal(retested.extension.lastActivity.detail, 'new', 'the new version handles signals');
+    const offTest = await manager.testSignal('update-off-extension');
+    assert.equal(offTest.ok, false, 'an off extension stays inactive');
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an update whose new version cannot start shows a clear error and restores the old version running', async () => {
+  const root = tempDir();
+  const id = 'update-rollback-extension';
+  const logs = [];
+  const shared = {
+    settings: {
+      type: 'object',
+      properties: { note: { type: 'string', default: 'kept' } },
+      additionalProperties: false,
+    },
+    soundSettings: {
+      type: 'object',
+      properties: { label: { type: 'string', default: 'hello' } },
+      additionalProperties: false,
+    },
+    secrets: [{ name: 'token', title: 'Token' }],
+  };
+  const fetchImpl = updateFetchFor([
+    {
+      id,
+      name: 'Update Rollback Extension',
+      versions: [
+        {
+          version: '0.1.0',
+          main:
+            "export function onEnable(context) { context.log('enabled 0.1.0'); }\n" +
+            "export function onDisable() { console.log('[rollback] disable 0.1.0'); }\n" +
+            "export function onSignal() { return { result: 'old-ok' }; }\n",
+          manifestOverrides: shared,
+        },
+        {
+          version: '0.2.0',
+          main:
+            "export function onEnable() { throw new Error('new version exploded'); }\n" +
+            'export function onSignal() { return true; }\n',
+          manifestOverrides: shared,
+        },
+      ],
+    },
+  ]);
+  const fake = fakeSecretCipher();
+  const manager = managerFor(root, fetchImpl, logs, { secretCipher: fake.cipher });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    assert.equal((await manager.saveSettings(id, { note: 'custom' })).ok, true);
+    assert.equal((await manager.saveSecret(id, 'token', 'secret-value')).ok, true);
+    assert.equal((await manager.saveChoice(id, 'sound-1', { label: 'chosen' })).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true);
+    const initialTest = await manager.testSignal(id);
+    assert.equal(initialTest.ok, true);
+    assert.equal(initialTest.extension.lastActivity.detail, 'old-ok');
+    const before = manager.listInstalled()[0];
+
+    fetchImpl.setVersion(id, '0.2.0');
+    const failed = await manager.install(id);
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'LOAD_FAILED');
+    assert.match(failed.error.message, /version 0\.2\.0 could not start after the update/);
+    assert.match(failed.error.message, /new version exploded/);
+    assert.match(failed.error.message, /rolled back to version 0\.1\.0/);
+    assert.match(failed.error.message, /previous version is running again/);
+    assert.equal(validateExtensionError(failed.error).ok, true);
+    assert.ok(failed.extension);
+    assert.equal(failed.extension.version, '0.1.0');
+    assert.equal(failed.extension.enabled, true);
+    assert.equal(failed.extension.status, 'ready');
+    assert.equal('error' in failed.extension, false);
+    assert.deepEqual(failed.extension.settings, before.settings);
+    assert.deepEqual(failed.extension.choices, before.choices);
+    assert.deepEqual(failed.extension.lastActivity, before.lastActivity);
+
+    const installed = manager.listInstalled()[0];
+    assert.equal(installed.version, '0.1.0');
+    assert.equal(installed.enabled, true);
+    assert.equal(installed.status, 'ready');
+    assert.deepEqual(installed.settings, { note: 'custom' });
+    assert.deepEqual(installed.choices, { 'sound-1': { label: 'chosen' } });
+    const manifestOnDisk = JSON.parse(
+      fs.readFileSync(path.join(extensionsDir(root), id, 'sidetone-extension.json'), 'utf8'),
+    );
+    assert.equal(manifestOnDisk.version, '0.1.0');
+    assert.deepEqual(fs.readdirSync(extensionsDir(root)), [id], 'no staging or backup folder is left');
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].version, '0.1.0');
+    assert.equal(disk.extensions[0].enabled, true);
+    assert.equal(disk.extensions[0].status, 'ready');
+    const details = await manager.getDetails(id);
+    assert.equal(details.ok, true);
+    assert.equal(details.secrets[0].configured, true);
+    const stored = JSON.parse(fs.readFileSync(extensionSecretsFilePath(root), 'utf8')).extensions[id].token;
+    assert.equal(fake.cipher.decrypt(Buffer.from(stored.value, 'base64')), 'secret-value');
+    const retested = await manager.testSignal(id);
+    assert.equal(retested.ok, true);
+    assert.equal(
+      retested.extension.lastActivity.detail,
+      'old-ok',
+      'the restored old host handles signals again',
+    );
+    assert.equal(
+      logs.some((line) => line.includes('[extensions] enable ' + id + ' failed')),
+      true,
+    );
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('when the old version also cannot start again, the update error names both failures and marks Error/off', async () => {
+  const root = tempDir();
+  const id = 'update-double-fail-extension';
+  const fetchImpl = updateFetchFor([
+    {
+      id,
+      name: 'Update Double Fail Extension',
+      versions: [
+        {
+          version: '0.1.0',
+          main:
+            "export function onEnable() { if (globalThis.__sidetoneOldUpdateFails) throw new Error('old version also broke'); }\n" +
+            'export function onSignal() { return true; }\n',
+        },
+        {
+          version: '0.2.0',
+          main:
+            "export function onEnable() { throw new Error('new version broke'); }\n" +
+            'export function onSignal() { return true; }\n',
+        },
+      ],
+    },
+  ]);
+  const manager = managerFor(root, fetchImpl);
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    assert.equal((await manager.enable(id)).ok, true);
+    fetchImpl.setVersion(id, '0.2.0');
+    globalThis.__sidetoneOldUpdateFails = true;
+    let failed;
+    try {
+      failed = await manager.install(id);
+    } finally {
+      delete globalThis.__sidetoneOldUpdateFails;
+    }
+    assert.equal(failed.ok, false);
+    assert.match(failed.error.message, /version 0\.2\.0 could not start after the update/);
+    assert.match(failed.error.message, /new version broke/);
+    assert.match(failed.error.message, /rolled back to version 0\.1\.0, but that version could not start again/);
+    assert.match(failed.error.message, /old version also broke/);
+    assert.equal(validateExtensionError(failed.error).ok, true);
+    assert.ok(failed.extension);
+    assert.equal(failed.extension.version, '0.1.0');
+    assert.equal(failed.extension.enabled, false);
+    assert.equal(failed.extension.status, 'error');
+    assert.deepEqual(failed.extension.error, failed.error);
+    const installed = manager.listInstalled()[0];
+    assert.equal(installed.version, '0.1.0');
+    assert.equal(installed.enabled, false);
+    assert.equal(installed.status, 'error');
+    assert.deepEqual(installed.error, failed.error);
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].version, '0.1.0');
+    assert.equal(disk.extensions[0].enabled, false);
+    assert.equal(disk.extensions[0].status, 'error');
+    assert.deepEqual(disk.extensions[0].error, failed.error);
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 });
+  } finally {
+    delete globalThis.__sidetoneOldUpdateFails;
     await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -3175,7 +3601,7 @@ test('an extension update prunes undeclared secrets, restores them on failure an
   const v1Zip = makeZip('0.1.0', declarations);
   const v2Zip = makeZip('0.2.0', [declarations[0]]);
   const makeEntry = (version, zip) => ({
-    ...testEntry,
+    ...baseTestEntry,
     id,
     name: 'Secret Update Extension',
     description: fixtureManifest.description,
@@ -3568,7 +3994,7 @@ export function onSignal() { return { result: 'sent, 200' }; }
     main: newMain,
   });
   const entryFor = (zip, version) => ({
-    ...testEntry,
+    ...baseTestEntry,
     id: 'migrate-extension',
     name: 'Migrate Extension',
     releaseTag: `v${version}`,
@@ -3657,7 +4083,7 @@ test('a failed secret migration refuses the update and keeps the old version run
     main: newMain,
   });
   const entryFor = (zip, version) => ({
-    ...testEntry,
+    ...baseTestEntry,
     id: 'migrate-fail-extension',
     name: 'Migrate Fail Extension',
     releaseTag: `v${version}`,

@@ -140,6 +140,8 @@ export type ExtensionIndexEntry = {
   asset: string;
   /** SHA-256 of the exact zip bytes, 64 lowercase hex characters. */
   sha256: string;
+  /** Optional HTTPS URL of a PNG icon in the extension's own GitHub repository. */
+  iconUrl?: string;
 };
 
 export type ExtensionIndex = {
@@ -201,6 +203,10 @@ export type ExtensionsFile = {
 export type ExtensionIndexResult =
   | { ok: true; extensions: ExtensionIndexEntry[] }
   | { ok: false; extensions: []; error: ExtensionError };
+
+export type ExtensionIconResult =
+  | { ok: true; icon: string }
+  | { ok: false; error: ExtensionError };
 
 export type ExtensionActionResult =
   | { ok: true; extension: InstalledExtension }
@@ -467,6 +473,43 @@ function isZipAsset(value: unknown): value is string {
   );
 }
 
+/**
+ * An index icon URL must point at a PNG in the same GitHub repository as the extension.
+ * Only the fixed raw host is accepted, with no query, redirects, credentials or dot segments.
+ */
+function isExtensionIconUrl(value: unknown, repo: unknown): boolean {
+  if (typeof value !== 'string' || value.length > 400) return false;
+  if (!isRepo(repo)) return false;
+  if (value.includes('\\') || /[\u0000-\u001f\u007f\s]/.test(value)) return false;
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return false;
+  }
+  if (url.protocol !== 'https:' || url.hostname !== 'raw.githubusercontent.com') return false;
+  if (url.port || url.username || url.password || url.search || url.hash) return false;
+  if (url.href !== value) return false;
+  const parts = url.pathname.split('/').slice(1);
+  if (parts.length < 4) return false;
+  if (
+    parts.some(
+      (part) =>
+        !part ||
+        part === '.' ||
+        part === '..' ||
+        !/^[A-Za-z0-9._-]+$/.test(part),
+    )
+  ) {
+    return false;
+  }
+  const [owner, name] = repo.split('/');
+  if (parts[0].toLowerCase() !== (owner ?? '').toLowerCase()) return false;
+  if (parts[1].toLowerCase() !== (name ?? '').toLowerCase()) return false;
+  const fileName = parts[parts.length - 1];
+  return fileName.toLowerCase().endsWith('.png') && fileName.length > 4;
+}
+
 function failed<T>(errors: string[]): ValidationResult<T> {
   return { ok: false, errors };
 }
@@ -642,7 +685,7 @@ export function validateExtensionIndex(value: unknown): ValidationResult<Extensi
         errors.push(`${path} must be an object`);
         return;
       }
-      rejectUnknown(entry, ['id', 'name', 'description', 'repo', 'releaseTag', 'asset', 'sha256'], path, errors);
+      rejectUnknown(entry, ['id', 'name', 'description', 'repo', 'releaseTag', 'asset', 'sha256', 'iconUrl'], path, errors);
       if (!isExtensionId(entry.id)) {
         errors.push(`${path}.id must be lowercase letters and digits with single hyphens (at most 64 characters)`);
       } else if (ids.has(entry.id)) {
@@ -671,6 +714,11 @@ export function validateExtensionIndex(value: unknown): ValidationResult<Extensi
       }
       if (!isSha256(entry.sha256)) {
         errors.push(`${path}.sha256 must be 64 lowercase hex characters`);
+      }
+      if ('iconUrl' in entry && !isExtensionIconUrl(entry.iconUrl, entry.repo)) {
+        errors.push(
+          `${path}.iconUrl must be an HTTPS URL to a .png file in the extension's own GitHub repository`,
+        );
       }
     });
   }

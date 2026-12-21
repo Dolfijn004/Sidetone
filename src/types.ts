@@ -2,6 +2,7 @@ import type { Library, Settings, Sound } from './shared/helpers.js';
 import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
+  ExtensionIconResult,
   ExtensionIndexResult,
   ExtensionLogClearResult,
   ExtensionLogResult,
@@ -314,6 +315,8 @@ export interface Api {
   listInstalledExtensions(): Promise<InstalledExtension[]>;
   getExtensionStoreWarning(): Promise<string | null>;
   getExtensionDetails(id: string): Promise<ExtensionDetailsResult>;
+  /** Downloads the index icon of an extension as a PNG data URL. */
+  getExtensionIcon(id: string): Promise<ExtensionIconResult>;
   installExtension(id: string): Promise<ExtensionActionResult>;
   enableExtension(id: string): Promise<ExtensionActionResult>;
   disableExtension(id: string): Promise<ExtensionActionResult>;

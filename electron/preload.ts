@@ -10,6 +10,7 @@ const api = {
   listInstalledExtensions: () => ipcRenderer.invoke('extensions:listInstalled'),
   getExtensionStoreWarning: () => ipcRenderer.invoke('extensions:storeWarning'),
   getExtensionDetails: (id: string) => ipcRenderer.invoke('extensions:details', id),
+  getExtensionIcon: (id: string) => ipcRenderer.invoke('extensions:icon', id),
   installExtension: (id: string) => ipcRenderer.invoke('extensions:install', id),
   enableExtension: (id: string) => ipcRenderer.invoke('extensions:enable', id),
   disableExtension: (id: string) => ipcRenderer.invoke('extensions:disable', id),

@@ -13,6 +13,8 @@ import {
   type ExtensionActionResult,
   type ExtensionDetailsResult,
   type ExtensionError,
+  type ExtensionIconResult,
+  type ExtensionIndexEntry,
   type ExtensionIndexResult,
   type ExtensionLastActivity,
   type ExtensionLogClearResult,
@@ -35,7 +37,12 @@ import {
   extensionSettingsForHost,
   validateExtensionSettings,
 } from '../src/shared/extension-settings.js';
-import { downloadExtensionAsset, fetchExtensionIndex, type FetchLike } from './extensions-index.js';
+import {
+  downloadExtensionAsset,
+  downloadExtensionIcon,
+  fetchExtensionIndex,
+  type FetchLike,
+} from './extensions-index.js';
 import { installExtensionPackage, readInstalledExtension } from './extensions-package.js';
 import { createExtensionHost, type ExtensionHostResult } from './extensions-host.js';
 import { createActivityPause, withTimeout } from './extensions-timeout.js';
@@ -88,6 +95,8 @@ export type ExtensionsManager = {
   storeWarning(): string | null;
   /** Read the installed manifest and icon for the detail page. */
   getDetails(id: string): Promise<ExtensionDetailsResult>;
+  /** Download the optional index icon for an extension and return it as a PNG data URL. */
+  getIcon(id: string): Promise<ExtensionIconResult>;
   /** Read the installed panel HTML file, or null when the extension has no panel. */
   panelHtml(id: string): Promise<string | null>;
   install(id: string): Promise<ExtensionActionResult>;
@@ -225,6 +234,9 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
   let writeChain: Promise<void> = Promise.resolve();
   let startPromise: Promise<void> | null = null;
   let storeWarning: string | null = null;
+  // Last successful index read, so icon lookup needs no extra index fetch.
+  let lastIndexEntries: ExtensionIndexEntry[] | null = null;
+  const iconCache = new Map<string, { url: string; dataUrl: string }>();
 
   function runExclusive<T>(task: () => Promise<T>): Promise<T> {
     const next = queue.then(task, task);
@@ -558,6 +570,33 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     else delete record.error;
   }
 
+  function updateStartError(id: string, version: string, failure: ExtensionError): ExtensionError {
+    const reason = failure.message.replace(/\.+$/, '');
+    return extensionError(
+      failure.code,
+      `Extension "${id}" version ${version} could not start after the update: ${reason}.`,
+      failure.recoverable,
+    );
+  }
+
+  function updateActivationError(
+    id: string,
+    oldVersion: string,
+    newVersion: string,
+    failure: ExtensionError,
+    oldFailure: ExtensionError | null,
+  ): ExtensionError {
+    const reason = failure.message.replace(/\.+$/, '');
+    const tail = oldFailure
+      ? `The update was rolled back to version ${oldVersion}, but that version could not start again: ${oldFailure.message.replace(/\.+$/, '')}.`
+      : `The update was rolled back to version ${oldVersion}, and the previous version is running again.`;
+    return extensionError(
+      failure.code,
+      `Extension "${id}" version ${newVersion} could not start after the update: ${reason}. ${tail}`,
+      failure.recoverable,
+    );
+  }
+
   async function installInner(rawId: string): Promise<ExtensionActionResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -568,6 +607,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       log(`[extensions] index unavailable: ${index.error.message}`);
       return { ok: false, error: index.error };
     }
+    lastIndexEntries = index.extensions;
     const entry = index.extensions.find((item) => item.id === id);
     if (!entry) {
       return notFound(`Extension "${id}" is not in the index.`);
@@ -583,7 +623,12 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     const previousSecrets = secretStore.snapshotExtension(id);
     const hadTopChoices = Object.prototype.hasOwnProperty.call(file.choicesByExtensionId, id);
     const previousTopChoices = hadTopChoices ? cloneChoices(file.choicesByExtensionId[id]) : null;
+    const wasEnabled = previous?.enabled === true;
     let secretsTouched = false;
+    let stoppedOldHost = false;
+    let newHostStarted = false;
+    let attemptedVersion: string | null = null;
+    let activationFailure: ExtensionError | null = null;
 
     const restoreInstallState = (): void => {
       if (previousIndex >= 0 && previous) file.extensions[previousIndex] = previous;
@@ -600,6 +645,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       extensionsRoot: rootDir,
       commit: async (info) => {
         manifests.set(id, info.manifest);
+        attemptedVersion = info.manifest.version;
         const record: InstalledExtension = {
           id,
           name: info.manifest.name,
@@ -639,7 +685,30 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         } catch (err) {
           return secretError(err, `Could not update the secrets for extension "${id}"`);
         }
-        return saveState();
+        // The old module kept running while the files were swapped. Stop it,
+        // then start the new version at once when the extension was on before.
+        stoppedOldHost = true;
+        const stoppedOld = await host.disable(id);
+        if (!stoppedOld.ok) log(`[extensions] ${stoppedOld.error.message}`);
+        if (wasEnabled) {
+          const outcome = await activateRecordFromDisk(record);
+          applyActivation(record, outcome);
+          if (outcome.error) {
+            activationFailure = copyError(outcome.error);
+            return updateStartError(id, record.version, outcome.error);
+          }
+          newHostStarted = true;
+        }
+        const saveError = await saveState();
+        if (saveError) {
+          if (newHostStarted) {
+            const stoppedNew = await host.disable(id);
+            if (!stoppedNew.ok) log(`[extensions] ${stoppedNew.error.message}`);
+            newHostStarted = false;
+          }
+          return saveError;
+        }
+        return null;
       },
     });
     if (!installed.ok) {
@@ -652,14 +721,59 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       }
       // The package hook rolled the files back; restore the in-memory state too.
       restoreInstallState();
-      log(`[extensions] install ${id} failed: ${installed.error.message}`);
-      return { ok: false, error: installed.error };
+      const restored = findRecord(id);
+      let finalError = installed.error;
+      if (stoppedOldHost && wasEnabled && restored) {
+        // The update stopped the old host. Start the previous version again so
+        // a failed update never leaves a working extension broken.
+        const outcome = await activateRecordFromDisk(restored);
+        applyActivation(restored, outcome);
+        const oldRestartError = outcome.error ? copyError(outcome.error) : null;
+        if (!oldRestartError && outcome.status !== 'needs_setup' && previous?.error) {
+          restored.error = copyError(previous.error);
+        }
+        if (activationFailure) {
+          finalError = updateActivationError(
+            id,
+            previous?.version ?? '0.0.0',
+            attemptedVersion ?? 'new',
+            activationFailure,
+            oldRestartError,
+          );
+        } else if (oldRestartError) {
+          const base = installed.error.message.replace(/\.+$/, '');
+          finalError = extensionError(
+            oldRestartError.code,
+            `${base}. The previous version ${previous?.version ?? ''} could not start again: ${oldRestartError.message.replace(/\.+$/, '')}.`,
+            oldRestartError.recoverable,
+          );
+        }
+        if (oldRestartError) {
+          restored.enabled = false;
+          restored.status = 'error';
+          restored.error = copyError(finalError);
+        }
+        const restoreSaveError = await saveState();
+        if (restoreSaveError) {
+          log(`[extensions] could not save the restored state for ${id}: ${restoreSaveError.message}`);
+        }
+      } else if (activationFailure) {
+        finalError = updateActivationError(
+          id,
+          previous?.version ?? '0.0.0',
+          attemptedVersion ?? 'new',
+          activationFailure,
+          null,
+        );
+      }
+      log(`[extensions] install ${id} failed: ${finalError.message}`);
+      return {
+        ok: false,
+        ...(restored ? { extension: cloneInstalledExtension(restored) } : {}),
+        error: finalError,
+      };
     }
 
-    // Reinstalling always leaves the extension off. The old module kept running
-    // while the files and state were swapped, so a failed save never stopped it.
-    const stopped = await host.disable(id);
-    if (!stopped.ok) log(`[extensions] ${stopped.error.message}`);
     const record = findRecord(id);
     if (!record) {
       return {
@@ -1260,6 +1374,48 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return { ok: true, extension: cloneInstalledExtension(record) };
   }
 
+  async function getIconInner(rawId: unknown): Promise<ExtensionIconResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return {
+        ok: false,
+        error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.'),
+      };
+    }
+    let entry = lastIndexEntries?.find((item) => item.id === id);
+    if (!entry) {
+      const index = await fetchExtensionIndex(fetchImpl);
+      if (!index.ok) {
+        log(`[extensions] index unavailable: ${index.error.message}`);
+        return { ok: false, error: index.error };
+      }
+      lastIndexEntries = index.extensions;
+      entry = index.extensions.find((item) => item.id === id);
+    }
+    if (!entry) {
+      return {
+        ok: false,
+        error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not in the index.`),
+      };
+    }
+    if (!entry.iconUrl) {
+      return {
+        ok: false,
+        error: extensionError('ASSET_MISSING', `Extension "${id}" has no icon URL in the index.`),
+      };
+    }
+    const cached = iconCache.get(id);
+    if (cached && cached.url === entry.iconUrl) return { ok: true, icon: cached.dataUrl };
+    const download = await downloadExtensionIcon(entry, fetchImpl);
+    if (!download.ok) {
+      log(`[extensions] icon ${id} failed: ${download.error.message}`);
+      return { ok: false, error: download.error };
+    }
+    const dataUrl = `data:image/png;base64,${download.bytes.toString('base64')}`;
+    iconCache.set(id, { url: entry.iconUrl, dataUrl });
+    return { ok: true, icon: dataUrl };
+  }
+
   function getLogInner(rawId: unknown): ExtensionLogResult {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -1413,11 +1569,13 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     async listAvailable() {
       const result = await fetchExtensionIndex(fetchImpl);
       if (!result.ok) log(`[extensions] index unavailable: ${result.error.message}`);
+      else lastIndexEntries = result.extensions;
       return result;
     },
     listInstalled: () => file.extensions.map(cloneInstalledExtension),
     storeWarning: () => storeWarning,
     getDetails: (id) => details(id),
+    getIcon: (id) => getIconInner(id),
     panelHtml: (id) => panelHtmlInner(id),
     install: (id) => runExclusive(() => installInner(id)),
     enable: (id) => runExclusive(() => enableInner(id)),
