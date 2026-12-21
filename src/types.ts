@@ -42,6 +42,17 @@ export type UpdateState = {
   releasePage?: string;
 };
 
+/** One release's notes, bundled from release-notes/v<version>.md. */
+export type ReleaseNote = { version: string; notes: string };
+
+/** Release notes for the What's new window, newest first. */
+export type WhatsNewInfo = {
+  currentVersion: string;
+  releases: ReleaseNote[];
+  /** True once after an app update, when the window should open by itself. */
+  showAfterUpdate: boolean;
+};
+
 export type CableInstallResult = { ok: boolean; message: string };
 
 /** One audio device as the renderer sees it, for the diagnostics report. */
@@ -396,6 +407,8 @@ export interface Api {
   downloadUpdate(): Promise<void>;
   installUpdate(): Promise<void>;
   onUpdateState(cb: (state: UpdateState) => void): void;
+  /** Release notes bundled with this build, and whether to open them once after an update. */
+  getWhatsNew(): Promise<WhatsNewInfo>;
   listBackups(): Promise<BackupInfo[]>;
   restoreBackup(path: string): Promise<ProfileRestoreResult>;
   openBackupsFolder(): Promise<void>;

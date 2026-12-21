@@ -337,7 +337,8 @@
                   </div>
                   <span class="aboutName">Sidetone by Dolfijn</span>
                   <span class="hint"><span id="platformLine">Windows 10/11 64-bit</span> · <span class="appVersion">v1.1.0</span></span>
-                  <div class="row">
+                  <div class="row wrapRow">
+                    <button id="btnWhatsNew" class="btn ghost small" type="button" title="Read what changed in each version">📖 What's new</button>
                     <button id="btnSource" class="btn ghost small" title="Open the Sidetone source code on GitHub">Source code ↗</button>
                   </div>
                 </section>
@@ -689,6 +690,27 @@
           <span class="addChoiceArrow">›</span>
         </button>
         <span class="hint addHint">You can also drag audio files or a .sbpack file onto the window.</span>
+      </div>
+    </dialog>
+
+    <dialog id="whatsNewDialog" class="whatsNewDialog" aria-labelledby="whatsNewTitle">
+      <div class="whatsNewHead">
+        <div class="whatsNewHeadCopy">
+          <span id="whatsNewKicker" class="whatsNewKicker">Release notes</span>
+          <h2 id="whatsNewTitle">What's new</h2>
+          <p id="whatsNewSubtitle" class="hint">Read what changed in each Sidetone version.</p>
+        </div>
+        <button id="btnWhatsNewClose" class="iconBtn" type="button" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div class="whatsNewPicker">
+        <label for="whatsNewVersion">Version</label>
+        <select id="whatsNewVersion" class="edSelect"></select>
+      </div>
+      <div class="addRule"></div>
+      <div id="whatsNewBody" class="whatsNewBody" tabindex="0"></div>
+      <div class="whatsNewFoot">
+        <span id="whatsNewHint" class="hint">Choose a version to read its notes.</span>
+        <button id="btnWhatsNewDone" class="btn primary" type="button">Close</button>
       </div>
     </dialog>
 

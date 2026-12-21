@@ -60,6 +60,9 @@ a commercial certificate.
 - **Desktop behavior** — close to tray, Start with Windows (start at login on Linux), and
   in-app updates from 1.0.1 onward. The installer and the AppImage update themselves; a
   distro package names the command for its package manager.
+- **What's new** — the **📖 What's new** button under **Settings → About** opens the
+  release notes for the current version and older versions. After an update, Sidetone
+  opens the notes for the new version once.
 
 ## Install
 

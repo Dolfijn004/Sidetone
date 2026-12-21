@@ -16,6 +16,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import { isWindows, setLinuxAutostart } from './linux.js';
 import { createUpdater, type UpdateState } from './updater.js';
+import { createWhatsNew, hasExistingAppData } from './whats-new.js';
 import { moveDataFolder, renameLogFiles, type MoveResult } from './data-move.js';
 import { createDeck } from './deck.js';
 import {
@@ -674,6 +675,7 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
 
+    const hadExistingAppData = hasExistingAppData(app.getPath('userData'));
     ensureDirs();
     loadLibrary();
     applyLoginItem();
@@ -696,6 +698,14 @@ if (!app.requestSingleInstanceLock()) {
     });
     updaterStateReader = updater.getState;
     updater.registerIpc();
+    const whatsNew = createWhatsNew({
+      userData: app.getPath('userData'),
+      releasesDir: path.join(app.getAppPath(), 'dist', 'release-notes'),
+      currentVersion: app.getVersion(),
+      hadExistingInstall: hadExistingAppData,
+      log,
+    });
+    whatsNew.registerIpc();
     await ensureLinuxSink();
     setDeck(
       createDeck({
