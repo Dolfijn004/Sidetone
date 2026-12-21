@@ -1504,9 +1504,11 @@ function buildPanelSection(id: string, entry: InstalledExtension): HTMLElement {
     const target = iframe.contentWindow;
     if (target) target.postMessage(payload.message, '*');
   });
+  void window.api.setExtensionPanelOpen(id, true).catch(() => undefined);
   panelCleanup = () => {
     window.removeEventListener('message', relay);
     stopListening();
+    void window.api.setExtensionPanelOpen(id, false).catch(() => undefined);
   };
   section.append(iframe);
   return section;

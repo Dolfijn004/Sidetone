@@ -65,6 +65,7 @@ const backend = {
   testSoundCalls: [],
   panelCalls: [],
   panelListeners: [],
+  panelOpenCalls: [],
   secretSaveCalls: [],
   secretClearCalls: [],
   clearDataCalls: [],
@@ -408,6 +409,9 @@ const dom = installAppDom({
       backend.panelCalls.push({ id, message });
       return { ok: true };
     },
+    setExtensionPanelOpen: async (id, open) => {
+      backend.panelOpenCalls.push({ id, open });
+    },
     onExtensionPanelMessage: (cb) => {
       backend.panelListeners.push(cb);
       return () => {
@@ -448,6 +452,7 @@ function resetBackend() {
   backend.testSoundCalls.length = 0;
   backend.panelCalls.length = 0;
   backend.panelListeners.length = 0;
+  backend.panelOpenCalls.length = 0;
   backend.secretSaveCalls.length = 0;
   backend.secretClearCalls.length = 0;
   backend.clearDataCalls.length = 0;
@@ -2131,6 +2136,7 @@ test('a panel renders in a sandboxed frame and relays messages both ways', async
   assert.equal(iframe.getAttribute('sandbox'), 'allow-scripts', 'the frame has no same-origin access');
   assert.equal(iframe.getAttribute('src'), `sidetone-panel://${testId}/panel.html`);
   assert.equal(iframe.getAttribute('referrerpolicy'), 'no-referrer');
+  assert.deepEqual(backend.panelOpenCalls, [{ id: testId, open: true }], 'the dialog tells main the panel is open');
 
   const posted = [];
   iframe.contentWindow = { postMessage: (message, target) => posted.push({ message, target }) };
@@ -2151,6 +2157,14 @@ test('a panel renders in a sandboxed frame and relays messages both ways', async
 
   extensions.closeExtensionDetail();
   assert.equal(backend.panelListeners.length, 0, 'closing the detail view unsubscribes the panel listener');
+  assert.deepEqual(
+    backend.panelOpenCalls,
+    [
+      { id: testId, open: true },
+      { id: testId, open: false },
+    ],
+    'closing the detail view tells main the panel is closed',
+  );
   dom.window.dispatch('message', {
     source: iframe.contentWindow,
     data: { type: 'late', payload: {} },

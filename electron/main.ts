@@ -56,7 +56,8 @@ import {
   localExtensionFixturesDir,
 } from './extensions-dev.js';
 import { registerExtensionsIpc } from './ipc-extensions.js';
-import { extensionPanelResponse } from './extensions-panel.js';
+import { extensionPanelResponse, isAllowedPanelFrameNavigation } from './extensions-panel.js';
+import { isAllowedAppPermission } from './permissions.js';
 import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 
@@ -93,9 +94,6 @@ if (!profileOverride) {
 }
 
 
-
-/** The only permissions the page may use: microphone, speaker picker and screen capture. */
-const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'speaker-selection', 'display-capture']);
 
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -510,6 +508,22 @@ function createWindow(): void {
       log('[navigation] blocked navigation away from the app');
     }
   });
+  created.webContents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) return;
+    const frame = event.frame;
+    if (!frame) {
+      event.preventDefault();
+      log(`[navigation] blocked frame navigation from (unknown) to ${event.url}`);
+      return;
+    }
+    const current = frame.url ?? '';
+    if (isAllowedPanelFrameNavigation(current, event.url)) return;
+    event.preventDefault();
+    log(`[navigation] blocked frame navigation from ${current || '(empty)'} to ${event.url}`);
+  });
+  created.webContents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) extensionManager?.clearPanelOpen();
+  });
 
   setWin(created);
   created.once('ready-to-show', () => getWin()?.show());
@@ -717,12 +731,31 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
 
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-      callback(ALLOWED_PERMISSIONS.has(String(permission)));
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+      const win = getWin();
+      const fromAppWindow = !!win && !win.isDestroyed() && wc === win.webContents;
+      callback(
+        fromAppWindow &&
+          isAllowedAppPermission({
+            permission: String(permission),
+            isMainFrame: details?.isMainFrame === true,
+            requestingUrl: details?.requestingUrl,
+          }),
+      );
     });
-    session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
-      ALLOWED_PERMISSIONS.has(String(permission)),
-    );
+    session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+      const win = getWin();
+      const fromAppWindow = !!win && !win.isDestroyed() && wc === win.webContents;
+      return (
+        fromAppWindow &&
+        isAllowedAppPermission({
+          permission: String(permission),
+          isMainFrame: details?.isMainFrame === true,
+          requestingUrl: details?.requestingUrl,
+          requestingOrigin,
+        })
+      );
+    });
 
     // Windows loopback: "System audio" records what the computer plays. The
     // handler picks the primary screen because only its audio is used.
@@ -759,8 +792,12 @@ if (!app.requestSingleInstanceLock()) {
       userData: app.getPath('userData'),
       log,
       secretCipher: createSafeStorageCipher(safeStorage),
-      sendPanelMessage: (id, message) =>
-        getWin()?.webContents.send('extensions:panelMessage', { id, message }),
+      sendPanelMessage: (id, message) => {
+        const win = getWin();
+        if (!win || win.isDestroyed()) return false;
+        win.webContents.send('extensions:panelMessage', { id, message });
+        return true;
+      },
       ...(extensionFetch ? { fetchImpl: extensionFetch } : {}),
     });
     extensionManager = manager;

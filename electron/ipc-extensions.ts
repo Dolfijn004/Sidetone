@@ -87,4 +87,7 @@ export function registerExtensionsIpc(manager: ExtensionsManager): void {
   handleTrusted('extensions:panelMessage', (id: unknown, message: unknown) =>
     manager.sendPanelMessage(typeof id === 'string' ? id : '', message),
   );
+  handleTrusted('extensions:panelOpen', (id: unknown, open: unknown) =>
+    manager.setPanelOpen(typeof id === 'string' ? id : '', open === true),
+  );
 }

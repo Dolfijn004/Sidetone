@@ -32,6 +32,8 @@ const api = {
       : ipcRenderer.invoke('extensions:testSignal', id, soundId),
   sendExtensionPanelMessage: (id: string, message: unknown) =>
     ipcRenderer.invoke('extensions:panelMessage', id, message),
+  setExtensionPanelOpen: (id: string, open: boolean) =>
+    ipcRenderer.invoke('extensions:panelOpen', id, open === true),
   onExtensionPanelMessage: (cb: (payload: { id: string; message: unknown }) => void) => {
     const listener = (_event: unknown, payload: { id: string; message: unknown }) => cb(payload);
     ipcRenderer.on('extensions:panelMessage', listener);

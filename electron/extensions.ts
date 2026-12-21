@@ -68,8 +68,8 @@ export type ExtensionsManagerOptions = {
   signalTimeoutMs?: number;
   /** OS key store adapter; tests inject a fake and production passes safeStorage. */
   secretCipher?: ExtensionSecretCipher;
-  /** Sends an extension panel message to the renderer that hosts the panel frame. */
-  sendPanelMessage?: (id: string, message: ExtensionPanelMessage) => void;
+  /** Sends an extension panel message to the renderer that hosts the panel frame. False means no panel received it. */
+  sendPanelMessage?: (id: string, message: ExtensionPanelMessage) => boolean | void;
 };
 
 export type ExtensionsManager = {
@@ -115,6 +115,10 @@ export type ExtensionsManager = {
   testSignal(id: string, soundId?: string): Promise<ExtensionTestSignalResult>;
   /** Relay one panel message from the sandboxed panel frame to an active, ready extension. */
   sendPanelMessage(id: string, message: unknown): Promise<ExtensionPanelResult>;
+  /** Marks whether the renderer currently shows this extension's panel dialog. */
+  setPanelOpen(id: string, open: boolean): void;
+  /** Forget which panels are open, for example when the app page reloads. */
+  clearPanelOpen(): void;
 };
 
 const MAX_DETAIL_ICON_BYTES = EXTENSION_ICON_MAX_BYTES;
@@ -186,13 +190,20 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
   const host = createExtensionHost({
     log,
     readSecret: (id, name) => secretStore.getSecret(id, name),
-    writeSecret: async (id, name, value) => {
-      await secretStore.saveSecret(id, name, value);
-    },
-    deleteSecret: async (id, name) => {
-      await secretStore.clearSecret(id, name);
-    },
-    panelSink: (id, message) => sendPanelMessage?.(id, message),
+    // Panel secret writes go through the same exclusive queue as the Secrets page,
+    // so two writes can never race on the shared temp file. The active check runs
+    // inside the queue so a late handler cannot write after disable or remove.
+    writeSecret: (id, name, value, isActive) =>
+      runExclusive(async () => {
+        requireActivePanelSecretTarget(id, isActive);
+        await secretStore.saveSecret(id, name, value);
+      }),
+    deleteSecret: (id, name, isActive) =>
+      runExclusive(async () => {
+        requireActivePanelSecretTarget(id, isActive);
+        await secretStore.clearSecret(id, name);
+      }),
+    panelSink: (id, message) => (sendPanelMessage ? sendPanelMessage(id, message) !== false : false),
     activity,
   });
   const removeDir =
@@ -293,6 +304,20 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return record.enabled && record.status === 'ready' && host.isActive(record.id);
   }
 
+  /**
+   * Panel secret helpers may write only while their extension is still installed, on and ready.
+   * The optional isActive guard is the panel context's own activation; it is checked inside
+   * the exclusive queue too, so a queued write from a context replaced by a reload rejects.
+   */
+  function requireActivePanelSecretTarget(id: string, isActive?: () => boolean): void {
+    const record = findRecord(id);
+    if (!record || !acceptsSignals(record) || (isActive !== undefined && !isActive())) {
+      const error = new Error(`Extension "${id}" is not active and ready.`);
+      (error as Error & { code?: string }).code = 'LOAD_FAILED';
+      throw error;
+    }
+  }
+
   function signalActivity(
     at: string,
     outcome: ExtensionHostResult,
@@ -327,20 +352,21 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     });
   }
 
-  function awaitSignalOutcome(
+  function awaitHostOutcome(
     outcome: ExtensionHostResult | Promise<ExtensionHostResult>,
     id: string,
+    action: 'onSignal' | 'onPanelMessage',
   ): Promise<ExtensionHostResult> {
     if (!isPromiseLike(outcome)) return Promise.resolve(outcome);
-    return withTimeout(outcome, signalTimeoutMs, `Extension "${id}" onSignal`, activity).catch((err) => {
+    return withTimeout(outcome, signalTimeoutMs, `Extension "${id}" ${action}`, activity).catch((err) => {
       const timedOut = (err as { timedOut?: boolean })?.timedOut === true;
+      const message = extensionErrorMessage(err);
+      const prefix = `Extension "${id}" ${action} failed: `;
       return {
         ok: false as const,
         error: extensionError(
           'LOAD_FAILED',
-          timedOut
-            ? extensionErrorMessage(err)
-            : `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`,
+          timedOut ? message : message.startsWith(prefix) ? message : `${prefix}${message}`,
         ),
       };
     });
@@ -455,7 +481,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     const receivedAt = new Date().toISOString();
     let outcome: ExtensionHostResult;
     try {
-      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), choice, true), id);
+      outcome = await awaitHostOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), choice, true), id, 'onSignal');
     } catch (err) {
       outcome = {
         ok: false,
@@ -1300,14 +1326,13 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
     let outcome: ExtensionHostResult;
     try {
-      outcome = await awaitSignalOutcome(host.emitPanelMessage(id, checked.value), id);
+      outcome = await awaitHostOutcome(host.emitPanelMessage(id, checked.value), id, 'onPanelMessage');
     } catch (err) {
+      const message = extensionErrorMessage(err);
+      const prefix = `Extension "${id}" onPanelMessage failed: `;
       outcome = {
         ok: false,
-        error: extensionError(
-          'LOAD_FAILED',
-          `Extension "${id}" onPanelMessage failed: ${extensionErrorMessage(err)}`,
-        ),
+        error: extensionError('LOAD_FAILED', message.startsWith(prefix) ? message : `${prefix}${message}`),
       };
     }
     if (!outcome.ok) {
@@ -1408,5 +1433,10 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     emitSignal: (signal) => emitSignalInner(signal),
     testSignal: (id, soundId) => testSignalInner(id, soundId),
     sendPanelMessage: (id, message) => sendPanelMessageInner(id, message),
+    setPanelOpen: (id, open) => {
+      if (!isExtensionId(id)) return;
+      host.setPanelOpen(id, open === true);
+    },
+    clearPanelOpen: () => host.clearOpenPanels(),
   };
 }

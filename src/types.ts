@@ -340,6 +340,8 @@ export interface Api {
   testExtensionSignal(id: string, soundId?: string): Promise<ExtensionTestSignalResult>;
   /** Relay one message from a sandboxed extension panel to its extension. */
   sendExtensionPanelMessage(id: string, message: unknown): Promise<ExtensionPanelResult>;
+  /** Tells the main process whether this extension's panel dialog is open. */
+  setExtensionPanelOpen(id: string, open: boolean): Promise<void>;
   /** Receive messages an extension posts to its open panel; returns an unsubscribe function. */
   onExtensionPanelMessage(cb: (payload: { id: string; message: unknown }) => void): () => void;
   getDeck(): Promise<DeckSnapshot>;

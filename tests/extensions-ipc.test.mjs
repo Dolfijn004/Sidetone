@@ -141,6 +141,9 @@ test('extension IPC registers list, install, enable and disable handlers', async
       calls.push(['sendPanelMessage', id, message]);
       return { ok: true };
     },
+    setPanelOpen(id, open) {
+      calls.push(['setPanelOpen', id, open]);
+    },
   };
 
   registerExtensionsIpc(manager);
@@ -158,6 +161,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
       'extensions:listAvailable',
       'extensions:listInstalled',
       'extensions:panelMessage',
+      'extensions:panelOpen',
       'extensions:remove',
       'extensions:saveChoice',
       'extensions:saveSecret',
@@ -212,6 +216,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     (await invoke('extensions:panelMessage', 'sidetone-test-extension', { type: 'ping' })).ok,
     true,
   );
+  await invoke('extensions:panelOpen', 'sidetone-test-extension', true);
   assert.deepEqual(calls, [
     ['listAvailable'],
     ['listInstalled'],
@@ -232,6 +237,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['testSignal', 'sidetone-test-extension'],
     ['testSignal', 'sidetone-test-extension', 'sound-1'],
     ['sendPanelMessage', 'sidetone-test-extension', { type: 'ping' }],
+    ['setPanelOpen', 'sidetone-test-extension', true],
   ]);
 
   calls.length = 0;
@@ -249,6 +255,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   await invoke('extensions:clearLog', null);
   await invoke('extensions:testSignal', 42);
   await invoke('extensions:panelMessage', 42, { type: 'ping' });
+  await invoke('extensions:panelOpen', 42, 'yes');
   await invoke('extensions:signal', { type: 'bad' });
   assert.deepEqual(calls, [
     ['getDetails', ''],
@@ -265,6 +272,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['clearLog', ''],
     ['testSignal', ''],
     ['sendPanelMessage', '', { type: 'ping' }],
+    ['setPanelOpen', '', false],
     ['emitSignal', { type: 'bad' }],
   ]);
 });
@@ -320,6 +328,7 @@ test('the preload API exposes the extension methods and invokes the right channe
     'removeExtension',
     'emitExtensionSignal',
     'testExtensionSignal',
+    'setExtensionPanelOpen',
   ]) {
     assert.equal(typeof api[name], 'function', name);
   }
@@ -344,6 +353,7 @@ test('the preload API exposes the extension methods and invokes the right channe
   await api.saveExtensionChoice('sidetone-test-extension', 'sound-1', null);
   await api.emitExtensionSignal(signal);
   await api.testExtensionSignal('sidetone-test-extension');
+  await api.setExtensionPanelOpen('sidetone-test-extension', true);
   assert.deepEqual(invoked, [
     ['extensions:listAvailable'],
     ['extensions:listInstalled'],
@@ -363,5 +373,6 @@ test('the preload API exposes the extension methods and invokes the right channe
     ['extensions:saveChoice', 'sidetone-test-extension', 'sound-1', null],
     ['extensions:signal', signal],
     ['extensions:testSignal', 'sidetone-test-extension'],
+    ['extensions:panelOpen', 'sidetone-test-extension', true],
   ]);
 });

@@ -368,16 +368,28 @@ never changes the existing last-error behavior.
 - `export function onPanelMessage(message, context)` receives one validated
   message from the extension's panel. `message` is `{ type, payload? }` (see
   Panel below). `context` is `{ dataDirectory, permissions, secrets, log, post,
-  getSecret, setSecret, deleteSecret }`. `secrets` is the same read-only handle
-  as in `onEnable`. The top-level `getSecret(name)`, `setSecret(name, value)`
-  and `deleteSecret(name)` helpers are the older fork contract; they work only
-  for declared secrets, write through the same encrypted store, and are kept
-  so older panels keep working. `post(message)` sends a message back to the
-  open panel frame and returns true when it was queued or false when the
-  message is invalid or no panel is open. Messages are not queued while the
-  panel is closed. `onPanelMessage` may return a promise. A failure becomes the
-  last error like an `onSignal` failure and the extension stays on and `ready`.
-  Without `onPanelMessage`, panel messages are accepted and ignored.
+  getSecret, setSecret, deleteSecret }`. `secrets` is a read-only handle for
+  declared secrets, scoped to this panel context (see the revocation rules
+  below). The top-level `getSecret(name)`, `setSecret(name, value)` and
+  `deleteSecret(name)` helpers are the older fork contract; they work only for
+  declared secrets and reject an undeclared or invalid name with
+  `INVALID_CONFIG`. `getSecret` returns `null` when a declared secret is not
+  set. `setSecret` and `deleteSecret` write through the same encrypted store
+  and the same serialized write queue as the Secrets page, so concurrent
+  writes cannot lose a value. `post(message)` sends a message back to the open
+  panel frame and returns true only when the message is valid and a panel is
+  open; otherwise it returns false. Messages are not queued while the panel is
+  closed. `onPanelMessage` may return a promise. A failure becomes the last
+  error like an `onSignal` failure, with `onPanelMessage` named in the message,
+  and the extension stays on and `ready`. Turning the extension off, removing
+  it or reloading it revokes the panel context: `getSecret`, `setSecret` and
+  `deleteSecret` then reject with `LOAD_FAILED`, `context.secrets.get` rejects
+  with `LOAD_FAILED`, and `post` returns false. A write that was queued after
+  the extension stopped is not saved, a queued write or delete from a panel
+  context replaced by a reload rejects with `LOAD_FAILED` and cannot touch the
+  reloaded instance, and a late handler cannot recreate secrets for a removed
+  extension. Without `onPanelMessage`, panel messages
+  are accepted and ignored.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
 with an error object above (and the code from the thrown `Error` when it is
@@ -423,8 +435,15 @@ panel file with `Content-Security-Policy`:
 
 The iframe has `sandbox="allow-scripts"` and `referrerpolicy="no-referrer"`.
 It has no same-origin access to Sidetone, cannot open popups or navigate the app
-and cannot load network resources. Inline script and style are allowed for the
-self-contained panel. The panel talks to its extension with
+and cannot load network resources. The app page allows the panel frame with
+`frame-src sidetone-panel:` in its Content-Security-Policy. The main process
+also limits subframe navigation: a panel frame may load only its own fixed
+`sidetone-panel://<id>/panel.html` URL (an initial load from `about:blank` or a
+reload of the same URL). Navigation to another extension's panel is blocked by
+the main process and the panel stays loaded. A navigation to the network or
+any other non-panel URL is refused earlier by the page CSP and leaves an error
+page in the frame; no external document loads or can send messages. Inline
+script and style are allowed for the self-contained panel. The panel talks to its extension with
 `window.parent.postMessage({ type, payload? }, '*')`. A message must be a JSON
 object with a non-empty `type` of at most 80 characters, an optional `payload`
 and no other fields; its JSON text is at most 64 KB. The renderer checks that
@@ -432,12 +451,16 @@ the message comes from the panel frame and validates it before it relays the
 message to the main process. Only an active, `ready` extension receives it.
 The host validates it again and calls `onPanelMessage(message, context)`. A
 message from another source or with an invalid shape is ignored by the renderer
-and does not change the last error. The extension answers with `context.post`,
-which also validates the message; the host sends it through the main process to
-the renderer, and the renderer forwards it to the open panel frame only while
-that extension's detail view is open. Closing the detail view removes the relay
-listeners and stops forwarding. An extension without `onPanelMessage` accepts
-and ignores panel messages.
+and does not change the last error. While a panel is shown, the renderer tells
+the main process that the panel is open; closing the detail view or reloading
+the app page clears that state, and closing the detail view also removes the
+relay listeners. The extension answers with `context.post`, which also
+validates the message; the host sends it through the main process to the
+renderer, and the renderer forwards it to the open panel frame only while that
+extension's detail view is open. `post` returns true only while the panel is
+open, the extension is still active and the main process delivers the message;
+otherwise it returns false and does not queue the message. An extension without
+`onPanelMessage` accepts and ignores panel messages.
 
 ## Test button
 
@@ -450,7 +473,9 @@ is the current time. The test signal uses context
 even when `sounds` does not list `test`. Without a chosen test sound `choice`
 is `null`. When the extension has saved per-sound choices for library sounds
 that match `sounds`, the Test section shows a sound picker; picking a sound
-sends that sound's saved choice as `choice` instead. The button shows briefly
+sends that sound's saved choice as `choice` instead. A sound id that is
+malformed or not in the manifest `sounds` list is rejected with
+`INVALID_CONFIG` and sends no signal. The button shows briefly
 whether the signal was delivered or which error came back. It waits at most
 5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last error. The Test
 signal also updates the extension's last activity and log buffer.
@@ -543,7 +568,9 @@ signal also updates the extension's last activity and log buffer.
   `setUsePlainTextEncryption`; a save then fails with
   `SECRET_STORE_UNAVAILABLE` and there is no plaintext fallback. Clear still
   works without a key store. Values are 1 to 4096 characters and are not
-  trimmed. Writes use a temp file with mode `0600` where supported. A damaged
+  trimmed. Writes use a temp file with mode `0600` where supported, and all
+  writes (the Secrets page and the panel helpers) go through one serialized
+  queue. A damaged
   file is copied aside as `extension-secrets.json.corrupt-<timestamp>` and
   reported in the store warning. A value that cannot be decrypted keeps its
   ciphertext, reads return `null`, and its metadata shows `unreadable` for that

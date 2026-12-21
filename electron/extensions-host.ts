@@ -58,7 +58,7 @@ export type ExtensionPanelContext = {
   permissions: ExtensionPermissionContext;
   secrets: ExtensionSecretsContext;
   log: ExtensionLog;
-  /** Send a JSON panel message to the open panel frame. Returns false when it is invalid or not sendable. */
+  /** Send a JSON panel message to the open panel frame. Returns false when it is invalid, no panel is open or the context is closed. */
   post(message: unknown): boolean;
   /** Older fork contract: read one declared secret by key. */
   getSecret(name: string): Promise<string | null>;
@@ -108,6 +108,10 @@ export type ExtensionHost = {
   ): ExtensionHostResult | Promise<ExtensionHostResult>;
   /** Calls onPanelMessage for one validated panel message. */
   emitPanelMessage(id: string, message: unknown): ExtensionHostResult | Promise<ExtensionHostResult>;
+  /** Marks whether the renderer currently shows this extension's panel dialog. */
+  setPanelOpen(id: string, open: boolean): void;
+  /** Forget every open panel, for example when the app page reloads. */
+  clearOpenPanels(): void;
   stopAll(): Promise<void>;
   /** Last context.log lines for one extension, oldest first. Memory only. */
   logs(id: string): string[];
@@ -256,11 +260,11 @@ export function createExtensionHost(
     enableTimeoutMs?: number;
     disableTimeoutMs?: number;
     readSecret?: ExtensionSecretReader;
-    writeSecret?: (id: string, name: string, value: string) => Promise<void> | void;
-    deleteSecret?: (id: string, name: string) => Promise<void> | void;
+    writeSecret?: (id: string, name: string, value: string, isActive?: () => boolean) => Promise<void> | void;
+    deleteSecret?: (id: string, name: string, isActive?: () => boolean) => Promise<void> | void;
     activity?: ActivityPause;
-    /** Sink for messages an extension posts to its panel. */
-    panelSink?: (id: string, message: ExtensionPanelMessage) => void;
+    /** Sink for messages an extension posts to its panel. False means the message was not sent. */
+    panelSink?: (id: string, message: ExtensionPanelMessage) => boolean | void;
   } = {},
 ): ExtensionHost {
   const log = options.log ?? (() => undefined);
@@ -268,17 +272,18 @@ export function createExtensionHost(
   const disableTimeoutMs = boundedTimeout(options.disableTimeoutMs, DEFAULT_DISABLE_TIMEOUT_MS);
   const readSecret: ExtensionSecretReader = options.readSecret ?? (() => null);
   const activity = options.activity;
-  const panelSink = options.panelSink ?? (() => undefined);
+  const panelSink = options.panelSink ?? (() => false);
   const active = new Map<string, ActiveExtension>();
+  const openPanels = new Set<string>();
   const logBuffers = new Map<string, string[]>();
 
-  function panelPost(id: string): (message: unknown) => boolean {
+  function panelPost(activeEntry: ActiveExtension, id: string): (message: unknown) => boolean {
     return (message: unknown) => {
+      if (active.get(id) !== activeEntry || !openPanels.has(id)) return false;
       const checked = validateExtensionPanelMessage(message);
       if (!checked.ok) return false;
       try {
-        panelSink(id, checked.value);
-        return true;
+        return panelSink(id, checked.value) !== false;
       } catch {
         return false;
       }
@@ -286,17 +291,32 @@ export function createExtensionHost(
   }
 
   function panelSecretContext(activeEntry: ActiveExtension, id: string): Pick<ExtensionPanelContext, 'secrets' | 'getSecret' | 'setSecret' | 'deleteSecret'> {
+    const contextActive = (): boolean => active.get(id) === activeEntry;
+    const requireActive = (): void => {
+      if (!contextActive()) {
+        const error = new Error(`The panel context for extension "${id}" is closed.`);
+        (error as Error & { code?: string }).code = 'LOAD_FAILED';
+        throw error;
+      }
+    };
     const requireDeclared = (name: string): void => {
+      requireActive();
       if (typeof name !== 'string' || !activeEntry.declaredSecrets.has(name)) {
         const error = new Error(`Secret "${typeof name === 'string' ? name.slice(0, 80) : ''}" is not declared by extension "${id}".`);
         (error as Error & { code?: string }).code = 'INVALID_CONFIG';
         throw error;
       }
     };
+    const secrets: ExtensionSecretsContext = Object.freeze({
+      async get(name: string): Promise<string | null> {
+        requireActive();
+        return activeEntry.secrets.get(name);
+      },
+    });
     return {
-      secrets: activeEntry.secrets,
+      secrets,
       async getSecret(name: string): Promise<string | null> {
-        if (typeof name !== 'string' || !activeEntry.declaredSecrets.has(name)) return null;
+        requireDeclared(name);
         try {
           return await activeEntry.secrets.get(name);
         } catch {
@@ -306,12 +326,12 @@ export function createExtensionHost(
       async setSecret(name: string, value: string): Promise<void> {
         requireDeclared(name);
         if (!options.writeSecret) throw new Error('The secret store is not available.');
-        await options.writeSecret(id, name, value);
+        await options.writeSecret(id, name, value, contextActive);
       },
       async deleteSecret(name: string): Promise<void> {
         requireDeclared(name);
         if (!options.deleteSecret) throw new Error('The secret store is not available.');
-        await options.deleteSecret(id, name);
+        await options.deleteSecret(id, name, contextActive);
       },
     };
   }
@@ -486,6 +506,7 @@ export function createExtensionHost(
     }
 
     const declaredSecrets = new Set((input.manifest.secrets ?? []).map((entry) => entry.name));
+    openPanels.delete(id);
     active.set(id, { module, dataDirectory, permissions, secrets, declaredSecrets, log: extensionLog });
     return needsSetup ? { ok: true, status: 'needs_setup' } : { ok: true };
   }
@@ -494,6 +515,7 @@ export function createExtensionHost(
     const activeEntry = active.get(id);
     if (!activeEntry) return { ok: true };
     active.delete(id);
+    openPanels.delete(id);
     const onDisable = activeEntry.module.onDisable;
     if (!onDisable) return { ok: true };
     try {
@@ -571,7 +593,7 @@ export function createExtensionHost(
         dataDirectory: activeEntry.dataDirectory,
         permissions: activeEntry.permissions,
         log: activeEntry.log,
-        post: panelPost(id),
+        post: panelPost(activeEntry, id),
         ...panelSecretContext(activeEntry, id),
       };
       let result: unknown;
@@ -597,6 +619,13 @@ export function createExtensionHost(
     logs: (id) => [...(logBuffers.get(id) ?? [])],
     clearLogs: (id) => {
       logBuffers.delete(id);
+    },
+    setPanelOpen(id, open) {
+      if (open && active.has(id)) openPanels.add(id);
+      else openPanels.delete(id);
+    },
+    clearOpenPanels() {
+      openPanels.clear();
     },
     async stopAll() {
       const ids = [...active.keys()];

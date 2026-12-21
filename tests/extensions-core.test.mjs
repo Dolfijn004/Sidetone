@@ -30,7 +30,12 @@ const {
   localExtensionFixturesDir,
 } = require('../dist/electron/extensions-dev.js');
 const { EXTENSION_SECRET_SCHEME, extensionSecretsFilePath } = require('../dist/electron/extensions-secrets.js');
-const { extensionPanelResponse, EXTENSION_PANEL_CSP } = require('../dist/electron/extensions-panel.js');
+const {
+  extensionPanelResponse,
+  EXTENSION_PANEL_CSP,
+  isAllowedPanelFrameNavigation,
+} = require('../dist/electron/extensions-panel.js');
+const { isAllowedAppPermission } = require('../dist/electron/permissions.js');
 const {
   extensionDataDir,
   extensionsDir,
@@ -3780,6 +3785,14 @@ test('manifest panel field, sandboxed panel file and panel relay work through th
     assert.equal(logs.ok, true);
     assert.deepEqual(logs.lines, ['enabled line', 'secret is s3cret']);
 
+    const { result: closed, logs: closedLines } = await captureLogs(() =>
+      manager.sendPanelMessage(testId, { type: 'ping', payload: { n: 1 } }),
+    );
+    assert.equal(closed.ok, true);
+    assert.deepEqual(panelSink, [], 'no panel is open yet');
+    assert.equal(closedLines.includes('[panel] posted false'), true);
+
+    manager.setPanelOpen(testId, true);
     const { result: sent, logs: panelLines } = await captureLogs(() =>
       manager.sendPanelMessage(testId, { type: 'ping', payload: { n: 1 } }),
     );
@@ -3819,6 +3832,14 @@ test('manifest panel field, sandboxed panel file and panel relay work through th
     assert.equal(validateExtensionPanelMessage({ type: 'ok', payload: { a: 1 } }).ok, true);
     assert.equal(validateExtensionPanelMessage({ type: 'ok', extra: true }).ok, false);
 
+    manager.setPanelOpen(testId, false);
+    const sentBeforeClose = panelSink.length;
+    const { logs: closedAgainLines } = await captureLogs(() =>
+      manager.sendPanelMessage(testId, { type: 'ping', payload: { n: 1 } }),
+    );
+    assert.equal(closedAgainLines.includes('[panel] posted false'), true);
+    assert.equal(panelSink.length, sentBeforeClose, 'a closed panel does not receive a message');
+
     const removed = await manager.removeExtension(testId);
     assert.equal(removed.ok, true, removed.ok ? '' : removed.error.message);
     assert.equal(await manager.panelHtml(testId), null);
@@ -3851,6 +3872,68 @@ test('the panel protocol serves only the fixed panel URL with a strict CSP', asy
   assert.equal(
     (await extensionPanelResponse('sidetone-panel://missing-extension/panel.html', async () => null)).status,
     404,
+  );
+});
+
+test('the built page CSP allows the panel frame and subframe navigation and permissions are limited', () => {
+  const html = fs.readFileSync(fileURLToPath(new URL('../dist/renderer/index.html', import.meta.url)), 'utf8');
+  const csp = html.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/);
+  assert.ok(csp, 'the built page has a CSP meta tag');
+  assert.match(csp[1], /(?:^|;\s*)default-src 'self'/);
+  assert.match(csp[1], /(?:^|;\s*)frame-src sidetone-panel:(?:;|$)/);
+
+  assert.equal(isAllowedPanelFrameNavigation('about:blank', 'sidetone-panel://demo/panel.html'), true);
+  assert.equal(
+    isAllowedPanelFrameNavigation('sidetone-panel://demo/panel.html', 'sidetone-panel://demo/panel.html'),
+    true,
+    'a panel may reload its own URL',
+  );
+  assert.equal(
+    isAllowedPanelFrameNavigation('sidetone-panel://demo/panel.html', 'sidetone-panel://other/panel.html'),
+    false,
+    'a panel cannot load another extension panel',
+  );
+  assert.equal(isAllowedPanelFrameNavigation('sidetone-panel://demo/panel.html', 'https://example.com/'), false);
+  assert.equal(isAllowedPanelFrameNavigation('sidetone-panel://demo/panel.html', 'file:///etc/passwd'), false);
+  assert.equal(
+    isAllowedPanelFrameNavigation('sidetone-panel://demo/panel.html', 'sidetone-panel://demo/panel.html?x=1'),
+    false,
+  );
+  assert.equal(
+    isAllowedPanelFrameNavigation('sidetone-panel://demo/panel.html', 'sidetone-panel://demo/panel.html#hash'),
+    false,
+  );
+  assert.equal(isAllowedPanelFrameNavigation('sidetone-panel://demo/panel.html', 'sidetone-panel://Bad_Id/panel.html'), false);
+  assert.equal(isAllowedPanelFrameNavigation('chrome-error://chromewebdata/', 'sidetone-panel://demo/panel.html'), false);
+  assert.equal(isAllowedPanelFrameNavigation('about:blank', 'not a url'), false);
+
+  assert.equal(
+    isAllowedAppPermission({ permission: 'media', isMainFrame: true, requestingUrl: 'app://soundboard/index.html' }),
+    true,
+  );
+  assert.equal(
+    isAllowedAppPermission({ permission: 'media', isMainFrame: true, requestingOrigin: 'app://soundboard' }),
+    true,
+  );
+  assert.equal(
+    isAllowedAppPermission({ permission: 'media', requestingOrigin: 'app://soundboard' }),
+    false,
+    'a request without the main frame flag never gets a permission',
+  );
+  assert.equal(
+    isAllowedAppPermission({ permission: 'media', isMainFrame: false, requestingUrl: 'app://soundboard/index.html' }),
+    false,
+    'a subframe never gets a permission',
+  );
+  assert.equal(
+    isAllowedAppPermission({ permission: 'media', isMainFrame: true, requestingUrl: 'sidetone-panel://demo/panel.html' }),
+    false,
+  );
+  assert.equal(isAllowedAppPermission({ permission: 'media', requestingOrigin: 'null' }), false);
+  assert.equal(isAllowedAppPermission({ permission: 'media', isMainFrame: true, requestingUrl: '' }), false);
+  assert.equal(
+    isAllowedAppPermission({ permission: 'geolocation', isMainFrame: true, requestingUrl: 'app://soundboard/index.html' }),
+    false,
   );
 });
 
@@ -3909,6 +3992,184 @@ test('the Test signal uses the saved choice of the selected sound', async () => 
     const badId = await manager.testSignal('choice-extension', 'bad id');
     assert.equal(badId.ok, false);
     assert.equal(badId.error.code, 'INVALID_CONFIG');
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel secret helpers are serialized, revoked after disable or remove, and panel errors use the right label', async () => {
+  const root = tempDir();
+  const id = 'panel-secret-extension';
+  const sent = [];
+  const main = [
+    'async function call(context, label, fn) {',
+    '  try { context.log(label + " " + JSON.stringify({ ok: true, value: await fn() })); }',
+    '  catch (e) { context.log(label + " " + JSON.stringify({ ok: false, code: e && e.code || null, message: e && e.message })); }',
+    '}',
+    'export async function onPanelMessage(message, context) {',
+    '  globalThis.__panelSecretContext = context;',
+    '  if (message.type === "helpers") {',
+    '    await call(context, "get-undeclared", () => context.getSecret("nope"));',
+    '    await call(context, "set-undeclared", () => context.setSecret("nope", "x"));',
+    '    await call(context, "delete-undeclared", () => context.deleteSecret("nope"));',
+    '    await call(context, "get-declared-unset", () => context.getSecret("token"));',
+    '    await call(context, "post-closed", () => context.post({ type: "out" }));',
+    '  }',
+    '  if (message.type === "post") context.log("post " + context.post({ type: "reply" }));',
+    '  if (message.type === "write-two") {',
+    '    await Promise.all([context.setSecret("token", "A"), context.setSecret("other", "B")]);',
+    '    context.log("values " + JSON.stringify([await context.getSecret("token"), await context.getSecret("other")]));',
+    '  }',
+    '  if (message.type === "read-token") await call(context, "read-token", () => context.getSecret("token"));',
+    '  if (message.type === "clear-token") await context.deleteSecret("token");',
+    '  if (message.type === "late") {',
+    '    await new Promise((r) => setTimeout(r, 60));',
+    '    try { await context.setSecret("token", message.payload.value); context.log("late write ok"); }',
+    '    catch (e) { context.log("late write error " + (e && e.code || "")); }',
+    '    context.log("late post " + context.post({ type: "late" }));',
+    '  }',
+    '  if (message.type === "slow-fail") {',
+    '    await new Promise((r) => setTimeout(r, 10));',
+    '    const e = new Error("panel boom"); e.code = "OBS_NOT_CONNECTED"; throw e;',
+    '  }',
+    '  if (message.type === "hang") return new Promise(() => {});',
+    '}',
+  ].join('\n');
+  const fetchImpl = fetchForPackages([
+    {
+      id,
+      name: 'Panel Secret Extension',
+      main,
+      manifestOverrides: {
+        secrets: [
+          { name: 'token', title: 'Token' },
+          { name: 'other', title: 'Other' },
+        ],
+      },
+    },
+  ]);
+  const fake = fakeSecretCipher();
+  const manager = managerFor(root, fetchImpl, [], {
+    secretCipher: fake.cipher,
+    signalTimeoutMs: 150,
+    sendPanelMessage: (extId, message) => {
+      sent.push({ id: extId, message });
+      return true;
+    },
+  });
+  const secretsFile = () => JSON.parse(fs.readFileSync(extensionSecretsFilePath(root), 'utf8'));
+  const logs = () => {
+    const result = manager.getLog(id);
+    assert.equal(result.ok, true, result.ok ? '' : result.error.message);
+    return result.lines;
+  };
+  const logValue = (label) => {
+    const line = logs().find((entry) => entry.startsWith(label + ' '));
+    assert.ok(line, `log line ${label}`);
+    return JSON.parse(line.slice(label.length + 1));
+  };
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+
+    assert.equal((await manager.sendPanelMessage(id, { type: 'helpers' })).ok, true);
+    for (const label of ['get-undeclared', 'set-undeclared', 'delete-undeclared']) {
+      assert.equal(logValue(label).ok, false, label);
+      assert.equal(logValue(label).code, 'INVALID_CONFIG', label);
+    }
+    assert.deepEqual(logValue('get-declared-unset'), { ok: true, value: null });
+    assert.deepEqual(logValue('post-closed'), { ok: true, value: false });
+
+    manager.setPanelOpen(id, true);
+    assert.equal((await manager.sendPanelMessage(id, { type: 'post' })).ok, true);
+    assert.equal(logs().includes('post true'), true);
+    assert.equal(sent.length, 1);
+    manager.setPanelOpen(id, false);
+    assert.equal((await manager.sendPanelMessage(id, { type: 'post' })).ok, true);
+    assert.equal(logs().includes('post false'), true);
+    assert.equal(sent.length, 1, 'a closed panel gets no message');
+    manager.setPanelOpen(id, true);
+    manager.clearPanelOpen();
+    assert.equal((await manager.sendPanelMessage(id, { type: 'post' })).ok, true);
+    assert.equal(logs().filter((line) => line === 'post false').length, 2, 'clearPanelOpen closes the panel');
+    assert.equal(sent.length, 1, 'a cleared panel gets no message');
+
+    manager.setPanelOpen(id, true);
+    assert.equal((await manager.sendPanelMessage(id, { type: 'write-two' })).ok, true);
+    assert.deepEqual(logValue('values'), ['A', 'B'], 'concurrent panel writes keep both values');
+    assert.deepEqual(Object.keys(secretsFile().extensions[id]).sort(), ['other', 'token']);
+    const details = await manager.getDetails(id);
+    assert.equal(details.ok, true);
+    assert.equal(details.secrets.every((entry) => entry.configured), true);
+
+    assert.equal((await manager.sendPanelMessage(id, { type: 'clear-token' })).ok, true);
+    assert.deepEqual(Object.keys(secretsFile().extensions[id]), ['other']);
+
+    const lateDisable = manager.sendPanelMessage(id, { type: 'late', payload: { value: 'late-after-disable' } });
+    await delay(20);
+    const disabled = await manager.disable(id);
+    assert.equal(disabled.ok, true);
+    assert.equal((await lateDisable).ok, true);
+    await delay(120);
+    assert.deepEqual(Object.keys(secretsFile().extensions[id]), ['other'], 'a write after disable does not reach the store');
+    assert.equal(logs().includes('late write error LOAD_FAILED'), true);
+    assert.equal(logs().includes('late post false'), true);
+
+    assert.equal((await manager.enable(id)).ok, true);
+    assert.equal((await manager.sendPanelMessage(id, { type: 'noop' })).ok, true);
+    const staleContext = globalThis.__panelSecretContext;
+    assert.ok(staleContext, 'the panel handler captured its context');
+    // A saved secret reloads the active extension. The old context queues a write and a delete
+    // behind that queued reload, so both must be rejected once the new instance is active.
+    const saving = manager.saveSecret(id, 'token', 'fresh');
+    const staleWrite = staleContext.setSecret('token', 'stale');
+    const staleDelete = staleContext.deleteSecret('token');
+    const writeCheck = assert.rejects(staleWrite, (err) => err && err.code === 'LOAD_FAILED');
+    const deleteCheck = assert.rejects(staleDelete, (err) => err && err.code === 'LOAD_FAILED');
+    const savedFresh = await saving;
+    assert.equal(savedFresh.ok, true, savedFresh.ok ? '' : savedFresh.error.message);
+    await writeCheck;
+    await deleteCheck;
+    assert.equal((await manager.sendPanelMessage(id, { type: 'read-token' })).ok, true);
+    assert.deepEqual(
+      logValue('read-token'),
+      { ok: true, value: 'fresh' },
+      'a queued write or delete from an old panel context cannot touch a reloaded instance',
+    );
+    delete globalThis.__panelSecretContext;
+
+    const failed = await manager.sendPanelMessage(id, { type: 'slow-fail' });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'OBS_NOT_CONNECTED');
+    assert.equal(failed.error.message, `Extension "${id}" onPanelMessage failed: panel boom`);
+    assert.doesNotMatch(failed.error.message, /onSignal/);
+    const storedFail = manager.listInstalled().find((entry) => entry.id === id);
+    assert.equal(storedFail.status, 'ready');
+    assert.equal(storedFail.enabled, true);
+    assert.equal(storedFail.error.message, `Extension "${id}" onPanelMessage failed: panel boom`);
+
+    const hung = await manager.sendPanelMessage(id, { type: 'hang' });
+    assert.equal(hung.ok, false);
+    assert.equal(hung.error.code, 'LOAD_FAILED');
+    assert.equal(hung.error.message, `Extension "${id}" onPanelMessage timed out after 150 ms`);
+    assert.doesNotMatch(hung.error.message, /onSignal/);
+    const storedHang = manager.listInstalled().find((entry) => entry.id === id);
+    assert.equal(storedHang.status, 'ready');
+    assert.equal(storedHang.enabled, true);
+    assert.match(storedHang.error.message, /onPanelMessage timed out after 150 ms/);
+
+    const lateRemove = manager.sendPanelMessage(id, { type: 'late', payload: { value: 'late-after-remove' } });
+    await delay(20);
+    const removed = await manager.removeExtension(id);
+    assert.equal(removed.ok, true);
+    assert.equal((await lateRemove).ok, true);
+    const afterRemove = fs.readFileSync(extensionSecretsFilePath(root), 'utf8');
+    await delay(120);
+    assert.equal(fs.readFileSync(extensionSecretsFilePath(root), 'utf8'), afterRemove, 'a late write after Remove leaves the secrets file untouched');
+    assert.equal(Object.prototype.hasOwnProperty.call(secretsFile().extensions ?? {}, id), false);
   } finally {
     await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });
