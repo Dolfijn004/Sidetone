@@ -4,8 +4,10 @@ import {
   EXTENSION_SECRET_VALUE_MAX_CHARS,
   extensionError,
   extensionErrorMessage,
+  extensionPanelUrl,
   extensionStatusLabel,
   isNewerExtensionRelease,
+  validateExtensionPanelMessage,
   type ExtensionDetailsResult,
   type ExtensionError,
   type ExtensionIndexEntry,
@@ -45,6 +47,7 @@ type DialogState = {
   testSection: HTMLElement | null;
   testBtn: HTMLButtonElement | null;
   testStatusEl: HTMLElement | null;
+  testSoundSelect: HTMLSelectElement | null;
 };
 
 /**
@@ -73,6 +76,7 @@ export const extensionsState = {
 
 let openDialog: HTMLDialogElement | null = null;
 let dialogState: DialogState | null = null;
+let panelCleanup: (() => void) | null = null;
 
 function installedById(id: string): InstalledExtension | undefined {
   return extensionsState.installed.find((entry) => entry.id === id);
@@ -680,6 +684,10 @@ export async function setExtensionEnabled(id: string, enabled: boolean): Promise
 }
 
 function removeOpenDialog(): void {
+  if (panelCleanup) {
+    panelCleanup();
+    panelCleanup = null;
+  }
   const node = openDialog;
   openDialog = null;
   dialogState = null;
@@ -727,6 +735,9 @@ function paintDialogStatus(): void {
   if (dialogState.testSection) dialogState.testSection.hidden = !active;
   if (dialogState.testBtn) {
     dialogState.testBtn.disabled = !active || extensionsState.busy.has(`test:${id}`);
+  }
+  if (dialogState.testSoundSelect) {
+    dialogState.testSoundSelect.disabled = !active || extensionsState.busy.has(`test:${id}`);
   }
   if (entry) {
     statusEl.append(statusAndError(entry));
@@ -1463,10 +1474,65 @@ function buildSoundSection(manifest: ExtensionManifest, entry: InstalledExtensio
   return section;
 }
 
-function buildTestSection(entry: InstalledExtension): HTMLElement {
+function buildPanelSection(id: string, entry: InstalledExtension): HTMLElement {
+  const section = h('section', { class: 'extensionDialogSection extensionPanelSection' });
+  section.append(h('h3', { text: 'Panel' }));
+  section.append(
+    h('p', {
+      class: 'hint',
+      text: 'The panel runs in a sandboxed frame without access to Sidetone or the network.',
+    }),
+  );
+  const iframe = h('iframe', {
+    class: 'extensionPanelFrame',
+    sandbox: 'allow-scripts',
+    src: extensionPanelUrl(id),
+    title: `${entry.name} panel`,
+    referrerpolicy: 'no-referrer',
+  }) as HTMLIFrameElement;
+  const relay = (event: Event) => {
+    const messageEvent = event as MessageEvent;
+    if (messageEvent.source !== iframe.contentWindow) return;
+    const checked = validateExtensionPanelMessage(messageEvent.data);
+    if (!checked.ok) return;
+    void window.api.sendExtensionPanelMessage(id, checked.value);
+  };
+  window.addEventListener('message', relay);
+  const stopListening = window.api.onExtensionPanelMessage((payload) => {
+    if (!payload || payload.id !== id) return;
+    if (extensionsState.selectedId !== id || dialogState?.id !== id) return;
+    const target = iframe.contentWindow;
+    if (target) target.postMessage(payload.message, '*');
+  });
+  panelCleanup = () => {
+    window.removeEventListener('message', relay);
+    stopListening();
+  };
+  section.append(iframe);
+  return section;
+}
+
+function buildTestSection(entry: InstalledExtension, manifest: ExtensionManifest): HTMLElement {
   const section = h('section', { class: 'extensionDialogSection extensionTestSection' });
   section.append(h('h3', { text: 'Test' }));
-  section.append(h('p', { class: 'hint', text: 'Send a sound.play test signal to this extension.' }));
+  const librarySounds = Array.isArray(state.lib?.sounds) ? state.lib.sounds : [];
+  const allowed =
+    manifest.sounds === 'any' ? null : new Set<string>(Array.isArray(manifest.sounds) ? manifest.sounds : []);
+  const choiceSounds = librarySounds.filter(
+    (sound) =>
+      (!allowed || allowed.has(sound.id)) &&
+      Object.prototype.hasOwnProperty.call(entry.choices, sound.id) &&
+      isChoiceObject(entry.choices[sound.id]),
+  );
+  section.append(
+    h('p', {
+      class: 'hint',
+      text:
+        choiceSounds.length > 0
+          ? 'Send a sound.play test signal to this extension. Pick a sound to send its saved choice.'
+          : 'Send a sound.play test signal to this extension.',
+    }),
+  );
   const statusEl = h('p', { class: 'extensionTestStatus', role: 'status' });
   const testBtn = h('button', {
     class: 'btn',
@@ -1475,14 +1541,30 @@ function buildTestSection(entry: InstalledExtension): HTMLElement {
     'data-extension-action': 'test',
     'aria-label': `Send a test signal to ${entry.name}`,
   }) as HTMLButtonElement;
+  let soundSelect: HTMLSelectElement | null = null;
+  if (choiceSounds.length > 0) {
+    soundSelect = h('select', {
+      class: 'edSelect extensionTestSound',
+      'data-extension-action': 'test-sound',
+      'aria-label': `Sound choice to test for ${entry.name}`,
+    }) as HTMLSelectElement;
+    soundSelect.append(h('option', { value: '', text: 'No sound (no choice)' }));
+    for (const sound of choiceSounds) {
+      soundSelect.append(h('option', { value: sound.id, text: sound.name || sound.id }));
+    }
+  }
   testBtn.addEventListener('click', () => {
     void testExtensionFromDialog(entry.id);
   });
-  section.append(h('div', { class: 'extensionTestActions' }, testBtn), statusEl);
+  section.append(
+    h('div', { class: 'extensionTestActions' }, ...(soundSelect ? [soundSelect] : []), testBtn),
+    statusEl,
+  );
   if (dialogState) {
     dialogState.testSection = section;
     dialogState.testBtn = testBtn;
     dialogState.testStatusEl = statusEl;
+    dialogState.testSoundSelect = soundSelect;
   }
   return section;
 }
@@ -1492,6 +1574,7 @@ async function testExtensionFromDialog(id: string): Promise<void> {
   if (extensionsState.busy.has(`test:${id}`)) return;
   const entry = installedById(id);
   if (!entry) return;
+  const soundId = dialogState.testSoundSelect?.value || undefined;
   const statusEl = dialogState.testStatusEl;
   const testBtn = dialogState.testBtn;
   extensionsState.busy.add(`test:${id}`);
@@ -1504,7 +1587,7 @@ async function testExtensionFromDialog(id: string): Promise<void> {
     statusEl.className = 'extensionTestStatus';
   }
   try {
-    const result = await window.api.testExtensionSignal(id);
+    const result = await window.api.testExtensionSignal(id, soundId);
     // A late reply must not bring back an extension that was removed or replaced meanwhile.
     const sameExtension = installedById(id) === entry;
     if (sameExtension && result.extension) {
@@ -1894,6 +1977,7 @@ function buildDetailDialog(id: string): void {
     testSection: null,
     testBtn: null,
     testStatusEl: null,
+    testSoundSelect: null,
   };
 
   dialog.append(dialogHeader(id, detail));
@@ -1960,6 +2044,7 @@ function buildDetailDialog(id: string): void {
   dialog.append(detailErrorEl);
 
   if (entry) {
+    if (detail?.manifest.panel) dialog.append(buildPanelSection(id, entry));
     if (detail) {
       dialog.append(permissionsSection(detail.manifest));
       dialog.append(buildSettingsSection(detail.manifest, entry));
@@ -1967,7 +2052,7 @@ function buildDetailDialog(id: string): void {
       if (secretsSection) dialog.append(secretsSection);
       dialog.append(buildSoundSection(detail.manifest, entry));
     }
-    if (isActiveInstalled(entry)) dialog.append(buildTestSection(entry));
+    if (detail && isActiveInstalled(entry)) dialog.append(buildTestSection(entry, detail.manifest));
     dialog.append(buildDataSection(entry));
     dialog.append(buildLogSection(entry));
     dialog.append(buildRemoveSection(entry));

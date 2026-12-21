@@ -26,7 +26,17 @@ const api = {
   clearExtensionLog: (id: string) => ipcRenderer.invoke('extensions:clearLog', id),
   removeExtension: (id: string) => ipcRenderer.invoke('extensions:remove', id),
   emitExtensionSignal: (signal: unknown) => ipcRenderer.invoke('extensions:signal', signal),
-  testExtensionSignal: (id: string) => ipcRenderer.invoke('extensions:testSignal', id),
+  testExtensionSignal: (id: string, soundId?: string) =>
+    soundId === undefined
+      ? ipcRenderer.invoke('extensions:testSignal', id)
+      : ipcRenderer.invoke('extensions:testSignal', id, soundId),
+  sendExtensionPanelMessage: (id: string, message: unknown) =>
+    ipcRenderer.invoke('extensions:panelMessage', id, message),
+  onExtensionPanelMessage: (cb: (payload: { id: string; message: unknown }) => void) => {
+    const listener = (_event: unknown, payload: { id: string; message: unknown }) => cb(payload);
+    ipcRenderer.on('extensions:panelMessage', listener);
+    return () => ipcRenderer.removeListener('extensions:panelMessage', listener);
+  },
   getDeck: () => ipcRenderer.invoke('deck:get'),
   setDeckEnabled: (enabled: boolean) => ipcRenderer.invoke('deck:setEnabled', enabled),
   setDeckControl: (kind: string, index: number, soundId: string) =>

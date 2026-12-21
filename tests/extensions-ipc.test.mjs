@@ -133,9 +133,13 @@ test('extension IPC registers list, install, enable and disable handlers', async
       calls.push(['emitSignal', signal]);
       return { ok: true, delivered: 0 };
     },
-    async testSignal(id) {
-      calls.push(['testSignal', id]);
+    async testSignal(id, soundId) {
+      calls.push(soundId === undefined ? ['testSignal', id] : ['testSignal', id, soundId]);
       return { ok: false, error };
+    },
+    async sendPanelMessage(id, message) {
+      calls.push(['sendPanelMessage', id, message]);
+      return { ok: true };
     },
   };
 
@@ -153,6 +157,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
       'extensions:install',
       'extensions:listAvailable',
       'extensions:listInstalled',
+      'extensions:panelMessage',
       'extensions:remove',
       'extensions:saveChoice',
       'extensions:saveSecret',
@@ -199,6 +204,14 @@ test('extension IPC registers list, install, enable and disable handlers', async
   const signal = { type: 'sound.play', soundId: 'test', name: 'Test', tags: [], volume: 0.8, source: 'ui', timestamp: 1 };
   assert.deepEqual(await invoke('extensions:signal', signal), { ok: true, delivered: 0 });
   assert.equal((await invoke('extensions:testSignal', 'sidetone-test-extension')).ok, false);
+  assert.equal(
+    (await invoke('extensions:testSignal', 'sidetone-test-extension', 'sound-1')).ok,
+    false,
+  );
+  assert.equal(
+    (await invoke('extensions:panelMessage', 'sidetone-test-extension', { type: 'ping' })).ok,
+    true,
+  );
   assert.deepEqual(calls, [
     ['listAvailable'],
     ['listInstalled'],
@@ -217,6 +230,8 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['clearLog', 'sidetone-test-extension'],
     ['emitSignal', signal],
     ['testSignal', 'sidetone-test-extension'],
+    ['testSignal', 'sidetone-test-extension', 'sound-1'],
+    ['sendPanelMessage', 'sidetone-test-extension', { type: 'ping' }],
   ]);
 
   calls.length = 0;
@@ -233,6 +248,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
   await invoke('extensions:getLog', 42);
   await invoke('extensions:clearLog', null);
   await invoke('extensions:testSignal', 42);
+  await invoke('extensions:panelMessage', 42, { type: 'ping' });
   await invoke('extensions:signal', { type: 'bad' });
   assert.deepEqual(calls, [
     ['getDetails', ''],
@@ -248,6 +264,7 @@ test('extension IPC registers list, install, enable and disable handlers', async
     ['getLog', ''],
     ['clearLog', ''],
     ['testSignal', ''],
+    ['sendPanelMessage', '', { type: 'ping' }],
     ['emitSignal', { type: 'bad' }],
   ]);
 });

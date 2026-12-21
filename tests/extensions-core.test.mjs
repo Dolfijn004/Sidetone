@@ -30,6 +30,7 @@ const {
   localExtensionFixturesDir,
 } = require('../dist/electron/extensions-dev.js');
 const { EXTENSION_SECRET_SCHEME, extensionSecretsFilePath } = require('../dist/electron/extensions-secrets.js');
+const { extensionPanelResponse, EXTENSION_PANEL_CSP } = require('../dist/electron/extensions-panel.js');
 const {
   extensionDataDir,
   extensionsDir,
@@ -41,8 +42,11 @@ const {
 const {
   EXTENSION_ICON_MAX_BYTES,
   EXTENSION_MANIFEST_MAX_BYTES,
+  EXTENSION_PANEL_MESSAGE_MAX_BYTES,
+  EXTENSION_PANEL_MAX_BYTES,
   validateExtensionError,
   validateExtensionManifest,
+  validateExtensionPanelMessage,
   validateSoundPlaySignal,
 } = require('../dist/src/shared/extensions.js');
 
@@ -3695,6 +3699,216 @@ test('a failed secret migration refuses the update and keeps the old version run
     );
     assert.equal(manifestOnDisk.version, '0.1.0');
     assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 1 });
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('manifest panel field, sandboxed panel file and panel relay work through the manager', async () => {
+  const root = tempDir();
+  const panelHtml = '<!doctype html><html><body><button id="go">Go</button></body></html>';
+  const main = [
+    'export async function onEnable(context) {',
+    "  context.log('enabled line');",
+    "  context.log('secret is ' + (await context.secrets.get('token')));",
+    '}',
+    'export async function onPanelMessage(message, context) {',
+    "  console.log('[panel] got ' + JSON.stringify(message));",
+    "  if (message.type === 'set') await context.setSecret('token', message.payload.value);",
+    "  if (message.type === 'clear') await context.deleteSecret('token');",
+    "  const token = await context.secrets.get('token').catch(() => null);",
+    "  const sent = context.post({ type: 'reply', payload: { echo: message, token, legacy: await context.getSecret('token') } });",
+    "  console.log('[panel] posted ' + sent);",
+    '}',
+  ].join('\n');
+  const panelZip = buildPackage({
+    manifestOverrides: {
+      panel: 'panel.html',
+      secrets: [{ name: 'token', title: 'Token' }],
+    },
+    main,
+    extraFiles: [{ name: 'panel.html', data: Buffer.from(panelHtml) }],
+  });
+
+  assert.equal(validateExtensionManifest({ ...fixtureManifest, panel: 'panel.html' }).ok, true);
+  assert.equal(validateExtensionManifest({ ...fixtureManifest, panel: '../panel.html' }).ok, false);
+  assert.equal(validateExtensionManifest({ ...fixtureManifest, panel: 'panel.txt' }).ok, false);
+  await expectInstallFailure({
+    zip: buildPackage({ manifestOverrides: { panel: 'panel.html' } }),
+    code: 'INVALID_PACKAGE',
+    message: /panel file "panel.html" is missing/,
+  });
+  await expectInstallFailure({
+    zip: buildPackage({
+      manifestOverrides: { panel: 'panel.html' },
+      extraFiles: [{ name: 'panel.html', data: Buffer.alloc(EXTENSION_PANEL_MAX_BYTES + 1, 0x61) }],
+    }),
+    code: 'INVALID_PACKAGE',
+    message: /panel file "panel.html" is larger than 512 KB/,
+  });
+
+  const panelSink = [];
+  const manager = managerFor(
+    root,
+    fetchFor({ index: indexForZip(panelZip), zip: panelZip }),
+    [],
+    {
+      secretCipher: fakeSecretCipher().cipher,
+      sendPanelMessage: (id, message) => panelSink.push({ id, message }),
+    },
+  );
+  try {
+    await manager.start();
+    const installed = await manager.install(testId);
+    assert.equal(installed.ok, true, installed.ok ? '' : installed.error.message);
+    const savedSecret = await manager.saveSecret(testId, 'token', 's3cret');
+    assert.equal(savedSecret.ok, true, savedSecret.ok ? '' : savedSecret.error.message);
+    const enabled = await manager.enable(testId);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+
+    const details = await manager.getDetails(testId);
+    assert.equal(details.ok, true, details.ok ? '' : details.error.message);
+    assert.equal(details.manifest.panel, 'panel.html');
+    assert.equal(details.secrets.find((entry) => entry.name === 'token')?.configured, true);
+    assert.equal(await manager.panelHtml(testId), panelHtml);
+    assert.equal(await manager.panelHtml('missing-extension'), null);
+    const rawSecrets = fs.readFileSync(extensionSecretsFilePath(root), 'utf8');
+    assert.equal(rawSecrets.includes('s3cret'), false, 'the secret file never stores plain text');
+    assert.match(rawSecrets, /"scheme": "safeStorage-v1"/);
+    const logs = manager.getLog(testId);
+    assert.equal(logs.ok, true);
+    assert.deepEqual(logs.lines, ['enabled line', 'secret is s3cret']);
+
+    const { result: sent, logs: panelLines } = await captureLogs(() =>
+      manager.sendPanelMessage(testId, { type: 'ping', payload: { n: 1 } }),
+    );
+    assert.equal(sent.ok, true);
+    assert.deepEqual(panelSink, [
+      {
+        id: testId,
+        message: {
+          type: 'reply',
+          payload: { echo: { type: 'ping', payload: { n: 1 } }, token: 's3cret', legacy: 's3cret' },
+        },
+      },
+    ]);
+    const gotLine = panelLines.find((line) => line.startsWith('[panel] got '));
+    assert.ok(gotLine, 'onPanelMessage received the message');
+    assert.deepEqual(JSON.parse(gotLine.slice('[panel] got '.length)), { type: 'ping', payload: { n: 1 } });
+    assert.equal(panelLines.includes('[panel] posted true'), true);
+
+    assert.equal((await manager.sendPanelMessage(testId, { type: 'set', payload: { value: 'changed' } })).ok, true);
+    let afterSet = await manager.getDetails(testId);
+    assert.equal(afterSet.ok, true);
+    assert.equal(afterSet.secrets.find((entry) => entry.name === 'token')?.configured, true);
+    assert.equal((await manager.sendPanelMessage(testId, { type: 'clear' })).ok, true);
+    afterSet = await manager.getDetails(testId);
+    assert.equal(afterSet.ok, true);
+    assert.equal(afterSet.secrets.find((entry) => entry.name === 'token')?.configured, false);
+
+    const bad = await manager.sendPanelMessage(testId, { type: '', extra: 1 });
+    assert.equal(bad.ok, false);
+    assert.equal(bad.error.code, 'INVALID_CONFIG');
+    const huge = await manager.sendPanelMessage(testId, {
+      type: 'big',
+      payload: { text: 'x'.repeat(EXTENSION_PANEL_MESSAGE_MAX_BYTES) },
+    });
+    assert.equal(huge.ok, false);
+    assert.equal(huge.error.code, 'INVALID_CONFIG');
+    assert.equal(validateExtensionPanelMessage({ type: 'ok', payload: { a: 1 } }).ok, true);
+    assert.equal(validateExtensionPanelMessage({ type: 'ok', extra: true }).ok, false);
+
+    const removed = await manager.removeExtension(testId);
+    assert.equal(removed.ok, true, removed.ok ? '' : removed.error.message);
+    assert.equal(await manager.panelHtml(testId), null);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('the panel protocol serves only the fixed panel URL with a strict CSP', async () => {
+  const panelHtml = '<!doctype html><html><body>panel</body></html>';
+  const ok = await extensionPanelResponse('sidetone-panel://sidetone-test-extension/panel.html', async () => panelHtml);
+  assert.equal(ok.status, 200);
+  assert.equal(ok.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(ok.headers.get('content-security-policy'), EXTENSION_PANEL_CSP);
+  assert.match(EXTENSION_PANEL_CSP, /default-src 'none'/);
+  assert.equal(await ok.text(), panelHtml);
+  assert.equal(
+    (await extensionPanelResponse('sidetone-panel://sidetone-test-extension/other.html', async () => panelHtml)).status,
+    404,
+  );
+  assert.equal(
+    (await extensionPanelResponse('sidetone-panel://Bad_Id/panel.html', async () => panelHtml)).status,
+    404,
+  );
+  assert.equal(
+    (await extensionPanelResponse('sidetone-panel://sidetone-test-extension/panel.html?x=1', async () => panelHtml)).status,
+    404,
+  );
+  assert.equal(
+    (await extensionPanelResponse('sidetone-panel://missing-extension/panel.html', async () => null)).status,
+    404,
+  );
+});
+
+test('the Test signal uses the saved choice of the selected sound', async () => {
+  const root = tempDir();
+  const soundSettings = {
+    type: 'object',
+    properties: { action: { type: 'string', title: 'Action' } },
+    required: ['action'],
+    additionalProperties: false,
+  };
+  const main = [
+    'export function onSignal(signal, context) {',
+    "  console.log('[pick] event ' + JSON.stringify({ soundId: signal.soundId, test: context.test, choice: context.choice }));",
+    '}',
+  ].join('\n');
+  const manager = managerFor(
+    root,
+    fetchForPackages([
+      {
+        id: 'choice-extension',
+        name: 'Choice Extension',
+        main,
+        manifestOverrides: { soundSettings, sounds: ['sound-1'] },
+      },
+    ]),
+  );
+  try {
+    await manager.start();
+    assert.equal((await manager.install('choice-extension')).ok, true);
+    assert.equal((await manager.enable('choice-extension')).ok, true);
+    const saved = await manager.saveChoice('choice-extension', 'sound-1', { action: 'you-died' });
+    assert.equal(saved.ok, true, saved.ok ? '' : saved.error.message);
+
+    const { result: withSound, logs: soundLines } = await captureLogs(() =>
+      manager.testSignal('choice-extension', 'sound-1'),
+    );
+    assert.equal(withSound.ok, true);
+    const events = soundLines
+      .filter((line) => line.startsWith('[pick] event '))
+      .map((line) => JSON.parse(line.slice('[pick] event '.length)));
+    assert.deepEqual(events, [{ soundId: 'test', test: true, choice: { action: 'you-died' } }]);
+
+    const { result: plain, logs: plainLines } = await captureLogs(() => manager.testSignal('choice-extension'));
+    assert.equal(plain.ok, true);
+    const plainEvent = plainLines.find((line) => line.startsWith('[pick] event '));
+    assert.deepEqual(JSON.parse(plainEvent.slice('[pick] event '.length)), {
+      soundId: 'test',
+      test: true,
+      choice: null,
+    });
+
+    const notAllowed = await manager.testSignal('choice-extension', 'sound-2');
+    assert.equal(notAllowed.ok, false);
+    assert.equal(notAllowed.error.code, 'INVALID_CONFIG');
+    const badId = await manager.testSignal('choice-extension', 'bad id');
+    assert.equal(badId.ok, false);
+    assert.equal(badId.error.code, 'INVALID_CONFIG');
   } finally {
     await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });

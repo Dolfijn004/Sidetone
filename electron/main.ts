@@ -56,6 +56,8 @@ import {
   localExtensionFixturesDir,
 } from './extensions-dev.js';
 import { registerExtensionsIpc } from './ipc-extensions.js';
+import { extensionPanelResponse } from './extensions-panel.js';
+import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
@@ -674,6 +676,10 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'app',
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
   },
+  {
+    scheme: EXTENSION_PANEL_SCHEME,
+    privileges: { standard: true, secure: true },
+  },
 ]);
 
 // Must match the installer's appId so Windows attributes the taskbar button,
@@ -689,6 +695,11 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     log(`[data] folder ${dataMove}`);
+    protocol.handle(EXTENSION_PANEL_SCHEME, (request) =>
+      extensionPanelResponse(request.url, async (id) =>
+        extensionManager ? extensionManager.panelHtml(id) : null,
+      ),
+    );
     protocol.handle('app', async (request) => {
       const url = new URL(request.url);
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
@@ -748,6 +759,8 @@ if (!app.requestSingleInstanceLock()) {
       userData: app.getPath('userData'),
       log,
       secretCipher: createSafeStorageCipher(safeStorage),
+      sendPanelMessage: (id, message) =>
+        getWin()?.webContents.send('extensions:panelMessage', { id, message }),
       ...(extensionFetch ? { fetchImpl: extensionFetch } : {}),
     });
     extensionManager = manager;

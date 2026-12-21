@@ -1,8 +1,9 @@
 # Sidetone extensions
 
-This is the extension contract through step 6, including per-sound choices. It
-fixes the format, the host context, the Extensions page, the settings forms and
-the local test mode. Sidetone's normal soundboard behavior is unchanged.
+This is the current extension contract, including per-sound choices, panels,
+test choices, encrypted secrets and the log buffer. It fixes the format, the
+host context, the Extensions page, the settings forms and the local test mode.
+Sidetone's normal soundboard behavior is unchanged.
 
 Only first-party extensions come first. Third-party extensions need a sandbox
 and come later. `GekkeTovie/sidetone-camera-fx` is private and must not be in
@@ -38,6 +39,7 @@ the root of the release zip.
 | `settings` | JSON Schema object for the simple settings form. `type` must be `object`. |
 | `soundSettings` | Optional JSON Schema object for the settings of one sound. `type` must be `object`. Without it a sound only has an on/off choice. |
 | `secrets` | Optional list of secret declarations. May be empty. Each entry has a flat `name` (lowercase letters and digits with single dots or hyphens, at most 64 characters), a required `title` (at most 80 characters) and an optional `description` (at most 200 characters). At most 10 per extension; names are unique and unknown fields are rejected. |
+| `panel` | Optional relative path to a self-contained `.html` file, for example `panel.html`. The file must be in the release zip and at most 512 KB. |
 
 A permission is an object with a `name` and a `reason`:
 
@@ -208,9 +210,10 @@ standard `sha256sum` form: the 64 lowercase hex hash, two spaces, and the zip
 file name. The hash is the SHA-256 of the exact zip bytes and is also the
 `sha256` value in the index.
 
-The zip root holds `sidetone-extension.json`, the entry, the icon and the
-extension assets. It has no enclosing folder. A license file is optional for
-now. Release notes and the release tag use the same version as the extension
+The zip root holds `sidetone-extension.json`, the entry, the icon, the panel
+file when the manifest declares `panel`, and the extension assets. It has no
+enclosing folder. A license file is optional for now. A missing panel file, or
+one larger than 512 KB, fails the install with `INVALID_PACKAGE`. Release notes and the release tag use the same version as the extension
 file (`0.1.0` and tag `v0.1.0`).
 
 The app refuses an index entry whose `asset` is not exactly
@@ -309,7 +312,7 @@ with the extension id and the failed action.
 
 When an extension is on, the host loads its entry module and keeps it active
 until the extension is turned off. The entry module may export these functions;
-all three are optional, so an extension without them is valid:
+all four are optional, so an extension without them is valid:
 
 - `export async function onEnable(context)` runs when the extension is turned on.
   `context` is `{ id, version, directory, dataDirectory, settings, permissions, secrets, log }`.
@@ -360,8 +363,21 @@ all three are optional, so an extension without them is valid:
 deliberately ignored the signal (for example a skipped preview or a sound
 without a choice): delivery succeeds, but `lastActivity` is left unchanged so
 the last real result stays visible. `true`, `undefined` or any other value means
-success without a detail and updates `lastActivity` with `ok`. A return value
+  success without a detail and updates `lastActivity` with `ok`. A return value
 never changes the existing last-error behavior.
+- `export function onPanelMessage(message, context)` receives one validated
+  message from the extension's panel. `message` is `{ type, payload? }` (see
+  Panel below). `context` is `{ dataDirectory, permissions, secrets, log, post,
+  getSecret, setSecret, deleteSecret }`. `secrets` is the same read-only handle
+  as in `onEnable`. The top-level `getSecret(name)`, `setSecret(name, value)`
+  and `deleteSecret(name)` helpers are the older fork contract; they work only
+  for declared secrets, write through the same encrypted store, and are kept
+  so older panels keep working. `post(message)` sends a message back to the
+  open panel frame and returns true when it was queued or false when the
+  message is invalid or no panel is open. Messages are not queued while the
+  panel is closed. `onPanelMessage` may return a promise. A failure becomes the
+  last error like an `onSignal` failure and the extension stays on and `ready`.
+  Without `onPanelMessage`, panel messages are accepted and ignored.
 
 If loading the module or `onEnable` fails, the extension status becomes `error`
 with an error object above (and the code from the thrown `Error` when it is
@@ -391,6 +407,38 @@ code. It survives a restart and an in-place update, and is cleared by
 `Clear data` and by a successful `Remove`. A slow async handler that settles
 after `Clear data`, Remove or a new install does not write old activity back.
 
+## Panel
+
+The manifest may declare `panel` as a relative path to one self-contained HTML
+file. The panel is optional. The file must be in the release zip and at most
+512 KB; install and host loading reject a missing or larger file with
+`INVALID_PACKAGE`.
+
+The detail view shows a `Panel` section with an `iframe` when the installed
+manifest declares `panel`. The frame loads the fixed URL
+`sidetone-panel://<id>/panel.html`, which the host serves from the installed
+panel file with `Content-Security-Policy`:
+
+`default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'`
+
+The iframe has `sandbox="allow-scripts"` and `referrerpolicy="no-referrer"`.
+It has no same-origin access to Sidetone, cannot open popups or navigate the app
+and cannot load network resources. Inline script and style are allowed for the
+self-contained panel. The panel talks to its extension with
+`window.parent.postMessage({ type, payload? }, '*')`. A message must be a JSON
+object with a non-empty `type` of at most 80 characters, an optional `payload`
+and no other fields; its JSON text is at most 64 KB. The renderer checks that
+the message comes from the panel frame and validates it before it relays the
+message to the main process. Only an active, `ready` extension receives it.
+The host validates it again and calls `onPanelMessage(message, context)`. A
+message from another source or with an invalid shape is ignored by the renderer
+and does not change the last error. The extension answers with `context.post`,
+which also validates the message; the host sends it through the main process to
+the renderer, and the renderer forwards it to the open panel frame only while
+that extension's detail view is open. Closing the detail view removes the relay
+listeners and stops forwarding. An extension without `onPanelMessage` accepts
+and ignores panel messages.
+
 ## Test button
 
 The detail view of an installed extension that is on and `ready` has a `Test`
@@ -398,13 +446,14 @@ button. It sends one test signal to that extension only, if the manifest lists
 `sound.play` in `triggers`: `type` is `sound.play`, `soundId` is `test`, `name`
 is `Test`, `tags` is `[]`, `volume` is `0.8`, `source` is `ui`, and `timestamp`
 is the current time. The test signal uses context
-`{ choice: null, test: true, dataDirectory, permissions, secrets, log }` and is sent
-even when `sounds` does not list `test`. The Test button belongs to the whole
-extension, not to one sound, so it never sends a per-sound choice; `choice` is
-always `null`. The button shows briefly whether the signal was delivered or
-which error came back. It waits at most 5000 ms for `onSignal`; a timeout
-becomes a `LOAD_FAILED` last error. The Test signal also updates the
-extension's last activity and log buffer.
+`{ choice, test: true, dataDirectory, permissions, secrets, log }` and is sent
+even when `sounds` does not list `test`. Without a chosen test sound `choice`
+is `null`. When the extension has saved per-sound choices for library sounds
+that match `sounds`, the Test section shows a sound picker; picking a sound
+sends that sound's saved choice as `choice` instead. The button shows briefly
+whether the signal was delivered or which error came back. It waits at most
+5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last error. The Test
+signal also updates the extension's last activity and log buffer.
 
 ## Storage and behavior
 
@@ -524,10 +573,9 @@ extension's last activity and log buffer.
 - On means the extension is active and receives its signals. Off means no
   connection, no triggers and no effect on the core app. Turning an extension
   off stops its connections and running actions at once.
-- Later, the detail page has a place for the extension's own HTML panel in a
-  separate sandboxed frame. The manifest has no `panel` field yet; a manifest
-  with `panel` is rejected as an unknown field. Simple settings use the form
-  from `settings`.
+- When the manifest has a `panel`, the detail page shows its own HTML panel in
+  a separate sandboxed frame with no same-origin access (see Panel). Simple
+  settings use the form from `settings`.
 - Only first-party extensions come first. Third-party extensions come later in
   a sandboxed environment.
 
@@ -544,7 +592,8 @@ version, description, permissions in plain words with their reasons and a note
 that they are not enforced yet, an `Update available` notice with an `Update`
 button when the index has a newer release, the last error, a `Last activity`
 line when the extension has received a signal, the settings form, a `Secrets`
-section when the manifest declares secrets, a `Per sound` section, a `Data`
+section when the manifest declares secrets, a `Panel` section when the manifest
+declares a panel, a `Per sound` section, a `Data`
 section with `Clear data`, a `Log` section with `Show log` and `Clear log`, and
 for installed extensions a `Remove` button. `Show log` fetches the last 50
 `context.log` lines from the host memory buffer and shows them as plain text;

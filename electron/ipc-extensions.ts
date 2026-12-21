@@ -78,7 +78,13 @@ export function registerExtensionsIpc(manager: ExtensionsManager): void {
     manager.clearLog(typeof id === 'string' ? id : ''),
   );
   handleTrusted('extensions:signal', (signal: unknown) => manager.emitSignal(signal));
-  handleTrusted('extensions:testSignal', (id: unknown) =>
-    manager.testSignal(typeof id === 'string' ? id : ''),
+  handleTrusted('extensions:testSignal', (id: unknown, soundId: unknown) =>
+    manager.testSignal(
+      typeof id === 'string' ? id : '',
+      typeof soundId === 'string' ? soundId : undefined,
+    ),
+  );
+  handleTrusted('extensions:panelMessage', (id: unknown, message: unknown) =>
+    manager.sendPanelMessage(typeof id === 'string' ? id : '', message),
   );
 }

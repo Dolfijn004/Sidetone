@@ -5782,7 +5782,22 @@ input[type="range"]::-webkit-slider-thumb {
 
 .extensionTestActions {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
+  width: 100%;
+}
+
+.extensionTestSound {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.extensionPanelFrame {
+  width: 100%;
+  min-height: 220px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #0d0f14;
 }
 
 .extensionTestStatus {

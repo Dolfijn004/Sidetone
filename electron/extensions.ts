@@ -3,11 +3,13 @@ import * as path from 'node:path';
 import {
   EXTENSIONS_FILE_VERSION,
   EXTENSION_ICON_MAX_BYTES,
+  EXTENSION_PANEL_MAX_BYTES,
   EXTENSION_SECRET_VALUE_MAX_CHARS,
   extensionError,
   extensionErrorMessage,
   isExtensionId,
   isSoundId,
+  validateExtensionPanelMessage,
   type ExtensionActionResult,
   type ExtensionDetailsResult,
   type ExtensionError,
@@ -16,6 +18,8 @@ import {
   type ExtensionLogClearResult,
   type ExtensionLogResult,
   type ExtensionManifest,
+  type ExtensionPanelMessage,
+  type ExtensionPanelResult,
   type ExtensionRemoveResult,
   type ExtensionSecretActionResult,
   type ExtensionSecretDeclaration,
@@ -64,6 +68,8 @@ export type ExtensionsManagerOptions = {
   signalTimeoutMs?: number;
   /** OS key store adapter; tests inject a fake and production passes safeStorage. */
   secretCipher?: ExtensionSecretCipher;
+  /** Sends an extension panel message to the renderer that hosts the panel frame. */
+  sendPanelMessage?: (id: string, message: ExtensionPanelMessage) => void;
 };
 
 export type ExtensionsManager = {
@@ -82,6 +88,8 @@ export type ExtensionsManager = {
   storeWarning(): string | null;
   /** Read the installed manifest and icon for the detail page. */
   getDetails(id: string): Promise<ExtensionDetailsResult>;
+  /** Read the installed panel HTML file, or null when the extension has no panel. */
+  panelHtml(id: string): Promise<string | null>;
   install(id: string): Promise<ExtensionActionResult>;
   enable(id: string): Promise<ExtensionActionResult>;
   disable(id: string): Promise<ExtensionActionResult>;
@@ -104,7 +112,9 @@ export type ExtensionsManager = {
   /** Send one sound.play signal to every active, ready extension without waiting for handlers. */
   emitSignal(signal: unknown): Promise<ExtensionSignalResult>;
   /** Send the fixed Test signal to one active, ready extension and wait for its result. */
-  testSignal(id: string): Promise<ExtensionTestSignalResult>;
+  testSignal(id: string, soundId?: string): Promise<ExtensionTestSignalResult>;
+  /** Relay one panel message from the sandboxed panel frame to an active, ready extension. */
+  sendPanelMessage(id: string, message: unknown): Promise<ExtensionPanelResult>;
 };
 
 const MAX_DETAIL_ICON_BYTES = EXTENSION_ICON_MAX_BYTES;
@@ -172,9 +182,17 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     log,
     activity,
   });
+  const sendPanelMessage = options.sendPanelMessage;
   const host = createExtensionHost({
     log,
     readSecret: (id, name) => secretStore.getSecret(id, name),
+    writeSecret: async (id, name, value) => {
+      await secretStore.saveSecret(id, name, value);
+    },
+    deleteSecret: async (id, name) => {
+      await secretStore.clearSecret(id, name);
+    },
+    panelSink: (id, message) => sendPanelMessage?.(id, message),
     activity,
   });
   const removeDir =
@@ -386,7 +404,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return { ok: true, delivered };
   }
 
-  async function testSignalInner(rawId: unknown): Promise<ExtensionTestSignalResult> {
+  async function testSignalInner(rawId: unknown, rawSoundId?: unknown): Promise<ExtensionTestSignalResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
       return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
@@ -410,12 +428,34 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         error: extensionError('INVALID_CONFIG', `Extension "${id}" does not declare the sound.play trigger.`),
       };
     }
+    let choice: Record<string, unknown> | null = null;
+    if (rawSoundId !== undefined && rawSoundId !== null && rawSoundId !== '') {
+      const soundId = typeof rawSoundId === 'string' ? rawSoundId : '';
+      if (!isSoundId(soundId)) {
+        return {
+          ok: false,
+          extension: cloneInstalledExtension(record),
+          error: extensionError('INVALID_CONFIG', 'The test sound id is not valid.'),
+        };
+      }
+      if (!soundAllowed(manifest, soundId)) {
+        return {
+          ok: false,
+          extension: cloneInstalledExtension(record),
+          error: extensionError(
+            'INVALID_CONFIG',
+            `Sound "${soundId}" is not in the sound list of extension "${id}".`,
+          ),
+        };
+      }
+      choice = storedChoiceFor(record, soundId);
+    }
     const installedAt = record.installedAt;
     const epoch = activityEpochFor(id);
     const receivedAt = new Date().toISOString();
     let outcome: ExtensionHostResult;
     try {
-      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), null, true), id);
+      outcome = await awaitSignalOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), choice, true), id);
     } catch (err) {
       outcome = {
         ok: false,
@@ -1217,6 +1257,76 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return { ok: true };
   }
 
+  async function panelHtmlInner(rawId: string): Promise<string | null> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) return null;
+    const record = findRecord(id);
+    if (!record) return null;
+    const loaded = readInstalledExtension(installFolder(id), id, record.version);
+    if (!loaded.ok || !loaded.panelPath) return null;
+    try {
+      const info = await fsp.stat(loaded.panelPath);
+      if (!info.isFile() || info.size > EXTENSION_PANEL_MAX_BYTES) return null;
+      return await fsp.readFile(loaded.panelPath, 'utf8');
+    } catch {
+      return null;
+    }
+  }
+
+  async function sendPanelMessageInner(rawId: unknown, rawMessage: unknown): Promise<ExtensionPanelResult> {
+    const id = idText(rawId);
+    if (!isExtensionId(id)) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'The extension id is not valid.') };
+    }
+    const record = findRecord(id);
+    if (!record) {
+      return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" is not installed.`) };
+    }
+    if (!acceptsSignals(record)) {
+      return {
+        ok: false,
+        error: extensionError('LOAD_FAILED', `Extension "${id}" is not active and ready.`),
+      };
+    }
+    const checked = validateExtensionPanelMessage(rawMessage);
+    if (!checked.ok) {
+      return {
+        ok: false,
+        error: extensionError(
+          'INVALID_CONFIG',
+          `The panel message for extension "${id}" is invalid: ${checked.errors.join('; ')}.`,
+        ),
+      };
+    }
+    let outcome: ExtensionHostResult;
+    try {
+      outcome = await awaitSignalOutcome(host.emitPanelMessage(id, checked.value), id);
+    } catch (err) {
+      outcome = {
+        ok: false,
+        error: extensionError(
+          'LOAD_FAILED',
+          `Extension "${id}" onPanelMessage failed: ${extensionErrorMessage(err)}`,
+        ),
+      };
+    }
+    if (!outcome.ok) {
+      const current = findRecord(id);
+      if (current && acceptsSignals(current)) {
+        log(`[extensions] ${outcome.error.message}`);
+        await runExclusive(async () => {
+          const latest = findRecord(id);
+          if (!latest || !acceptsSignals(latest)) return;
+          latest.error = copyError(outcome.error);
+          const saveError = await saveState();
+          if (saveError) log(`[extensions] could not save the last error for ${id}: ${saveError.message}`);
+        });
+      }
+      return { ok: false, error: copyError(outcome.error) };
+    }
+    return { ok: true };
+  }
+
   async function details(rawId: string): Promise<ExtensionDetailsResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -1283,6 +1393,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     listInstalled: () => file.extensions.map(cloneInstalledExtension),
     storeWarning: () => storeWarning,
     getDetails: (id) => details(id),
+    panelHtml: (id) => panelHtmlInner(id),
     install: (id) => runExclusive(() => installInner(id)),
     enable: (id) => runExclusive(() => enableInner(id)),
     disable: (id) => runExclusive(() => disableInner(id)),
@@ -1295,6 +1406,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     clearLog: (id) => clearLogInner(id),
     removeExtension: (id) => runExclusive(() => removeExtensionInner(id)),
     emitSignal: (signal) => emitSignalInner(signal),
-    testSignal: (id) => testSignalInner(id),
+    testSignal: (id, soundId) => testSignalInner(id, soundId),
+    sendPanelMessage: (id, message) => sendPanelMessageInner(id, message),
   };
 }
