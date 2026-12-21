@@ -34,6 +34,31 @@ const plainManifest = {
 
 const clone = (value) => JSON.parse(JSON.stringify(value));
 
+function makeIndexEntry(id, name, releaseTag) {
+  const version = releaseTag.replace(/^v/, '');
+  return {
+    ...clone(testEntry),
+    id,
+    name,
+    description: `${name} for Update all tests.`,
+    repo: `Dolfijn004/${id}`,
+    releaseTag,
+    asset: `${id}-${version}.zip`,
+    sha256: 'b'.repeat(64),
+    iconUrl: `https://raw.githubusercontent.com/Dolfijn004/${id}/main/icon.png`,
+  };
+}
+
+function manifestForVersion(id, name, version) {
+  return {
+    ...clone(fixtureManifest),
+    id,
+    name,
+    description: `${name} for Update all tests.`,
+    version,
+  };
+}
+
 function manifestWithPermissions() {
   return {
     ...fixtureManifest,
@@ -80,6 +105,8 @@ const backend = {
   logLines: new Map(),
   failEnable: new Set(),
   failInstall: new Map(),
+  throwInstall: new Set(),
+  beforeInstall: null,
   failRemove: new Map(),
   failTest: new Map(),
   failChoice: new Map(),
@@ -171,10 +198,12 @@ const dom = installAppDom({
     },
     installExtension: async (id) => {
       backend.installCalls.push(id);
-      const failed = backend.failInstall.get(id);
-      if (failed) return { ok: false, error: failed };
       const entry = backend.available.extensions.find((item) => item.id === id) ?? testEntry;
       const manifest = manifestFor(id);
+      if (typeof backend.beforeInstall === 'function') await backend.beforeInstall(id);
+      if (backend.throwInstall.has(id)) throw new Error('IPC connection lost');
+      const failed = backend.failInstall.get(id);
+      if (failed) return { ok: false, error: failed };
       const existing = backend.installed.find((item) => item.id === id);
       let record;
       if (existing) {
@@ -482,6 +511,8 @@ function resetBackend() {
   backend.logLines = new Map();
   backend.failEnable = new Set();
   backend.failInstall = new Map();
+  backend.throwInstall = new Set();
+  backend.beforeInstall = null;
   backend.failRemove = new Map();
   backend.failTest = new Map();
   backend.failChoice = new Map();
@@ -507,6 +538,7 @@ function resetUi() {
   state.iconFailures.clear();
   state.iconRequests.clear();
   state.busy.clear();
+  state.updateAll = null;
   state.cardErrors.clear();
   state.selectedId = null;
   state.refreshPromise = null;
@@ -579,6 +611,7 @@ test('the sidebar has an Extensions item and the page keeps sounds working', () 
   assert.match(html, /id="extensionsView"/);
   assert.match(html, /id="extensionsBody"/);
   assert.match(html, /id="btnExtensionsRefresh"/);
+  assert.match(html, /id="btnExtensionsUpdateAll"[^>]*hidden/);
 
   core.setView('sounds');
   assert.equal(core.state.view, 'sounds');
@@ -1981,6 +2014,354 @@ test('an update of an extension that was off keeps it off', async () => {
   assert.equal(updated.status, 'off');
   assert.equal(card(testId).querySelector('.extensionStatus').textContent, 'Off');
   assert.equal(card(testId).querySelector('[data-extension-action="toggle"]').checked, false);
+});
+
+function setUpTwoUpdates() {
+  const secondId = 'second-extension';
+  const secondName = 'Second Extension';
+  const testUpdate = { ...clone(testEntry), releaseTag: 'v0.2.0', asset: 'sidetone-test-extension-0.2.0.zip' };
+  const secondUpdate = makeIndexEntry(secondId, secondName, 'v0.2.0');
+  backend.manifests.set(testId, { ...manifestWithSecrets(), version: '0.2.0' });
+  backend.manifests.set(secondId, manifestForVersion(secondId, secondName, '0.2.0'));
+  backend.available = { ok: true, extensions: [testUpdate, secondUpdate] };
+  backend.indexIcons.set(secondId, iconDataUrl);
+  putInstalled(installedRecord({ version: '0.1.0', enabled: true, status: 'ready' }));
+  putInstalled(
+    installedRecord({
+      id: secondId,
+      name: secondName,
+      description: `${secondName} for Update all tests.`,
+      version: '0.1.0',
+      enabled: false,
+      status: 'off',
+      source: {
+        repo: secondUpdate.repo,
+        releaseTag: 'v0.1.0',
+        asset: 'second-extension-0.1.0.zip',
+        sha256: 'c'.repeat(64),
+      },
+    }),
+  );
+  return { secondId, secondName, testUpdate, secondUpdate };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+test('Update all appears only when at least two installed extensions have an update', async () => {
+  const secondId = 'second-extension';
+  const secondName = 'Second Extension';
+  const testUpdate = { ...clone(testEntry), releaseTag: 'v0.2.0', asset: 'sidetone-test-extension-0.2.0.zip' };
+  const secondUpdate = makeIndexEntry(secondId, secondName, 'v0.2.0');
+  backend.manifests.set(secondId, manifestForVersion(secondId, secondName, '0.2.0'));
+  backend.indexIcons.set(secondId, iconDataUrl);
+  await openExtensionsPage();
+  const updateAllBtn = dom.get('btnExtensionsUpdateAll');
+  assert.equal(updateAllBtn.hidden, true, 'no updates means no Update all');
+
+  backend.available = { ok: true, extensions: [testUpdate] };
+  putInstalled(installedRecord({ version: '0.1.0', enabled: true, status: 'ready' }));
+  await extensions.refreshExtensions();
+  assert.equal(updateAllBtn.hidden, true, 'one update keeps the per-extension button only');
+  assert.ok(card(testId).querySelector('[data-extension-action="update"]'));
+  updateAllBtn.click();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(backend.installCalls, [], 'the hidden button does not start updates');
+
+  backend.available = { ok: true, extensions: [testUpdate, secondUpdate] };
+  putInstalled(
+    installedRecord({
+      id: secondId,
+      name: secondName,
+      version: '0.2.0',
+      enabled: false,
+      status: 'off',
+      source: {
+        repo: secondUpdate.repo,
+        releaseTag: 'v0.2.0',
+        asset: 'second-extension-0.2.0.zip',
+        sha256: 'c'.repeat(64),
+      },
+    }),
+  );
+  await extensions.refreshExtensions();
+  assert.equal(updateAllBtn.hidden, true, 'one pending update among two installed extensions still hides it');
+
+  backend.installed = backend.installed.map((entry) =>
+    entry.id === secondId ? { ...entry, version: '0.1.0' } : entry,
+  );
+  await extensions.refreshExtensions();
+  assert.equal(updateAllBtn.hidden, false);
+  assert.equal(updateAllBtn.textContent, 'Update all (2)');
+  assert.ok(card(testId).querySelector('[data-extension-action="update"]'));
+  assert.ok(card(secondId).querySelector('[data-extension-action="update"]'));
+});
+
+test('Update all updates each extension in turn, keeps on/off, and shows progress until the summary', async () => {
+  const { secondId, secondName } = setUpTwoUpdates();
+  const firstStarted = deferred();
+  const secondStarted = deferred();
+  const gates = new Map();
+  backend.beforeInstall = async (id) => {
+    if (id === testId) {
+      firstStarted.resolve();
+      const gate = deferred();
+      gates.set(id, gate);
+      await gate.promise;
+    } else if (id === secondId) {
+      secondStarted.resolve();
+      const gate = deferred();
+      gates.set(id, gate);
+      await gate.promise;
+    }
+  };
+  await openExtensionsPage();
+  const updateAllBtn = dom.get('btnExtensionsUpdateAll');
+  const refreshBtn = dom.get('btnExtensionsRefresh');
+  assert.equal(updateAllBtn.hidden, false);
+  assert.equal(updateAllBtn.textContent, 'Update all (2)');
+  updateAllBtn.click();
+  await firstStarted.promise;
+  assert.equal(updateAllBtn.disabled, true);
+  assert.equal(updateAllBtn.textContent, 'Updating…');
+  assert.equal(refreshBtn.disabled, true, 'Refresh is off while Update all runs');
+  assert.equal(card(testId).querySelector('[data-extension-action="update"]').disabled, true);
+  assert.equal(card(secondId).querySelector('[data-extension-action="update"]').disabled, true);
+
+  card(testId).querySelector('[data-extension-action="update"]').click();
+  updateAllBtn.click();
+  assert.deepEqual(backend.installCalls, [testId], 'no second update starts while Update all runs');
+
+  const running = body().querySelector('.extensionUpdateAllBanner');
+  assert.ok(running);
+  assert.equal(running.getAttribute('data-update-all-state'), 'running');
+  assert.equal(
+    running.querySelector('.extensionUpdateAllText').textContent,
+    `Updating ${fixtureManifest.name} (1 of 2)…`,
+  );
+  const progress = running.querySelector('progress.extensionUpdateAllProgress');
+  assert.ok(progress);
+  assert.equal(progress.getAttribute('max'), '2');
+  assert.equal(progress.value, '0');
+
+  await extensions.openExtensionDetail(secondId);
+  assert.equal(dialogPart('[data-extension-action="update"]').disabled, true, 'the Update button in Details is off too');
+  const typing = dialogPart('[data-setting-key="label"]');
+  typing.value = 'typing while the update runs';
+
+  gates.get(testId).resolve();
+  await secondStarted.promise;
+  assert.deepEqual(backend.installCalls, [testId, secondId]);
+  const next = body().querySelector('.extensionUpdateAllBanner');
+  assert.equal(next.querySelector('.extensionUpdateAllText').textContent, `Updating ${secondName} (2 of 2)…`);
+  assert.equal(next.querySelector('progress').value, '1');
+  assert.equal(card(secondId).querySelector('[data-extension-action="update"]').disabled, true);
+  assert.ok(card(testId).querySelector('.extensionStatus'), 'the first card is rendered while the second runs');
+
+  gates.get(secondId).resolve();
+  await waitFor(
+    () => extensions.extensionsState.updateAll?.active === false && extensions.extensionsState.busy.size === 0,
+    'Update all to finish',
+  );
+  await waitFor(
+    () => body().querySelector('.extensionUpdateAllBanner')?.getAttribute('data-update-all-state') === 'done',
+    'the Update all summary',
+  );
+  const done = body().querySelector('.extensionUpdateAllBanner');
+  assert.equal(done.querySelector('.extensionUpdateAllText').textContent, '2 succeeded, 0 failed, 0 skipped.');
+  assert.equal(done.querySelector('progress'), null);
+  assert.deepEqual(
+    done.querySelectorAll('.extensionUpdateAllDetail').map((item) => item.textContent),
+    [`Updated ${fixtureManifest.name}`, `Updated ${secondName}`],
+  );
+  assert.match(dom.get('toasts').textContent, /Update all finished: 2 succeeded, 0 failed, 0 skipped\./);
+  assert.deepEqual(backend.installCalls, [testId, secondId]);
+  assert.equal(refreshBtn.disabled, false, 'Refresh works again after the run');
+  assert.equal(dialogPart('.extensionVersion').textContent, 'Version v0.2.0');
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Off');
+  assert.equal(dialogPart('.extensionUpdateNotice'), null);
+  assert.equal(dialogPart('[data-setting-key="label"]').value, 'typing while the update runs');
+  assert.equal(dialogPart('[data-setting-key="label"]'), typing, 'the open Details form is kept in place');
+
+  const first = backend.installed.find((entry) => entry.id === testId);
+  const second = backend.installed.find((entry) => entry.id === secondId);
+  assert.equal(first.version, '0.2.0');
+  assert.equal(first.enabled, true, 'the extension that was on stays on');
+  assert.equal(first.status, 'ready');
+  assert.equal(second.version, '0.2.0');
+  assert.equal(second.enabled, false, 'the extension that was off stays off');
+  assert.equal(second.status, 'off');
+  assert.equal(card(testId).querySelector('.extensionStatus').textContent, 'Ready');
+  assert.equal(card(secondId).querySelector('.extensionStatus').textContent, 'Off');
+  assert.equal(card(testId).querySelector('[data-extension-action="toggle"]').checked, true);
+  assert.equal(card(secondId).querySelector('[data-extension-action="toggle"]').checked, false);
+  assert.equal(updateAllBtn.hidden, true, 'Update all hides when fewer than two updates remain');
+});
+
+test('Update all continues after a failed update and keeps the error on the card and in Details', async () => {
+  const { secondId } = setUpTwoUpdates();
+  backend.failInstall.set(
+    testId,
+    extensionError('HASH_MISMATCH', 'The extension download does not match the expected SHA-256 hash.'),
+  );
+  await openExtensionsPage();
+  dom.get('btnExtensionsUpdateAll').click();
+  await waitFor(
+    () => extensions.extensionsState.updateAll?.active === false && extensions.extensionsState.busy.size === 0,
+    'Update all to finish',
+  );
+  await waitFor(
+    () => body().querySelector('.extensionUpdateAllBanner')?.getAttribute('data-update-all-state') === 'done',
+    'the Update all summary',
+  );
+  assert.deepEqual(backend.installCalls, [testId, secondId], 'a failure does not stop the next extension');
+  assert.equal(
+    body().querySelector('.extensionUpdateAllText').textContent,
+    '1 succeeded, 1 failed, 0 skipped.',
+  );
+  assert.match(dom.get('toasts').textContent, /Update all finished: 1 succeeded, 1 failed, 0 skipped\./);
+  const details = body().querySelectorAll('.extensionUpdateAllDetail');
+  assert.equal(details.length, 2);
+  assert.equal(details[0].getAttribute('data-update-all-outcome'), 'failed');
+  assert.match(details[0].textContent, /^Failed Sidetone Test Extension: The extension download does not match/);
+  assert.equal(details[1].getAttribute('data-update-all-outcome'), 'ok');
+  assert.equal(details[1].textContent, 'Updated Second Extension');
+  const failed = backend.installed.find((entry) => entry.id === testId);
+  assert.equal(failed.version, '0.1.0');
+  assert.equal(failed.enabled, true);
+  assert.equal(failed.status, 'ready');
+  const updated = backend.installed.find((entry) => entry.id === secondId);
+  assert.equal(updated.version, '0.2.0');
+  assert.equal(updated.enabled, false);
+  assert.equal(updated.status, 'off');
+  assert.match(
+    card(testId).querySelector('.extensionCardError')?.textContent ?? '',
+    /expected SHA-256 hash/,
+  );
+  assert.ok(card(testId).querySelector('.extensionUpdateAvailable'), 'the failed extension still offers its update');
+  assert.equal(card(secondId).querySelector('.extensionUpdateAvailable'), null);
+  assert.equal(dom.get('btnExtensionsUpdateAll').hidden, true, 'only one update remains, so Update all hides');
+  await extensions.openExtensionDetail(testId);
+  assert.match(dialogPart('.extensionError').textContent, /expected SHA-256 hash/);
+  assert.equal(dialogPart('.extensionStatus').textContent, 'Ready');
+  assert.equal(dialogPart('.extensionUpdateTitle').textContent, 'Update available');
+});
+
+test('Update all counts an extension as skipped when its update disappears before its turn', async () => {
+  const { secondId } = setUpTwoUpdates();
+  backend.beforeInstall = async (id) => {
+    if (id === testId) {
+      extensions.extensionsState.available = extensions.extensionsState.available.filter(
+        (entry) => entry.id !== secondId,
+      );
+    }
+  };
+  await openExtensionsPage();
+  dom.get('btnExtensionsUpdateAll').click();
+  await waitFor(
+    () => extensions.extensionsState.updateAll?.active === false && extensions.extensionsState.busy.size === 0,
+    'Update all to finish',
+  );
+  await waitFor(
+    () => body().querySelector('.extensionUpdateAllBanner')?.getAttribute('data-update-all-state') === 'done',
+    'the Update all summary',
+  );
+  assert.deepEqual(backend.installCalls, [testId], 'the skipped extension is not updated');
+  assert.equal(
+    body().querySelector('.extensionUpdateAllText').textContent,
+    '1 succeeded, 0 failed, 1 skipped.',
+  );
+  const items = body().querySelectorAll('.extensionUpdateAllDetail');
+  assert.equal(items.length, 2);
+  assert.equal(items[1].getAttribute('data-update-all-outcome'), 'skipped');
+  assert.equal(items[1].textContent, 'Skipped Second Extension: The update is no longer available.');
+  const second = backend.installed.find((entry) => entry.id === secondId);
+  assert.equal(second.version, '0.1.0');
+  assert.equal(second.enabled, false);
+  assert.equal(second.status, 'off');
+});
+
+test('Update all counts an extension removed before its turn as skipped', async () => {
+  const { secondId } = setUpTwoUpdates();
+  backend.beforeInstall = async (id) => {
+    if (id === testId) {
+      extensions.extensionsState.installed = extensions.extensionsState.installed.filter(
+        (entry) => entry.id !== secondId,
+      );
+    }
+  };
+  await openExtensionsPage();
+  dom.get('btnExtensionsUpdateAll').click();
+  await waitFor(
+    () => extensions.extensionsState.updateAll?.active === false && extensions.extensionsState.busy.size === 0,
+    'Update all to finish',
+  );
+  await waitFor(
+    () => body().querySelector('.extensionUpdateAllBanner')?.getAttribute('data-update-all-state') === 'done',
+    'the Update all summary',
+  );
+  assert.deepEqual(backend.installCalls, [testId]);
+  assert.equal(
+    body().querySelector('.extensionUpdateAllText').textContent,
+    '1 succeeded, 0 failed, 1 skipped.',
+  );
+  const skipped = body().querySelector('.extensionUpdateAllDetail[data-update-all-outcome="skipped"]');
+  assert.equal(skipped.textContent, 'Skipped Second Extension: The extension is no longer installed.');
+});
+
+test('Update all counts an extension with another action running as skipped', async () => {
+  const { secondId } = setUpTwoUpdates();
+  backend.beforeInstall = async (id) => {
+    if (id === testId) extensions.extensionsState.busy.add(secondId);
+  };
+  await openExtensionsPage();
+  dom.get('btnExtensionsUpdateAll').click();
+  await waitFor(
+    () => extensions.extensionsState.updateAll?.active === false && !extensions.extensionsState.busy.has(testId),
+    'Update all to finish',
+  );
+  assert.deepEqual(backend.installCalls, [testId]);
+  assert.equal(
+    body().querySelector('.extensionUpdateAllText').textContent,
+    '1 succeeded, 0 failed, 1 skipped.',
+  );
+  const skipped = body().querySelector('.extensionUpdateAllDetail[data-update-all-outcome="skipped"]');
+  assert.equal(
+    skipped.textContent,
+    'Skipped Second Extension: Another action is already running for this extension.',
+  );
+  extensions.extensionsState.busy.delete(secondId);
+});
+
+test('Update all counts a rejected install call as failed and continues', async () => {
+  const { secondId } = setUpTwoUpdates();
+  backend.throwInstall.add(testId);
+  await openExtensionsPage();
+  dom.get('btnExtensionsUpdateAll').click();
+  await waitFor(
+    () => extensions.extensionsState.updateAll?.active === false && extensions.extensionsState.busy.size === 0,
+    'Update all to finish',
+  );
+  assert.deepEqual(backend.installCalls, [testId, secondId]);
+  assert.equal(
+    body().querySelector('.extensionUpdateAllText').textContent,
+    '1 succeeded, 1 failed, 0 skipped.',
+  );
+  assert.match(
+    card(testId).querySelector('.extensionCardError')?.textContent ?? '',
+    /IPC connection lost/,
+  );
+  const failedDetail = body().querySelector('.extensionUpdateAllDetail[data-update-all-outcome="failed"]');
+  assert.equal(failedDetail.textContent, 'Failed Sidetone Test Extension: IPC connection lost');
+  const second = backend.installed.find((entry) => entry.id === secondId);
+  assert.equal(second.version, '0.2.0');
+  assert.equal(second.enabled, false);
+  assert.equal(second.status, 'off');
 });
 
 test('a failed update shows the error in the card and detail and keeps the old version ready', async () => {

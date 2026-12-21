@@ -548,7 +548,24 @@ signal also updates the extension's last activity and log buffer.
   unavailable secret store or a failed state save), the old version stays
   installed and usable, and the error is shown on the card and in the detail
   view. An index entry that is equal, older or not valid semver shows no update
-  notice.
+  notice. When at least two installed extensions have an update, the page header
+  also shows one `Update all` button with the number of pending updates. With
+  zero or one update the button is hidden and each extension keeps its own
+  `Update` button. `Update all` updates the extensions one after another through
+  the same install route (download, SHA-256 check, safe zip unpack, swap) and
+  each extension keeps its own previous on/off state. While the series runs, a
+  progress banner shows `Updating <name> (i of n)…` with a progress bar, and the
+  `Update all` button, the `Refresh` button and every per-extension `Update`
+  button on the cards and in Details are disabled. A failed update does not stop
+  the remaining updates; its error stays on the card and in Details and the
+  extension still offers its update. An extension counts as skipped when it is no
+  longer installed, no longer has an update in the index, or another action is
+  already running for it when its turn starts. At the end a summary banner stays
+  on the page and a toast shows
+  `Update all finished: <x> succeeded, <y> failed, <z> skipped.` The summary
+  banner also lists each result by name: `Updated <name>`, `Failed <name>:
+  <error>` or `Skipped <name>: <reason>`. The summary stays until the next
+  `Update all` starts.
 - `Clear data` in the detail view asks for confirmation with
   `Clear data for <name>? This deletes its extension-data folder and per-sound choices. Settings and saved secrets stay.`
   Confirming deletes `extension-data/<id>/`, clears the extension's `choices`
@@ -663,6 +680,16 @@ time it is used, or at once when it already has a saved choice. An enum field
 can show its selected option's help line under
 the select (see `enumDescriptions` above). Changes save to `extensions.json`
 directly; a sound without a choice stays in the list and has no action.
+When at least two installed extensions have an update, the page header shows
+`Update all (n)` next to `Refresh`. While it runs, the page shows a progress
+banner `Updating <name> (i of n)…` with a progress bar and disables the
+`Update all` button, the `Refresh` button and the per-extension `Update` buttons
+on cards and in Details. A failed update does not stop the rest. When the series
+ends, a summary banner and a toast show
+`Update all finished: <x> succeeded, <y> failed, <z> skipped.` The banner also
+lists each extension with `Updated <name>`, `Failed <name>: <error>` or
+`Skipped <name>: <reason>`. Errors stay on the card and in Details.
+
 Installed icons come from the extension manifest
 (PNG, at most 2 MB, checked at install and load). An index entry can also have
 an `iconUrl` in its own repository; the app downloads that icon through the main

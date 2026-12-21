@@ -50,6 +50,19 @@ type DialogState = {
   testSoundSelect: HTMLSelectElement | null;
 };
 
+type ExtensionActionOutcome =
+  | { status: 'ok'; id: string; name: string }
+  | { status: 'failed'; id: string; name: string; message: string }
+  | { status: 'skipped'; id: string; name: string; reason: string };
+
+type UpdateAllRun = {
+  active: boolean;
+  total: number;
+  position: number;
+  currentName: string | null;
+  results: ExtensionActionOutcome[];
+};
+
 /**
  * The Extensions page keeps its own small state, separate from the library.
  * Installed cards come from extensions.json; available cards come from the
@@ -72,6 +85,8 @@ export const extensionsState = {
   iconFailures: new Set<string>(),
   iconRequests: new Set<string>(),
   busy: new Set<string>(),
+  /** Progress and summary of the last or running Update all action. */
+  updateAll: null as UpdateAllRun | null,
   cardErrors: new Map<string, string>(),
   selectedId: null as string | null,
   refreshPromise: null as Promise<void> | null,
@@ -147,6 +162,23 @@ function indexUpdateFor(entry: InstalledExtension): ExtensionIndexEntry | undefi
   return indexEntry && isNewerExtensionRelease(indexEntry.releaseTag, entry.version)
     ? indexEntry
     : undefined;
+}
+
+function updateAllCounts(run: UpdateAllRun): { succeeded: number; failed: number; skipped: number } {
+  let succeeded = 0;
+  let failed = 0;
+  let skipped = 0;
+  for (const result of run.results) {
+    if (result.status === 'ok') succeeded += 1;
+    else if (result.status === 'failed') failed += 1;
+    else skipped += 1;
+  }
+  return { succeeded, failed, skipped };
+}
+
+function updateAllSummary(run: UpdateAllRun): string {
+  const { succeeded, failed, skipped } = updateAllCounts(run);
+  return `Update all finished: ${succeeded} succeeded, ${failed} failed, ${skipped} skipped.`;
 }
 
 function upsertInstalled(extension: InstalledExtension): void {
@@ -254,6 +286,55 @@ function statusAndError(entry: InstalledExtension): HTMLElement {
 
 function isActiveInstalled(entry: InstalledExtension): boolean {
   return entry.enabled && entry.status === 'ready';
+}
+
+function updateAllBanner(run: UpdateAllRun): HTMLElement {
+  const running = run.active;
+  const counts = updateAllCounts(run);
+  const title = running ? 'Updating extensions' : 'Update all finished';
+  const progressText = running
+    ? `Updating ${run.currentName ?? 'extensions'} (${run.position} of ${run.total})…`
+    : `${counts.succeeded} succeeded, ${counts.failed} failed, ${counts.skipped} skipped.`;
+  const banner = h(
+    'div',
+    {
+      class: 'extensionBanner extensionUpdateAllBanner',
+      role: 'status',
+      'aria-live': 'polite',
+      'data-update-all-state': running ? 'running' : 'done',
+    },
+    h('strong', { text: title }),
+    h('span', { class: 'extensionUpdateAllText', text: progressText }),
+  );
+  if (running) {
+    banner.append(
+      h('progress', {
+        class: 'extensionUpdateAllProgress',
+        max: run.total,
+        value: run.results.length,
+      }),
+    );
+  } else if (run.results.length > 0) {
+    const details = h('ul', { class: 'extensionUpdateAllDetails' });
+    for (const result of run.results) {
+      const text =
+        result.status === 'ok'
+          ? `Updated ${result.name}`
+          : result.status === 'failed'
+            ? `Failed ${result.name}: ${result.message}`
+            : `Skipped ${result.name}: ${result.reason}`;
+      details.append(
+        h('li', {
+          class: 'extensionUpdateAllDetail',
+          'data-update-all-extension-id': result.id,
+          'data-update-all-outcome': result.status,
+          text,
+        }),
+      );
+    }
+    banner.append(details);
+  }
+  return banner;
 }
 
 async function fetchDetails(id: string, generation?: number): Promise<DetailOk | undefined> {
@@ -402,6 +483,18 @@ function renderExtensionsPage(): void {
 
   const installedIds = new Set(extensionsState.installed.map((entry) => entry.id));
   const available = extensionsState.available.filter((entry) => !installedIds.has(entry.id));
+  const updates = extensionsState.installed.filter((entry) => Boolean(indexUpdateFor(entry)));
+  const runningUpdateAll = Boolean(extensionsState.updateAll?.active);
+
+  const updateAllBtn = $<HTMLButtonElement>('btnExtensionsUpdateAll');
+  if (updateAllBtn) {
+    const showUpdateAll = runningUpdateAll || updates.length >= 2;
+    updateAllBtn.hidden = !showUpdateAll;
+    updateAllBtn.disabled = runningUpdateAll || extensionsState.installed.some((entry) => extensionsState.busy.has(entry.id));
+    updateAllBtn.textContent = runningUpdateAll ? 'Updating…' : `Update all (${updates.length})`;
+  }
+  const refreshBtn = $<HTMLButtonElement>('btnExtensionsRefresh');
+  if (refreshBtn) refreshBtn.disabled = runningUpdateAll;
 
   const summaryParts: string[] = [];
   if (extensionsState.loadingInstalled && extensionsState.installed.length === 0) {
@@ -447,6 +540,7 @@ function renderExtensionsPage(): void {
       ),
     );
   }
+  if (extensionsState.updateAll) nodes.push(updateAllBanner(extensionsState.updateAll));
 
   if (extensionsState.installed.length > 0) {
     nodes.push(
@@ -582,6 +676,8 @@ function installedCard(entry: InstalledExtension): HTMLElement {
       void openExtensionDetail(entry.id);
     },
   }) as HTMLButtonElement;
+  const updateAllRunning = Boolean(extensionsState.updateAll?.active);
+  const updateDisabled = busy || updateAllRunning;
   const actions: HTMLElement[] = [toggleLabel];
   if (updateEntry) {
     const updateBtn = h('button', {
@@ -589,12 +685,13 @@ function installedCard(entry: InstalledExtension): HTMLElement {
       type: 'button',
       text: busy ? 'Updating…' : 'Update',
       'data-extension-action': 'update',
-      disabled: busy,
+      disabled: updateDisabled,
       onclick: () => {
+        if (extensionsState.busy.has(entry.id) || extensionsState.updateAll?.active) return;
         void updateExtensionById(entry.id);
       },
     }) as HTMLButtonElement;
-    updateBtn.disabled = busy;
+    updateBtn.disabled = updateDisabled;
     actions.push(updateBtn);
   }
   actions.push(detailsBtn);
@@ -653,8 +750,15 @@ function availableCard(entry: ExtensionIndexEntry): HTMLElement {
   return card;
 }
 
-async function installOrUpdateExtension(id: string, update: boolean): Promise<void> {
-  if (extensionsState.busy.has(id)) return;
+async function installOrUpdateExtension(
+  id: string,
+  update: boolean,
+  options: { quiet?: boolean } = {},
+): Promise<ExtensionActionOutcome> {
+  const fallbackName = installedById(id)?.name ?? availableById(id)?.name ?? id;
+  if (extensionsState.busy.has(id)) {
+    return { status: 'skipped', id, name: fallbackName, reason: 'Another action is already running for this extension.' };
+  }
   extensionsState.busy.add(id);
   extensionsState.cardErrors.delete(id);
   renderExtensionsPage();
@@ -668,15 +772,19 @@ async function installOrUpdateExtension(id: string, update: boolean): Promise<vo
     if (result.ok) {
       await fetchDetails(id);
       const name = result.extension?.name ?? installedById(id)?.name ?? id;
-      toast(update ? `Updated ${name}` : `Installed ${name}`);
-    } else {
-      extensionsState.cardErrors.set(id, result.error.message);
-      toast(`Could not ${verb}: ${result.error.message}`, true);
+      if (!options.quiet) toast(update ? `Updated ${name}` : `Installed ${name}`);
+      return { status: 'ok', id, name };
     }
+    const name = result.extension?.name ?? installedById(id)?.name ?? fallbackName;
+    extensionsState.cardErrors.set(id, result.error.message);
+    if (!options.quiet) toast(`Could not ${verb}: ${result.error.message}`, true);
+    return { status: 'failed', id, name, message: result.error.message };
   } catch (err) {
     const message = extensionErrorMessage(err);
+    const name = installedById(id)?.name ?? fallbackName;
     extensionsState.cardErrors.set(id, message);
-    toast(`Could not ${verb}: ${message}`, true);
+    if (!options.quiet) toast(`Could not ${verb}: ${message}`, true);
+    return { status: 'failed', id, name, message };
   } finally {
     extensionsState.busy.delete(id);
     renderExtensionsPage();
@@ -688,7 +796,115 @@ export async function installExtensionById(id: string): Promise<void> {
 }
 
 export async function updateExtensionById(id: string): Promise<void> {
+  if (extensionsState.updateAll?.active) return;
   await installOrUpdateExtension(id, true);
+}
+
+function refreshOpenUpdateControls(): void {
+  if (!openDialog || !dialogState) return;
+  const button = openDialog.querySelector('[data-extension-action="update"]') as HTMLButtonElement | null;
+  if (!button) return;
+  const busyHere = extensionsState.busy.has(dialogState.id);
+  const updateAllRunning = Boolean(extensionsState.updateAll?.active);
+  button.disabled = busyHere || updateAllRunning;
+  button.textContent = busyHere ? 'Updating…' : 'Update';
+}
+
+function refreshOpenDialogAfterUpdate(id: string): void {
+  if (!openDialog || !dialogState || dialogState.id !== id) return;
+  const entry = installedById(id);
+  if (entry) {
+    const versionEl = openDialog.querySelector('.extensionDialogHead .extensionVersion');
+    if (versionEl) versionEl.textContent = `Version ${displayVersion(entry.version)}`;
+  }
+  updateOpenDialogIcon(id);
+  const updateEntry = entry ? indexUpdateFor(entry) : undefined;
+  const notice = openDialog.querySelector('.extensionUpdateNotice');
+  if (!updateEntry) {
+    if (notice) notice.remove();
+  } else if (notice) {
+    const versionEl = notice.querySelector('.extensionUpdateVersion');
+    if (versionEl) versionEl.textContent = `Version ${displayVersion(updateEntry.releaseTag)} is available.`;
+  }
+  const detailErrorEl = openDialog.querySelector('.extensionDialogDetailError');
+  if (detailErrorEl) {
+    const old = detailErrorEl.querySelector('.extensionDialogCardError');
+    if (old) old.remove();
+    const cardError = extensionsState.cardErrors.get(id);
+    if (cardError) {
+      detailErrorEl.append(
+        h('p', { class: 'extensionError extensionDialogCardError', role: 'status', text: cardError }),
+      );
+    }
+  }
+  refreshOpenUpdateControls();
+  paintDialogStatus();
+}
+
+/**
+ * Update every installed extension that has a newer release, one after the
+ * other, with the same install route as a single Update. Each extension keeps
+ * its own on/off state. A failure marks that extension and the run continues.
+ */
+export async function updateAllExtensions(): Promise<void> {
+  if (extensionsState.updateAll?.active) return;
+  const targets = extensionsState.installed
+    .filter((entry) => Boolean(indexUpdateFor(entry)))
+    .map((entry) => ({ id: entry.id, name: entry.name }));
+  if (targets.length < 2) return;
+  const run: UpdateAllRun = {
+    active: true,
+    total: targets.length,
+    position: 0,
+    currentName: null,
+    results: [],
+  };
+  extensionsState.updateAll = run;
+  renderExtensionsPage();
+  refreshOpenUpdateControls();
+  for (let index = 0; index < targets.length; index += 1) {
+    const target = targets[index];
+    const current = installedById(target.id);
+    run.position = index + 1;
+    run.currentName = current?.name ?? target.name;
+    renderExtensionsPage();
+    let outcome: ExtensionActionOutcome;
+    if (!current) {
+      outcome = {
+        status: 'skipped',
+        id: target.id,
+        name: run.currentName,
+        reason: 'The extension is no longer installed.',
+      };
+    } else if (!indexUpdateFor(current)) {
+      outcome = {
+        status: 'skipped',
+        id: target.id,
+        name: run.currentName,
+        reason: 'The update is no longer available.',
+      };
+    } else if (extensionsState.busy.has(target.id)) {
+      outcome = {
+        status: 'skipped',
+        id: target.id,
+        name: run.currentName,
+        reason: 'Another action is already running for this extension.',
+      };
+    } else {
+      outcome = await installOrUpdateExtension(target.id, true, { quiet: true });
+    }
+    run.results.push(outcome);
+    run.currentName = null;
+    renderExtensionsPage();
+    if (extensionsState.selectedId === target.id) refreshOpenDialogAfterUpdate(target.id);
+  }
+  run.active = false;
+  run.position = 0;
+  run.currentName = null;
+  renderExtensionsPage();
+  refreshOpenUpdateControls();
+  const summary = updateAllSummary(run);
+  toast(summary, run.results.some((result) => result.status === 'failed'));
 }
 
 export async function setExtensionEnabled(id: string, enabled: boolean): Promise<void> {
@@ -2064,13 +2280,16 @@ function buildDetailDialog(id: string): void {
 
   const updateEntry = entry ? indexUpdateFor(entry) : undefined;
   if (entry && updateEntry) {
-    const updating = extensionsState.busy.has(id);
+    const busyHere = extensionsState.busy.has(id);
+    const updateAllRunning = Boolean(extensionsState.updateAll?.active);
+    const updating = busyHere || updateAllRunning;
     const updateBtn = h('button', {
       class: 'btn primary small',
       type: 'button',
-      text: updating ? 'Updating…' : 'Update',
+      text: busyHere ? 'Updating…' : 'Update',
       'data-extension-action': 'update',
       onclick: () => {
+        if (extensionsState.busy.has(id) || extensionsState.updateAll?.active) return;
         void (async () => {
           updateBtn.disabled = true;
           updateBtn.textContent = 'Updating…';
@@ -2100,7 +2319,9 @@ function buildDetailDialog(id: string): void {
 
   const cardError = extensionsState.cardErrors.get(id);
   if (cardError) {
-    detailErrorEl.append(h('p', { class: 'extensionError', role: 'status', text: cardError }));
+    detailErrorEl.append(
+      h('p', { class: 'extensionError extensionDialogCardError', role: 'status', text: cardError }),
+    );
   }
   if (entry) {
     const detailError = extensionsState.detailErrors.get(id);
@@ -2199,7 +2420,14 @@ export function initExtensionsView(): void {
   const refreshBtn = $<HTMLButtonElement>('btnExtensionsRefresh');
   if (refreshBtn) {
     refreshBtn.addEventListener('click', () => {
+      if (extensionsState.updateAll?.active) return;
       void refreshExtensions();
+    });
+  }
+  const updateAllBtn = $<HTMLButtonElement>('btnExtensionsUpdateAll');
+  if (updateAllBtn) {
+    updateAllBtn.addEventListener('click', () => {
+      void updateAllExtensions();
     });
   }
 }
