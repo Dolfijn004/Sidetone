@@ -5,6 +5,7 @@ import type {
   ExtensionIndexResult,
   ExtensionLogClearResult,
   ExtensionLogResult,
+  ExtensionPanelResult,
   ExtensionRemoveResult,
   ExtensionSecretActionResult,
   ExtensionSignalResult,
@@ -335,7 +336,12 @@ export interface Api {
   clearExtensionLog(id: string): Promise<ExtensionLogClearResult>;
   removeExtension(id: string): Promise<ExtensionRemoveResult>;
   emitExtensionSignal(signal: unknown): Promise<ExtensionSignalResult>;
-  testExtensionSignal(id: string): Promise<ExtensionTestSignalResult>;
+  /** Test one extension; an optional sound id sends that sound's saved choice. */
+  testExtensionSignal(id: string, soundId?: string): Promise<ExtensionTestSignalResult>;
+  /** Relay one message from a sandboxed extension panel to its extension. */
+  sendExtensionPanelMessage(id: string, message: unknown): Promise<ExtensionPanelResult>;
+  /** Receive messages an extension posts to its open panel; returns an unsubscribe function. */
+  onExtensionPanelMessage(cb: (payload: { id: string; message: unknown }) => void): () => void;
   getDeck(): Promise<DeckSnapshot>;
   setDeckEnabled(enabled: boolean): Promise<DeckSnapshot>;
   /** Points one key, side key or encoder at a sound, or at nothing. */

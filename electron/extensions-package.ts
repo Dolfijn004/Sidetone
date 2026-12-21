@@ -8,6 +8,7 @@ import {
   EXTENSION_MANIFEST_FILE,
   EXTENSION_MANIFEST_MAX_BYTES,
   EXTENSION_PACKAGE_MAX_BYTES,
+  EXTENSION_PANEL_MAX_BYTES,
   extensionError,
   extensionErrorMessage,
   validateExtensionManifest,
@@ -382,6 +383,27 @@ export async function installExtensionPackage(input: {
       error: extensionError('INVALID_PACKAGE', `The icon file "${manifest.icon}" is not a PNG image.`),
     };
   }
+  if (manifest.panel) {
+    const panelBytes = files.get(manifest.panel);
+    if (!panelBytes) {
+      return {
+        ok: false,
+        error: extensionError(
+          'INVALID_PACKAGE',
+          `The panel file "${manifest.panel}" is missing from the extension package.`,
+        ),
+      };
+    }
+    if (panelBytes.length > EXTENSION_PANEL_MAX_BYTES) {
+      return {
+        ok: false,
+        error: extensionError(
+          'INVALID_PACKAGE',
+          `The panel file "${manifest.panel}" is larger than ${EXTENSION_PANEL_MAX_BYTES / 1024} KB.`,
+        ),
+      };
+    }
+  }
 
   const root = path.resolve(extensionsRoot);
   const destination = path.resolve(root, entry.id);
@@ -504,7 +526,14 @@ export async function installExtensionPackage(input: {
 }
 
 export type InstalledExtensionFiles =
-  | { ok: true; manifest: ExtensionManifest; directory: string; entryPath: string; iconPath: string }
+  | {
+      ok: true;
+      manifest: ExtensionManifest;
+      directory: string;
+      entryPath: string;
+      iconPath: string;
+      panelPath?: string;
+    }
   | { ok: false; error: ExtensionError };
 
 /** Read and check an installed extension before the host loads it. */
@@ -587,5 +616,34 @@ export function readInstalledExtension(
       ),
     };
   }
-  return { ok: true, manifest, directory: root, entryPath, iconPath };
+  let panelPath: string | undefined;
+  if (manifest.panel) {
+    const resolved = resolveInside(root, manifest.panel);
+    let info: fs.Stats | null = null;
+    try {
+      info = resolved ? fs.statSync(resolved) : null;
+    } catch {
+      info = null;
+    }
+    if (!resolved || !info || !info.isFile()) {
+      return {
+        ok: false,
+        error: extensionError(
+          'INVALID_PACKAGE',
+          `The installed extension "${expectedId}" is missing its panel file "${manifest.panel}".`,
+        ),
+      };
+    }
+    if (info.size > EXTENSION_PANEL_MAX_BYTES) {
+      return {
+        ok: false,
+        error: extensionError(
+          'INVALID_PACKAGE',
+          `The panel file "${manifest.panel}" is larger than ${EXTENSION_PANEL_MAX_BYTES / 1024} KB.`,
+        ),
+      };
+    }
+    panelPath = resolved;
+  }
+  return { ok: true, manifest, directory: root, entryPath, iconPath, ...(panelPath ? { panelPath } : {}) };
 }

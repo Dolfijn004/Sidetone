@@ -6,8 +6,10 @@ import {
   extensionError,
   extensionErrorMessage,
   isExtensionErrorCode,
+  validateExtensionPanelMessage,
   type ExtensionError,
   type ExtensionManifest,
+  type ExtensionPanelMessage,
   type ExtensionPermissionName,
 } from '../src/shared/extensions.js';
 import { withTimeout, type ActivityPause } from './extensions-timeout.js';
@@ -50,10 +52,27 @@ export type ExtensionSignalContext = {
   log: ExtensionLog;
 };
 
+/** Panel context: read-only declared secrets plus legacy read/write helpers for panels. */
+export type ExtensionPanelContext = {
+  dataDirectory: string;
+  permissions: ExtensionPermissionContext;
+  secrets: ExtensionSecretsContext;
+  log: ExtensionLog;
+  /** Send a JSON panel message to the open panel frame. Returns false when it is invalid or not sendable. */
+  post(message: unknown): boolean;
+  /** Older fork contract: read one declared secret by key. */
+  getSecret(name: string): Promise<string | null>;
+  /** Older fork contract: store one declared secret by key. */
+  setSecret(name: string, value: string): Promise<void>;
+  /** Older fork contract: remove one declared secret by key. */
+  deleteSecret(name: string): Promise<void>;
+};
+
 type ExtensionModule = {
   onEnable?: (context: ExtensionEnableContext) => unknown;
   onDisable?: () => unknown;
   onSignal?: (signal: unknown, context: ExtensionSignalContext) => unknown;
+  onPanelMessage?: (message: unknown, context: ExtensionPanelContext) => unknown;
 };
 
 type ActiveExtension = {
@@ -61,6 +80,7 @@ type ActiveExtension = {
   dataDirectory: string;
   permissions: ExtensionPermissionContext;
   secrets: ExtensionSecretsContext;
+  declaredSecrets: ReadonlySet<string>;
   log: ExtensionLog;
 };
 
@@ -86,6 +106,8 @@ export type ExtensionHost = {
     choice?: Record<string, unknown> | null,
     test?: boolean,
   ): ExtensionHostResult | Promise<ExtensionHostResult>;
+  /** Calls onPanelMessage for one validated panel message. */
+  emitPanelMessage(id: string, message: unknown): ExtensionHostResult | Promise<ExtensionHostResult>;
   stopAll(): Promise<void>;
   /** Last context.log lines for one extension, oldest first. Memory only. */
   logs(id: string): string[];
@@ -234,7 +256,11 @@ export function createExtensionHost(
     enableTimeoutMs?: number;
     disableTimeoutMs?: number;
     readSecret?: ExtensionSecretReader;
+    writeSecret?: (id: string, name: string, value: string) => Promise<void> | void;
+    deleteSecret?: (id: string, name: string) => Promise<void> | void;
     activity?: ActivityPause;
+    /** Sink for messages an extension posts to its panel. */
+    panelSink?: (id: string, message: ExtensionPanelMessage) => void;
   } = {},
 ): ExtensionHost {
   const log = options.log ?? (() => undefined);
@@ -242,8 +268,53 @@ export function createExtensionHost(
   const disableTimeoutMs = boundedTimeout(options.disableTimeoutMs, DEFAULT_DISABLE_TIMEOUT_MS);
   const readSecret: ExtensionSecretReader = options.readSecret ?? (() => null);
   const activity = options.activity;
+  const panelSink = options.panelSink ?? (() => undefined);
   const active = new Map<string, ActiveExtension>();
   const logBuffers = new Map<string, string[]>();
+
+  function panelPost(id: string): (message: unknown) => boolean {
+    return (message: unknown) => {
+      const checked = validateExtensionPanelMessage(message);
+      if (!checked.ok) return false;
+      try {
+        panelSink(id, checked.value);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+  }
+
+  function panelSecretContext(activeEntry: ActiveExtension, id: string): Pick<ExtensionPanelContext, 'secrets' | 'getSecret' | 'setSecret' | 'deleteSecret'> {
+    const requireDeclared = (name: string): void => {
+      if (typeof name !== 'string' || !activeEntry.declaredSecrets.has(name)) {
+        const error = new Error(`Secret "${typeof name === 'string' ? name.slice(0, 80) : ''}" is not declared by extension "${id}".`);
+        (error as Error & { code?: string }).code = 'INVALID_CONFIG';
+        throw error;
+      }
+    };
+    return {
+      secrets: activeEntry.secrets,
+      async getSecret(name: string): Promise<string | null> {
+        if (typeof name !== 'string' || !activeEntry.declaredSecrets.has(name)) return null;
+        try {
+          return await activeEntry.secrets.get(name);
+        } catch {
+          return null;
+        }
+      },
+      async setSecret(name: string, value: string): Promise<void> {
+        requireDeclared(name);
+        if (!options.writeSecret) throw new Error('The secret store is not available.');
+        await options.writeSecret(id, name, value);
+      },
+      async deleteSecret(name: string): Promise<void> {
+        requireDeclared(name);
+        if (!options.deleteSecret) throw new Error('The secret store is not available.');
+        await options.deleteSecret(id, name);
+      },
+    };
+  }
 
   function appendLogLine(id: string, line: string): void {
     const lines = logBuffers.get(id) ?? [];
@@ -340,7 +411,7 @@ export function createExtensionHost(
     }
 
     const exports = loaded as Record<string, unknown>;
-    for (const name of ['onEnable', 'onDisable', 'onSignal'] as const) {
+    for (const name of ['onEnable', 'onDisable', 'onSignal', 'onPanelMessage'] as const) {
       if (name in exports && typeof exports[name] !== 'function') {
         return {
           ok: false,
@@ -357,6 +428,10 @@ export function createExtensionHost(
       onSignal:
         typeof exports.onSignal === 'function'
           ? (exports.onSignal as (signal: unknown, context: ExtensionSignalContext) => unknown)
+          : undefined,
+      onPanelMessage:
+        typeof exports.onPanelMessage === 'function'
+          ? (exports.onPanelMessage as (message: unknown, context: ExtensionPanelContext) => unknown)
           : undefined,
     };
 
@@ -410,7 +485,8 @@ export function createExtensionHost(
         (enableResult as { status?: unknown }).status === 'needs_setup';
     }
 
-    active.set(id, { module, dataDirectory, permissions, secrets, log: extensionLog });
+    const declaredSecrets = new Set((input.manifest.secrets ?? []).map((entry) => entry.name));
+    active.set(id, { module, dataDirectory, permissions, secrets, declaredSecrets, log: extensionLog });
     return needsSetup ? { ok: true, status: 'needs_setup' } : { ok: true };
   }
 
@@ -473,6 +549,50 @@ export function createExtensionHost(
         );
       }
       return signalOutcome(result);
+    },
+    emitPanelMessage(id, message) {
+      const activeEntry = active.get(id);
+      if (!activeEntry) {
+        return { ok: false, error: extensionError('LOAD_FAILED', `Extension "${id}" is not loaded.`) };
+      }
+      const checked = validateExtensionPanelMessage(message);
+      if (!checked.ok) {
+        return {
+          ok: false,
+          error: extensionError(
+            'INVALID_CONFIG',
+            `The panel message for extension "${id}" is invalid: ${checked.errors.join('; ')}.`,
+          ),
+        };
+      }
+      const onPanelMessage = activeEntry.module.onPanelMessage;
+      if (!onPanelMessage) return { ok: true };
+      const context: ExtensionPanelContext = {
+        dataDirectory: activeEntry.dataDirectory,
+        permissions: activeEntry.permissions,
+        log: activeEntry.log,
+        post: panelPost(id),
+        ...panelSecretContext(activeEntry, id),
+      };
+      let result: unknown;
+      try {
+        result = onPanelMessage(checked.value, context);
+      } catch (err) {
+        return {
+          ok: false,
+          error: reportedHostError(id, 'onPanelMessage failed', err),
+        };
+      }
+      if (result && typeof (result as PromiseLike<unknown>).then === 'function') {
+        return Promise.resolve(result).then(
+          () => ({ ok: true as const }),
+          (err) => ({
+            ok: false as const,
+            error: reportedHostError(id, 'onPanelMessage failed', err),
+          }),
+        );
+      }
+      return { ok: true };
     },
     logs: (id) => [...(logBuffers.get(id) ?? [])],
     clearLogs: (id) => {

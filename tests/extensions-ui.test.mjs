@@ -62,6 +62,9 @@ const backend = {
   detailCalls: [],
   removeCalls: [],
   testCalls: [],
+  testSoundCalls: [],
+  panelCalls: [],
+  panelListeners: [],
   secretSaveCalls: [],
   secretClearCalls: [],
   clearDataCalls: [],
@@ -379,8 +382,9 @@ const dom = installAppDom({
       backend.installed = backend.installed.filter((entry) => entry.id !== id);
       return { ok: true, id };
     },
-    testExtensionSignal: async (id) => {
+    testExtensionSignal: async (id, soundId) => {
       backend.testCalls.push(id);
+      if (soundId !== undefined) backend.testSoundCalls.push(soundId);
       const record = backend.installed.find((entry) => entry.id === id);
       if (!record) {
         return { ok: false, error: extensionError('EXTENSION_NOT_FOUND', 'Missing extension.') };
@@ -399,6 +403,17 @@ const dom = installAppDom({
         };
       }
       return { ok: true, extension: clone(record) };
+    },
+    sendExtensionPanelMessage: async (id, message) => {
+      backend.panelCalls.push({ id, message });
+      return { ok: true };
+    },
+    onExtensionPanelMessage: (cb) => {
+      backend.panelListeners.push(cb);
+      return () => {
+        const at = backend.panelListeners.indexOf(cb);
+        if (at >= 0) backend.panelListeners.splice(at, 1);
+      };
     },
   },
 });
@@ -430,6 +445,9 @@ function resetBackend() {
   backend.detailCalls.length = 0;
   backend.removeCalls.length = 0;
   backend.testCalls.length = 0;
+  backend.testSoundCalls.length = 0;
+  backend.panelCalls.length = 0;
+  backend.panelListeners.length = 0;
   backend.secretSaveCalls.length = 0;
   backend.secretClearCalls.length = 0;
   backend.clearDataCalls.length = 0;
@@ -2101,4 +2119,78 @@ test('a log fetch error is shown in the log section', async () => {
   );
   assert.match(dialogPart('.extensionLogStatus').className, /extensionLogStatusBad/);
   assert.equal(dialogPart('.extensionLog').hidden, true);
+});
+
+test('a panel renders in a sandboxed frame and relays messages both ways', async () => {
+  backend.manifests.set(testId, { ...clone(fixtureManifest), panel: 'panel.html' });
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const iframe = dialogPart('iframe.extensionPanelFrame');
+  assert.ok(iframe, 'the detail view has a panel frame');
+  assert.equal(iframe.getAttribute('sandbox'), 'allow-scripts', 'the frame has no same-origin access');
+  assert.equal(iframe.getAttribute('src'), `sidetone-panel://${testId}/panel.html`);
+  assert.equal(iframe.getAttribute('referrerpolicy'), 'no-referrer');
+
+  const posted = [];
+  iframe.contentWindow = { postMessage: (message, target) => posted.push({ message, target }) };
+  dom.window.dispatch('message', { source: {}, data: { type: 'ignored' } });
+  dom.window.dispatch('message', { source: iframe.contentWindow, data: { type: 'bad', extra: 1 } });
+  assert.equal(backend.panelCalls.length, 0, 'wrong sources and invalid messages are ignored');
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'ping', payload: { n: 1 } },
+  });
+  await waitFor(() => backend.panelCalls.length === 1, 'the panel relay call');
+  assert.deepEqual(backend.panelCalls, [{ id: testId, message: { type: 'ping', payload: { n: 1 } } }]);
+
+  assert.equal(backend.panelListeners.length, 1);
+  backend.panelListeners[0]({ id: 'other-extension', message: { type: 'nope' } });
+  backend.panelListeners[0]({ id: testId, message: { type: 'pong', payload: { ok: true } } });
+  assert.deepEqual(posted, [{ message: { type: 'pong', payload: { ok: true } }, target: '*' }]);
+
+  extensions.closeExtensionDetail();
+  assert.equal(backend.panelListeners.length, 0, 'closing the detail view unsubscribes the panel listener');
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'late', payload: {} },
+  });
+  assert.equal(backend.panelCalls.length, 1, 'closed dialog ignores later panel messages');
+});
+
+test('the Test button sends the saved choice of the chosen sound', async () => {
+  setLibrarySounds();
+  putInstalled(
+    installedRecord({
+      enabled: true,
+      status: 'ready',
+      choices: {
+        'sound-1': { label: 'Hello', loud: true, mode: 'short' },
+        'sound-2': { label: 'Hi', loud: false, mode: 'long' },
+      },
+    }),
+  );
+  await openExtensionsPage();
+  await extensions.openExtensionDetail(testId);
+  const select = dialogPart('.extensionTestSound');
+  assert.ok(select, 'sounds with a saved choice can be picked for the test');
+  const options = select.querySelectorAll('option');
+  assert.deepEqual(
+    options.map((option) => option.value),
+    ['', 'sound-1', 'sound-2'],
+  );
+  select.value = 'sound-2';
+  dialogPart('[data-extension-action="test"]').click();
+  await waitFor(() => backend.testCalls.length === 1, 'the test signal call');
+  assert.deepEqual(backend.testCalls, [testId]);
+  assert.deepEqual(backend.testSoundCalls, ['sound-2']);
+  await waitFor(
+    () => dialogPart('.extensionTestStatus')?.textContent === 'Test signal sent.',
+    'the test success status',
+  );
+
+  dialogPart('.extensionTestSound').value = '';
+  dialogPart('[data-extension-action="test"]').click();
+  await waitFor(() => backend.testCalls.length === 2, 'the second test signal call');
+  assert.equal(backend.testSoundCalls.length, 1, 'without a sound the test sends no choice');
 });

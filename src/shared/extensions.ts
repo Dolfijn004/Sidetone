@@ -57,6 +57,14 @@ export const EXTENSION_SCHEMA_MAX_NODES = 1000;
 export const EXTENSION_MAX_SECRETS = 10;
 export const EXTENSION_SECRET_VALUE_MAX_CHARS = 4096;
 export const EXTENSION_LOG_BUFFER_LINES = 50;
+export const EXTENSION_PANEL_MAX_BYTES = 512 * 1024;
+export const EXTENSION_PANEL_MESSAGE_MAX_BYTES = 64 * 1024;
+export const EXTENSION_PANEL_SCHEME = 'sidetone-panel';
+
+/** Fixed URL for an extension panel; the manifest chooses the file, not the URL. */
+export function extensionPanelUrl(id: string): string {
+  return `${EXTENSION_PANEL_SCHEME}://${id}/panel.html`;
+}
 /** The public index accepts only first-party owners until third-party sandboxing exists. */
 export const EXTENSION_TRUSTED_OWNERS = ['Dolfijn004', 'GekkeTovie'] as const;
 
@@ -112,6 +120,13 @@ export type ExtensionManifest = {
   soundSettings?: Record<string, unknown>;
   /** Optional secrets the user enters on the details page. */
   secrets?: ExtensionSecretDeclaration[];
+  /** Optional relative path to a self-contained HTML panel shown in a sandboxed frame. */
+  panel?: string;
+};
+
+export type ExtensionPanelMessage = {
+  type: string;
+  payload?: unknown;
 };
 
 export type ExtensionIndexEntry = {
@@ -221,6 +236,8 @@ export type ExtensionLogResult =
 export type ExtensionLogClearResult =
   | { ok: true }
   | { ok: false; error: ExtensionError };
+
+export type ExtensionPanelResult = { ok: true } | { ok: false; error: ExtensionError };
 
 export type ExtensionDetailsResult =
   | {
@@ -472,6 +489,7 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
       'settings',
       'soundSettings',
       'secrets',
+      'panel',
     ],
     '',
     errors,
@@ -557,6 +575,9 @@ export function validateExtensionManifest(value: unknown): ValidationResult<Exte
   }
   if ('soundSettings' in value && !isSettingsSchema(value.soundSettings)) {
     errors.push('soundSettings must be a JSON Schema object with type "object"');
+  }
+  if ('panel' in value && !isRelativeFile(value.panel, ['.html'])) {
+    errors.push('panel must be a relative path to a .html file');
   }
 
   if ('secrets' in value) {
@@ -693,6 +714,33 @@ export function validateSoundPlaySignal(value: unknown): ValidationResult<SoundP
   }
 
   return errors.length ? failed(errors) : { ok: true, value: value as unknown as SoundPlaySignal };
+}
+
+export function validateExtensionPanelMessage(value: unknown): ValidationResult<ExtensionPanelMessage> {
+  if (!isRecord(value)) return failed(['panel message must be a JSON object']);
+  const errors: string[] = [];
+  rejectUnknown(value, ['type', 'payload'], '', errors);
+  if (
+    typeof value.type !== 'string' ||
+    value.type.trim().length === 0 ||
+    value.type.length > 80 ||
+    /[\u0000-\u001f\u007f]/.test(value.type)
+  ) {
+    errors.push('type must be a non-empty string of at most 80 characters');
+  }
+  let serialized = '';
+  try {
+    serialized = JSON.stringify(value);
+  } catch {
+    serialized = '';
+  }
+  if (!serialized) {
+    errors.push('panel message must be JSON');
+  } else if (new TextEncoder().encode(serialized).length > EXTENSION_PANEL_MESSAGE_MAX_BYTES) {
+    errors.push(`panel message must be at most ${EXTENSION_PANEL_MESSAGE_MAX_BYTES} bytes`);
+  }
+  if (errors.length > 0) return failed(errors);
+  return { ok: true, value: JSON.parse(serialized) as ExtensionPanelMessage };
 }
 
 export function validateExtensionError(value: unknown): ValidationResult<ExtensionError> {
