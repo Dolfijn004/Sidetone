@@ -543,7 +543,9 @@ signal also updates the extension's last activity and log buffer.
   again and keeps handling signals. The card and detail view show a clear error
   naming the new version, the failure and the rollback. If the previous version
   also cannot start again, the extension stays on the previous version with the
-  toggle off and status `Error`, and the error names both failures. If the
+  toggle off and status `Error`, and the error names both failures. If restoring
+  the previous files also fails, the error keeps the `Rollback incomplete`
+  detail and names the kept backup folder. If the
   update fails earlier (for example a hash mismatch, a bad package, an
   unavailable secret store or a failed state save), the old version stays
   installed and usable, and the error is shown on the card and in the detail

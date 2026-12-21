@@ -733,6 +733,35 @@ test('an index icon that cannot be loaded falls back to the placeholder on the c
   assert.ok(dialogPart('.extensionIconFallback'));
 });
 
+test('Refresh retries an index icon that failed before', async () => {
+  backend.failIndexIcon.add(testId);
+  await openExtensionsPage();
+  assert.equal(card(testId).querySelector('img.extensionIcon'), null);
+  assert.ok(card(testId).querySelector('.extensionIconFallback'));
+  const callsBefore = backend.iconCalls.length;
+  backend.failIndexIcon.delete(testId);
+  await extensions.refreshExtensions();
+  assert.equal(backend.iconCalls.length, callsBefore + 1, 'Refresh asks for the icon again');
+  const availableCard = card(testId);
+  assert.ok(availableCard.querySelector('img.extensionIcon'), 'the retried icon is shown');
+  assert.equal(availableCard.querySelector('.extensionIconFallback'), null);
+  await extensions.openExtensionDetail(testId);
+  assert.ok(dialogPart('img.extensionIcon'), 'the retried icon is shown in Details');
+  assert.equal(dialogPart('.extensionIconFallback'), null);
+});
+
+test('an installed extension without a local icon uses the index icon on the card and in Details', async () => {
+  putInstalled(installedRecord({ enabled: true, status: 'ready' }));
+  backend.icons.delete(testId);
+  await openExtensionsPage();
+  const installedCard = card(testId);
+  assert.ok(installedCard.querySelector('img.extensionIcon'), 'the card falls back to the index icon');
+  assert.equal(installedCard.querySelector('.extensionIconFallback'), null);
+  await extensions.openExtensionDetail(testId);
+  assert.ok(dialogPart('img.extensionIcon'), 'Details falls back to the index icon');
+  assert.equal(dialogPart('.extensionIconFallback'), null);
+});
+
 test('a failed remove keeps the extension installed and shows the error', async () => {
   putInstalled(installedRecord({ enabled: true, status: 'ready' }));
   const removeError = extensionError(

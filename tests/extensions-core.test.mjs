@@ -3264,6 +3264,119 @@ test('when the old version also cannot start again, the update error names both 
   }
 });
 
+test('an update whose new version reports needs_setup stays on with Needs setup and gets no signals', async () => {
+  const root = tempDir();
+  const id = 'update-needs-setup-extension';
+  const fetchImpl = updateFetchFor([
+    {
+      id,
+      name: 'Update Needs Setup Extension',
+      versions: [
+        {
+          version: '0.1.0',
+          main: "export function onEnable() {}\nexport function onSignal() { return true; }\n",
+        },
+        {
+          version: '0.2.0',
+          main:
+            "export function onEnable() { return { status: 'needs_setup' }; }\n" +
+            "export function onSignal() { return true; }\n",
+        },
+      ],
+    },
+  ]);
+  const manager = managerFor(root, fetchImpl);
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    assert.equal((await manager.enable(id)).ok, true);
+    fetchImpl.setVersion(id, '0.2.0');
+    const updated = await manager.install(id);
+    assert.equal(updated.ok, true, updated.ok ? '' : updated.error.message);
+    assert.equal(updated.extension.version, '0.2.0');
+    assert.equal(updated.extension.enabled, true, 'the extension that was on stays on');
+    assert.equal(updated.extension.status, 'needs_setup');
+    assert.equal('error' in updated.extension, false);
+    const record = manager.listInstalled()[0];
+    assert.equal(record.version, '0.2.0');
+    assert.equal(record.enabled, true);
+    assert.equal(record.status, 'needs_setup');
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].version, '0.2.0');
+    assert.equal(disk.extensions[0].enabled, true);
+    assert.equal(disk.extensions[0].status, 'needs_setup');
+    assert.deepEqual(await manager.emitSignal(validSignal), { ok: true, delivered: 0 });
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an update whose rollback is incomplete keeps the rollback failure detail in the error', async () => {
+  const root = tempDir();
+  const id = 'update-rollback-incomplete-extension';
+  const destination = path.join(extensionsDir(root), id);
+  const fetchImpl = updateFetchFor([
+    {
+      id,
+      name: 'Update Rollback Incomplete Extension',
+      versions: [
+        {
+          version: '0.1.0',
+          main: "export function onEnable() {}\nexport function onSignal() { return true; }\n",
+        },
+        {
+          version: '0.2.0',
+          main:
+            "export function onEnable() { throw new Error('new version exploded'); }\n" +
+            'export function onSignal() { return true; }\n',
+        },
+      ],
+    },
+  ]);
+  const manager = managerFor(root, fetchImpl, [], {
+    rollbackFs: {
+      remove: async (target) => {
+        if (target === destination) throw new Error('file is in use');
+        await fs.promises.rm(target, { recursive: true, force: true });
+      },
+    },
+  });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    assert.equal((await manager.enable(id)).ok, true);
+    fetchImpl.setVersion(id, '0.2.0');
+    const failed = await manager.install(id);
+    assert.equal(failed.ok, false);
+    assert.match(failed.error.message, /version 0\.2\.0 could not start after the update/);
+    assert.match(failed.error.message, /new version exploded/);
+    assert.match(
+      failed.error.message,
+      /Rollback incomplete: could not remove the new files \(file is in use\); the previous files are kept as \.old-/,
+    );
+    assert.match(failed.error.message, /previous version 0\.1\.0 could not start again/);
+    assert.equal(validateExtensionError(failed.error).ok, true);
+    assert.ok(failed.extension);
+    assert.equal(failed.extension.version, '0.1.0');
+    assert.equal(failed.extension.enabled, false);
+    assert.equal(failed.extension.status, 'error');
+    assert.deepEqual(failed.extension.error, failed.error);
+    const disk = readDiskState(root);
+    assert.equal(disk.extensions[0].version, '0.1.0');
+    assert.equal(disk.extensions[0].enabled, false);
+    assert.equal(disk.extensions[0].status, 'error');
+    assert.equal(
+      fs.readdirSync(extensionsDir(root)).filter((name) => name.startsWith('.old-')).length,
+      1,
+      'the backup folder stays when the rollback is incomplete',
+    );
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('a rollback failure during reinstall is reported and keeps the old backup', async () => {
   const root = tempDir();
   const extensionsRoot = path.join(root, 'extensions');

@@ -71,6 +71,11 @@ export type ExtensionsManagerOptions = {
   fetchImpl?: FetchLike;
   /** Test hook for a failing folder delete; defaults to fs.rm on the install folder. */
   removeDir?: (directory: string) => Promise<void>;
+  /** Test hook for a failing package rollback; defaults to fs remove and rename. */
+  rollbackFs?: {
+    remove?: (target: string) => Promise<void>;
+    rename?: (from: string, to: string) => Promise<void>;
+  };
   /** How long the Test button waits for onSignal; defaults to 5000 ms. */
   signalTimeoutMs?: number;
   /** OS key store adapter; tests inject a fake and production passes safeStorage. */
@@ -579,17 +584,29 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     );
   }
 
+  function rollbackFailureDetail(error: ExtensionError): string | null {
+    const marker = 'Rollback incomplete:';
+    const at = error.message.indexOf(marker);
+    return at >= 0 ? error.message.slice(at).replace(/\.+$/, '') : null;
+  }
+
   function updateActivationError(
     id: string,
     oldVersion: string,
     newVersion: string,
     failure: ExtensionError,
     oldFailure: ExtensionError | null,
+    rollbackFailure: string | null = null,
   ): ExtensionError {
     const reason = failure.message.replace(/\.+$/, '');
-    const tail = oldFailure
-      ? `The update was rolled back to version ${oldVersion}, but that version could not start again: ${oldFailure.message.replace(/\.+$/, '')}.`
-      : `The update was rolled back to version ${oldVersion}, and the previous version is running again.`;
+    const oldReason = oldFailure ? oldFailure.message.replace(/\.+$/, '') : null;
+    const tail = rollbackFailure
+      ? oldReason
+        ? `${rollbackFailure}. The previous version ${oldVersion} could not start again: ${oldReason}.`
+        : `${rollbackFailure}. The previous version ${oldVersion} is running again.`
+      : oldReason
+        ? `The update was rolled back to version ${oldVersion}, but that version could not start again: ${oldReason}.`
+        : `The update was rolled back to version ${oldVersion}, and the previous version is running again.`;
     return extensionError(
       failure.code,
       `Extension "${id}" version ${newVersion} could not start after the update: ${reason}. ${tail}`,
@@ -643,6 +660,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       zip: download.bytes,
       entry,
       extensionsRoot: rootDir,
+      ...(options.rollbackFs ? { rollbackFs: options.rollbackFs } : {}),
       commit: async (info) => {
         manifests.set(id, info.manifest);
         attemptedVersion = info.manifest.version;
@@ -739,6 +757,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
             attemptedVersion ?? 'new',
             activationFailure,
             oldRestartError,
+            rollbackFailureDetail(installed.error),
           );
         } else if (oldRestartError) {
           const base = installed.error.message.replace(/\.+$/, '');
@@ -757,14 +776,6 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         if (restoreSaveError) {
           log(`[extensions] could not save the restored state for ${id}: ${restoreSaveError.message}`);
         }
-      } else if (activationFailure) {
-        finalError = updateActivationError(
-          id,
-          previous?.version ?? '0.0.0',
-          attemptedVersion ?? 'new',
-          activationFailure,
-          null,
-        );
       }
       log(`[extensions] install ${id} failed: ${finalError.message}`);
       return {
