@@ -60,8 +60,12 @@ a commercial certificate.
 - **Extensions** — open **Extensions** in the sidebar to install first-party add-ons.
   The first one is **Webhook**, which sends an HTTP request when a sound plays. Each
   extension has its own settings, per-sound choices, encrypted secrets, a Test button and
-  a log. An update keeps your settings, choices and secrets. Extensions are first-party
-  only for now; third-party extensions need a sandbox and come later.
+  a log. An installed extension with a panel gets its own item under **Deck** in the
+  sidebar and opens that panel as a full page; the sidebar scrolls when there are many
+  extension items. Cards and Details show `by: <github-username>` from the extension's
+  repository owner, and Details has an **Open** button instead of a second panel frame.
+  An update keeps your settings, choices and secrets. The public list has first-party
+  extensions only for now; third-party extensions come later.
 - **Desktop behavior** — close to tray, Start with Windows (start at login on Linux), and
   in-app updates from 1.0.1 onward. The installer and the AppImage update themselves; a
   distro package names the command for its package manager.
@@ -360,8 +364,10 @@ VB-CABLE is made by VB-Audio: <https://vb-cable.com/>. It is donationware; donat
   can send to a friend; they use `⬇️ Import` there, or **Import library** from
   **Add sounds**. Packs contain sounds, collections and tags, never settings or hotkeys.
 - **Extensions** — open **Extensions** in the sidebar to install and set up Webhook, turn
-  it on and press **Test**. `EXTENSIONS.md` describes the extension contract, and
-  `npm run start:extensions` starts a local test mode without network access.
+  it on and press **Test**. If an installed extension has a panel, its own item appears
+  under **Deck**; choose it to open the panel as a full page. `EXTENSIONS.md` describes
+  the extension contract, and `npm run start:extensions` starts a local test mode without
+  network access.
 
 ## Recording
 
