@@ -3,11 +3,19 @@ import * as path from 'node:path';
 import {
   EXTENSIONS_FILE_VERSION,
   EXTENSION_ICON_MAX_BYTES,
+  EXTENSION_PANEL_LIBRARY_DEFAULT_LIMIT,
+  EXTENSION_PANEL_LIBRARY_MAX_LIMIT,
+  EXTENSION_PANEL_MESSAGE_MAX_BYTES,
+  EXTENSION_PANEL_OPEN_CHOICE_FORM_TYPE,
+  EXTENSION_PANEL_RESPONSE_TYPE,
   EXTENSION_PANEL_MAX_BYTES,
   EXTENSION_SECRET_VALUE_MAX_CHARS,
   extensionError,
   extensionErrorMessage,
   isExtensionId,
+  isExtensionPanelHostRequestType,
+  isExtensionPanelProtocolType,
+  isExtensionPanelRequestId,
   isSoundId,
   validateExtensionPanelMessage,
   type ExtensionActionResult,
@@ -20,8 +28,10 @@ import {
   type ExtensionLogClearResult,
   type ExtensionLogResult,
   type ExtensionManifest,
+  type ExtensionPanelLibraryPage,
   type ExtensionPanelMessage,
   type ExtensionPanelResult,
+  type ExtensionPanelSound,
   type ExtensionRemoveResult,
   type ExtensionSecretActionResult,
   type ExtensionSecretDeclaration,
@@ -34,9 +44,12 @@ import {
 } from '../src/shared/extensions.js';
 import { buildTestSoundPlaySignal } from '../src/shared/sound-signal.js';
 import {
+  extensionSettingsFields,
   extensionSettingsForHost,
   validateExtensionSettings,
 } from '../src/shared/extension-settings.js';
+import { normalizeTags } from '../src/shared/tags.js';
+import type { Library } from '../src/shared/helpers.js';
 import {
   downloadExtensionAsset,
   downloadExtensionIcon,
@@ -82,6 +95,8 @@ export type ExtensionsManagerOptions = {
   secretCipher?: ExtensionSecretCipher;
   /** Sends an extension panel message to the renderer that hosts the panel frame. False means no panel received it. */
   sendPanelMessage?: (id: string, message: ExtensionPanelMessage) => boolean | void;
+  /** Read-only sound metadata for panel host requests. Defaults to no sounds. */
+  getLibrary?: () => Pick<Library, 'sounds'>;
 };
 
 export type ExtensionsManager = {
@@ -158,6 +173,30 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
+const PANEL_SOUND_DEFAULT_COLOR = '#7c5cff';
+const PANEL_SOUND_MAX_NAME = 200;
+
+/** Only safe metadata for a panel: no files, covers, links, hotkeys or other internal fields. */
+function panelSoundMetadata(raw: unknown): ExtensionPanelSound | null {
+  if (!isRecord(raw) || !isSoundId(raw.id)) return null;
+  const id = raw.id;
+  const name =
+    typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim().slice(0, PANEL_SOUND_MAX_NAME) : id;
+  const emoji =
+    typeof raw.emoji === 'string' && raw.emoji.trim()
+      ? Array.from(raw.emoji.trim()).slice(0, 8).join('')
+      : '🔊';
+  const color =
+    typeof raw.color === 'string' && /^#[0-9a-fA-F]{6}$/.test(raw.color)
+      ? raw.color.toLowerCase()
+      : PANEL_SOUND_DEFAULT_COLOR;
+  const duration =
+    typeof raw.duration === 'number' && Number.isFinite(raw.duration) && raw.duration > 0
+      ? Math.round(raw.duration * 1000) / 1000
+      : 0;
+  return { id, name, tags: normalizeTags(raw.tags), emoji, color, duration };
 }
 
 type ActivationOutcome = {
@@ -335,6 +374,205 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
   }
 
+  const readLibrary: () => Pick<Library, 'sounds'> = options.getLibrary ?? (() => ({ sounds: [] }));
+
+  function librarySounds(): Record<string, unknown>[] {
+    try {
+      const library = readLibrary();
+      if (!isRecord(library) || !Array.isArray(library.sounds)) return [];
+      return library.sounds.filter(isRecord);
+    } catch {
+      return [];
+    }
+  }
+
+  function libraryHasSound(soundId: string): boolean {
+    return librarySounds().some((sound) => sound.id === soundId);
+  }
+
+  function panelSafeError(error: ExtensionError): ExtensionError {
+    let message = error.message;
+    for (const dir of [userData, rootDir, dataRootDir, stateFile]) {
+      if (typeof dir === 'string' && dir.length > 0) message = message.split(dir).join('[data folder]');
+    }
+    message = message.replace(/\[data folder\][\\/][^\s"'<>()]*/g, '[path]');
+    message = message.replace(/[A-Za-z]:[\\/][^\s"'<>|]+/g, '[path]');
+    message = message.replace(/(^|[\s(])\/(?:[^\s"'<>|]+\/)+[^\s"'()<>|]*/g, '$1[path]');
+    return extensionError(error.code, message, error.recoverable);
+  }
+
+  function panelResponseFits(payload: Record<string, unknown>): boolean {
+    return validateExtensionPanelMessage({ type: EXTENSION_PANEL_RESPONSE_TYPE, payload }).ok;
+  }
+
+  function panelSuccessFits(requestId: string, result: unknown): boolean {
+    return panelResponseFits({ requestId, ok: true, result });
+  }
+
+  function sendHostResponse(id: string, payload: Record<string, unknown>): boolean {
+    const message = { type: EXTENSION_PANEL_RESPONSE_TYPE, payload };
+    const checked = validateExtensionPanelMessage(message);
+    if (!checked.ok) {
+      log(`[extensions] invalid host response for ${id}: ${checked.errors.join('; ')}`);
+      return false;
+    }
+    if (!sendPanelMessage) return false;
+    try {
+      return sendPanelMessage(id, checked.value) !== false;
+    } catch {
+      return false;
+    }
+  }
+
+  function panelRequestError(
+    id: string,
+    requestId: string | null,
+    error: ExtensionError,
+    notify = true,
+  ): ExtensionPanelResult {
+    const safe = panelSafeError(error);
+    if (notify) sendHostResponse(id, { requestId, ok: false, error: safe });
+    return { ok: false, error: safe };
+  }
+
+  function parsePanelPayload(
+    message: ExtensionPanelMessage,
+    allowedKeys: readonly string[],
+  ):
+    | { ok: true; requestId: string; payload: Record<string, unknown> }
+    | { ok: false; requestId: string | null; error: ExtensionError } {
+    const raw = message.payload;
+    if (!isRecord(raw)) {
+      return {
+        ok: false,
+        requestId: null,
+        error: extensionError('INVALID_CONFIG', 'The panel request payload must be a JSON object.'),
+      };
+    }
+    const requestId = isExtensionPanelRequestId(raw.requestId) ? raw.requestId : null;
+    if (!requestId) {
+      return {
+        ok: false,
+        requestId: null,
+        error: extensionError(
+          'INVALID_CONFIG',
+          'requestId must be a non-empty string of at most 80 characters.',
+        ),
+      };
+    }
+    for (const key of Object.keys(raw).sort()) {
+      if (!allowedKeys.includes(key)) {
+        return {
+          ok: false,
+          requestId,
+          error: extensionError('INVALID_CONFIG', `payload.${key} is not allowed for this request.`),
+        };
+      }
+    }
+    return { ok: true, requestId, payload: raw };
+  }
+
+  function panelChoiceValue(
+    manifest: ExtensionManifest,
+    rawChoice: unknown,
+    allowNull: boolean,
+  ):
+    | { ok: true; value: Record<string, unknown> | null }
+    | { ok: false; message: string } {
+    if (rawChoice === null) {
+      if (allowNull) return { ok: true, value: null };
+      return { ok: false, message: 'must be a JSON object' };
+    }
+    if (!isRecord(rawChoice)) {
+      return { ok: false, message: 'must be a JSON object or null' };
+    }
+    if (!manifest.soundSettings) {
+      if (Object.keys(rawChoice).length > 0) {
+        return { ok: false, message: 'must be {} because the extension has no sound settings' };
+      }
+      return { ok: true, value: {} };
+    }
+    const checked = validateExtensionSettings(manifest.soundSettings, rawChoice);
+    if (!checked.ok) return { ok: false, message: checked.errors.join('; ') };
+    return { ok: true, value: checked.value };
+  }
+
+  function panelChoiceFor(
+    record: InstalledExtension,
+    manifest: ExtensionManifest,
+    soundId: string,
+  ): Record<string, unknown> | null {
+    const raw = storedChoiceFor(record, soundId);
+    if (!raw) return null;
+    const checked = panelChoiceValue(manifest, raw, false);
+    return checked.ok && checked.value ? checked.value : null;
+  }
+
+  function panelLibraryPage(
+    record: InstalledExtension,
+    manifest: ExtensionManifest,
+    requestId: string,
+    offset: number,
+    limit: number,
+  ): { ok: true; value: ExtensionPanelLibraryPage } | { ok: false; error: ExtensionError } {
+    const entries: { sound: ExtensionPanelSound; choice: Record<string, unknown> | null }[] = [];
+    for (const raw of librarySounds()) {
+      const sound = panelSoundMetadata(raw);
+      if (!sound || !soundAllowed(manifest, sound.id)) continue;
+      entries.push({ sound, choice: panelChoiceFor(record, manifest, sound.id) });
+    }
+    const total = entries.length;
+    const start = Math.min(offset, total);
+    const candidates = entries.slice(start, start + limit);
+    const sounds: ExtensionPanelSound[] = [];
+    let choices: Record<string, Record<string, unknown>> = {};
+    const fits = (
+      nextSounds: ExtensionPanelSound[],
+      nextChoices: Record<string, Record<string, unknown>>,
+      nextOffset: number | null,
+    ): boolean => {
+      const payload = {
+        requestId,
+        ok: true,
+        result: { sounds: nextSounds, choices: nextChoices, total, offset: start, limit, nextOffset },
+      };
+      return (
+        Buffer.byteLength(JSON.stringify({ type: EXTENSION_PANEL_RESPONSE_TYPE, payload }), 'utf8') <=
+        EXTENSION_PANEL_MESSAGE_MAX_BYTES
+      );
+    };
+    for (const entry of candidates) {
+      const nextSounds = [...sounds, entry.sound];
+      const nextChoices: Record<string, Record<string, unknown>> = {};
+      for (const [key, value] of Object.entries(choices)) setOwn(nextChoices, key, cloneChoices(value));
+      if (entry.choice) setOwn(nextChoices, entry.sound.id, cloneChoices(entry.choice));
+      const countAfter = start + sounds.length + 1;
+      const trialOffset = countAfter < total ? countAfter : null;
+      if (!fits(nextSounds, nextChoices, trialOffset)) {
+        if (sounds.length === 0 && entry.choice) {
+          // Never stall pagination on one saved choice that is too large for a page.
+          const withoutChoice: Record<string, Record<string, unknown>> = {};
+          if (fits(nextSounds, withoutChoice, trialOffset)) {
+            sounds.push(entry.sound);
+            choices = withoutChoice;
+            continue;
+          }
+        }
+        if (sounds.length === 0) {
+          return {
+            ok: false,
+            error: extensionError('INVALID_CONFIG', 'A sound entry is too large to return to the panel.'),
+          };
+        }
+        break;
+      }
+      sounds.push(entry.sound);
+      choices = nextChoices;
+    }
+    const nextOffset = start + sounds.length < total ? start + sounds.length : null;
+    return { ok: true, value: { sounds, choices, total, offset: start, limit, nextOffset } };
+  }
+
   function signalActivity(
     at: string,
     outcome: ExtensionHostResult,
@@ -447,6 +685,27 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     return { ok: true, delivered };
   }
 
+  async function deliverTestSignal(
+    id: string,
+    record: InstalledExtension,
+    choice: Record<string, unknown> | null,
+  ): Promise<{ outcome: ExtensionHostResult; current: InstalledExtension | undefined }> {
+    const installedAt = record.installedAt;
+    const epoch = activityEpochFor(id);
+    const receivedAt = new Date().toISOString();
+    let outcome: ExtensionHostResult;
+    try {
+      outcome = await awaitHostOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), choice, true), id, 'onSignal');
+    } catch (err) {
+      outcome = {
+        ok: false,
+        error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
+      };
+    }
+    await recordSignalOutcome(id, installedAt, epoch, receivedAt, outcome);
+    return { outcome, current: findRecord(id) };
+  }
+
   async function testSignalInner(rawId: unknown, rawSoundId?: unknown): Promise<ExtensionTestSignalResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -493,20 +752,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       }
       choice = storedChoiceFor(record, soundId);
     }
-    const installedAt = record.installedAt;
-    const epoch = activityEpochFor(id);
-    const receivedAt = new Date().toISOString();
-    let outcome: ExtensionHostResult;
-    try {
-      outcome = await awaitHostOutcome(host.emitSignal(id, buildTestSoundPlaySignal(), choice, true), id, 'onSignal');
-    } catch (err) {
-      outcome = {
-        ok: false,
-        error: extensionError('LOAD_FAILED', `Extension "${id}" onSignal failed: ${extensionErrorMessage(err)}`),
-      };
-    }
-    await recordSignalOutcome(id, installedAt, epoch, receivedAt, outcome);
-    const current = findRecord(id);
+    const { outcome, current } = await deliverTestSignal(id, record, choice);
     if (!current) {
       return {
         ok: false,
@@ -883,6 +1129,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
 
     const previous = cloneInstalledExtension(record);
     const wasActive = record.enabled && host.isActive(id);
+    const panelWasOpen = host.isPanelOpen(id);
     record.settings = checked.value;
 
     // Write the new settings before touching the running host. When the write
@@ -920,6 +1167,9 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
         };
         applyActivation(record, outcome);
         if (!outcome.error && outcome.status !== 'needs_setup' && previousError) record.error = previousError;
+        if (panelWasOpen && !outcome.error && outcome.status !== 'needs_setup') {
+          host.setPanelOpen(id, true);
+        }
         activationError = outcome.error;
       }
       // Store the new ready or error state after the live restart.
@@ -939,6 +1189,7 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     rawId: string,
     rawSoundId: unknown,
     rawChoice: unknown,
+    innerOptions: { requireLibrarySound?: boolean } = {},
   ): Promise<ExtensionActionResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -960,6 +1211,13 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
       if (!loaded.ok) return { ok: false, extension: cloneInstalledExtension(record), error: loaded.error };
       manifest = loaded.manifest;
       manifests.set(id, manifest);
+    }
+    if (innerOptions.requireLibrarySound && !libraryHasSound(soundId)) {
+      return {
+        ok: false,
+        extension: cloneInstalledExtension(record),
+        error: extensionError('INVALID_CONFIG', `Sound "${soundId}" is not in the sound library.`),
+      };
     }
     if (!soundAllowed(manifest, soundId)) {
       return {
@@ -1466,6 +1724,363 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
   }
 
+  async function handleGetSoundLibrary(
+    id: string,
+    record: InstalledExtension,
+    manifest: ExtensionManifest,
+    message: ExtensionPanelMessage,
+  ): Promise<ExtensionPanelResult> {
+    const parsed = parsePanelPayload(message, ['requestId', 'offset', 'limit']);
+    if (!parsed.ok) return panelRequestError(id, parsed.requestId, parsed.error);
+    const { requestId, payload } = parsed;
+    let offset = 0;
+    if (Object.prototype.hasOwnProperty.call(payload, 'offset')) {
+      if (
+        typeof payload.offset !== 'number' ||
+        !Number.isSafeInteger(payload.offset) ||
+        payload.offset < 0 ||
+        payload.offset > 1_000_000
+      ) {
+        return panelRequestError(
+          id,
+          requestId,
+          extensionError('INVALID_CONFIG', 'offset must be an integer from 0 to 1000000.'),
+        );
+      }
+      offset = payload.offset;
+    }
+    let limit = EXTENSION_PANEL_LIBRARY_DEFAULT_LIMIT;
+    if (Object.prototype.hasOwnProperty.call(payload, 'limit')) {
+      if (
+        typeof payload.limit !== 'number' ||
+        !Number.isSafeInteger(payload.limit) ||
+        payload.limit < 1 ||
+        payload.limit > EXTENSION_PANEL_LIBRARY_MAX_LIMIT
+      ) {
+        return panelRequestError(
+          id,
+          requestId,
+          extensionError(
+            'INVALID_CONFIG',
+            `limit must be an integer from 1 to ${EXTENSION_PANEL_LIBRARY_MAX_LIMIT}.`,
+          ),
+        );
+      }
+      limit = payload.limit;
+    }
+    const page = panelLibraryPage(record, manifest, requestId, offset, limit);
+    if (!page.ok) return panelRequestError(id, requestId, page.error);
+    const responsePayload = { requestId, ok: true, result: page.value };
+    if (!panelResponseFits(responsePayload)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', 'The sound library page is too large for the panel.'),
+      );
+    }
+    if (!sendHostResponse(id, responsePayload)) {
+      return { ok: false, error: extensionError('LOAD_FAILED', 'Could not deliver the panel response.') };
+    }
+    return { ok: true };
+  }
+
+  async function handleSaveChoice(
+    id: string,
+    manifest: ExtensionManifest,
+    message: ExtensionPanelMessage,
+  ): Promise<ExtensionPanelResult> {
+    const parsed = parsePanelPayload(message, ['requestId', 'soundId', 'choice']);
+    if (!parsed.ok) return panelRequestError(id, parsed.requestId, parsed.error);
+    const { requestId, payload } = parsed;
+    const soundId = typeof payload.soundId === 'string' ? payload.soundId : '';
+    if (!isSoundId(soundId)) {
+      return panelRequestError(id, requestId, extensionError('INVALID_CONFIG', 'soundId is not valid.'));
+    }
+    if (!libraryHasSound(soundId)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `Sound "${soundId}" is not in the sound library.`),
+      );
+    }
+    if (!soundAllowed(manifest, soundId)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `Sound "${soundId}" is not in the sound list of extension "${id}".`),
+      );
+    }
+    const choice = panelChoiceValue(manifest, payload.choice, true);
+    if (!choice.ok) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError(
+          'INVALID_CONFIG',
+          `The choice for extension "${id}" on sound "${soundId}" is invalid: ${choice.message}.`,
+        ),
+      );
+    }
+    const successResult = { soundId, choice: choice.value };
+    if (!panelSuccessFits(requestId, successResult)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', 'The choice response is too large for the panel.'),
+      );
+    }
+    const outcome = await runExclusive(async () => {
+      const record = findRecord(id);
+      if (!record || !acceptsSignals(record)) {
+        return {
+          ok: false as const,
+          error: extensionError('LOAD_FAILED', `Extension "${id}" is not active and ready.`),
+        };
+      }
+      if (!host.isPanelOpen(id)) {
+        return {
+          ok: false as const,
+          error: extensionError('LOAD_FAILED', `The panel for extension "${id}" is not open.`),
+        };
+      }
+      return saveChoiceInner(id, soundId, choice.value, { requireLibrarySound: true });
+    });
+    if (!outcome.ok) return panelRequestError(id, requestId, outcome.error);
+    if (!sendHostResponse(id, { requestId, ok: true, result: successResult })) {
+      return { ok: false, error: extensionError('LOAD_FAILED', 'Could not deliver the panel response.') };
+    }
+    return { ok: true };
+  }
+
+  async function handleSaveSettings(
+    id: string,
+    manifest: ExtensionManifest,
+    message: ExtensionPanelMessage,
+  ): Promise<ExtensionPanelResult> {
+    const parsed = parsePanelPayload(message, ['requestId', 'patch']);
+    if (!parsed.ok) return panelRequestError(id, parsed.requestId, parsed.error);
+    const { requestId, payload } = parsed;
+    if (!isRecord(payload.patch)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', 'patch must be a JSON object.'),
+      );
+    }
+    const patch = payload.patch;
+    const fieldByKey = new Map(extensionSettingsFields(manifest.settings).map((field) => [field.key, field]));
+    for (const key of Object.keys(patch).sort()) {
+      const field = fieldByKey.get(key);
+      if (!field) {
+        return panelRequestError(
+          id,
+          requestId,
+          extensionError('INVALID_CONFIG', `"${key}" is not a setting of extension "${id}".`),
+        );
+      }
+      if (field.kind === 'unsupported') {
+        return panelRequestError(
+          id,
+          requestId,
+          extensionError('INVALID_CONFIG', `"${key}" cannot be saved from a panel.`),
+        );
+      }
+    }
+    const tooLarge = () =>
+      extensionError(
+        'INVALID_CONFIG',
+        'The settings are too large to return to the panel. Save them from the Extensions page.',
+      );
+    type SaveOutcome =
+      | { ok: true; result: { settings: Record<string, unknown>; status: string } }
+      | { ok: false; error: ExtensionError };
+    // Merge and validate inside the exclusive queue so a concurrent settings
+    // save cannot be overwritten by a patch based on older values.
+    const outcome = await runExclusive(async (): Promise<SaveOutcome> => {
+      const latest = findRecord(id);
+      if (!latest || !acceptsSignals(latest)) {
+        return {
+          ok: false,
+          error: extensionError('LOAD_FAILED', `Extension "${id}" is not active and ready.`),
+        };
+      }
+      if (!host.isPanelOpen(id)) {
+        return {
+          ok: false,
+          error: extensionError('LOAD_FAILED', `The panel for extension "${id}" is not open.`),
+        };
+      }
+      const current = extensionSettingsForHost(manifest.settings, latest.settings);
+      const merged: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(current)) setOwn(merged, key, value);
+      for (const [key, value] of Object.entries(patch)) setOwn(merged, key, value);
+      const checked = validateExtensionSettings(manifest.settings, merged);
+      if (!checked.ok) {
+        return {
+          ok: false,
+          error: extensionError(
+            'INVALID_CONFIG',
+            `The settings for extension "${id}" are invalid: ${checked.errors.join('; ')}.`,
+          ),
+        };
+      }
+      if (Object.keys(patch).length === 0) {
+        const result = { settings: current, status: latest.status };
+        if (!panelSuccessFits(requestId, result)) return { ok: false, error: tooLarge() };
+        return { ok: true, result };
+      }
+      if (!panelSuccessFits(requestId, { settings: checked.value, status: 'needs_setup' })) {
+        return { ok: false, error: tooLarge() };
+      }
+      const saved = await saveSettingsInner(id, checked.value);
+      if (!saved.ok) return { ok: false, error: saved.error };
+      return {
+        ok: true,
+        result: {
+          settings: extensionSettingsForHost(manifest.settings, saved.extension?.settings),
+          status: saved.extension?.status ?? 'error',
+        },
+      };
+    });
+    if (!outcome.ok) return panelRequestError(id, requestId, outcome.error);
+    const responsePayload = { requestId, ok: true, result: outcome.result };
+    if (!panelResponseFits(responsePayload)) return panelRequestError(id, requestId, tooLarge());
+    if (!sendHostResponse(id, responsePayload)) {
+      return { ok: false, error: extensionError('LOAD_FAILED', 'Could not deliver the panel response.') };
+    }
+    return { ok: true };
+  }
+
+  async function handleTestChoice(
+    id: string,
+    record: InstalledExtension,
+    manifest: ExtensionManifest,
+    message: ExtensionPanelMessage,
+  ): Promise<ExtensionPanelResult> {
+    const parsed = parsePanelPayload(message, ['requestId', 'soundId', 'choice']);
+    if (!parsed.ok) return panelRequestError(id, parsed.requestId, parsed.error);
+    const { requestId, payload } = parsed;
+    if (!manifest.triggers.includes('sound.play')) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `Extension "${id}" does not declare the sound.play trigger.`),
+      );
+    }
+    const soundId = typeof payload.soundId === 'string' ? payload.soundId : '';
+    if (!isSoundId(soundId)) {
+      return panelRequestError(id, requestId, extensionError('INVALID_CONFIG', 'soundId is not valid.'));
+    }
+    if (!libraryHasSound(soundId)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `Sound "${soundId}" is not in the sound library.`),
+      );
+    }
+    if (!soundAllowed(manifest, soundId)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `Sound "${soundId}" is not in the sound list of extension "${id}".`),
+      );
+    }
+    const choice = panelChoiceValue(manifest, payload.choice, false);
+    if (!choice.ok || !choice.value) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError(
+          'INVALID_CONFIG',
+          `The test choice for extension "${id}" on sound "${soundId}" is invalid: ${choice.ok ? 'must be a JSON object' : choice.message}.`,
+        ),
+      );
+    }
+    const current = findRecord(id);
+    if (!current || !acceptsSignals(current)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('LOAD_FAILED', `Extension "${id}" is not active and ready.`),
+      );
+    }
+    if (!host.isPanelOpen(id)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('LOAD_FAILED', `The panel for extension "${id}" is not open.`),
+        false,
+      );
+    }
+    const { outcome, current: after } = await deliverTestSignal(id, record, choice.value);
+    if (!after) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('EXTENSION_NOT_FOUND', `Extension "${id}" was removed before the test finished.`),
+      );
+    }
+    if (!outcome.ok) return panelRequestError(id, requestId, outcome.error);
+    const responsePayload = { requestId, ok: true, result: { soundId, tested: true } };
+    if (!sendHostResponse(id, responsePayload)) {
+      return { ok: false, error: extensionError('LOAD_FAILED', 'Could not deliver the panel response.') };
+    }
+    return { ok: true };
+  }
+
+  async function handleHostPanelMessage(
+    id: string,
+    record: InstalledExtension,
+    message: ExtensionPanelMessage,
+  ): Promise<ExtensionPanelResult> {
+    const requestId =
+      isRecord(message.payload) && isExtensionPanelRequestId(message.payload.requestId)
+        ? message.payload.requestId
+        : null;
+    if (!host.isPanelOpen(id)) {
+      return { ok: false, error: extensionError('LOAD_FAILED', `The panel for extension "${id}" is not open.`) };
+    }
+    const manifest = manifestForRecord(record);
+    if (!manifest) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('LOAD_FAILED', `Could not read the manifest for extension "${id}".`),
+      );
+    }
+    if (!manifest.panel) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `Extension "${id}" does not declare a panel.`),
+      );
+    }
+    if (message.type === EXTENSION_PANEL_OPEN_CHOICE_FORM_TYPE) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `The panel request "${message.type}" is handled by the app page.`),
+      );
+    }
+    if (!isExtensionPanelHostRequestType(message.type)) {
+      return panelRequestError(
+        id,
+        requestId,
+        extensionError('INVALID_CONFIG', `The panel request "${message.type}" is not supported.`),
+      );
+    }
+    switch (message.type) {
+      case 'sidetone.getSoundLibrary':
+        return handleGetSoundLibrary(id, record, manifest, message);
+      case 'sidetone.saveChoice':
+        return handleSaveChoice(id, manifest, message);
+      case 'sidetone.saveSettings':
+        return handleSaveSettings(id, manifest, message);
+      case 'sidetone.testChoice':
+        return handleTestChoice(id, record, manifest, message);
+    }
+  }
+
   async function sendPanelMessageInner(rawId: unknown, rawMessage: unknown): Promise<ExtensionPanelResult> {
     const id = idText(rawId);
     if (!isExtensionId(id)) {
@@ -1483,13 +2098,26 @@ export function createExtensionsManager(options: ExtensionsManagerOptions): Exte
     }
     const checked = validateExtensionPanelMessage(rawMessage);
     if (!checked.ok) {
-      return {
-        ok: false,
-        error: extensionError(
-          'INVALID_CONFIG',
-          `The panel message for extension "${id}" is invalid: ${checked.errors.join('; ')}.`,
-        ),
-      };
+      const error = extensionError(
+        'INVALID_CONFIG',
+        `The panel message for extension "${id}" is invalid: ${checked.errors.join('; ')}.`,
+      );
+      if (
+        isRecord(rawMessage) &&
+        isExtensionPanelProtocolType(rawMessage.type) &&
+        rawMessage.type !== EXTENSION_PANEL_RESPONSE_TYPE &&
+        host.isPanelOpen(id)
+      ) {
+        const requestId =
+          isRecord(rawMessage.payload) && isExtensionPanelRequestId(rawMessage.payload.requestId)
+            ? rawMessage.payload.requestId
+            : null;
+        return panelRequestError(id, requestId, error);
+      }
+      return { ok: false, error };
+    }
+    if (isExtensionPanelProtocolType(checked.value.type)) {
+      return handleHostPanelMessage(id, record, checked.value);
     }
     let outcome: ExtensionHostResult;
     try {

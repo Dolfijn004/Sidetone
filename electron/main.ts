@@ -800,6 +800,7 @@ if (!app.requestSingleInstanceLock()) {
         win.webContents.send('extensions:panelMessage', { id, message });
         return true;
       },
+      getLibrary: () => getLibrary(),
       ...(extensionFetch ? { fetchImpl: extensionFetch } : {}),
     });
     extensionManager = manager;

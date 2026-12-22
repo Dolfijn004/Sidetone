@@ -33,6 +33,7 @@ import {
   validateExtensionError,
   validateExtensionIndex,
   validateExtensionManifest,
+  validateExtensionPanelMessage,
   validateSoundPlaySignal,
 } from '../dist/renderer/shared/extensions.js';
 
@@ -794,12 +795,33 @@ test('the JSON examples in EXTENSIONS.md match the validators', () => {
     } else if (block.state === 'error') {
       seen.add('error');
       assert.equal(validateExtensionError(block).ok, true, 'the error example is valid');
+    } else if (block.type === 'obs.ensureOverlayChromaKey') {
+      seen.add('panel message');
+      assert.equal(validateExtensionPanelMessage(block).ok, true, 'the extension-owned OBS message example is valid');
+      assert.deepEqual(Object.keys(block).sort(), ['payload', 'type']);
+      assert.deepEqual(block.payload, { color: '#00b140' });
+    } else if (typeof block.type === 'string' && block.type.startsWith('sidetone.')) {
+      seen.add('panel message');
+      assert.equal(validateExtensionPanelMessage(block).ok, true, `the ${block.type} example is valid`);
+      if (block.type === 'sidetone.response') {
+        assert.equal(block.payload && typeof block.payload === 'object', true);
+        assert.equal(
+          typeof block.payload.requestId === 'string' || block.payload.requestId === null,
+          true,
+          'the response example has a request id or null',
+        );
+        assert.equal(typeof block.payload.ok, 'boolean');
+        if (block.payload.ok) assert.equal('result' in block.payload, true);
+        else assert.equal(validateExtensionError(block.payload.error).ok, true, 'the error response example is valid');
+      } else {
+        assert.equal(typeof block.payload?.requestId, 'string', 'every request example has a request id');
+      }
     } else {
       assert.fail(`unexpected JSON example in EXTENSIONS.md: ${JSON.stringify(block)}`);
     }
   }
 
-  assert.deepEqual([...seen].sort(), ['error', 'index', 'index entry', 'manifest', 'permissions', 'signal']);
+  assert.deepEqual([...seen].sort(), ['error', 'index', 'index entry', 'manifest', 'panel message', 'permissions', 'signal']);
 });
 
 test('the main-process and page copies of the extension validators agree', () => {

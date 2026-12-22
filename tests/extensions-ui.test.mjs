@@ -94,6 +94,7 @@ const backend = {
   panelCalls: [],
   panelListeners: [],
   panelOpenCalls: [],
+  panelResponder: null,
   secretSaveCalls: [],
   secretClearCalls: [],
   clearDataCalls: [],
@@ -493,6 +494,7 @@ const dom = installAppDom({
     },
     sendExtensionPanelMessage: async (id, message) => {
       backend.panelCalls.push({ id, message });
+      if (typeof backend.panelResponder === 'function') return backend.panelResponder(id, message);
       return { ok: true };
     },
     setExtensionPanelOpen: async (id, open) => {
@@ -542,6 +544,7 @@ function resetBackend() {
   backend.panelCalls.length = 0;
   backend.panelListeners.length = 0;
   backend.panelOpenCalls.length = 0;
+  backend.panelResponder = null;
   backend.secretSaveCalls.length = 0;
   backend.secretClearCalls.length = 0;
   backend.clearDataCalls.length = 0;
@@ -3208,4 +3211,295 @@ test('the Test button sends the saved choice of the chosen sound', async () => {
   dialogPart('[data-extension-action="test"]').click();
   await waitFor(() => backend.testCalls.length === 2, 'the second test signal call');
   assert.equal(backend.testSoundCalls.length, 1, 'without a sound the test sends no choice');
+});
+
+test('a panel can ask the app page to open the Per sound form as a safe fallback', async () => {
+  addCameraFx();
+  setLibrarySounds();
+  backend.available = { ok: true, extensions: [] };
+  await openExtensionsPage();
+  panelNav(cameraId).click();
+  const view = panelView(cameraId);
+  const iframe = view.querySelector('iframe.extensionPanelFrame');
+  const posted = [];
+  iframe.contentWindow = { postMessage: (message, target) => posted.push({ message, target }) };
+
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.openChoiceForm', payload: { requestId: 'form-1', soundId: 'sound-2' } },
+  });
+  await waitFor(() => posted.length === 1, 'the open choice form response');
+
+  assert.equal(core.state.view, 'extensions');
+  assert.equal(view.hidden, true, 'the panel view is hidden while the form is open');
+  assert.equal(panelView(cameraId), view, 'the panel view stays mounted for a later return');
+  assert.equal(view.querySelector('iframe.extensionPanelFrame'), iframe);
+  assert.deepEqual(backend.panelOpenCalls, [
+    { id: cameraId, open: true },
+    { id: cameraId, open: false },
+  ]);
+  assert.equal(backend.panelCalls.length, 0, 'the fallback is not sent to the extension');
+  const dialog = detailDialog();
+  assert.ok(dialog, 'the existing details dialog is open');
+  const row = Array.from(dialog.querySelectorAll('.extensionSoundRow')).find(
+    (candidate) => candidate.getAttribute('data-sound-id') === 'sound-2',
+  );
+  assert.ok(row, 'the Per sound row exists');
+  assert.equal(dom.document.activeElement, row.querySelector('input'), 'focus moves into the sound row');
+  assert.deepEqual(posted, [
+    {
+      message: {
+        type: 'sidetone.response',
+        payload: {
+          requestId: 'form-1',
+          ok: true,
+          result: { soundId: 'sound-2', opened: true },
+        },
+      },
+      target: '*',
+    },
+  ]);
+});
+
+test('openChoiceForm rejects bad requests and a hidden panel, while other host requests relay to the host', async () => {
+  addCameraFx();
+  setLibrarySounds();
+  backend.available = { ok: true, extensions: [] };
+  await openExtensionsPage();
+  panelNav(cameraId).click();
+  const view = panelView(cameraId);
+  const iframe = view.querySelector('iframe.extensionPanelFrame');
+  const posted = [];
+  iframe.contentWindow = { postMessage: (message, target) => posted.push({ message, target }) };
+
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.openChoiceForm', payload: { requestId: 'bad-sound', soundId: 'missing' } },
+  });
+  await waitFor(() => posted.length === 1, 'the invalid sound response');
+  assert.deepEqual(posted[0].message, {
+    type: 'sidetone.response',
+    payload: {
+      requestId: 'bad-sound',
+      ok: false,
+      error: {
+        state: 'error',
+        code: 'INVALID_CONFIG',
+        message: 'Sound "missing" is not in the sound library.',
+        recoverable: true,
+      },
+    },
+  });
+  assert.equal(core.state.view, `extension:${cameraId}`, 'an invalid request leaves the panel view open');
+  assert.equal(detailDialog(), null);
+  assert.equal(backend.panelCalls.length, 0);
+
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: {
+      type: 'sidetone.openChoiceForm',
+      payload: { requestId: 'bad-extra', soundId: 'sound-1', extra: true },
+    },
+  });
+  await waitFor(() => posted.length === 2, 'the extra key response');
+  assert.equal(posted[1].message.payload.requestId, 'bad-extra');
+  assert.equal(posted[1].message.payload.ok, false);
+  assert.equal(posted[1].message.payload.error.code, 'INVALID_CONFIG');
+  assert.match(posted[1].message.payload.error.message, /extra/);
+  assert.equal(core.state.view, `extension:${cameraId}`);
+
+  core.setView('sounds');
+  posted.length = 0;
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.openChoiceForm', payload: { requestId: 'hidden', soundId: 'sound-1' } },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(posted.length, 0, 'a hidden panel gets no response or form');
+  assert.equal(core.state.view, 'sounds');
+  assert.equal(detailDialog(), null);
+
+  panelNav(cameraId).click();
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.getSoundLibrary', payload: { requestId: 'lib-1', offset: 0 } },
+  });
+  await waitFor(() => backend.panelCalls.length === 1, 'the host request relay');
+  assert.deepEqual(backend.panelCalls, [
+    {
+      id: cameraId,
+      message: { type: 'sidetone.getSoundLibrary', payload: { requestId: 'lib-1', offset: 0 } },
+    },
+  ]);
+  backend.panelListeners[0]({
+    id: cameraId,
+    message: { type: 'sidetone.response', payload: { requestId: 'lib-1', ok: true, result: {} } },
+  });
+  assert.deepEqual(posted.at(-1), {
+    message: { type: 'sidetone.response', payload: { requestId: 'lib-1', ok: true, result: {} } },
+    target: '*',
+  });
+});
+
+test('an invalid or oversized reserved panel request gets a small error response and other sidetone names still relay', async () => {
+  addCameraFx();
+  setLibrarySounds();
+  backend.available = { ok: true, extensions: [] };
+  await openExtensionsPage();
+  panelNav(cameraId).click();
+  const view = panelView(cameraId);
+  const iframe = view.querySelector('iframe.extensionPanelFrame');
+  const posted = [];
+  iframe.contentWindow = { postMessage: (message, target) => posted.push({ message, target }) };
+
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: {
+      type: 'sidetone.saveSettings',
+      payload: { requestId: 'too-big', patch: { label: 'x'.repeat(70000) } },
+    },
+  });
+  await waitFor(() => posted.length === 1, 'the oversized error response');
+  assert.equal(posted[0].message.type, 'sidetone.response');
+  assert.equal(posted[0].message.payload.requestId, 'too-big');
+  assert.equal(posted[0].message.payload.ok, false);
+  assert.equal(posted[0].message.payload.error.code, 'INVALID_CONFIG');
+  assert.ok(Buffer.byteLength(JSON.stringify(posted[0].message), 'utf8') <= 64 * 1024);
+  assert.equal(backend.panelCalls.length, 0, 'an oversized request is not relayed');
+  assert.equal(core.state.view, `extension:${cameraId}`, 'the panel view stays open');
+
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: {
+      type: 'sidetone.openChoiceForm',
+      payload: { requestId: 'bad-envelope', soundId: 'sound-1' },
+      extra: true,
+    },
+  });
+  await waitFor(() => posted.length === 2, 'the invalid envelope response');
+  assert.equal(posted[1].message.payload.requestId, 'bad-envelope');
+  assert.equal(posted[1].message.payload.ok, false);
+  assert.equal(posted[1].message.payload.error.code, 'INVALID_CONFIG');
+  assert.equal(backend.panelCalls.length, 0);
+
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.custom', payload: { value: 1 } },
+  });
+  await waitFor(() => backend.panelCalls.length === 1, 'the custom sidetone relay');
+  assert.deepEqual(backend.panelCalls, [
+    { id: cameraId, message: { type: 'sidetone.custom', payload: { value: 1 } } },
+  ]);
+});
+
+test('a panel settings save that reloads into an error switches the panel view to its off notice', async () => {
+  addCameraFx();
+  setLibrarySounds();
+  backend.available = { ok: true, extensions: [] };
+  await openExtensionsPage();
+  panelNav(cameraId).click();
+  const view = panelView(cameraId);
+  const iframe = view.querySelector('iframe.extensionPanelFrame');
+  const posted = [];
+  iframe.contentWindow = { postMessage: (message, target) => posted.push({ message, target }) };
+  backend.panelResponder = async (id, message) => {
+    if (message.type !== 'sidetone.saveSettings') return { ok: true };
+    const record = backend.installed.find((entry) => entry.id === id);
+    const error = extensionError('OBS_NOT_CONNECTED', 'reload failed');
+    const next = { ...clone(record), enabled: false, status: 'error', error };
+    putInstalled(next);
+    for (const listener of backend.panelListeners) {
+      listener({
+        id,
+        message: {
+          type: 'sidetone.response',
+          payload: { requestId: message.payload.requestId, ok: false, error },
+        },
+      });
+    }
+    return { ok: false, error };
+  };
+
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.saveSettings', payload: { requestId: 'save-error', patch: { label: 'ReloadFail' } } },
+  });
+  await waitFor(
+    () => posted.some((entry) => entry.message.type === 'sidetone.response' && entry.message.payload.requestId === 'save-error'),
+    'the settings error response',
+  );
+  await waitFor(() => view.querySelector('.extensionPanelOff').hidden === false, 'the off notice after refresh');
+  assert.equal(core.state.view, `extension:${cameraId}`, 'the active view stays open with its notice');
+  assert.match(view.querySelector('.extensionPanelOff strong').textContent, /is off/);
+  assert.equal(iframe.hidden, true);
+  assert.deepEqual(backend.panelOpenCalls, [
+    { id: cameraId, open: true },
+    { id: cameraId, open: false },
+  ]);
+  const callsBefore = backend.panelCalls.length;
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.getSoundLibrary', payload: { requestId: 'after-error' } },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(backend.panelCalls.length, callsBefore, 'the hidden view does not relay more host requests');
+});
+
+test('a panel settings save that reloads into needs_setup shows the not-ready notice', async () => {
+  addCameraFx();
+  setLibrarySounds();
+  backend.available = { ok: true, extensions: [] };
+  await openExtensionsPage();
+  panelNav(cameraId).click();
+  const view = panelView(cameraId);
+  const iframe = view.querySelector('iframe.extensionPanelFrame');
+  const posted = [];
+  iframe.contentWindow = { postMessage: (message, target) => posted.push({ message, target }) };
+  backend.panelResponder = async (id, message) => {
+    if (message.type !== 'sidetone.saveSettings') return { ok: true };
+    const record = backend.installed.find((entry) => entry.id === id);
+    const next = { ...clone(record), enabled: true, status: 'needs_setup' };
+    delete next.error;
+    putInstalled(next);
+    for (const listener of backend.panelListeners) {
+      listener({
+        id,
+        message: {
+          type: 'sidetone.response',
+          payload: {
+            requestId: message.payload.requestId,
+            ok: true,
+            result: { settings: next.settings, status: 'needs_setup' },
+          },
+        },
+      });
+    }
+    return { ok: true };
+  };
+
+  let releaseOldRefresh;
+  extensions.extensionsState.refreshPromise = new Promise((resolve) => {
+    releaseOldRefresh = resolve;
+  });
+  dom.window.dispatch('message', {
+    source: iframe.contentWindow,
+    data: { type: 'sidetone.saveSettings', payload: { requestId: 'save-needs', patch: { label: 'NeedsSetup' } } },
+  });
+  await waitFor(
+    () => posted.some((entry) => entry.message.type === 'sidetone.response' && entry.message.payload.requestId === 'save-needs'),
+    'the needs_setup response',
+  );
+  await waitFor(() => view.querySelector('.extensionPanelOff').hidden === false, 'the not-ready notice after refresh');
+  assert.equal(core.state.view, `extension:${cameraId}`);
+  assert.match(view.querySelector('.extensionPanelOff strong').textContent, /is not ready/);
+  assert.equal(iframe.hidden, true);
+  assert.deepEqual(backend.panelOpenCalls, [
+    { id: cameraId, open: true },
+    { id: cameraId, open: false },
+  ]);
+  releaseOldRefresh();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(view.querySelector('.extensionPanelOff').hidden, false, 'the forced refresh does not get undone');
 });

@@ -2161,7 +2161,11 @@ function fetchForPackages(packages) {
     const version = pkg.version ?? '0.1.0';
     const name = pkg.name ?? pkg.id;
     const manifestOverrides = { id: pkg.id, name, version, ...(pkg.manifestOverrides ?? {}) };
-    const zip = buildPackage({ manifestOverrides, main: pkg.main });
+    const zip = buildPackage({
+      manifestOverrides,
+      main: pkg.main,
+      ...(pkg.extraFiles ? { extraFiles: pkg.extraFiles } : {}),
+    });
     const asset = `${pkg.id}-${version}.zip`;
     const entry = {
       ...baseTestEntry,
@@ -4709,6 +4713,1001 @@ test('panel secret helpers are serialized, revoked after disable or remove, and 
     await delay(120);
     assert.equal(fs.readFileSync(extensionSecretsFilePath(root), 'utf8'), afterRemove, 'a late write after Remove leaves the secrets file untouched');
     assert.equal(Object.prototype.hasOwnProperty.call(secretsFile().extensions ?? {}, id), false);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+const panelHostHtmlFile = {
+  name: 'panel.html',
+  data: Buffer.from('<!doctype html><html><body>panel</body></html>', 'utf8'),
+};
+
+function panelHostMain(tag) {
+  return [
+    `export async function onEnable(context) {`,
+    `  console.log('[${tag}] onEnable ' + JSON.stringify({ settings: context.settings, permissions: context.permissions.list }));`,
+    `}`,
+    `export function onSignal(signal, context) {`,
+    `  console.log('[${tag}] signal ' + JSON.stringify({ signal, choice: context.choice, test: context.test }));`,
+    `  if (context.choice && context.choice.label === 'Boom') {`,
+    `    const error = new Error('test failed');`,
+    `    error.code = 'OBS_NOT_CONNECTED';`,
+    `    throw error;`,
+    `  }`,
+    `  return true;`,
+    `}`,
+    `export function onPanelMessage(message, context) {`,
+    `  console.log('[${tag}] panel ' + message.type);`,
+    `  context.post({ type: 'pong', payload: message.type });`,
+    `}`,
+    `\n`,
+  ].join('\n');
+}
+
+function panelHostFetch(id, main, manifestOverrides = {}) {
+  return fetchForPackages([
+    {
+      id,
+      name: 'Panel Host Test',
+      main,
+      manifestOverrides: { panel: 'panel.html', ...manifestOverrides },
+      extraFiles: [panelHostHtmlFile],
+    },
+  ]);
+}
+
+function panelResponses(sent) {
+  return sent.filter((message) => message.type === 'sidetone.response').map((message) => message.payload);
+}
+
+function panelResponseWithId(sent, requestId) {
+  const found = panelResponses(sent).find((payload) => payload.requestId === requestId);
+  assert.ok(found, `response for ${requestId}`);
+  return found;
+}
+
+function panelTestLibrary() {
+  return {
+    sounds: [
+      {
+        id: 'abc123',
+        name: ' Flashbang ',
+        tags: ['meme', 'Meme', 'tag'],
+        emoji: '💥',
+        color: '#AABBCC',
+        duration: 1.2544,
+        file: 'C:/secret/flash.wav',
+        sourceUrl: 'https://secret.example/flash',
+        cover: 'cover.png',
+        hotkey: 'Ctrl+1',
+      },
+      { id: 'def456', name: 'Second', tags: ['one'], emoji: '🔊', color: '#123456', duration: 2 },
+      { id: 'other-sound', name: 'Other', tags: [], emoji: 'x', color: '#000000', duration: 1 },
+    ],
+  };
+}
+
+test('panel host requests read only safe sound metadata and reject invalid or oversized requests', async () => {
+  const root = tempDir();
+  const sent = [];
+  const id = 'sidetone-panel-host';
+  const library = panelTestLibrary();
+  const manager = managerFor(root, panelHostFetch(id, panelHostMain('panel-read'), { sounds: ['abc123', 'def456'] }), [], {
+    getLibrary: () => library,
+    sendPanelMessage: (extId, message) => {
+      assert.equal(extId, id);
+      sent.push(message);
+      return true;
+    },
+  });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    manager.setPanelOpen(id, true);
+
+    sent.length = 0;
+    const read = await manager.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'lib-1' },
+    });
+    assert.equal(read.ok, true);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].type, 'sidetone.response');
+    const page = panelResponseWithId(sent, 'lib-1').result;
+    assert.equal(page.total, 2);
+    assert.equal(page.offset, 0);
+    assert.equal(page.limit, 50);
+    assert.equal(page.nextOffset, null);
+    assert.deepEqual(page.sounds.map((sound) => sound.id), ['abc123', 'def456']);
+    assert.deepEqual(Object.keys(page.sounds[0]).sort(), ['color', 'duration', 'emoji', 'id', 'name', 'tags']);
+    assert.equal(page.sounds[0].name, 'Flashbang');
+    assert.deepEqual(page.sounds[0].tags, ['meme', 'tag']);
+    assert.equal(page.sounds[0].color, '#aabbcc');
+    assert.equal(page.sounds[0].duration, 1.254);
+    assert.deepEqual(page.choices, {});
+    const raw = JSON.stringify(sent[0]);
+    for (const hidden of ['secret', 'flash.wav', 'cover.png', 'Ctrl+1', 'other-sound']) {
+      assert.equal(raw.includes(hidden), false, `panel metadata must not contain ${hidden}`);
+    }
+
+    sent.length = 0;
+    await manager.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'lib-page-1', offset: 0, limit: 1 },
+    });
+    const firstPage = panelResponseWithId(sent, 'lib-page-1').result;
+    assert.deepEqual(firstPage.sounds.map((sound) => sound.id), ['abc123']);
+    assert.equal(firstPage.nextOffset, 1);
+    assert.equal(firstPage.limit, 1);
+
+    sent.length = 0;
+    await manager.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'lib-page-2', offset: 1, limit: 1 },
+    });
+    const secondPage = panelResponseWithId(sent, 'lib-page-2').result;
+    assert.deepEqual(secondPage.sounds.map((sound) => sound.id), ['def456']);
+    assert.equal(secondPage.offset, 1);
+    assert.equal(secondPage.nextOffset, null);
+
+    sent.length = 0;
+    await manager.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'lib-past-end', offset: 99, limit: 1 },
+    });
+    const pastEnd = panelResponseWithId(sent, 'lib-past-end').result;
+    assert.deepEqual(pastEnd.sounds, []);
+    assert.equal(pastEnd.total, 2);
+    assert.equal(pastEnd.offset, 2);
+    assert.equal(pastEnd.nextOffset, null);
+
+    const badRequests = [
+      ['bad-offset', { requestId: 'bad-offset', offset: -1 }, /offset/],
+      ['bad-limit', { requestId: 'bad-limit', limit: 101 }, /limit/],
+      ['bad-extra', { requestId: 'bad-extra', offset: 0, extra: true }, /extra/],
+      ['bad-string', { requestId: 'bad-string', limit: '10' }, /limit/],
+    ];
+    for (const [requestId, payload, message] of badRequests) {
+      sent.length = 0;
+      const result = await manager.sendPanelMessage(id, { type: 'sidetone.getSoundLibrary', payload });
+      assert.equal(result.ok, false, requestId);
+      assert.equal(result.error.code, 'INVALID_CONFIG', requestId);
+      const errorResponse = panelResponseWithId(sent, requestId);
+      assert.equal(errorResponse.ok, false, requestId);
+      assert.equal(errorResponse.error.code, 'INVALID_CONFIG', requestId);
+      assert.match(errorResponse.error.message, message, requestId);
+    }
+
+    sent.length = 0;
+    const missingId = await manager.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { offset: 0 },
+    });
+    assert.equal(missingId.ok, false);
+    assert.equal(missingId.error.code, 'INVALID_CONFIG');
+    assert.equal(panelResponses(sent)[0].requestId, null);
+    assert.equal(panelResponses(sent)[0].ok, false);
+
+    sent.length = 0;
+    const custom = await manager.sendPanelMessage(id, {
+      type: 'sidetone.custom',
+      payload: { value: 1 },
+    });
+    assert.equal(custom.ok, true);
+    assert.equal(
+      sent.some((message) => message.type === 'pong' && message.payload === 'sidetone.custom'),
+      true,
+      'other sidetone.* names stay custom relay messages',
+    );
+
+    sent.length = 0;
+    const openFormDirect = await manager.sendPanelMessage(id, {
+      type: 'sidetone.openChoiceForm',
+      payload: { requestId: 'form-direct', soundId: 'abc123' },
+    });
+    assert.equal(openFormDirect.ok, false);
+    assert.equal(openFormDirect.error.code, 'INVALID_CONFIG');
+    assert.match(panelResponseWithId(sent, 'form-direct').error.message, /app page/);
+
+    sent.length = 0;
+    const oversized = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveSettings',
+      payload: { requestId: 'too-big', patch: { label: 'x'.repeat(EXTENSION_PANEL_MESSAGE_MAX_BYTES) } },
+    });
+    assert.equal(oversized.ok, false);
+    assert.equal(oversized.error.code, 'INVALID_CONFIG');
+    assert.equal(sent.length, 1, 'an oversized request gets one small error response');
+    const oversizedReply = panelResponseWithId(sent, 'too-big');
+    assert.equal(oversizedReply.ok, false);
+    assert.equal(oversizedReply.error.code, 'INVALID_CONFIG');
+    assert.ok(Buffer.byteLength(JSON.stringify(sent[0]), 'utf8') <= EXTENSION_PANEL_MESSAGE_MAX_BYTES);
+
+    const disk = readDiskState(root);
+    assert.deepEqual(disk.choicesByExtensionId[id] ?? {}, {});
+    assert.equal(JSON.stringify(disk).includes('https://secret.example'), false);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel sound library pagination stays under the 64 KB response limit', async () => {
+  const root = tempDir();
+  const sent = [];
+  const id = 'sidetone-panel-budget';
+  const tag = 'panel-budget';
+  const sounds = Array.from({ length: 100 }, (_, index) => ({
+    id: `snd${index}-` + '😀'.repeat(60),
+    name: '😀'.repeat(100),
+    tags: Array.from({ length: 8 }, (_, tagIndex) => `${tagIndex}` + '😀'.repeat(23)),
+    emoji: '😀'.repeat(8),
+    color: '#123456',
+    duration: 1,
+  }));
+  const manager = managerFor(root, panelHostFetch(id, panelHostMain(tag), { sounds: 'any' }), [], {
+    getLibrary: () => ({ sounds }),
+    sendPanelMessage: (extId, message) => {
+      assert.equal(extId, id);
+      sent.push(message);
+      return true;
+    },
+  });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    manager.setPanelOpen(id, true);
+    const seen = new Set();
+    let offset = 0;
+    let pages = 0;
+    while (offset !== null) {
+      sent.length = 0;
+      const requestId = `budget-page-${pages}`;
+      const result = await manager.sendPanelMessage(id, {
+        type: 'sidetone.getSoundLibrary',
+        payload: { requestId, offset, limit: 100 },
+      });
+      assert.equal(result.ok, true);
+      assert.equal(sent.length, 1);
+      assert.ok(
+        Buffer.byteLength(JSON.stringify(sent[0]), 'utf8') <= EXTENSION_PANEL_MESSAGE_MAX_BYTES,
+        'the host response stays within the panel message limit',
+      );
+      const payload = panelResponseWithId(sent, requestId);
+      assert.equal(payload.ok, true);
+      assert.equal(payload.result.total, 100);
+      assert.equal(payload.result.offset, offset);
+      assert.ok(payload.result.sounds.length > 0);
+      for (const sound of payload.result.sounds) {
+        assert.equal(seen.has(sound.id), false);
+        seen.add(sound.id);
+      }
+      offset = payload.result.nextOffset;
+      pages += 1;
+      assert.ok(pages <= 100, 'pagination always makes progress');
+    }
+    assert.equal(seen.size, 100);
+    assert.ok(pages > 1, 'the budget split the library into more than one response');
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel saveChoice validates against the library and schema, stores choices and survives restart', async () => {
+  const root = tempDir();
+  const sent = [];
+  const id = 'sidetone-panel-choice';
+  const library = panelTestLibrary();
+  let manager = managerFor(root, panelHostFetch(id, panelHostMain('panel-choice'), { sounds: ['abc123', 'def456'] }), [], {
+    getLibrary: () => library,
+    sendPanelMessage: (extId, message) => {
+      assert.equal(extId, id);
+      sent.push(message);
+      return true;
+    },
+  });
+  let restarted;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    manager.setPanelOpen(id, true);
+
+    sent.length = 0;
+    const saved = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveChoice',
+      payload: {
+        requestId: 'choice-1',
+        soundId: 'abc123',
+        choice: { label: 'Flash', loud: true, mode: 'long' },
+      },
+    });
+    assert.equal(saved.ok, true);
+    assert.deepEqual(panelResponseWithId(sent, 'choice-1').result, {
+      soundId: 'abc123',
+      choice: { label: 'Flash', loud: true, mode: 'long' },
+    });
+    assert.deepEqual(readDiskState(root).choicesByExtensionId[id].abc123, {
+      label: 'Flash',
+      loud: true,
+      mode: 'long',
+    });
+
+    sent.length = 0;
+    const defaults = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveChoice',
+      payload: { requestId: 'choice-2', soundId: 'def456', choice: { label: 'Only' } },
+    });
+    assert.equal(defaults.ok, true);
+    assert.deepEqual(panelResponseWithId(sent, 'choice-2').result.choice, {
+      label: 'Only',
+      loud: false,
+      mode: 'short',
+    });
+
+    sent.length = 0;
+    await manager.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'choice-lib-1', limit: 1 },
+    });
+    const choicePage = panelResponseWithId(sent, 'choice-lib-1').result;
+    assert.deepEqual(choicePage.choices, { abc123: { label: 'Flash', loud: true, mode: 'long' } });
+
+    const beforeInvalid = fs.readFileSync(extensionsFilePath(root), 'utf8');
+    const invalidCases = [
+      ['missing-sound', 'missing', { label: 'x' }, /not in the sound library/],
+      ['disallowed-sound', 'other-sound', { label: 'x' }, /not in the sound list/],
+      ['bad-choice', 'abc123', { label: 'x'.repeat(41) }, /label/],
+      ['extra-choice', 'abc123', { label: 'ok', extra: true }, /extra/],
+    ];
+    for (const [requestId, soundId, choice, message] of invalidCases) {
+      sent.length = 0;
+      const result = await manager.sendPanelMessage(id, {
+        type: 'sidetone.saveChoice',
+        payload: { requestId, soundId, choice },
+      });
+      assert.equal(result.ok, false, requestId);
+      assert.equal(result.error.code, 'INVALID_CONFIG', requestId);
+      const errorResponse = panelResponseWithId(sent, requestId);
+      assert.equal(errorResponse.ok, false, requestId);
+      assert.equal(errorResponse.error.code, 'INVALID_CONFIG', requestId);
+      assert.match(errorResponse.error.message, message, requestId);
+      assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8'), beforeInvalid, requestId);
+    }
+
+    sent.length = 0;
+    const hugeChoice = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveChoice',
+      payload: {
+        requestId: 'choice-huge',
+        soundId: 'abc123',
+        choice: { label: 'x'.repeat(EXTENSION_PANEL_MESSAGE_MAX_BYTES) },
+      },
+    });
+    assert.equal(hugeChoice.ok, false);
+    assert.equal(hugeChoice.error.code, 'INVALID_CONFIG');
+    const hugeReply = panelResponseWithId(sent, 'choice-huge');
+    assert.equal(hugeReply.ok, false);
+    assert.equal(hugeReply.error.code, 'INVALID_CONFIG');
+    assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8'), beforeInvalid, 'an oversized choice writes nothing');
+
+    sent.length = 0;
+    const cleared = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveChoice',
+      payload: { requestId: 'choice-clear', soundId: 'abc123', choice: null },
+    });
+    assert.equal(cleared.ok, true);
+    assert.deepEqual(panelResponseWithId(sent, 'choice-clear').result, { soundId: 'abc123', choice: null });
+    const afterClear = readDiskState(root).choicesByExtensionId[id];
+    assert.equal(Object.prototype.hasOwnProperty.call(afterClear, 'abc123'), false);
+    assert.equal(Object.prototype.hasOwnProperty.call(afterClear, 'def456'), true);
+
+    sent.length = 0;
+    const savedAgain = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveChoice',
+      payload: { requestId: 'choice-3', soundId: 'abc123', choice: { label: 'Stored' } },
+    });
+    assert.equal(savedAgain.ok, true);
+    await manager.shutdown();
+
+    const offline = offlineFetch();
+    restarted = managerFor(root, offline, [], {
+      getLibrary: () => library,
+      sendPanelMessage: (extId, message) => {
+        assert.equal(extId, id);
+        sent.push(message);
+        return true;
+      },
+    });
+    await restarted.start();
+    const details = await restarted.getDetails(id);
+    assert.equal(details.ok, true);
+    assert.deepEqual(details.extension.choices.abc123, { label: 'Stored', loud: false, mode: 'short' });
+    assert.deepEqual(details.extension.choices.def456, { label: 'Only', loud: false, mode: 'short' });
+    restarted.setPanelOpen(id, true);
+    sent.length = 0;
+    await restarted.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'choice-after-restart' },
+    });
+    const afterRestart = panelResponseWithId(sent, 'choice-after-restart').result;
+    assert.deepEqual(afterRestart.choices.abc123, { label: 'Stored', loud: false, mode: 'short' });
+    assert.deepEqual(afterRestart.choices.def456, { label: 'Only', loud: false, mode: 'short' });
+    assert.deepEqual(offline.calls, [], 'a restart needs no network');
+  } finally {
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel saveSettings validates a patch, reloads the active extension, keeps the panel open and survives restart', async () => {
+  const root = tempDir();
+  const sent = [];
+  const id = 'sidetone-panel-settings';
+  const tag = 'panel-settings';
+  const library = panelTestLibrary();
+  let manager = managerFor(root, panelHostFetch(id, panelHostMain(tag)), [], {
+    getLibrary: () => library,
+    sendPanelMessage: (extId, message) => {
+      assert.equal(extId, id);
+      sent.push(message);
+      return true;
+    },
+  });
+  let restarted;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    manager.setPanelOpen(id, true);
+    const defaults = { label: 'Hello', volume: 0.5, repeat: 1, verbose: false, mode: 'normal' };
+    const savedSettings = { ...defaults, volume: 0.75, mode: 'loud' };
+
+    sent.length = 0;
+    let live;
+    const liveLogs = await captureLogs(async () => {
+      live = await manager.sendPanelMessage(id, {
+        type: 'sidetone.saveSettings',
+        payload: { requestId: 'settings-1', patch: { volume: 0.75, mode: 'loud' } },
+      });
+    });
+    assert.equal(live.ok, true, live.ok ? '' : live.error.message);
+    const reply = panelResponseWithId(sent, 'settings-1');
+    assert.deepEqual(reply.result.settings, savedSettings);
+    assert.equal(reply.result.status, 'ready');
+    assert.equal(JSON.stringify(reply).includes('secret'), false);
+    assert.deepEqual(readDiskState(root).extensions[0].settings, savedSettings);
+    const enableLine = liveLogs.logs.find((line) => line.includes(`[${tag}] onEnable `));
+    assert.ok(enableLine, 'the active extension reloads with the new settings');
+    const enableContext = JSON.parse(enableLine.slice(enableLine.indexOf('onEnable ') + 'onEnable '.length));
+    assert.deepEqual(enableContext.settings, savedSettings);
+
+    sent.length = 0;
+    const ping = await manager.sendPanelMessage(id, { type: 'ping', payload: { n: 1 } });
+    assert.equal(ping.ok, true);
+    assert.equal(sent.some((message) => message.type === 'pong' && message.payload === 'ping'), true, 'the panel relay stays open after reload');
+    sent.length = 0;
+    const libRead = await manager.sendPanelMessage(id, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'library-open' },
+    });
+    assert.equal(libRead.ok, true);
+    assert.equal(panelResponseWithId(sent, 'library-open').ok, true, 'host requests still work after reload');
+
+    const beforeInvalid = fs.readFileSync(extensionsFilePath(root), 'utf8');
+    const badCases = [
+      ['bad-unknown', { obsUrl: 'ws://127.0.0.1:4455' }, /not a setting/],
+      ['bad-enum', { mode: 'turbo' }, /mode must be one of/],
+      ['bad-type', { volume: 2 }, /volume must be at most 1/],
+      ['bad-long', { label: 'x'.repeat(41) }, /label/],
+      ['bad-shape', [], /patch must be a JSON object/],
+    ];
+    for (const [requestId, patch, message] of badCases) {
+      sent.length = 0;
+      let invalid;
+      const invalidLogs = await captureLogs(async () => {
+        invalid = await manager.sendPanelMessage(id, {
+          type: 'sidetone.saveSettings',
+          payload: { requestId, patch },
+        });
+      });
+      assert.equal(invalid.ok, false, requestId);
+      assert.equal(invalid.error.code, 'INVALID_CONFIG', requestId);
+      const errorResponse = panelResponseWithId(sent, requestId);
+      assert.equal(errorResponse.ok, false, requestId);
+      assert.match(errorResponse.error.message, message, requestId);
+      assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8'), beforeInvalid, requestId);
+      assert.equal(invalidLogs.logs.some((line) => line.includes(`[${tag}] onEnable `)), false, `${requestId} does not reload`);
+    }
+
+    sent.length = 0;
+    const extraPayload = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveSettings',
+      payload: { requestId: 'bad-extra', patch: {}, extra: true },
+    });
+    assert.equal(extraPayload.ok, false);
+    assert.equal(extraPayload.error.code, 'INVALID_CONFIG');
+    assert.match(panelResponseWithId(sent, 'bad-extra').error.message, /extra/);
+
+    sent.length = 0;
+    let emptyPatch;
+    const emptyLogs = await captureLogs(async () => {
+      emptyPatch = await manager.sendPanelMessage(id, {
+        type: 'sidetone.saveSettings',
+        payload: { requestId: 'empty-patch', patch: {} },
+      });
+    });
+    assert.equal(emptyPatch.ok, true);
+    assert.deepEqual(panelResponseWithId(sent, 'empty-patch').result.settings, savedSettings);
+    assert.equal(emptyLogs.logs.some((line) => line.includes(`[${tag}] onEnable `)), false, 'an empty patch does not reload');
+    assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8'), beforeInvalid);
+
+    sent.length = 0;
+    const huge = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveSettings',
+      payload: { requestId: 'too-big', patch: { label: 'x'.repeat(EXTENSION_PANEL_MESSAGE_MAX_BYTES) } },
+    });
+    assert.equal(huge.ok, false);
+    assert.equal(huge.error.code, 'INVALID_CONFIG');
+    assert.equal(sent.length, 1, 'an oversized setting request gets one small error response');
+    const hugeReply = panelResponseWithId(sent, 'too-big');
+    assert.equal(hugeReply.ok, false);
+    assert.equal(hugeReply.error.code, 'INVALID_CONFIG');
+    assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8'), beforeInvalid, 'an oversized setting request writes nothing');
+
+    sent.length = 0;
+    const nextSettings = { ...savedSettings, repeat: 4, verbose: true };
+    let savedNext;
+    await captureLogs(async () => {
+      savedNext = await manager.sendPanelMessage(id, {
+        type: 'sidetone.saveSettings',
+        payload: { requestId: 'settings-2', patch: { repeat: 4, verbose: true } },
+      });
+    });
+    assert.equal(savedNext.ok, true);
+    await manager.shutdown();
+
+    restarted = managerFor(root, offlineFetch(), [], { getLibrary: () => library });
+    await restarted.start();
+    const details = await restarted.getDetails(id);
+    assert.equal(details.ok, true);
+    assert.deepEqual(details.extension.settings, nextSettings);
+    assert.equal(details.extension.enabled, true);
+    assert.equal(details.extension.status, 'ready');
+  } finally {
+    if (restarted) await restarted.shutdown();
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel testChoice sends the normal test signal with a draft choice and never stores it', async () => {
+  const root = tempDir();
+  const sent = [];
+  const id = 'sidetone-panel-test';
+  const tag = 'panel-test';
+  const library = panelTestLibrary();
+  const manager = managerFor(root, panelHostFetch(id, panelHostMain(tag), { sounds: ['abc123', 'def456'] }), [], {
+    getLibrary: () => library,
+    sendPanelMessage: (extId, message) => {
+      assert.equal(extId, id);
+      sent.push(message);
+      return true;
+    },
+  });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    manager.setPanelOpen(id, true);
+    const before = readDiskState(root);
+    const choicesBefore = JSON.parse(JSON.stringify(before.choicesByExtensionId));
+    const settingsBefore = JSON.parse(JSON.stringify(before.extensions[0].settings));
+
+    sent.length = 0;
+    let tested;
+    const testLogs = await captureLogs(async () => {
+      tested = await manager.sendPanelMessage(id, {
+        type: 'sidetone.testChoice',
+        payload: {
+          requestId: 'test-1',
+          soundId: 'abc123',
+          choice: { label: 'Draft', loud: true, mode: 'long' },
+        },
+      });
+    });
+    assert.equal(tested.ok, true, tested.ok ? '' : tested.error.message);
+    assert.deepEqual(panelResponseWithId(sent, 'test-1'), {
+      requestId: 'test-1',
+      ok: true,
+      result: { soundId: 'abc123', tested: true },
+    });
+    const eventLine = testLogs.logs.find((line) => line.startsWith(`[${tag}] signal `));
+    assert.ok(eventLine, 'onSignal receives the draft test');
+    const event = JSON.parse(eventLine.slice(eventLine.indexOf('signal ') + 'signal '.length));
+    assert.equal(event.signal.type, 'sound.play');
+    assert.equal(event.signal.soundId, 'test');
+    assert.equal(event.signal.name, 'Test');
+    assert.deepEqual(event.signal.tags, []);
+    assert.equal(event.signal.volume, 0.8);
+    assert.equal(event.signal.source, 'ui');
+    assert.equal(typeof event.signal.timestamp, 'number');
+    assert.equal(event.test, true);
+    assert.deepEqual(event.choice, { label: 'Draft', loud: true, mode: 'long' });
+
+    sent.length = 0;
+    let partial;
+    const partialLogs = await captureLogs(async () => {
+      partial = await manager.sendPanelMessage(id, {
+        type: 'sidetone.testChoice',
+        payload: { requestId: 'test-2', soundId: 'def456', choice: { label: 'Partial' } },
+      });
+    });
+    assert.equal(partial.ok, true);
+    const partialEventLine = partialLogs.logs.find((line) => line.startsWith(`[${tag}] signal `));
+    const partialEvent = JSON.parse(partialEventLine.slice(partialEventLine.indexOf('signal ') + 'signal '.length));
+    assert.deepEqual(partialEvent.choice, { label: 'Partial', loud: false, mode: 'short' });
+
+    const after = readDiskState(root);
+    assert.deepEqual(after.choicesByExtensionId, choicesBefore);
+    assert.deepEqual(after.extensions[0].settings, settingsBefore);
+    const details = await manager.getDetails(id);
+    assert.equal(details.ok, true);
+    assert.equal(details.extension.lastActivity.ok, true, 'the normal test route records activity');
+
+    const invalidCases = [
+      ['test-missing', 'missing', { label: 'x' }, /not in the sound library/],
+      ['test-disallowed', 'other-sound', { label: 'x' }, /not in the sound list/],
+      ['test-bad-choice', 'abc123', { label: 'x'.repeat(41) }, /label/],
+      ['test-null', 'abc123', null, /must be a JSON object/],
+    ];
+    for (const [requestId, soundId, choice, message] of invalidCases) {
+      sent.length = 0;
+      let invalid;
+      const invalidLogs = await captureLogs(async () => {
+        invalid = await manager.sendPanelMessage(id, {
+          type: 'sidetone.testChoice',
+          payload: { requestId, soundId, choice },
+        });
+      });
+      assert.equal(invalid.ok, false, requestId);
+      assert.equal(invalid.error.code, 'INVALID_CONFIG', requestId);
+      const errorResponse = panelResponseWithId(sent, requestId);
+      assert.equal(errorResponse.ok, false, requestId);
+      assert.match(errorResponse.error.message, message, requestId);
+      assert.equal(invalidLogs.logs.some((line) => line.startsWith(`[${tag}] signal `)), false, `${requestId} sends no signal`);
+      assert.deepEqual(readDiskState(root).choicesByExtensionId, choicesBefore);
+    }
+
+    sent.length = 0;
+    let extraKey;
+    const extraLogs = await captureLogs(async () => {
+      extraKey = await manager.sendPanelMessage(id, {
+        type: 'sidetone.testChoice',
+        payload: { requestId: 'test-extra', soundId: 'abc123', choice: { label: 'x' }, extra: true },
+      });
+    });
+    assert.equal(extraKey.ok, false);
+    assert.match(panelResponseWithId(sent, 'test-extra').error.message, /extra/);
+    assert.equal(extraLogs.logs.some((line) => line.startsWith(`[${tag}] signal `)), false);
+
+    sent.length = 0;
+    let failedTest;
+    const failedLogs = await captureLogs(async () => {
+      failedTest = await manager.sendPanelMessage(id, {
+        type: 'sidetone.testChoice',
+        payload: { requestId: 'test-fail', soundId: 'abc123', choice: { label: 'Boom' } },
+      });
+    });
+    assert.equal(failedTest.ok, false);
+    assert.equal(failedTest.error.code, 'OBS_NOT_CONNECTED');
+    const failedResponse = panelResponseWithId(sent, 'test-fail');
+    assert.equal(failedResponse.ok, false);
+    assert.equal(failedResponse.error.code, 'OBS_NOT_CONNECTED');
+    assert.equal(failedLogs.logs.some((line) => line.startsWith(`[${tag}] signal `)), true);
+    assert.deepEqual(readDiskState(root).choicesByExtensionId, choicesBefore);
+
+    manager.setPanelOpen(id, false);
+    sent.length = 0;
+    let closed;
+    const closedLogs = await captureLogs(async () => {
+      closed = await manager.sendPanelMessage(id, {
+        type: 'sidetone.testChoice',
+        payload: { requestId: 'test-closed', soundId: 'abc123', choice: { label: 'Closed' } },
+      });
+    });
+    assert.equal(closed.ok, false);
+    assert.equal(closed.error.code, 'LOAD_FAILED');
+    assert.equal(sent.length, 0, 'a closed panel gets no response');
+    assert.equal(closedLogs.logs.some((line) => line.startsWith(`[${tag}] signal `)), false, 'a closed panel sends no test signal');
+
+    manager.setPanelOpen(id, true);
+    const disabled = await manager.disable(id);
+    assert.equal(disabled.ok, true);
+    sent.length = 0;
+    let off;
+    const offLogs = await captureLogs(async () => {
+      off = await manager.sendPanelMessage(id, {
+        type: 'sidetone.testChoice',
+        payload: { requestId: 'test-off', soundId: 'abc123', choice: { label: 'Off' } },
+      });
+    });
+    assert.equal(off.ok, false);
+    assert.equal(off.error.code, 'LOAD_FAILED');
+    assert.equal(sent.length, 0, 'a disabled extension gets no response');
+    assert.equal(offLogs.logs.some((line) => line.startsWith(`[${tag}] signal `)), false, 'a disabled extension gets no test signal');
+    assert.deepEqual(readDiskState(root).choicesByExtensionId, choicesBefore);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel host requests require an active ready extension, a declared panel and its permission checks', async () => {
+  const root = tempDir();
+  const sent = [];
+  const needsId = 'sidetone-panel-needs-setup';
+  const noPanelId = 'sidetone-panel-none';
+  const needsMain = [
+    `export function onEnable(context) {`,
+    `  if (!context.permissions.has('obs')) return { status: 'needs_setup' };`,
+    `}`,
+  ].join('\n');
+  const noPanelMain = 'export function onEnable() {}\nexport function onSignal() { return true; }\n';
+  const fetch = fetchForPackages([
+    {
+      id: needsId,
+      name: 'Needs Setup Panel',
+      main: needsMain,
+      manifestOverrides: { panel: 'panel.html' },
+      extraFiles: [panelHostHtmlFile],
+    },
+    {
+      id: noPanelId,
+      name: 'No Panel Extension',
+      main: noPanelMain,
+      manifestOverrides: { panel: undefined },
+    },
+  ]);
+  const manager = managerFor(root, fetch, [], {
+    getLibrary: () => panelTestLibrary(),
+    sendPanelMessage: (extId, message) => {
+      sent.push({ id: extId, message });
+      return true;
+    },
+  });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(needsId)).ok, true);
+    const needs = await manager.enable(needsId);
+    assert.equal(needs.ok, true, needs.ok ? '' : needs.error.message);
+    assert.equal(needs.extension.status, 'needs_setup');
+    manager.setPanelOpen(needsId, true);
+    sent.length = 0;
+    const blocked = await manager.sendPanelMessage(needsId, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'needs-1' },
+    });
+    assert.equal(blocked.ok, false);
+    assert.equal(blocked.error.code, 'LOAD_FAILED');
+    assert.equal(sent.length, 0, 'an extension that is not ready gets no panel response');
+
+    assert.equal((await manager.install(noPanelId)).ok, true);
+    const plain = await manager.enable(noPanelId);
+    assert.equal(plain.ok, true, plain.ok ? '' : plain.error.message);
+    manager.setPanelOpen(noPanelId, true);
+    sent.length = 0;
+    const noPanel = await manager.sendPanelMessage(noPanelId, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'no-panel-1' },
+    });
+    assert.equal(noPanel.ok, false);
+    assert.equal(noPanel.error.code, 'INVALID_CONFIG');
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].message.type, 'sidetone.response');
+    assert.equal(sent[0].message.payload.requestId, 'no-panel-1');
+    assert.equal(sent[0].message.payload.ok, false);
+    assert.match(sent[0].message.payload.error.message, /does not declare a panel/);
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel error responses hide host file paths', async () => {
+  const root = tempDir();
+  const sent = [];
+  const id = 'sidetone-panel-errors';
+  const manager = managerFor(root, panelHostFetch(id, panelHostMain('panel-errors')), [], {
+    getLibrary: () => panelTestLibrary(),
+    sendPanelMessage: (extId, message) => {
+      assert.equal(extId, id);
+      sent.push(message);
+      return true;
+    },
+  });
+  const tempPath = `${extensionsFilePath(root)}.tmp`;
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    manager.setPanelOpen(id, true);
+    fs.mkdirSync(tempPath);
+    sent.length = 0;
+    const failed = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveChoice',
+      payload: { requestId: 'write-fail', soundId: 'abc123', choice: { label: 'Stored' } },
+    });
+    assert.equal(failed.ok, false);
+    assert.equal(failed.error.code, 'INSTALL_FAILED');
+    const reply = panelResponseWithId(sent, 'write-fail');
+    assert.equal(reply.ok, false);
+    assert.equal(reply.error.code, 'INSTALL_FAILED');
+    assert.equal(reply.error.message.includes(root), false, 'the user data path is not leaked');
+    assert.equal(reply.error.message.includes('extensions.json'), false, 'the state file name is not leaked');
+    assert.equal(reply.error.message.includes('sidetone-ext-'), false, 'no temporary folder name is leaked');
+  } finally {
+    fs.rmSync(tempPath, { recursive: true, force: true });
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel saveSettings rejects a settings result that cannot fit in a 64 KB response before writing', async () => {
+  const root = tempDir();
+  const sent = [];
+  const id = 'sidetone-panel-big-settings';
+  const properties = {};
+  for (let index = 0; index < 20; index += 1) {
+    properties[`note${index}`] = {
+      type: 'string',
+      title: `Note ${index}`,
+      description: 'A note field.',
+      default: 'd'.repeat(3600),
+    };
+  }
+  const settings = { type: 'object', properties, additionalProperties: false };
+  const main = 'export function onEnable() {}\nexport function onSignal() { return true; }\n';
+  const manager = managerFor(root, panelHostFetch(id, main, { settings }), [], {
+    getLibrary: () => panelTestLibrary(),
+    sendPanelMessage: (extId, message) => {
+      assert.equal(extId, id);
+      sent.push(message);
+      return true;
+    },
+  });
+  try {
+    await manager.start();
+    assert.equal((await manager.install(id)).ok, true);
+    const enabled = await manager.enable(id);
+    assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+    manager.setPanelOpen(id, true);
+    const before = fs.readFileSync(extensionsFilePath(root), 'utf8');
+    sent.length = 0;
+    const result = await manager.sendPanelMessage(id, {
+      type: 'sidetone.saveSettings',
+      payload: { requestId: 'big-response', patch: { note0: 'changed' } },
+    });
+    assert.equal(result.ok, false);
+    assert.equal(result.error.code, 'INVALID_CONFIG');
+    const reply = panelResponseWithId(sent, 'big-response');
+    assert.equal(reply.ok, false);
+    assert.equal(reply.error.code, 'INVALID_CONFIG');
+    assert.match(reply.error.message, /too large/);
+    assert.equal(sent.length, 1);
+    assert.ok(Buffer.byteLength(JSON.stringify(sent[0]), 'utf8') <= EXTENSION_PANEL_MESSAGE_MAX_BYTES);
+    assert.equal(fs.readFileSync(extensionsFilePath(root), 'utf8'), before, 'nothing is written');
+    const details = await manager.getDetails(id);
+    assert.equal(details.ok, true);
+    assert.equal(details.extension.settings.note0, 'd'.repeat(3600));
+  } finally {
+    await manager.shutdown();
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('panel saveSettings reports reload failure and needs_setup and closes host panel requests', async () => {
+  const root = tempDir();
+  const sent = [];
+  const failId = 'sidetone-panel-reload-fail';
+  const needsId = 'sidetone-panel-needs-after-save';
+  const main = [
+    'export function onEnable(context) {',
+    "  if (context.settings.label === 'NeedsSetup') return { status: 'needs_setup' };",
+    "  if (context.settings.label === 'ReloadFail') {",
+    "    const error = new Error('reload failed');",
+    "    error.code = 'OBS_NOT_CONNECTED';",
+    '    throw error;',
+    '  }',
+    '}',
+    'export function onSignal() { return true; }',
+    '',
+  ].join('\n');
+  const fetch = fetchForPackages([
+    {
+      id: failId,
+      name: 'Reload Fail Panel',
+      main,
+      manifestOverrides: { panel: 'panel.html' },
+      extraFiles: [panelHostHtmlFile],
+    },
+    {
+      id: needsId,
+      name: 'Needs Setup After Save Panel',
+      main,
+      manifestOverrides: { panel: 'panel.html' },
+      extraFiles: [panelHostHtmlFile],
+    },
+  ]);
+  const manager = managerFor(root, fetch, [], {
+    getLibrary: () => panelTestLibrary(),
+    sendPanelMessage: (extId, message) => {
+      assert.ok([failId, needsId].includes(extId));
+      sent.push(message);
+      return true;
+    },
+  });
+  try {
+    await manager.start();
+    for (const id of [failId, needsId]) {
+      assert.equal((await manager.install(id)).ok, true);
+      const enabled = await manager.enable(id);
+      assert.equal(enabled.ok, true, enabled.ok ? '' : enabled.error.message);
+      assert.equal(enabled.extension.status, 'ready');
+    }
+
+    manager.setPanelOpen(failId, true);
+    sent.length = 0;
+    const failSave = await manager.sendPanelMessage(failId, {
+      type: 'sidetone.saveSettings',
+      payload: { requestId: 'reload-fail', patch: { label: 'ReloadFail' } },
+    });
+    assert.equal(failSave.ok, false);
+    assert.equal(failSave.error.code, 'OBS_NOT_CONNECTED');
+    const failReply = panelResponseWithId(sent, 'reload-fail');
+    assert.equal(failReply.ok, false);
+    assert.equal(failReply.error.code, 'OBS_NOT_CONNECTED');
+    assert.equal(manager.listInstalled().find((entry) => entry.id === failId).status, 'error');
+    assert.equal(manager.listInstalled().find((entry) => entry.id === failId).enabled, false);
+    sent.length = 0;
+    const failAfter = await manager.sendPanelMessage(failId, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'after-reload-fail' },
+    });
+    assert.equal(failAfter.ok, false);
+    assert.equal(failAfter.error.code, 'LOAD_FAILED');
+    assert.equal(sent.length, 0, 'the closed host panel state gets no further response');
+
+    manager.setPanelOpen(needsId, true);
+    sent.length = 0;
+    const needsSave = await manager.sendPanelMessage(needsId, {
+      type: 'sidetone.saveSettings',
+      payload: { requestId: 'needs-setup', patch: { label: 'NeedsSetup' } },
+    });
+    assert.equal(needsSave.ok, true);
+    const needsReply = panelResponseWithId(sent, 'needs-setup');
+    assert.equal(needsReply.ok, true);
+    assert.equal(needsReply.result.status, 'needs_setup');
+    assert.equal(manager.listInstalled().find((entry) => entry.id === needsId).status, 'needs_setup');
+    sent.length = 0;
+    const needsAfter = await manager.sendPanelMessage(needsId, {
+      type: 'sidetone.getSoundLibrary',
+      payload: { requestId: 'after-needs-setup' },
+    });
+    assert.equal(needsAfter.ok, false);
+    assert.equal(needsAfter.error.code, 'LOAD_FAILED');
+    assert.equal(sent.length, 0, 'the panel is closed for host requests after needs_setup');
   } finally {
     await manager.shutdown();
     fs.rmSync(root, { recursive: true, force: true });

@@ -467,9 +467,13 @@ object with a non-empty `type` of at most 80 characters, an optional `payload`
 and no other fields; its JSON text is at most 64 KB. The renderer checks that
 the message comes from the panel frame and validates it before it relays the
 message to the main process. Only an active, `ready` extension receives it.
-The host validates it again and calls `onPanelMessage(message, context)`. A
-message from another source or with an invalid shape is ignored by the renderer
-and does not change the last error. While the panel view is visible and the extension is on and ready, the renderer
+The host validates it again. Only the exact types `sidetone.getSoundLibrary`,
+`sidetone.saveChoice`, `sidetone.saveSettings`, `sidetone.testChoice`,
+`sidetone.openChoiceForm` and `sidetone.response` belong to the host protocol
+below. Every other type, including other names that start with `sidetone.`, is
+relayed to `onPanelMessage(message, context)` as before. A message from another source or with an
+invalid shape is ignored by the renderer and does not change the last error.
+While the panel view is visible and the extension is on and ready, the renderer
 tells the main process that the panel is open; leaving the view, turning the
 extension off or reloading the app page clears that state. Removing the
 extension closes the view and removes the relay listeners. The extension
@@ -480,6 +484,303 @@ returns true only while the panel is open, the extension is still active and
 the main process delivers the message; otherwise it returns false and does not
 queue the message. An extension without `onPanelMessage` accepts and ignores
 panel messages.
+
+### Panel host requests (`sidetone.*`)
+
+The host handles a small set of requests for a panel of an active, `ready`
+extension that declares `panel`. They use the same validated, 64 KB panel
+channel. These requests never call `onPanelMessage`; the panel receives each
+answer as a normal `sidetone.response` window `message` event. If a reserved
+protocol request is malformed or larger than 64 KB while the panel view is
+open, the renderer or host sends a small `INVALID_CONFIG` error response instead
+of changing anything. A panel
+must send a JSON object with `type` and `payload`; every request has a
+`requestId` string of 1 to 80 characters without control characters. The host
+answers with a `sidetone.response` message:
+
+```json
+{
+  "type": "sidetone.response",
+  "payload": {
+    "requestId": "req-1",
+    "ok": true,
+    "result": {}
+  }
+}
+```
+
+An error response uses the normal error object and the same `requestId` (or
+`null` when the request id itself is invalid):
+
+```json
+{
+  "type": "sidetone.response",
+  "payload": {
+    "requestId": "req-1",
+    "ok": false,
+    "error": {
+      "state": "error",
+      "code": "INVALID_CONFIG",
+      "message": "The choice for extension \"sidetone-camera-fx\" on sound \"abc123\" is invalid: action must be one of ...",
+      "recoverable": true
+    }
+  }
+}
+```
+
+Error messages are cut to the normal error limit. Host file and data folder
+paths are replaced with `[data folder]` or `[path]`; secrets are never part of a
+response. Requests are accepted only while the panel view is visibly open, the
+panel is loaded and the extension is on, `ready` and declares `panel`. Otherwise
+the host returns `LOAD_FAILED` (or `EXTENSION_NOT_FOUND` after removal) and
+sends no response to a closed panel. A message with extra payload fields, an
+unknown sound, an invalid value or an oversized message is rejected with
+`INVALID_CONFIG` and changes nothing. There are no new permissions for these
+requests: they use the same manifest `settings`, `sounds` and `soundSettings`
+rules as the Extensions page. Declared permissions stay declarative as
+described earlier; an extension that needs a permission such as `obs` checks
+`context.permissions.has('obs')` itself and can report `needs_setup`.
+
+#### Read the sound library and saved choices
+
+Request (both fields are optional, shown with their defaults):
+
+```json
+{
+  "type": "sidetone.getSoundLibrary",
+  "payload": { "requestId": "library-1", "offset": 0, "limit": 50 }
+}
+```
+
+Response:
+
+```json
+{
+  "type": "sidetone.response",
+  "payload": {
+    "requestId": "library-1",
+    "ok": true,
+    "result": {
+      "sounds": [
+        {
+          "id": "abc123",
+          "name": "Flashbang",
+          "tags": ["meme"],
+          "emoji": "💥",
+          "color": "#7c5cff",
+          "duration": 1.254
+        }
+      ],
+      "choices": {
+        "abc123": { "action": "flash", "preset": "bright" }
+      },
+      "total": 1,
+      "offset": 0,
+      "limit": 50,
+      "nextOffset": null
+    }
+  }
+}
+```
+
+- `offset` defaults to `0` and must be an integer from 0 to 1000000. `limit`
+defaults to `50` and must be an integer from 1 to 100. Values outside that
+range, wrong types and extra payload fields are rejected with `INVALID_CONFIG`.
+- Only sounds allowed by the manifest `sounds` field are returned. Metadata is
+limited to `id`, `name`, `tags`, `emoji`, `color` and `duration`; `file`, file
+paths, cover images, source links, hotkeys, timestamps and other internal sound
+fields are never sent.
+- `choices` contains only the saved choices for the sounds on this page. A
+missing key means that sound has no saved choice; `{}` is a valid saved choice.
+Stored choices are checked against `soundSettings` before they are returned,
+so a damaged value is left out. A single saved choice that would make the
+response exceed 64 KB is also left out so pagination can always advance.
+`null` is a clear, not a choice, so it is not included.
+- `total` is the number of allowed library sounds. `nextOffset` is the offset
+for the next request, or `null` when this is the last page. When the 64 KB
+response limit would be exceeded, the page stops early and `nextOffset` points
+to the first sound that did not fit. Keep requesting with `nextOffset` until it
+is `null`.
+- This read never changes choices, settings, errors or the extension state.
+
+#### Save or clear one per-sound choice
+
+Request:
+
+```json
+{
+  "type": "sidetone.saveChoice",
+  "payload": {
+    "requestId": "choice-1",
+    "soundId": "abc123",
+    "choice": { "action": "flash", "preset": "bright" }
+  }
+}
+```
+
+Use `{"soundId": "abc123", "choice": null}` to clear the choice. Success
+returns `{ "soundId": "abc123", "choice": {...} }` or `{ "soundId": "abc123", "choice": null }`
+in `result`. The host checks that `soundId` is a valid id, exists in the sound
+library, is allowed by the manifest `sounds`, and that `choice` matches the
+manifest `soundSettings` schema. Missing required fields get their schema
+defaults, invalid fields and extra choice keys are rejected, and an extension
+without `soundSettings` accepts only `{}` or `null`. The result uses the same
+`extensions.json` and `choicesByExtensionId` storage as the Per sound form, so
+it survives a restart, remove and reinstall. If the normalized success
+response would exceed 64 KB, the request is rejected with `INVALID_CONFIG`
+before anything is written.
+
+#### Safe fallback: open the Per sound form
+
+If a panel does not want to build the per-sound controls itself, it can ask
+the app page to open the existing form for one sound:
+
+```json
+{
+  "type": "sidetone.openChoiceForm",
+  "payload": { "requestId": "form-1", "soundId": "abc123" }
+}
+```
+
+The app page checks the installed extension, active/ready state, manifest
+`sounds` and the current library, switches to Extensions, opens the details
+dialog and focuses the existing `Per sound` row for that sound. The response is
+still delivered to the panel frame:
+
+```json
+{
+  "type": "sidetone.response",
+  "payload": {
+    "requestId": "form-1",
+    "ok": true,
+    "result": { "soundId": "abc123", "opened": true }
+  }
+}
+```
+
+This request does not save anything itself; the user edits and saves in the
+form, which uses the normal host validation. While the form is open the panel
+view is hidden. The renderer ignores relay messages from a hidden panel and the
+host rejects host requests while the panel is closed, so the panel must queue
+and send its next request again after the user returns. `payload` may contain
+only `requestId` and `soundId`; invalid ids or an unknown or disallowed sound
+return `INVALID_CONFIG` and leave the view unchanged. If the details dialog
+opens but the row cannot be shown, the response is `INVALID_CONFIG` and the
+Extensions view can stay open.
+
+#### Save extension settings
+
+Request:
+
+```json
+{
+  "type": "sidetone.saveSettings",
+  "payload": {
+    "requestId": "settings-1",
+    "patch": {
+      "obsUrl": "ws://127.0.0.1:4455",
+      "obsScene": "Sidetone",
+      "cameraSource": "Camera",
+      "overlayWidth": 640,
+      "overlayHeight": 360
+    }
+  }
+}
+```
+
+`patch` is an object with only supported fields from the manifest `settings`
+schema. The host merges it over the saved valid settings (with schema defaults
+filled in), then runs the full schema check. Unknown keys, unsupported field
+kinds, wrong types, values outside enum/min/max length or pattern rules, and
+missing required values are rejected with `INVALID_CONFIG`; nothing is written.
+An empty `patch` returns the current validated settings without a write or
+reload. On success the response is:
+
+```json
+{
+  "type": "sidetone.response",
+  "payload": {
+    "requestId": "settings-1",
+    "ok": true,
+    "result": {
+      "settings": {
+        "obsUrl": "ws://127.0.0.1:4455",
+        "obsScene": "Sidetone",
+        "cameraSource": "Camera",
+        "overlayWidth": 640,
+        "overlayHeight": 360
+      },
+      "status": "ready"
+    }
+  }
+}
+```
+
+The returned `settings` contains only schema fields, never secrets. Saving
+writes `extensions.json` first, then reloads an active extension so `onEnable`
+receives the new values, just like the settings form. On a successful `ready`
+reload the panel stays mounted and open, so its relay keeps working. If the
+reload fails, the response is an error and the extension goes off with status
+`error`, as with the page form. If the reload reports `needs_setup`, the
+response is `ok: true` with `status: "needs_setup"`; the panel is then no
+longer open for host requests until the extension is ready again. After the
+response the app refreshes the installed state, so on `needs_setup` or an
+error the panel view shows the extension's off or not-ready notice instead of
+waiting for requests that the host must reject. If the full settings result
+would exceed 64 KB, the save is rejected with `INVALID_CONFIG` before writing;
+use the Extensions page form for such manifests. Saved settings survive a
+restart.
+
+#### Test a draft choice
+
+Request:
+
+```json
+{
+  "type": "sidetone.testChoice",
+  "payload": {
+    "requestId": "test-1",
+    "soundId": "abc123",
+    "choice": { "action": "flash", "preset": "bright" }
+  }
+}
+```
+
+`choice` is an object (not `null`) and is validated against `soundSettings`
+with defaults filled; a draft for a propless extension is `{}`. The host checks
+that the extension declares `sound.play`, that the sound exists in the library
+and is allowed by `sounds`, and that the panel is open and the extension is
+active and ready. It then sends the normal fixed Test signal (`soundId: "test"`,
+`name: "Test"`, `tags: []`, `volume: 0.8`, `source: "ui"`, and the current
+`timestamp`) with `context.choice` set to the draft and `context.test` set to
+`true`. The draft is never saved: choices, settings and `choicesByExtensionId`
+stay unchanged. The normal Test route updates last activity, log lines, timeout
+and last-error handling. Success returns `{ "soundId": "abc123", "tested": true }`;
+a rejected or failed test returns an error response. The panel sees that this is
+a Test signal from the fixed shape and `test: true`, and must not treat it as a
+real sound play.
+
+#### OBS chroma key (optional, extension-owned)
+
+The host provides no OBS bridge and no OBS request. Sidetone has no OBS
+connection, and the OBS password belongs to the extension's declared secret
+`obs-password`; a generic host request would weaken that boundary. Point 4 is
+therefore optional and stays inside the extension: Camera FX owns its OBS
+WebSocket connection and can handle a fixed message from its own panel in
+`onPanelMessage`, for example:
+
+```json
+{ "type": "obs.ensureOverlayChromaKey", "payload": { "color": "#00b140" } }
+```
+
+The extension should accept only that fixed type and exact payload shape and
+color, check `context.permissions.has('obs')`, and change only the chroma key
+of its own Browser Source in its own configured scene. Do not expose a generic
+OBS request, input name, scene name, filter name or arbitrary filter settings
+from the panel. This needs no manifest change: non-`sidetone.` messages are
+already relayed by the host unchanged. The host does not promise any new OBS
+request in this version; if one is added later it must be a narrow allowlist
+request limited to the extension's own Browser Source.
 
 ## Test button
 
@@ -497,7 +798,10 @@ malformed or not in the manifest `sounds` list is rejected with
 `INVALID_CONFIG` and sends no signal. The button shows briefly
 whether the signal was delivered or which error came back. It waits at most
 5000 ms for `onSignal`; a timeout becomes a `LOAD_FAILED` last error. The Test
-signal also updates the extension's last activity and log buffer.
+signal also updates the extension's last activity and log buffer. The panel
+request `sidetone.testChoice` uses the same fixed Test signal and the same
+route, with a draft choice in `context.choice`; it does not save that choice
+(see Panel host requests).
 
 ## Storage and behavior
 
@@ -601,7 +905,10 @@ signal also updates the extension's last activity and log buffer.
 - Saving settings for an active extension stops and reloads it so `onEnable`
   gets the new values. If that reload fails, the toggle goes back to off and the
   error is kept, just like a failed enable. Saving while the extension is off
-  only stores the values.
+  only stores the values. A successful settings save from an open panel keeps
+  that panel view mounted and open for further relay messages; panel saves use
+  the same validation, storage and reload path as the page form (see Panel host
+  requests).
 - Installed files are unpacked under `extensions/<id>/` in the user data folder.
 - Each extension has a writable data folder at `extension-data/<id>/` in the
   user data folder. It is separate from the install folder, is created when the

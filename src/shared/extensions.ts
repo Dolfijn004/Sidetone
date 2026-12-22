@@ -60,6 +60,19 @@ export const EXTENSION_LOG_BUFFER_LINES = 50;
 export const EXTENSION_PANEL_MAX_BYTES = 512 * 1024;
 export const EXTENSION_PANEL_MESSAGE_MAX_BYTES = 64 * 1024;
 export const EXTENSION_PANEL_SCHEME = 'sidetone-panel';
+/** Exact reserved panel message types for host-handled requests and responses. */
+export const EXTENSION_PANEL_RESPONSE_TYPE = 'sidetone.response';
+export const EXTENSION_PANEL_OPEN_CHOICE_FORM_TYPE = 'sidetone.openChoiceForm';
+export const EXTENSION_PANEL_HOST_REQUEST_TYPES = [
+  'sidetone.getSoundLibrary',
+  'sidetone.saveChoice',
+  'sidetone.saveSettings',
+  'sidetone.testChoice',
+] as const;
+export type ExtensionPanelHostRequestType = (typeof EXTENSION_PANEL_HOST_REQUEST_TYPES)[number];
+export const EXTENSION_PANEL_LIBRARY_DEFAULT_LIMIT = 50;
+export const EXTENSION_PANEL_LIBRARY_MAX_LIMIT = 100;
+export const EXTENSION_PANEL_REQUEST_ID_MAX_CHARS = 80;
 
 /** Fixed URL for an extension panel; the manifest chooses the file, not the URL. */
 export function extensionPanelUrl(id: string): string {
@@ -127,6 +140,28 @@ export type ExtensionManifest = {
 export type ExtensionPanelMessage = {
   type: string;
   payload?: unknown;
+};
+
+/** Safe library sound metadata for a panel. Never contains files, paths or internal fields. */
+export type ExtensionPanelSound = {
+  id: string;
+  name: string;
+  tags: string[];
+  emoji: string;
+  color: string;
+  duration: number;
+};
+
+export type ExtensionPanelLibraryPage = {
+  sounds: ExtensionPanelSound[];
+  /** Saved choices for the sounds in this page only. */
+  choices: Record<string, Record<string, unknown>>;
+  /** Number of library sounds allowed by the manifest sounds field. */
+  total: number;
+  offset: number;
+  limit: number;
+  /** Offset for the next request, or null when this page is the last one. */
+  nextOffset: number | null;
 };
 
 export type ExtensionIndexEntry = {
@@ -374,6 +409,34 @@ function isSettingsSchema(value: unknown): value is Record<string, unknown> {
 
 export function isExtensionId(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 64 && EXTENSION_ID_RE.test(value);
+}
+
+/** True only for the exact reserved sidetone.* panel protocol message types. */
+export function isExtensionPanelProtocolType(value: unknown): boolean {
+  return (
+    typeof value === 'string' &&
+    (
+      (EXTENSION_PANEL_HOST_REQUEST_TYPES as readonly string[]).includes(value) ||
+      value === EXTENSION_PANEL_RESPONSE_TYPE ||
+      value === EXTENSION_PANEL_OPEN_CHOICE_FORM_TYPE
+    )
+  );
+}
+
+export function isExtensionPanelHostRequestType(value: unknown): value is ExtensionPanelHostRequestType {
+  return (
+    typeof value === 'string' &&
+    (EXTENSION_PANEL_HOST_REQUEST_TYPES as readonly string[]).includes(value)
+  );
+}
+
+export function isExtensionPanelRequestId(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.length <= EXTENSION_PANEL_REQUEST_ID_MAX_CHARS &&
+    !/[\u0000-\u001f\u007f]/.test(value)
+  );
 }
 
 export function isExtensionSecretName(value: unknown): value is string {

@@ -1,5 +1,7 @@
 import { $, extensionPanelId, extensionPanelView, h, setView, state, toast, viewHooks } from './renderer-core.js';
 import {
+  EXTENSION_PANEL_OPEN_CHOICE_FORM_TYPE,
+  EXTENSION_PANEL_RESPONSE_TYPE,
   EXTENSION_PERMISSION_LABELS,
   EXTENSION_SECRET_VALUE_MAX_CHARS,
   extensionAuthorFromRepo,
@@ -7,7 +9,10 @@ import {
   extensionErrorMessage,
   extensionPanelUrl,
   extensionStatusLabel,
+  isExtensionPanelProtocolType,
+  isExtensionPanelRequestId,
   isNewerExtensionRelease,
+  isSoundId,
   validateExtensionPanelMessage,
   type ExtensionDetailsResult,
   type ExtensionError,
@@ -224,6 +229,131 @@ function setPanelViewOpen(view: ExtensionPanelView, open: boolean): void {
   void window.api.setExtensionPanelOpen(view.id, open).catch(() => undefined);
 }
 
+function postPanelResponse(view: ExtensionPanelView, payload: Record<string, unknown>): void {
+  const target = view.iframe.contentWindow;
+  if (!target) return;
+  const message = { type: EXTENSION_PANEL_RESPONSE_TYPE, payload };
+  const checked = validateExtensionPanelMessage(message);
+  if (!checked.ok) return;
+  try {
+    target.postMessage(checked.value, '*');
+  } catch {
+    /* the panel frame may already be gone */
+  }
+}
+
+function panelHostFailure(
+  view: ExtensionPanelView,
+  requestId: string | null,
+  code: 'INVALID_CONFIG' | 'LOAD_FAILED' | 'EXTENSION_NOT_FOUND',
+  message: string,
+): void {
+  postPanelResponse(view, { requestId, ok: false, error: extensionError(code, message) });
+}
+
+/**
+ * Safe fallback for a panel that cannot build a per-sound form itself: open the
+ * normal Extensions detail dialog and focus the existing Per sound row. The
+ * form uses the same host validation and save path as manual edits.
+ */
+async function openChoiceFormFromPanel(view: ExtensionPanelView, message: unknown): Promise<void> {
+  const raw = isChoiceObject(message) ? message.payload : null;
+  if (!isChoiceObject(raw)) {
+    panelHostFailure(view, null, 'INVALID_CONFIG', 'The panel request payload must be a JSON object.');
+    return;
+  }
+  const requestId = isExtensionPanelRequestId(raw.requestId) ? raw.requestId : null;
+  if (!requestId) {
+    panelHostFailure(
+      view,
+      null,
+      'INVALID_CONFIG',
+      'requestId must be a non-empty string of at most 80 characters.',
+    );
+    return;
+  }
+  for (const key of Object.keys(raw).sort()) {
+    if (key !== 'requestId' && key !== 'soundId') {
+      panelHostFailure(view, requestId, 'INVALID_CONFIG', `payload.${key} is not allowed for this request.`);
+      return;
+    }
+  }
+  const soundId = typeof raw.soundId === 'string' ? raw.soundId : '';
+  if (!isSoundId(soundId)) {
+    panelHostFailure(view, requestId, 'INVALID_CONFIG', 'soundId is not valid.');
+    return;
+  }
+  const entry = installedById(view.id);
+  if (!entry) {
+    panelHostFailure(view, requestId, 'EXTENSION_NOT_FOUND', `Extension "${view.id}" is not installed.`);
+    return;
+  }
+  if (!isActiveInstalled(entry)) {
+    panelHostFailure(view, requestId, 'LOAD_FAILED', `Extension "${view.id}" is not active and ready.`);
+    return;
+  }
+  const detail = await fetchDetails(view.id);
+  if (!detail) {
+    panelHostFailure(
+      view,
+      requestId,
+      'LOAD_FAILED',
+      `Could not read the manifest for extension "${view.id}".`,
+    );
+    return;
+  }
+  const latest = installedById(view.id);
+  if (!latest || !isActiveInstalled(latest)) {
+    panelHostFailure(view, requestId, 'LOAD_FAILED', `Extension "${view.id}" is not active and ready.`);
+    return;
+  }
+  const manifest = detail.manifest;
+  if (!manifest.panel) {
+    panelHostFailure(view, requestId, 'INVALID_CONFIG', `Extension "${view.id}" does not declare a panel.`);
+    return;
+  }
+  const allowed =
+    manifest.sounds === 'any' || (Array.isArray(manifest.sounds) && manifest.sounds.includes(soundId));
+  if (!allowed) {
+    panelHostFailure(
+      view,
+      requestId,
+      'INVALID_CONFIG',
+      `Sound "${soundId}" is not in the sound list of extension "${view.id}".`,
+    );
+    return;
+  }
+  const librarySounds = Array.isArray(state.lib?.sounds) ? state.lib.sounds : [];
+  if (!librarySounds.some((sound) => sound && sound.id === soundId)) {
+    panelHostFailure(view, requestId, 'INVALID_CONFIG', `Sound "${soundId}" is not in the sound library.`);
+    return;
+  }
+  setView('extensions');
+  await openExtensionDetail(view.id);
+  let row: Element | null = null;
+  if (openDialog) {
+    for (const candidate of openDialog.querySelectorAll('.extensionSoundRow')) {
+      if (candidate.getAttribute('data-sound-id') === soundId) {
+        row = candidate;
+        break;
+      }
+    }
+  }
+  if (!row) {
+    panelHostFailure(
+      view,
+      requestId,
+      'INVALID_CONFIG',
+      `The Per sound form for sound "${soundId}" could not be opened.`,
+    );
+    return;
+  }
+  if (typeof row.scrollIntoView === 'function') row.scrollIntoView({ block: 'center' });
+  const focusTarget = row.querySelector('input, select, textarea, button') as HTMLElement | null;
+  if (focusTarget && typeof focusTarget.focus === 'function') focusTarget.focus();
+  postPanelResponse(view, { requestId, ok: true, result: { soundId, opened: true } });
+}
+
 function createExtensionPanelView(entry: InstalledExtension): ExtensionPanelView {
   const id = entry.id;
   const detail = extensionsState.details.get(id);
@@ -283,8 +413,40 @@ function createExtensionPanelView(entry: InstalledExtension): ExtensionPanelView
     if (messageEvent.source !== view.iframe.contentWindow) return;
     if (!view.open || state.view !== extensionPanelView(id)) return;
     const checked = validateExtensionPanelMessage(messageEvent.data);
-    if (!checked.ok) return;
-    void window.api.sendExtensionPanelMessage(id, checked.value);
+    if (!checked.ok) {
+      const raw = messageEvent.data;
+      if (
+        isChoiceObject(raw) &&
+        isExtensionPanelProtocolType(raw.type) &&
+        raw.type !== EXTENSION_PANEL_RESPONSE_TYPE
+      ) {
+        const payload = isChoiceObject(raw.payload) ? raw.payload : null;
+        const requestId = payload && isExtensionPanelRequestId(payload.requestId) ? payload.requestId : null;
+        postPanelResponse(view, {
+          requestId,
+          ok: false,
+          error: extensionError(
+            'INVALID_CONFIG',
+            `The panel request is invalid: ${checked.errors.join('; ').slice(0, 300)}.`,
+          ),
+        });
+      }
+      return;
+    }
+    if (checked.value.type === EXTENSION_PANEL_OPEN_CHOICE_FORM_TYPE) {
+      void openChoiceFormFromPanel(view, checked.value);
+      return;
+    }
+    const pending = Promise.resolve(window.api.sendExtensionPanelMessage(id, checked.value));
+    if (checked.value.type === 'sidetone.saveSettings') {
+      // A settings save can reload or stop the active extension. Refresh the
+      // installed state so the open panel view switches to its off notice
+      // instead of waiting for host requests that are now rejected.
+      void pending
+        .catch(() => undefined)
+        .then(() => refreshExtensions({ refreshIndex: false, force: true }))
+        .catch(() => undefined);
+    }
   };
   window.addEventListener('message', relayToHost);
   const stopMainListener = window.api.onExtensionPanelMessage((payload) => {
@@ -689,8 +851,8 @@ async function loadAllDetails(generation: number): Promise<void> {
  * in parallel. Installed cards appear as soon as the local file is read; a
  * broken or offline index only adds a banner and leaves installed entries be.
  */
-export function refreshExtensions(options: { refreshIndex?: boolean } = {}): Promise<void> {
-  if (extensionsState.refreshPromise) return extensionsState.refreshPromise;
+export function refreshExtensions(options: { refreshIndex?: boolean; force?: boolean } = {}): Promise<void> {
+  if (extensionsState.refreshPromise && !options.force) return extensionsState.refreshPromise;
   const refreshIndex = options.refreshIndex !== false;
   extensionsState.started = true;
   const generation = ++extensionsState.generation;
