@@ -678,6 +678,69 @@ test('an uninstalled extension has a detail view with Install', async () => {
   assert.equal(dialogPart('.extensionPermissions'), null);
 });
 
+test('an available extension shows the GitHub owner as by: author on the card and in Details', async () => {
+  await openExtensionsPage();
+  assert.equal(card(testId).querySelector('.extensionAuthor').textContent, 'by: Dolfijn004');
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionAuthor').textContent, 'by: Dolfijn004');
+});
+
+test('an installed extension shows by: author from its install record on the card and in Details', async () => {
+  putInstalled(
+    installedRecord({
+      enabled: true,
+      status: 'ready',
+      source: {
+        repo: 'GekkeTovie/sidetone-camera-fx',
+        releaseTag: 'v0.2.0',
+        asset: 'sidetone-camera-fx-0.2.0.zip',
+        sha256: 'c'.repeat(64),
+      },
+    }),
+  );
+  await openExtensionsPage();
+  assert.equal(card(testId).querySelector('.extensionAuthor').textContent, 'by: GekkeTovie');
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionAuthor').textContent, 'by: GekkeTovie');
+});
+
+test('an installed extension with no repo in its record falls back to the index owner', async () => {
+  putInstalled(
+    installedRecord({
+      source: {
+        repo: '',
+        releaseTag: 'v0.1.0',
+        asset: 'sidetone-test-extension-0.1.0.zip',
+        sha256: 'b'.repeat(64),
+      },
+    }),
+  );
+  await openExtensionsPage();
+  assert.equal(card(testId).querySelector('.extensionAuthor').textContent, 'by: Dolfijn004');
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionAuthor').textContent, 'by: Dolfijn004');
+});
+
+test('a missing or invalid repo hides the author line instead of showing by: undefined', async () => {
+  putInstalled(
+    installedRecord({
+      source: {
+        repo: 'not-a-repo',
+        releaseTag: 'v0.1.0',
+        asset: 'sidetone-test-extension-0.1.0.zip',
+        sha256: 'b'.repeat(64),
+      },
+    }),
+  );
+  backend.available = { ok: true, extensions: [] };
+  await openExtensionsPage();
+  assert.equal(card(testId).querySelector('.extensionAuthor'), null);
+  assert.doesNotMatch(card(testId).textContent, /by:|undefined/);
+  await extensions.openExtensionDetail(testId);
+  assert.equal(dialogPart('.extensionAuthor'), null);
+  assert.doesNotMatch(detailDialog().textContent, /by:\s*undefined/);
+});
+
 test('the Remove button in an installed detail asks for confirmation and removes the extension', async () => {
   putInstalled(installedRecord({ enabled: true, status: 'ready' }));
   await openExtensionsPage();

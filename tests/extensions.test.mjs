@@ -23,6 +23,7 @@ import {
   EXTENSION_TRUSTED_OWNERS,
   SOUND_PLAY_SOURCES,
   compareExtensionVersions,
+  extensionAuthorFromRepo,
   extensionStatusLabel,
   isNewerExtensionRelease,
   isExtensionSecretName,
@@ -161,6 +162,28 @@ test('the contract constants use the agreed names and values', () => {
     'LOAD_FAILED',
     'SECRET_STORE_UNAVAILABLE',
   ]);
+});
+
+test('the author is the owner part of the extension repository', () => {
+  assert.equal(extensionAuthorFromRepo('Dolfijn004/sidetone-webhook'), 'Dolfijn004');
+  assert.equal(extensionAuthorFromRepo('GekkeTovie/sidetone-camera-fx'), 'GekkeTovie');
+  assert.equal(extensionAuthorFromRepo('tovie/plain-extension'), 'tovie');
+  for (const repo of [
+    undefined,
+    null,
+    '',
+    42,
+    {},
+    'onlyname',
+    'a/b/c',
+    '/repo',
+    'owner/',
+    'owner/..',
+    'https://github.com/Dolfijn004/sidetone-webhook',
+    'Dolfijn004/sidetone webhook',
+  ]) {
+    assert.equal(extensionAuthorFromRepo(repo), undefined, `invalid repo: ${String(repo)}`);
+  }
 });
 
 test('a complete manifest with permission objects and sound ids is valid', () => {

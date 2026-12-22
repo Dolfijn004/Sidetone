@@ -460,6 +460,16 @@ function isRepo(value: unknown): value is string {
   );
 }
 
+/**
+ * The GitHub owner from an extension repository ("owner/repo" -> "owner"),
+ * shown as "by: owner" on cards and in Details. Returns undefined when the
+ * repo is missing or not a valid "owner/repo" string, so the UI hides the line.
+ */
+export function extensionAuthorFromRepo(repo: unknown): string | undefined {
+  if (!isRepo(repo)) return undefined;
+  return repo.split('/')[0];
+}
+
 function isReleaseTag(value: unknown): value is string {
   return typeof value === 'string' && RELEASE_TAG_RE.test(value) && !value.includes('..');
 }

@@ -2,6 +2,7 @@ import { $, h, state, toast, viewHooks } from './renderer-core.js';
 import {
   EXTENSION_PERMISSION_LABELS,
   EXTENSION_SECRET_VALUE_MAX_CHARS,
+  extensionAuthorFromRepo,
   extensionError,
   extensionErrorMessage,
   extensionPanelUrl,
@@ -220,6 +221,18 @@ function sameJsonValue(left: unknown, right: unknown): boolean {
 
 function setOwnValue(target: Record<string, unknown>, key: string, value: unknown): void {
   Object.defineProperty(target, key, { value, enumerable: true, configurable: true, writable: true });
+}
+
+function extensionAuthor(
+  entry: InstalledExtension | undefined,
+  indexEntry: ExtensionIndexEntry | undefined,
+): string | undefined {
+  return extensionAuthorFromRepo(entry?.source?.repo) ?? extensionAuthorFromRepo(indexEntry?.repo);
+}
+
+function authorLine(author: string | undefined): HTMLElement | null {
+  if (!author) return null;
+  return h('p', { class: 'extensionAuthor', text: `by: ${author}` });
 }
 
 function displayVersion(raw: string | undefined): string {
@@ -625,6 +638,7 @@ function installedCard(entry: InstalledExtension): HTMLElement {
       'div',
       { class: 'extensionCardCopy' },
       titleRow,
+      authorLine(extensionAuthor(entry, availableById(entry.id))),
       h('p', { class: 'extensionDescription', text: entry.description }),
     ),
   );
@@ -715,6 +729,7 @@ function availableCard(entry: ExtensionIndexEntry): HTMLElement {
         h('h4', { class: 'extensionName', text: entry.name }),
         h('span', { class: 'extensionVersion', text: `Version ${displayVersion(entry.releaseTag)}` }),
       ),
+      authorLine(extensionAuthor(undefined, entry)),
       h('p', { class: 'extensionDescription', text: entry.description }),
     ),
   );
@@ -1069,6 +1084,7 @@ function dialogHeader(id: string, detail: DetailOk | undefined): HTMLElement {
       { class: 'extensionDialogTitleCopy' },
       h('h2', { id: 'extensionDialogTitle', class: 'extensionDialogTitle', text: name }),
       h('span', { class: 'extensionVersion', text: `Version ${displayVersion(version)}` }),
+      authorLine(extensionAuthor(entry, indexEntry)),
     ),
     closeBtn,
   );

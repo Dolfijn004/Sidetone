@@ -5555,6 +5555,14 @@ input[type="range"]::-webkit-slider-thumb {
   white-space: nowrap;
 }
 
+.extensionAuthor {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
 .extensionDescription {
   margin: 0;
   color: var(--muted);
