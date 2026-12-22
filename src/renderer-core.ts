@@ -58,6 +58,8 @@ export const engine = new AudioEngine(async (file) => {
 /** Hooks the page modules register for views that load their own data. */
 export const viewHooks = {
   extensions: null as (() => void) | null,
+  /** Shows the panel page for an extension id, or hides all panel pages for null. */
+  extensionPanel: null as ((id: string | null) => void) | null,
 };
 
 /** The deck card in Settings; null until the window is ready to draw it. */
@@ -65,7 +67,7 @@ export const viewHooks = {
 export const state = {
   lib: { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
-  view: 'sounds' as 'sounds' | 'deck' | 'routing' | 'extensions' | 'settings',
+  view: 'sounds' as ViewName,
   scene: 'all',
   query: '',
   /** Temporary view filters; never saved, so a restart starts unfiltered. */
@@ -417,10 +419,24 @@ export async function copyDiagnostics(): Promise<void> {
   }
 }
 
-export type ViewName = 'sounds' | 'deck' | 'routing' | 'extensions' | 'settings';
+export type BaseViewName = 'sounds' | 'deck' | 'routing' | 'extensions' | 'settings';
+export const EXTENSION_PANEL_VIEW_PREFIX = 'extension:';
+export type ExtensionPanelViewName = `${typeof EXTENSION_PANEL_VIEW_PREFIX}${string}`;
+export type ViewName = BaseViewName | ExtensionPanelViewName;
+
+/** The view name for an extension panel page, for example extension:sidetone-camera-fx. */
+export function extensionPanelView(id: string): ExtensionPanelViewName {
+  return `${EXTENSION_PANEL_VIEW_PREFIX}${id}`;
+}
+
+/** The extension id in a panel view name, or null for a normal page. */
+export function extensionPanelId(view: string): string | null {
+  return view.startsWith(EXTENSION_PANEL_VIEW_PREFIX) ? view.slice(EXTENSION_PANEL_VIEW_PREFIX.length) : null;
+}
 
 export function setView(view: ViewName): void {
   state.view = view;
+  const panelId = extensionPanelId(view);
   soundsViewEl.hidden = view !== 'sounds';
   deckViewEl.hidden = view !== 'deck';
   routingViewEl.hidden = view !== 'routing';
@@ -432,12 +448,13 @@ export function setView(view: ViewName): void {
     ['routing', navRoutingEl],
     ['extensions', navExtensionsEl],
     ['settings', navSettingsEl],
-  ] as [ViewName, HTMLButtonElement][]) {
+  ] as [BaseViewName, HTMLButtonElement][]) {
     const active = name === view;
     button.classList.toggle('active', active);
     if (active) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
+  viewHooks.extensionPanel?.(panelId);
   if (view === 'routing') updateRouteSummary();
   if (view === 'extensions') viewHooks.extensions?.();
   if (view === 'settings') settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;

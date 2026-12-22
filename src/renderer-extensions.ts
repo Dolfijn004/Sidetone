@@ -1,4 +1,4 @@
-import { $, h, state, toast, viewHooks } from './renderer-core.js';
+import { $, extensionPanelId, extensionPanelView, h, setView, state, toast, viewHooks } from './renderer-core.js';
 import {
   EXTENSION_PERMISSION_LABELS,
   EXTENSION_SECRET_VALUE_MAX_CHARS,
@@ -96,7 +96,6 @@ export const extensionsState = {
 
 let openDialog: HTMLDialogElement | null = null;
 let dialogState: DialogState | null = null;
-let panelCleanup: (() => void) | null = null;
 
 function installedById(id: string): InstalledExtension | undefined {
   return extensionsState.installed.find((entry) => entry.id === id);
@@ -118,6 +117,299 @@ function indexIconFor(entry: ExtensionIndexEntry | undefined): string | undefine
 function extensionIconFor(id: string, detail: DetailOk | undefined): string | undefined {
   if (detail?.icon) return detail.icon;
   return indexIconFor(availableById(id));
+}
+
+type ExtensionPanelView = {
+  id: string;
+  root: HTMLElement;
+  titleEl: HTMLElement;
+  summaryEl: HTMLElement;
+  offNotice: HTMLElement;
+  offTitleEl: HTMLElement;
+  offTextEl: HTMLElement;
+  iframe: HTMLIFrameElement;
+  frameLoaded: boolean;
+  open: boolean;
+  cleanup: () => void;
+};
+
+type PanelInfo = { name: string; icon?: string };
+
+const panelViews = new Map<string, ExtensionPanelView>();
+const panelRegistry = new Map<string, PanelInfo>();
+let panelNavButtons = new Map<string, HTMLButtonElement>();
+
+/**
+ * Remember which installed extensions have a panel. A detail read that fails
+ * keeps the last known panel, so a transient error does not remove the sidebar
+ * item or unmount a live panel view.
+ */
+function refreshPanelRegistry(): void {
+  for (const id of [...panelRegistry.keys()]) {
+    if (!installedById(id)) panelRegistry.delete(id);
+  }
+  for (const entry of extensionsState.installed) {
+    const detail = extensionsState.details.get(entry.id);
+    if (!detail) continue;
+    if (detail.manifest.panel) {
+      panelRegistry.set(entry.id, {
+        name: detail.manifest.name || entry.name,
+        icon: detail.icon ?? panelRegistry.get(entry.id)?.icon,
+      });
+    } else {
+      panelRegistry.delete(entry.id);
+    }
+  }
+}
+
+function extensionHasPanel(id: string): boolean {
+  return Boolean(installedById(id)) && panelRegistry.has(id);
+}
+
+function extensionNavIcon(icon: string | undefined): HTMLElement {
+  if (icon) return h('img', { class: 'navIcon', src: icon, alt: '' }) as HTMLImageElement;
+  return h('span', { class: 'navIcon navIconFallback', 'aria-hidden': 'true', text: '🧩' });
+}
+
+function syncExtensionNavActive(): void {
+  for (const [id, button] of panelNavButtons) {
+    const active = state.view === extensionPanelView(id);
+    button.classList.toggle('active', active);
+    if (active) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+}
+
+/**
+ * The sidebar shows one item for every installed extension that declares a
+ * panel. Items sit between Deck and Audio routing, in installed order.
+ */
+function renderExtensionNav(): void {
+  const container = $<HTMLElement>('navExtensionPanels');
+  if (!container) return;
+  const focused = document.activeElement as HTMLElement | null;
+  const focusedId =
+    focused && container.contains(focused) ? focused.getAttribute('data-extension-panel-id') : null;
+  const buttons = new Map<string, HTMLButtonElement>();
+  const nodes: HTMLElement[] = [];
+  for (const entry of extensionsState.installed) {
+    if (!extensionHasPanel(entry.id)) continue;
+    const detail = extensionsState.details.get(entry.id);
+    const meta = panelRegistry.get(entry.id);
+    const name = detail?.manifest.name || meta?.name || entry.name;
+    const icon = detail?.icon ?? extensionIconFor(entry.id, undefined) ?? meta?.icon;
+    const button = h('button', {
+      class: 'navItem extensionNavItem',
+      type: 'button',
+      'data-view': extensionPanelView(entry.id),
+      'data-extension-panel-id': entry.id,
+      title: name,
+    }) as HTMLButtonElement;
+    button.append(extensionNavIcon(icon), h('span', { class: 'navLabel', text: name }));
+    button.addEventListener('click', () => {
+      setView(extensionPanelView(entry.id));
+    });
+    buttons.set(entry.id, button);
+    nodes.push(button);
+  }
+  panelNavButtons = buttons;
+  container.replaceChildren(...nodes);
+  if (focusedId) buttons.get(focusedId)?.focus();
+  syncExtensionNavActive();
+}
+
+function setPanelViewOpen(view: ExtensionPanelView, open: boolean): void {
+  if (view.open === open) return;
+  view.open = open;
+  void window.api.setExtensionPanelOpen(view.id, open).catch(() => undefined);
+}
+
+function createExtensionPanelView(entry: InstalledExtension): ExtensionPanelView {
+  const id = entry.id;
+  const detail = extensionsState.details.get(id);
+  const name = detail?.manifest.name || panelRegistry.get(id)?.name || entry.name;
+  const titleId = `extensionPanelTitle_${id}`;
+  const titleEl = h('h2', { id: titleId, class: 'extensionPanelTitle', text: name });
+  const summaryEl = h('p', { class: 'extensionPanelSummary', text: entry.description });
+  const offTitleEl = h('strong', { text: `${name} is off` });
+  const offTextEl = h('p', { text: 'Turn it on in Extensions to use this panel.' });
+  const offNotice = h(
+    'div',
+    { class: 'extensionPanelOff' },
+    h('div', { class: 'extensionPanelOffMessage', role: 'status' }, offTitleEl, offTextEl),
+    h('button', {
+      class: 'btn',
+      type: 'button',
+      text: 'Open Extensions',
+      'data-extension-action': 'open-extensions',
+      onclick: () => setView('extensions'),
+    }),
+  );
+  const iframe = h('iframe', {
+    class: 'extensionPanelFrame extensionPanelPageFrame',
+    sandbox: 'allow-scripts',
+    referrerpolicy: 'no-referrer',
+    title: `${name} panel`,
+  }) as HTMLIFrameElement;
+  iframe.hidden = true;
+  const root = h(
+    'section',
+    {
+      class: 'view extensionPanelView',
+      'data-extension-panel-view': id,
+      'aria-labelledby': titleId,
+    },
+    h('header', { class: 'pageHead' }, h('div', { class: 'pageHeadCopy' }, titleEl, summaryEl)),
+    h('div', { class: 'extensionPanelBody' }, offNotice, iframe),
+  ) as HTMLElement;
+  root.hidden = true;
+
+  const view: ExtensionPanelView = {
+    id,
+    root,
+    titleEl,
+    summaryEl,
+    offNotice,
+    offTitleEl,
+    offTextEl,
+    iframe,
+    frameLoaded: false,
+    open: false,
+    cleanup: () => undefined,
+  };
+
+  const relayToHost = (event: Event) => {
+    const messageEvent = event as MessageEvent;
+    if (messageEvent.source !== view.iframe.contentWindow) return;
+    if (!view.open || state.view !== extensionPanelView(id)) return;
+    const checked = validateExtensionPanelMessage(messageEvent.data);
+    if (!checked.ok) return;
+    void window.api.sendExtensionPanelMessage(id, checked.value);
+  };
+  window.addEventListener('message', relayToHost);
+  const stopMainListener = window.api.onExtensionPanelMessage((payload) => {
+    if (!payload || payload.id !== id) return;
+    if (!view.open || state.view !== extensionPanelView(id)) return;
+    const target = view.iframe.contentWindow;
+    if (target) target.postMessage(payload.message, '*');
+  });
+  view.cleanup = () => {
+    window.removeEventListener('message', relayToHost);
+    stopMainListener();
+  };
+
+  panelViews.set(id, view);
+  const appMain = $<HTMLElement>('appMain');
+  const bottomStack = appMain.querySelector('.bottomStack');
+  if (bottomStack) appMain.insertBefore(root, bottomStack);
+  else appMain.append(root);
+  return view;
+}
+
+function updatePanelView(view: ExtensionPanelView, entry: InstalledExtension): void {
+  const id = view.id;
+  const detail = extensionsState.details.get(id);
+  const name = detail?.manifest.name || panelRegistry.get(id)?.name || entry.name;
+  const active = state.view === extensionPanelView(id);
+  const live = entry.enabled && entry.status === 'ready';
+  view.titleEl.textContent = name;
+  view.summaryEl.textContent = entry.description;
+  view.iframe.setAttribute('title', `${name} panel`);
+  view.root.hidden = !active;
+  if (active && live) {
+    view.offNotice.hidden = true;
+    setPanelViewOpen(view, true);
+    if (!view.frameLoaded) {
+      view.iframe.setAttribute('src', extensionPanelUrl(id));
+      view.frameLoaded = true;
+    }
+    view.iframe.hidden = false;
+    return;
+  }
+  view.iframe.hidden = true;
+  setPanelViewOpen(view, false);
+  view.offTitleEl.textContent = entry.enabled ? `${name} is not ready` : `${name} is off`;
+  view.offTextEl.textContent = entry.enabled
+    ? 'Open Extensions to finish setup or read the error.'
+    : 'Turn it on in Extensions to use this panel.';
+  view.offNotice.hidden = !active;
+}
+
+function activateExtensionPanel(id: string): ExtensionPanelView | undefined {
+  const entry = installedById(id);
+  if (!entry || !extensionHasPanel(id)) return undefined;
+  const view = panelViews.get(id) ?? createExtensionPanelView(entry);
+  updatePanelView(view, entry);
+  return view;
+}
+
+function disposePanelView(view: ExtensionPanelView, notify: boolean): void {
+  if (notify) setPanelViewOpen(view, false);
+  view.cleanup();
+  view.root.remove();
+  panelViews.delete(view.id);
+}
+
+/** Sync one mounted view with its extension; true when the active view had to close. */
+function syncPanelView(view: ExtensionPanelView): boolean {
+  const entry = installedById(view.id);
+  if (!entry || !extensionHasPanel(view.id)) {
+    const wasActive = state.view === extensionPanelView(view.id);
+    disposePanelView(view, true);
+    return wasActive;
+  }
+  updatePanelView(view, entry);
+  return false;
+}
+
+function handleExtensionPanelView(id: string | null): void {
+  refreshPanelRegistry();
+  if (id !== null && !panelViews.has(id) && !activateExtensionPanel(id)) {
+    if (state.view === extensionPanelView(id)) setView('extensions');
+    return;
+  }
+  let closeActive = false;
+  for (const view of [...panelViews.values()]) {
+    if (syncPanelView(view)) closeActive = true;
+  }
+  if (closeActive) {
+    setView('extensions');
+    return;
+  }
+  syncExtensionNavActive();
+}
+
+function syncExtensionPanels(): void {
+  let closeActive = false;
+  for (const view of [...panelViews.values()]) {
+    if (syncPanelView(view)) closeActive = true;
+  }
+  if (closeActive) {
+    setView('extensions');
+    return;
+  }
+  const activeId = extensionPanelId(state.view);
+  if (activeId !== null && !panelViews.has(activeId)) {
+    if (extensionHasPanel(activeId)) activateExtensionPanel(activeId);
+    else {
+      setView('extensions');
+      return;
+    }
+  }
+  syncExtensionNavActive();
+}
+
+/** Remove every mounted panel view, its listeners and the extra sidebar items. */
+export function closeAllExtensionPanels(): void {
+  for (const view of [...panelViews.values()]) {
+    view.cleanup();
+    view.root.remove();
+  }
+  panelViews.clear();
+  panelRegistry.clear();
+  panelNavButtons = new Map();
+  const container = $<HTMLElement>('navExtensionPanels');
+  if (container) container.replaceChildren();
 }
 
 async function loadAvailableIcons(entries: ExtensionIndexEntry[]): Promise<void> {
@@ -490,6 +782,9 @@ export function refreshExtensions(options: { refreshIndex?: boolean } = {}): Pro
 }
 
 function renderExtensionsPage(): void {
+  refreshPanelRegistry();
+  renderExtensionNav();
+  syncExtensionPanels();
   const body = $<HTMLElement>('extensionsBody');
   const summary = $<HTMLElement>('extensionsSummary');
   if (!body || !summary) return;
@@ -982,10 +1277,6 @@ export async function setExtensionEnabled(id: string, enabled: boolean): Promise
 }
 
 function removeOpenDialog(): void {
-  if (panelCleanup) {
-    panelCleanup();
-    panelCleanup = null;
-  }
   const node = openDialog;
   openDialog = null;
   dialogState = null;
@@ -1781,43 +2072,27 @@ function buildSoundSection(manifest: ExtensionManifest, entry: InstalledExtensio
   return section;
 }
 
-function buildPanelSection(id: string, entry: InstalledExtension): HTMLElement {
+function buildPanelSection(entry: InstalledExtension): HTMLElement {
   const section = h('section', { class: 'extensionDialogSection extensionPanelSection' });
   section.append(h('h3', { text: 'Panel' }));
   section.append(
     h('p', {
       class: 'hint',
-      text: 'The panel runs in a sandboxed frame without access to Sidetone or the network.',
+      text: 'Open the panel as a full page from the sidebar. It runs in a sandboxed frame without access to Sidetone or the network.',
     }),
   );
-  const iframe = h('iframe', {
-    class: 'extensionPanelFrame',
-    sandbox: 'allow-scripts',
-    src: extensionPanelUrl(id),
-    title: `${entry.name} panel`,
-    referrerpolicy: 'no-referrer',
-  }) as HTMLIFrameElement;
-  const relay = (event: Event) => {
-    const messageEvent = event as MessageEvent;
-    if (messageEvent.source !== iframe.contentWindow) return;
-    const checked = validateExtensionPanelMessage(messageEvent.data);
-    if (!checked.ok) return;
-    void window.api.sendExtensionPanelMessage(id, checked.value);
-  };
-  window.addEventListener('message', relay);
-  const stopListening = window.api.onExtensionPanelMessage((payload) => {
-    if (!payload || payload.id !== id) return;
-    if (extensionsState.selectedId !== id || dialogState?.id !== id) return;
-    const target = iframe.contentWindow;
-    if (target) target.postMessage(payload.message, '*');
+  const openBtn = h('button', {
+    class: 'btn',
+    type: 'button',
+    text: `Open ${entry.name}`,
+    'data-extension-action': 'open-panel',
+    onclick: () => {
+      closeExtensionDetail();
+      setView(extensionPanelView(entry.id));
+      panelNavButtons.get(entry.id)?.focus();
+    },
   });
-  void window.api.setExtensionPanelOpen(id, true).catch(() => undefined);
-  panelCleanup = () => {
-    window.removeEventListener('message', relay);
-    stopListening();
-    void window.api.setExtensionPanelOpen(id, false).catch(() => undefined);
-  };
-  section.append(iframe);
+  section.append(openBtn);
   return section;
 }
 
@@ -2358,7 +2633,7 @@ function buildDetailDialog(id: string): void {
   dialog.append(detailErrorEl);
 
   if (entry) {
-    if (detail?.manifest.panel) dialog.append(buildPanelSection(id, entry));
+    if (detail?.manifest.panel) dialog.append(buildPanelSection(entry));
     if (detail) {
       dialog.append(permissionsSection(detail.manifest));
       dialog.append(buildSettingsSection(detail.manifest, entry));
@@ -2425,9 +2700,18 @@ function buildDetailDialog(id: string): void {
 }
 
 export function initExtensionsView(): void {
+  viewHooks.extensionPanel = handleExtensionPanelView;
   viewHooks.extensions = () => {
     renderExtensionsPage();
-    if (extensionsState.refreshPromise) return;
+    if (extensionsState.refreshPromise) {
+      const pending = extensionsState.refreshPromise;
+      void pending.then(() => {
+        if (state.view === 'extensions' && !extensionsState.indexOk && !extensionsState.indexError) {
+          void refreshExtensions({ refreshIndex: true });
+        }
+      });
+      return;
+    }
     // Reload installed state every time the page opens so a new Last error is
     // visible at once. The index stays cached unless the first load failed.
     const refreshIndex = !extensionsState.started || !extensionsState.indexOk;

@@ -439,10 +439,15 @@ file. The panel is optional. The file must be in the release zip and at most
 512 KB; install and host loading reject a missing or larger file with
 `INVALID_PACKAGE`.
 
-The detail view shows a `Panel` section with an `iframe` when the installed
-manifest declares `panel`. The frame loads the fixed URL
-`sidetone-panel://<id>/panel.html`, which the host serves from the installed
-panel file with `Content-Security-Policy`:
+An installed extension whose manifest declares `panel` gets a sidebar item
+under Deck with its manifest name and icon. The item opens a full-page panel
+view in the app with an `iframe`. The detail view shows a `Panel` section with
+an `Open <name>` button that opens the same view; it never embeds a second
+frame. Extensions without `panel` get no sidebar item. The sidebar item stays
+while the extension is installed; while the extension is off or not ready the
+view shows an off notice and does not load the frame. The frame loads the
+fixed URL `sidetone-panel://<id>/panel.html`, which the host serves from the
+installed panel file with `Content-Security-Policy`:
 
 `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; base-uri 'none'; form-action 'none'; object-src 'none'`
 
@@ -464,16 +469,17 @@ the message comes from the panel frame and validates it before it relays the
 message to the main process. Only an active, `ready` extension receives it.
 The host validates it again and calls `onPanelMessage(message, context)`. A
 message from another source or with an invalid shape is ignored by the renderer
-and does not change the last error. While a panel is shown, the renderer tells
-the main process that the panel is open; closing the detail view or reloading
-the app page clears that state, and closing the detail view also removes the
-relay listeners. The extension answers with `context.post`, which also
-validates the message; the host sends it through the main process to the
-renderer, and the renderer forwards it to the open panel frame only while that
-extension's detail view is open. `post` returns true only while the panel is
-open, the extension is still active and the main process delivers the message;
-otherwise it returns false and does not queue the message. An extension without
-`onPanelMessage` accepts and ignores panel messages.
+and does not change the last error. While the panel view is visible and the extension is on and ready, the renderer
+tells the main process that the panel is open; leaving the view, turning the
+extension off or reloading the app page clears that state. Removing the
+extension closes the view and removes the relay listeners. The extension
+answers with `context.post`, which also validates the message; the host sends
+it through the main process to the renderer, and the renderer forwards it to
+the open panel frame only while that extension's panel view is open. `post`
+returns true only while the panel is open, the extension is still active and
+the main process delivers the message; otherwise it returns false and does not
+queue the message. An extension without `onPanelMessage` accepts and ignores
+panel messages.
 
 ## Test button
 
