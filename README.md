@@ -57,6 +57,11 @@ a commercial certificate.
   of your library, covers, settings and Deck pages in a `Sidetone Backups` folder in your
   Documents: at most one a day, only when something changed, with the newest three kept.
   **Settings → Backups** lists them, next to the safety copies made before a restore.
+- **Extensions** — open **Extensions** in the sidebar to install first-party add-ons.
+  The first one is **Webhook**, which sends an HTTP request when a sound plays. Each
+  extension has its own settings, per-sound choices, encrypted secrets, a Test button and
+  a log. An update keeps your settings, choices and secrets. Extensions are first-party
+  only for now; third-party extensions need a sandbox and come later.
 - **Desktop behavior** — close to tray, Start with Windows (start at login on Linux), and
   in-app updates from 1.0.1 onward. The installer and the AppImage update themselves; a
   distro package names the command for its package manager.
@@ -354,6 +359,9 @@ VB-CABLE is made by VB-Audio: <https://vb-cable.com/>. It is donationware; donat
 - **Share a pack** — `📦 Export` under **Settings → Library & data** writes a `.sbpack` you
   can send to a friend; they use `⬇️ Import` there, or **Import library** from
   **Add sounds**. Packs contain sounds, collections and tags, never settings or hotkeys.
+- **Extensions** — open **Extensions** in the sidebar to install and set up Webhook, turn
+  it on and press **Test**. `EXTENSIONS.md` describes the extension contract, and
+  `npm run start:extensions` starts a local test mode without network access.
 
 ## Recording
 

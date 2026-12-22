@@ -305,17 +305,25 @@ export class AudioEngine {
 
   // ---------------------------------------------------------------- playback
 
-  async play(sound: Sound, target: 'board' | 'monitor' | 'both'): Promise<void> {
+  async play(sound: Sound, target: 'board' | 'monitor' | 'both'): Promise<boolean> {
     await this.resume();
     const options = playOptions(sound);
+    let played = false;
     if (target !== 'monitor') {
       const buffer = await this.buffer(sound, 'board');
-      if (buffer && this.board && this.soundBus) this.start(this.board, this.soundBus, buffer, options, sound.id);
+      if (buffer && this.board && this.soundBus) {
+        this.start(this.board, this.soundBus, buffer, options, sound.id);
+        played = true;
+      }
     }
     if (target !== 'board') {
       const buffer = await this.buffer(sound, 'monitor');
-      if (buffer && this.monitor && this.previewBus) this.start(this.monitor, this.previewBus, buffer, options, sound.id);
+      if (buffer && this.monitor && this.previewBus) {
+        this.start(this.monitor, this.previewBus, buffer, options, sound.id);
+        played = true;
+      }
     }
+    return played;
   }
 
   /** Play raw audio bytes (a synthesized WAV, for example) without adding anything to the library. */

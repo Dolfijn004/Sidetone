@@ -4,6 +4,8 @@ import { analyzeChannels } from './loudness.js';
 import { deckState, emptyEl, engine, formatClock, gridEl, h, libCountEl, libraryState, loadCover, metaEl, newCollectionBtn, playLength, save, scenesEl, searchInput, settingsLibraryCountEl, state, statusEl, syncFilterUi, toast } from './renderer-core.js';
 import { deleteSound, openEditor, relinkSound, renderEditor } from './renderer-editor.js';
 import { renderSelectionBar, toggleSelected } from './renderer-selection.js';
+import { signalSoundPlay } from './extension-signals.js';
+import type { SoundPlaySource } from './shared/extensions.js';
 import type { SortBy, Sound } from './types.js';
 
 // ------------------------------------------------------------------- render
@@ -872,7 +874,7 @@ export function padFor(sound: Sound): HTMLElement {
       text: '🎧',
       onclick: (event: Event) => {
         event.stopPropagation();
-        void engine.play(sound, 'monitor');
+        void previewLocally(sound);
       },
     }),
   );
@@ -1029,7 +1031,18 @@ export function padOutputTarget(sound: Sound): 'both' | 'board' | 'monitor' {
   return state.lib.settings.localMonitor ? 'both' : 'board';
 }
 
-export async function trigger(sound: Sound): Promise<void> {
+async function playWithSignal(
+  sound: Sound,
+  target: 'board' | 'monitor' | 'both',
+  source: SoundPlaySource,
+): Promise<boolean> {
+  const started = await engine.play(sound, target);
+  if (started === false) return false;
+  signalSoundPlay(sound, source, state.lib.settings);
+  return true;
+}
+
+export async function trigger(sound: Sound, source: SoundPlaySource = 'ui'): Promise<void> {
   // Global hotkeys and the tray can still fire a pad while its editor is open.
   if (state.missing.has(sound.id)) {
     toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
@@ -1053,7 +1066,7 @@ export async function trigger(sound: Sound): Promise<void> {
 
   pad?.classList.add('loading');
   try {
-    await engine.play(sound, target);
+    await playWithSignal(sound, target, source);
   } finally {
     pad?.classList.remove('loading');
   }
@@ -1074,6 +1087,11 @@ export function startDeckCopy(sound: Sound): void {
     toast(`"${sound.name}" is missing its audio file. Use Locate to relink it.`, true);
     return;
   }
-  void engine.play(sound, padOutputTarget(sound));
+  void playWithSignal(sound, padOutputTarget(sound), 'deck');
   deckState.panel?.sync();
+}
+
+/** The pad's headphone button plays only in the local monitor and is a preview. */
+async function previewLocally(sound: Sound): Promise<void> {
+  await playWithSignal(sound, 'monitor', 'preview');
 }

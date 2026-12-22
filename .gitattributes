@@ -6,3 +6,9 @@ Dockerfile* text eol=lf
 
 # makepkg sources the PKGBUILD, so a CRLF line ending stops the Arch build.
 PKGBUILD* text eol=lf
+
+# Extension fixture text must match the bytes inside the fixture zip on Windows checkouts.
+tests/fixtures/extensions/*.json text eol=lf
+tests/fixtures/extensions/*.sha256 text eol=lf
+tests/fixtures/extensions/**/*.json text eol=lf
+tests/fixtures/extensions/**/*.mjs text eol=lf

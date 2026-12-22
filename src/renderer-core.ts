@@ -55,12 +55,17 @@ export const engine = new AudioEngine(async (file) => {
   return data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
 });
 
+/** Hooks the page modules register for views that load their own data. */
+export const viewHooks = {
+  extensions: null as (() => void) | null,
+};
+
 /** The deck card in Settings; null until the window is ready to draw it. */
 
 export const state = {
   lib: { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
-  view: 'sounds' as 'sounds' | 'deck' | 'routing' | 'settings',
+  view: 'sounds' as 'sounds' | 'deck' | 'routing' | 'extensions' | 'settings',
   scene: 'all',
   query: '',
   /** Temporary view filters; never saved, so a restart starts unfiltered. */
@@ -281,10 +286,12 @@ export const diagStatusEl = $<HTMLElement>('diagStatus');
 export const soundsViewEl = $<HTMLElement>('soundsView');
 export const deckViewEl = $<HTMLElement>('deckView');
 export const routingViewEl = $<HTMLElement>('routingView');
+export const extensionsViewEl = $<HTMLElement>('extensionsView');
 export const settingsViewEl = $<HTMLElement>('settingsView');
 export const navSoundsEl = $<HTMLButtonElement>('navSounds');
 export const navDeckEl = $<HTMLButtonElement>('navDeck');
 export const navRoutingEl = $<HTMLButtonElement>('navRouting');
+export const navExtensionsEl = $<HTMLButtonElement>('navExtensions');
 export const navSettingsEl = $<HTMLButtonElement>('navSettings');
 export const libCountEl = $<HTMLElement>('libCount');
 export const settingsLibraryCountEl = $<HTMLElement>('settingsLibraryCount');
@@ -410,18 +417,20 @@ export async function copyDiagnostics(): Promise<void> {
   }
 }
 
-export type ViewName = 'sounds' | 'deck' | 'routing' | 'settings';
+export type ViewName = 'sounds' | 'deck' | 'routing' | 'extensions' | 'settings';
 
 export function setView(view: ViewName): void {
   state.view = view;
   soundsViewEl.hidden = view !== 'sounds';
   deckViewEl.hidden = view !== 'deck';
   routingViewEl.hidden = view !== 'routing';
+  extensionsViewEl.hidden = view !== 'extensions';
   settingsViewEl.hidden = view !== 'settings';
   for (const [name, button] of [
     ['sounds', navSoundsEl],
     ['deck', navDeckEl],
     ['routing', navRoutingEl],
+    ['extensions', navExtensionsEl],
     ['settings', navSettingsEl],
   ] as [ViewName, HTMLButtonElement][]) {
     const active = name === view;
@@ -430,6 +439,7 @@ export function setView(view: ViewName): void {
     else button.removeAttribute('aria-current');
   }
   if (view === 'routing') updateRouteSummary();
+  if (view === 'extensions') viewHooks.extensions?.();
   if (view === 'settings') settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
 }
 

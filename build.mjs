@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, mkdirSync, readdirSync } from 'node:fs';
+import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,5 +21,7 @@ mkdirSync(notesOut, { recursive: true });
 for (const file of readdirSync(notesDir)) {
   if (file.endsWith('.md')) copyFileSync(join(notesDir, file), join(notesOut, file));
 }
+// The renderer is compiled as ES modules. The marker lets Node 20 load it in tests too.
+writeFileSync(join(out, 'package.json'), '{"type":"module"}\n');
 
 console.log('Build complete.');

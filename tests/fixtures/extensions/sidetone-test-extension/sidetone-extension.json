@@ -1,0 +1,80 @@
+{
+  "id": "sidetone-test-extension",
+  "name": "Sidetone Test Extension",
+  "version": "0.1.0",
+  "description": "Logs sound.play signals and shows the settings form for Sidetone extension tests.",
+  "icon": "icon.png",
+  "entry": "main.mjs",
+  "permissions": [],
+  "triggers": ["sound.play"],
+  "sounds": "any",
+  "settings": {
+    "type": "object",
+    "properties": {
+      "label": {
+        "type": "string",
+        "title": "Label",
+        "description": "Text the test extension logs when it starts.",
+        "default": "Hello",
+        "maxLength": 40
+      },
+      "volume": {
+        "type": "number",
+        "title": "Volume",
+        "description": "A level between 0 and 1.",
+        "default": 0.5,
+        "minimum": 0,
+        "maximum": 1
+      },
+      "repeat": {
+        "type": "integer",
+        "title": "Repeat count",
+        "description": "How many times to log on start.",
+        "default": 1,
+        "minimum": 1,
+        "maximum": 10
+      },
+      "verbose": {
+        "type": "boolean",
+        "title": "Verbose logging",
+        "description": "Log extra detail when enabled.",
+        "default": false
+      },
+      "mode": {
+        "type": "string",
+        "title": "Mode",
+        "description": "How much detail the test extension logs.",
+        "enum": ["quiet", "normal", "loud"],
+        "default": "normal"
+      }
+    },
+    "required": ["label"],
+    "additionalProperties": false
+  },
+  "soundSettings": {
+    "type": "object",
+    "properties": {
+      "label": {
+        "type": "string",
+        "title": "Signal label",
+        "description": "Text the test extension logs for this sound.",
+        "default": "Hello",
+        "maxLength": 40
+      },
+      "loud": {
+        "type": "boolean",
+        "title": "Loud logging",
+        "description": "Mark this sound as loud in the log.",
+        "default": false
+      },
+      "mode": {
+        "type": "string",
+        "title": "Mode",
+        "enum": ["short", "long"],
+        "default": "short"
+      }
+    },
+    "required": ["label"],
+    "additionalProperties": false
+  }
+}

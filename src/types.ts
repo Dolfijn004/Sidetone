@@ -1,4 +1,18 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
+import type {
+  ExtensionActionResult,
+  ExtensionDetailsResult,
+  ExtensionIconResult,
+  ExtensionIndexResult,
+  ExtensionLogClearResult,
+  ExtensionLogResult,
+  ExtensionPanelResult,
+  ExtensionRemoveResult,
+  ExtensionSecretActionResult,
+  ExtensionSignalResult,
+  ExtensionTestSignalResult,
+  InstalledExtension,
+} from './shared/extensions.js';
 
 export { TTS_MAX_TEXT, defaultSettings } from './shared/helpers.js';
 export type { Library, Settings, Sound } from './shared/helpers.js';
@@ -307,6 +321,43 @@ export interface Api {
   platform: string;
   fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
+  /** Extension API for the Extensions page. */
+  listAvailableExtensions(): Promise<ExtensionIndexResult>;
+  listInstalledExtensions(): Promise<InstalledExtension[]>;
+  getExtensionStoreWarning(): Promise<string | null>;
+  getExtensionDetails(id: string): Promise<ExtensionDetailsResult>;
+  /** Downloads the index icon of an extension as a PNG data URL. */
+  getExtensionIcon(id: string): Promise<ExtensionIconResult>;
+  installExtension(id: string): Promise<ExtensionActionResult>;
+  enableExtension(id: string): Promise<ExtensionActionResult>;
+  disableExtension(id: string): Promise<ExtensionActionResult>;
+  saveExtensionSettings(id: string, settings: Record<string, unknown>): Promise<ExtensionActionResult>;
+  /** Saves the settings for one sound, or clears them with null. */
+  saveExtensionChoice(
+    id: string,
+    soundId: string,
+    choice: Record<string, unknown> | null,
+  ): Promise<ExtensionActionResult>;
+  /** Stores one declared secret; the value never comes back to the page. */
+  saveExtensionSecret(id: string, name: string, value: string): Promise<ExtensionSecretActionResult>;
+  /** Removes one declared secret. */
+  clearExtensionSecret(id: string, name: string): Promise<ExtensionSecretActionResult>;
+  /** Clears extension-data, per-sound choices and last activity. Settings and secrets stay. */
+  clearExtensionData(id: string): Promise<ExtensionActionResult>;
+  /** Reads the in-memory context.log lines for an installed extension. */
+  getExtensionLog(id: string): Promise<ExtensionLogResult>;
+  /** Clears the in-memory context.log lines for an installed extension. */
+  clearExtensionLog(id: string): Promise<ExtensionLogClearResult>;
+  removeExtension(id: string): Promise<ExtensionRemoveResult>;
+  emitExtensionSignal(signal: unknown): Promise<ExtensionSignalResult>;
+  /** Test one extension; an optional sound id sends that sound's saved choice. */
+  testExtensionSignal(id: string, soundId?: string): Promise<ExtensionTestSignalResult>;
+  /** Relay one message from a sandboxed extension panel to its extension. */
+  sendExtensionPanelMessage(id: string, message: unknown): Promise<ExtensionPanelResult>;
+  /** Tells the main process whether this extension's panel dialog is open. */
+  setExtensionPanelOpen(id: string, open: boolean): Promise<void>;
+  /** Receive messages an extension posts to its open panel; returns an unsubscribe function. */
+  onExtensionPanelMessage(cb: (payload: { id: string; message: unknown }) => void): () => void;
   getDeck(): Promise<DeckSnapshot>;
   setDeckEnabled(enabled: boolean): Promise<DeckSnapshot>;
   /** Points one key, side key or encoder at a sound, or at nothing. */

@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; frame-src sidetone-panel:"
     />
     <title>Sidetone</title>
     <link rel="stylesheet" href="./styles.css" />
@@ -17,7 +17,7 @@
           <img class="logo" src="./app-icon.png" alt="" draggable="false" />
           <div class="sideBrandCopy">
             <h1>Sidetone</h1>
-            <p>by Dolfijn · <span class="appVersion">v1.1.0</span></p>
+            <p>by Dolfijn · <span class="appVersion">v1.2.0</span></p>
           </div>
         </div>
 
@@ -38,6 +38,10 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7M15 6h5M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="13" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg>
             <span>Audio routing</span>
             <span class="navDot" id="navRouteDot"></span>
+          </button>
+          <button class="navItem" id="navExtensions" data-view="extensions">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg>
+            <span>Extensions</span>
           </button>
           <button class="navItem" id="navSettings" data-view="settings">
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.88-.34 1.7 1.7 0 0 0-1.03 1.56V21h-4v-.08A1.7 1.7 0 0 0 8.95 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.58 15 1.7 1.7 0 0 0 3 14H3v-4h.08A1.7 1.7 0 0 0 4.6 8.95a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 8.97 4.58 1.7 1.7 0 0 0 10 3V3h4v.08a1.7 1.7 0 0 0 1.05 1.52 1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.42 9 1.7 1.7 0 0 0 21 10h.08v4H21a1.7 1.7 0 0 0-1.6 1Z"/></svg>
@@ -63,7 +67,7 @@
         <div class="sideFooter">
           <span>by Dolfijn</span>
           <span class="sideFooterSpacer"></span>
-          <span class="appVersion">v1.1.0</span>
+          <span class="appVersion">v1.2.0</span>
         </div>
       </aside>
 
@@ -259,6 +263,27 @@
           </div>
         </section>
 
+        <section class="view extensionsView" id="extensionsView" hidden>
+          <header class="pageHead">
+            <div class="pageHeadCopy">
+              <h2>Extensions</h2>
+              <p id="extensionsSummary">Extra tools for your soundboard.</p>
+            </div>
+            <div class="pageActions">
+              <button id="btnExtensionsRefresh" class="btn ghost" type="button" title="Reload the extension list">
+                Refresh
+              </button>
+              <button id="btnExtensionsUpdateAll" class="btn primary" type="button" title="Update all extensions that have an update" hidden>
+                Update all
+              </button>
+            </div>
+          </header>
+
+          <div class="pageScroll">
+            <div id="extensionsBody" class="extensionsBody"></div>
+          </div>
+        </section>
+
         <section class="view deckView" id="deckView" hidden>
           <header class="pageHead">
             <div class="pageHeadCopy">
@@ -282,7 +307,7 @@
               <h2>Settings</h2>
               <p>App behavior, shortcuts, data and updates.</p>
             </div>
-            <span class="versionPill"><span class="appVersion">v1.1.0</span> · <span id="platformName">Windows</span></span>
+            <span class="versionPill"><span class="appVersion">v1.2.0</span> · <span id="platformName">Windows</span></span>
           </header>
 
           <div class="pageScroll">
@@ -336,7 +361,7 @@
                     <div class="cardTitle"><span class="cardIcon" aria-hidden="true">✨</span><h3>About</h3></div>
                   </div>
                   <span class="aboutName">Sidetone by Dolfijn</span>
-                  <span class="hint"><span id="platformLine">Windows 10/11 64-bit</span> · <span class="appVersion">v1.1.0</span></span>
+                  <span class="hint"><span id="platformLine">Windows 10/11 64-bit</span> · <span class="appVersion">v1.2.0</span></span>
                   <div class="row wrapRow">
                     <button id="btnWhatsNew" class="btn ghost small" type="button" title="Read what changed in each version">📖 What's new</button>
                     <button id="btnSource" class="btn ghost small" title="Open the Sidetone source code on GitHub">Source code ↗</button>

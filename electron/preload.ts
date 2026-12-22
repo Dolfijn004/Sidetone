@@ -6,6 +6,40 @@ const api = {
   /** Whether FUSE is present, with the install hint the window shows when it is not. */
   fuseStatus: () => ipcRenderer.invoke('env:fuse'),
   getLibrary: () => ipcRenderer.invoke('library:get'),
+  listAvailableExtensions: () => ipcRenderer.invoke('extensions:listAvailable'),
+  listInstalledExtensions: () => ipcRenderer.invoke('extensions:listInstalled'),
+  getExtensionStoreWarning: () => ipcRenderer.invoke('extensions:storeWarning'),
+  getExtensionDetails: (id: string) => ipcRenderer.invoke('extensions:details', id),
+  getExtensionIcon: (id: string) => ipcRenderer.invoke('extensions:icon', id),
+  installExtension: (id: string) => ipcRenderer.invoke('extensions:install', id),
+  enableExtension: (id: string) => ipcRenderer.invoke('extensions:enable', id),
+  disableExtension: (id: string) => ipcRenderer.invoke('extensions:disable', id),
+  saveExtensionSettings: (id: string, settings: Record<string, unknown>) =>
+    ipcRenderer.invoke('extensions:saveSettings', id, settings),
+  saveExtensionChoice: (id: string, soundId: string, choice: Record<string, unknown> | null) =>
+    ipcRenderer.invoke('extensions:saveChoice', id, soundId, choice),
+  saveExtensionSecret: (id: string, name: string, value: string) =>
+    ipcRenderer.invoke('extensions:saveSecret', id, name, value),
+  clearExtensionSecret: (id: string, name: string) =>
+    ipcRenderer.invoke('extensions:clearSecret', id, name),
+  clearExtensionData: (id: string) => ipcRenderer.invoke('extensions:clearData', id),
+  getExtensionLog: (id: string) => ipcRenderer.invoke('extensions:getLog', id),
+  clearExtensionLog: (id: string) => ipcRenderer.invoke('extensions:clearLog', id),
+  removeExtension: (id: string) => ipcRenderer.invoke('extensions:remove', id),
+  emitExtensionSignal: (signal: unknown) => ipcRenderer.invoke('extensions:signal', signal),
+  testExtensionSignal: (id: string, soundId?: string) =>
+    soundId === undefined
+      ? ipcRenderer.invoke('extensions:testSignal', id)
+      : ipcRenderer.invoke('extensions:testSignal', id, soundId),
+  sendExtensionPanelMessage: (id: string, message: unknown) =>
+    ipcRenderer.invoke('extensions:panelMessage', id, message),
+  setExtensionPanelOpen: (id: string, open: boolean) =>
+    ipcRenderer.invoke('extensions:panelOpen', id, open === true),
+  onExtensionPanelMessage: (cb: (payload: { id: string; message: unknown }) => void) => {
+    const listener = (_event: unknown, payload: { id: string; message: unknown }) => cb(payload);
+    ipcRenderer.on('extensions:panelMessage', listener);
+    return () => ipcRenderer.removeListener('extensions:panelMessage', listener);
+  },
   getDeck: () => ipcRenderer.invoke('deck:get'),
   setDeckEnabled: (enabled: boolean) => ipcRenderer.invoke('deck:setEnabled', enabled),
   setDeckControl: (kind: string, index: number, soundId: string) =>

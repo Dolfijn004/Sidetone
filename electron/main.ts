@@ -6,6 +6,7 @@ import {
   Menu,
   nativeImage,
   protocol,
+  safeStorage,
   session,
   Tray,
 } from 'electron';
@@ -48,6 +49,17 @@ import { registerLibraryIpc } from './ipc-library.js';
 import { registerTtsIpc, ttsDir } from './ipc-tts.js';
 import { registerLinkIpc } from './ipc-link.js';
 import { registerRecordIpc } from './ipc-record.js';
+import { createExtensionsManager, type ExtensionsManager } from './extensions.js';
+import { createSafeStorageCipher } from './extensions-secrets.js';
+import {
+  createLocalExtensionFetch,
+  isExtensionTestMode,
+  localExtensionFixturesDir,
+} from './extensions-dev.js';
+import { registerExtensionsIpc } from './ipc-extensions.js';
+import { extensionPanelResponse, isAllowedPanelFrameNavigation } from './extensions-panel.js';
+import { isAllowedAppPermission } from './permissions.js';
+import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
@@ -84,9 +96,6 @@ if (!profileOverride) {
 
 
 
-/** The only permissions the page may use: microphone, speaker picker and screen capture. */
-const ALLOWED_PERMISSIONS = new Set(['media', 'audioCapture', 'speaker-selection', 'display-capture']);
-
 const MIME: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -105,6 +114,38 @@ const LOG_TAIL_LINES = 120;
 let tray: Tray | null = null;
 let quitting = false;
 let autoBackups: AutoBackupRunner | null = null;
+let extensions: ExtensionsManager | null = null;
+let extensionManager: ExtensionsManager | null = null;
+let extensionsShutdownDone = false;
+let extensionsShutdownPromise: Promise<void> | null = null;
+let installingUpdate = false;
+
+function stopExtensions(): Promise<void> {
+  if (extensionsShutdownDone) return Promise.resolve();
+  if (extensionsShutdownPromise) return extensionsShutdownPromise;
+  const current = extensions;
+  if (!current) {
+    extensionsShutdownDone = true;
+    return Promise.resolve();
+  }
+  extensions = null;
+  extensionsShutdownPromise = current
+    .shutdown()
+    .catch((err) => log(`[extensions] could not stop extensions: ${(err as Error).message}`))
+    .finally(() => {
+      extensionsShutdownDone = true;
+    });
+  return extensionsShutdownPromise;
+}
+
+function restartExtensionsAfterFailedUpdate(): void {
+  const manager = extensionManager;
+  if (!manager) return;
+  extensions = manager;
+  extensionsShutdownDone = false;
+  extensionsShutdownPromise = null;
+  void manager.restart().catch((err) => log(`[extensions] could not restart: ${(err as Error).message}`));
+}
 
 function showWindow(): void {
   const win = getWin();
@@ -455,6 +496,36 @@ function createWindow(): void {
     },
   });
 
+  created.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  created.webContents.on('will-navigate', (event, url) => {
+    let target: URL | null = null;
+    try {
+      target = new URL(url);
+    } catch {
+      target = null;
+    }
+    if (!target || target.protocol !== 'app:' || target.host !== 'soundboard') {
+      event.preventDefault();
+      log('[navigation] blocked navigation away from the app');
+    }
+  });
+  created.webContents.on('will-frame-navigate', (event) => {
+    if (event.isMainFrame) return;
+    const frame = event.frame;
+    if (!frame) {
+      event.preventDefault();
+      log(`[navigation] blocked frame navigation from (unknown) to ${event.url}`);
+      return;
+    }
+    const current = frame.url ?? '';
+    if (isAllowedPanelFrameNavigation(current, event.url)) return;
+    event.preventDefault();
+    log(`[navigation] blocked frame navigation from ${current || '(empty)'} to ${event.url}`);
+  });
+  created.webContents.on('did-start-navigation', (event) => {
+    if (event.isMainFrame && !event.isSameDocument) extensionManager?.clearPanelOpen();
+  });
+
   setWin(created);
   created.once('ready-to-show', () => getWin()?.show());
   created.on('closed', () => {
@@ -620,6 +691,10 @@ protocol.registerSchemesAsPrivileged([
     scheme: 'app',
     privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
   },
+  {
+    scheme: EXTENSION_PANEL_SCHEME,
+    privileges: { standard: true, secure: true },
+  },
 ]);
 
 // Must match the installer's appId so Windows attributes the taskbar button,
@@ -635,6 +710,11 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     log(`[data] folder ${dataMove}`);
+    protocol.handle(EXTENSION_PANEL_SCHEME, (request) =>
+      extensionPanelResponse(request.url, async (id) =>
+        extensionManager ? extensionManager.panelHtml(id) : null,
+      ),
+    );
     protocol.handle('app', async (request) => {
       const url = new URL(request.url);
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
@@ -652,12 +732,31 @@ if (!app.requestSingleInstanceLock()) {
       }
     });
 
-    session.defaultSession.setPermissionRequestHandler((_wc, permission, callback) => {
-      callback(ALLOWED_PERMISSIONS.has(String(permission)));
+    session.defaultSession.setPermissionRequestHandler((wc, permission, callback, details) => {
+      const win = getWin();
+      const fromAppWindow = !!win && !win.isDestroyed() && wc === win.webContents;
+      callback(
+        fromAppWindow &&
+          isAllowedAppPermission({
+            permission: String(permission),
+            isMainFrame: details?.isMainFrame === true,
+            requestingUrl: details?.requestingUrl,
+          }),
+      );
     });
-    session.defaultSession.setPermissionCheckHandler((_wc, permission) =>
-      ALLOWED_PERMISSIONS.has(String(permission)),
-    );
+    session.defaultSession.setPermissionCheckHandler((wc, permission, requestingOrigin, details) => {
+      const win = getWin();
+      const fromAppWindow = !!win && !win.isDestroyed() && wc === win.webContents;
+      return (
+        fromAppWindow &&
+        isAllowedAppPermission({
+          permission: String(permission),
+          isMainFrame: details?.isMainFrame === true,
+          requestingUrl: details?.requestingUrl,
+          requestingOrigin,
+        })
+      );
+    });
 
     // Windows loopback: "System audio" records what the computer plays. The
     // handler picks the primary screen because only its audio is used.
@@ -686,14 +785,41 @@ if (!app.requestSingleInstanceLock()) {
       .catch(() => undefined);
     await fsp.rm(ttsDir(), { recursive: true, force: true }).catch(() => undefined);
     await purgeTrash();
+    const extensionTestMode = isExtensionTestMode(process.argv, process.env, app.isPackaged);
+    const extensionFetch = extensionTestMode
+      ? createLocalExtensionFetch(localExtensionFixturesDir(app.getAppPath()))
+      : undefined;
+    if (extensionTestMode) log('[extensions] test mode: using local fixtures from tests/fixtures/extensions');
+    const manager = createExtensionsManager({
+      userData: app.getPath('userData'),
+      log,
+      secretCipher: createSafeStorageCipher(safeStorage),
+      sendPanelMessage: (id, message) => {
+        const win = getWin();
+        if (!win || win.isDestroyed()) return false;
+        win.webContents.send('extensions:panelMessage', { id, message });
+        return true;
+      },
+      ...(extensionFetch ? { fetchImpl: extensionFetch } : {}),
+    });
+    extensionManager = manager;
+    extensions = manager;
+    // Start activation now so the page can wait for it through ready(). The
+    // window is still created below without waiting on a slow extension.
+    void manager.start().catch((err) => log(`[extensions] could not start: ${(err as Error).message}`));
     registerIpc();
+    registerExtensionsIpc(manager);
     const updater = createUpdater({
       log,
-      beforeInstall: () => {
+      beforeInstall: async () => {
         quitting = true;
+        await stopExtensions();
+        installingUpdate = true;
       },
       installFailed: () => {
         quitting = false;
+        installingUpdate = false;
+        restartExtensionsAfterFailedUpdate();
       },
     });
     updaterStateReader = updater.getState;
@@ -737,9 +863,20 @@ if (!app.requestSingleInstanceLock()) {
     });
   });
 
-  app.on('before-quit', () => {
+  app.on('before-quit', (event) => {
     quitting = true;
     killChildren();
+    // The updater stops extensions before it calls quitAndInstall.
+    if (installingUpdate) return;
+    if (extensionsShutdownDone) return;
+    if (!extensions && !extensionsShutdownPromise) {
+      extensionsShutdownDone = true;
+      return;
+    }
+    event.preventDefault();
+    void stopExtensions().finally(() => {
+      app.quit();
+    });
   });
 
   app.on('will-quit', () => {

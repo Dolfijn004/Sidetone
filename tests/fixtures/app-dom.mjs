@@ -354,6 +354,25 @@ export function installAppDom({ api = {} } = {}) {
     onFolderImport() {},
     onSoundsImported() {},
     onSettingsChanged() {},
+    emitExtensionSignal: async () => ({ ok: true, delivered: 0 }),
+    saveExtensionChoice: async () => ({
+      ok: false,
+      error: {
+        state: 'error',
+        code: 'EXTENSION_NOT_FOUND',
+        message: 'Extension is not installed.',
+        recoverable: true,
+      },
+    }),
+    testExtensionSignal: async () => ({
+      ok: false,
+      error: {
+        state: 'error',
+        code: 'EXTENSION_NOT_FOUND',
+        message: 'No extension.',
+        recoverable: true,
+      },
+    }),
   };
   const fullApi = { ...baseApi, ...api };
 

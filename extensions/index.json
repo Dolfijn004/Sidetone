@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "extensions": [
+    {
+      "id": "sidetone-webhook",
+      "name": "Webhook",
+      "description": "Sends an HTTP request when a sound plays.",
+      "iconUrl": "https://raw.githubusercontent.com/Dolfijn004/sidetone-webhook/main/icon.png",
+      "repo": "Dolfijn004/sidetone-webhook",
+      "releaseTag": "v0.3.0",
+      "asset": "sidetone-webhook-0.3.0.zip",
+      "sha256": "a9eb009db317cf4568b74cd6e909a91439af5ffcdb6a5667609c7c201b050350"
+    }
+  ]
+}

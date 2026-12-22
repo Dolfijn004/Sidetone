@@ -1,6 +1,7 @@
 import { mountDeck } from './deck.js';
-import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupAutoFolderBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearLibraryCaches, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, filterState, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, tagSelectedBtn, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, voicesEl } from './renderer-core.js';
+import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupAutoFolderBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearLibraryCaches, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, filterState, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navExtensionsEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, tagSelectedBtn, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, voicesEl } from './renderer-core.js';
 import { dropFileKind, isExternalFileDrag } from './drop-import.js';
+import { dismissExtensionDialog, initExtensionsView } from './renderer-extensions.js';
 import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
 import { bindFilterControls, dismissFilterMenu } from './renderer-filter.js';
 import { adoptSound, beginNewCollection, fillDuration, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, resetLibraryInteraction, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
@@ -62,7 +63,9 @@ export function bindEvents(): void {
   navSoundsEl.addEventListener('click', () => setView('sounds'));
   navDeckEl.addEventListener('click', () => setView('deck'));
   navRoutingEl.addEventListener('click', () => setView('routing'));
+  navExtensionsEl.addEventListener('click', () => setView('extensions'));
   navSettingsEl.addEventListener('click', () => setView('settings'));
+  initExtensionsView();
 
   $<HTMLButtonElement>('btnAdd').addEventListener('click', openAddDialog);
   addCloseBtn.addEventListener('click', closeAddDialog);
@@ -151,8 +154,15 @@ export function bindEvents(): void {
     void (async () => {
       try {
         if (action.status === 'available') await window.api.downloadUpdate();
-        else if (action.status === 'ready') await window.api.installUpdate();
-        else await window.api.checkForUpdates();
+        else if (action.status === 'ready') {
+          updateActionBtn.disabled = true;
+          updateActionBtn.textContent = 'Restarting…';
+          try {
+            await window.api.installUpdate();
+          } finally {
+            if (update.state) renderUpdateState(update.state);
+          }
+        } else await window.api.checkForUpdates();
       } catch (err) {
         toast(`Update failed: ${(err as Error).message}`, true);
       }
@@ -416,6 +426,11 @@ export function bindEvents(): void {
     'keydown',
     (event) => {
       if (event.key === 'Escape' && dismissWhatsNew()) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      if (event.key === 'Escape' && dismissExtensionDialog()) {
         event.preventDefault();
         event.stopPropagation();
         return;
@@ -861,6 +876,12 @@ async function fetchMissingArtwork(): Promise<void> {
   }
 }
 
+/** Global hotkeys and other triggers from the main process arrive here. */
+export function handleMainTrigger(id: string): void {
+  const sound = state.lib.sounds.find((entry) => entry.id === id);
+  if (sound) void trigger(sound, 'hotkey');
+}
+
 export async function boot(): Promise<void> {
   try {
     state.lib = await window.api.getLibrary();
@@ -948,10 +969,7 @@ export async function boot(): Promise<void> {
   void backfillDurations();
   void fetchMissingArtwork();
 
-  window.api.onTrigger((id) => {
-    const sound = state.lib.sounds.find((entry) => entry.id === id);
-    if (sound) void trigger(sound);
-  });
+  window.api.onTrigger(handleMainTrigger);
   window.api.onRecordToggle(() => toggleRecording());
   console.log(
     `ready: ${state.lib.sounds.length} sounds, ${state.devices.length} audio devices, board output "${boardSel.selectedOptions[0]?.text ?? ''}"`,
