@@ -249,6 +249,11 @@ const LIGHT_THEME: ThemeDefinition = {
 
 export const THEMES: readonly ThemeDefinition[] = [DARK_THEME, LIGHT_THEME];
 
+/** Every colour token a theme file may set; font tokens are inherited from the base. */
+export const COLOR_TOKENS: readonly string[] = Object.keys(DARK_THEME.tokens).filter(
+  (token) => !(token in FONT_TOKENS),
+);
+
 function isThemeId(value: unknown): value is ThemeId {
   return value === 'dark' || value === 'light';
 }

@@ -63,6 +63,7 @@ import { isAllowedAppPermission } from './permissions.js';
 import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 import { resetThemeSetting, themeBackground } from '../src/shared/themes.js';
+import { createThemeService, type ThemeService } from './theme-service.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -121,6 +122,9 @@ let extensionManager: ExtensionsManager | null = null;
 let extensionsShutdownDone = false;
 let extensionsShutdownPromise: Promise<void> | null = null;
 let installingUpdate = false;
+let themeService: ThemeService | null = null;
+let themeShutdownDone = false;
+let themeShutdownPromise: Promise<void> | null = null;
 
 function stopExtensions(): Promise<void> {
   if (extensionsShutdownDone) return Promise.resolve();
@@ -138,6 +142,20 @@ function stopExtensions(): Promise<void> {
       extensionsShutdownDone = true;
     });
   return extensionsShutdownPromise;
+}
+
+/** Wait for queued theme saves, imports and deletes before the app exits. */
+function stopThemeService(): Promise<void> {
+  if (themeShutdownDone) return Promise.resolve();
+  if (themeShutdownPromise) return themeShutdownPromise;
+  const current = themeService;
+  themeService = null;
+  themeShutdownPromise = (current?.stop() ?? Promise.resolve())
+    .catch((err) => log(`[theme] could not stop the theme service: ${(err as Error).message}`))
+    .finally(() => {
+      themeShutdownDone = true;
+    });
+  return themeShutdownPromise;
 }
 
 function restartExtensionsAfterFailedUpdate(): void {
@@ -814,6 +832,9 @@ if (!app.requestSingleInstanceLock()) {
     ensureDirs();
     loadLibrary();
     if (process.argv.includes('--reset-theme')) resetAppearance('--reset-theme', 'sync');
+    const customThemes = createThemeService({ userData: app.getPath('userData'), log });
+    themeService = customThemes;
+    await customThemes.start().catch((err) => log(`[theme] could not start the theme service: ${(err as Error).message}`));
     applyLoginItem();
     setLastHotkeyFailures(reconcileHotkeys());
     await scanSoundsFolder();
@@ -852,6 +873,7 @@ if (!app.requestSingleInstanceLock()) {
       beforeInstall: async () => {
         quitting = true;
         await stopExtensions();
+        await stopThemeService();
         installingUpdate = true;
       },
       installFailed: () => {
@@ -904,20 +926,17 @@ if (!app.requestSingleInstanceLock()) {
   app.on('before-quit', (event) => {
     quitting = true;
     killChildren();
-    // The updater stops extensions before it calls quitAndInstall.
+    // The updater stops extensions and theme writes before it calls quitAndInstall.
     if (installingUpdate) return;
-    if (extensionsShutdownDone) return;
-    if (!extensions && !extensionsShutdownPromise) {
-      extensionsShutdownDone = true;
-      return;
-    }
+    if (extensionsShutdownDone && themeShutdownDone) return;
     event.preventDefault();
-    void stopExtensions().finally(() => {
+    void Promise.all([stopExtensions(), stopThemeService()]).finally(() => {
       app.quit();
     });
   });
 
   app.on('will-quit', () => {
+    themeService = null;
     autoBackups?.stop();
     autoBackups = null;
     getDeck()?.shutdown();

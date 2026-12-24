@@ -6,8 +6,9 @@ steps for adding a colour or font.
 
 Step 1 puts every colour and font behind tokens without changing the visible
 Default theme. Step 2 adds the built-in Light theme, the Appearance choice in
-Settings, and the reset routes before custom themes. The accent picker and pad
-colours come in later steps.
+Settings, and the reset routes before custom themes. Step 3 adds the version 1
+`.sbtheme` theme file format and the main-process theme service. The accent
+picker, choosing custom themes in the UI and pad colours come in later steps.
 
 ## Fixed token rule
 
@@ -277,3 +278,128 @@ The main process writes the Default theme to `library.json`, logs a `[theme]`
 line, updates the tray menu and tells the renderer through `settings:changed`.
 The Settings choice saves through `library:patchSettings`. A full profile restore
 re-applies the restored theme immediately.
+
+## Theme file format version 1 (`.sbtheme`)
+
+A version 1 theme is one UTF-8 JSON file with the `.sbtheme` extension and a
+size of at most 64 KB (65,536 bytes). It does not contain an id: the theme
+service assigns a `user-...` id from the theme name when it imports the file.
+A shared file therefore never claims a built-in id (`dark` or `light`) or
+collides with an id that already exists in another library.
+
+| Field | Required | Value |
+| --- | --- | --- |
+| `format` | Yes | The string `sidetone-theme`. |
+| `version` | Yes | The number `1`. |
+| `name` | Yes | Plain single-line text, 1 to 60 characters after trimming. |
+| `description` | No | Plain single-line text, at most 200 characters. |
+| `base` | Yes | `dark` or `light`; supplies inherited tokens and `color-scheme`. |
+| `tokens` | Yes | An object with colour token names and colour values. |
+
+`tokens` may contain only the 71 Sidetone colour tokens from the tables above:
+the 16 core tokens, the 19 `deck-*` tokens and the 36 semantic colour tokens.
+All 16 core colour tokens are required. The 19 deck tokens and 36 semantic
+colour tokens are optional; a missing token inherits its value from the `base`
+theme. The three `--font-*` tokens are never allowed in a theme file, because
+theme files contain colours only; fonts come from the base theme.
+
+Colour values must use one of these forms:
+
+- `#rrggbb` or `#rrggbbaa` (six or eight hexadecimal digits).
+- `rgb(r, g, b)` with integer channels from 0 to 255.
+- `rgba(r, g, b, a)` with integer channels from 0 to 255 and alpha from 0 to 1.
+
+Values are normalised when stored: hex becomes lowercase and rgb/rgba spaces
+and alpha notation become canonical. Named colours, `hsl()`, `var()`, `url()`,
+CSS blocks, scripts, other CSS functions and URLs are rejected. `name` and
+`description` are plain text: they may not contain control characters, markup
+or URLs. Unknown top-level fields, unknown token names and font tokens are
+rejected with a clear error.
+
+Example version 1 file (all 16 required core tokens shown):
+
+```json
+{
+  "format": "sidetone-theme",
+  "version": 1,
+  "name": "Sunset",
+  "description": "Warm dark colours.",
+  "base": "dark",
+  "tokens": {
+    "--bg": "#101418",
+    "--sidebar": "#151a20",
+    "--surface": "#1b222a",
+    "--surface-2": "#242c36",
+    "--surface-3": "#303a47",
+    "--text": "#eef2f7",
+    "--muted": "#9aa7b8",
+    "--line": "#3a4655",
+    "--accent": "#d97757",
+    "--accent-soft": "#35201a",
+    "--accent-text": "#ffb199",
+    "--danger": "#ff6b81",
+    "--danger-soft": "#331820",
+    "--ok": "#4fd1a5",
+    "--ok-soft": "#122b24",
+    "--warn": "#ffc453"
+  }
+}
+```
+
+### Validation and limits
+
+The parser rejects a file that is larger than 64 KB, is not valid JSON or is
+not one JSON object. Missing or unknown fields, a wrong format or a future
+version get their own clear message. Version 2 reports that this app version
+supports version 1 only.
+
+Limits for custom themes:
+
+- At most 64 KB per theme file.
+- At most 200 custom themes.
+- At most 5 MB in total for the stored theme files, including each `.bak` backup.
+
+Built-in themes keep the fixed ids `dark` and `light`. Custom themes use ids
+that start with `user-`, followed by lowercase letters, digits and single
+hyphens (at most 64 characters). The service derives the id from the theme
+name and adds `-2`, `-3`, and so on when the id is already in use.
+
+### Storage and main-process service
+
+The theme service lives in `electron/theme-service.ts` and runs in the main
+process. At startup it creates `userData/themes/` when needed, loads the
+version 1 files in that folder and logs `[theme] service ready: ...`. Its list
+contains the built-in themes (`dark`, `light`) and the custom `user-...` themes.
+Choosing a custom theme in the UI is a later step; the Settings choice and the
+reset routes from Step 2 keep working as before.
+
+Saving, importing and deleting run one at a time through an action queue, so
+an import cannot see a half-finished save or delete. A write goes to a unique
+temporary file in the themes folder, is flushed with `sync()` and then renamed
+over the target. Replacing a theme first writes its last valid version to
+`<user-id>.sbtheme.bak`; a new theme has no backup. A failed validation or a
+failed write leaves the old file and the loaded list unchanged, and temporary
+files are removed.
+
+On load, a broken or oversized primary file is skipped and the service tries
+its `.bak` file. A valid backup is loaded with `[theme] recovered theme ...
+from its backup`; when both files are broken the theme is skipped with a
+`[theme]` log line and the app continues. Files whose names are not valid
+`user-...` ids, including `dark.sbtheme` and `light.sbtheme`, are ignored with
+a log line so they cannot replace a built-in theme.
+
+Import uses a `.sbtheme` source file with the same validation and then stores
+the canonical JSON under the assigned `user-...` id. Folders, other file
+extensions and imports over the file, count or total-size limit are rejected
+with a clear message and write nothing.
+
+### Future version 2 folder form
+
+Version 1 stays supported when version 2 arrives. A version 2 theme can be a
+folder `userData/themes/<user-id>/` with `theme.json` and `theme.css`; its
+`theme.json` keeps the same `format` and uses `"version": 2`. The loader already
+separates single `.sbtheme` files from folders, and the parser checks the
+version before the remaining fields, so adding a version 2 parser does not
+change or migrate existing version 1 files. The current service logs and
+skips a version 2 folder and tells the importer that folder themes need a newer
+Sidetone version.
