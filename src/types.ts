@@ -1,4 +1,5 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
+import type { ThemeId } from './shared/themes.js';
 import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
@@ -319,6 +320,8 @@ export type DeckImportResult = {
 
 export interface Api {
   platform: string;
+  /** Active theme data for the blocking boot script. */
+  initialTheme: { id: ThemeId; css: string };
   fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
   /** Extension API for the Extensions page. */

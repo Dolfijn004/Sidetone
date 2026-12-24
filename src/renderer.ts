@@ -13,6 +13,7 @@ import { closeBackup, closePack, closeProfile, exportLibrary, exportProfile, ins
 import { dismissTagDialog, openTagEditor } from './renderer-tags.js';
 import { closeTts, loadTtsVoices, openTts, saveSpeak, speak } from './renderer-tts.js';
 import { bindWhatsNew, dismissWhatsNew, startWhatsNew } from './renderer-whats-new.js';
+import { applyTheme, renderThemeChoices } from './renderer-theme.js';
 import { defaultSettings } from './types.js';
 import type { ImportResult, LinkFormat, SortBy } from './types.js';
 
@@ -895,6 +896,8 @@ export async function boot(): Promise<void> {
     /* the status bar simply shows no failures */
   }
   state.lib.settings = { ...defaultSettings(), ...state.lib.settings };
+  applyTheme(state.lib.settings.themeId);
+  renderThemeChoices();
   void window.api
     .fuseStatus()
     .then((fuse) => {
@@ -1010,6 +1013,8 @@ export async function boot(): Promise<void> {
 
   window.api.onSettingsChanged((settings) => {
     state.lib.settings = { ...defaultSettings(), ...settings };
+    applyTheme(state.lib.settings.themeId);
+    renderThemeChoices();
     refreshControls();
     renderGrid();
   });

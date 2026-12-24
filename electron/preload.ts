@@ -3,6 +3,8 @@ import { contextBridge, ipcRenderer, webUtils } from 'electron';
 const api = {
   /** The renderer needs this for the few labels and options that differ per OS. */
   platform: process.platform,
+  /** Read before first paint so the saved theme is active without a dark flash. */
+  initialTheme: ipcRenderer.sendSync('theme:initial') as { id: string; css: string },
   /** Whether FUSE is present, with the install hint the window shows when it is not. */
   fuseStatus: () => ipcRenderer.invoke('env:fuse'),
   getLibrary: () => ipcRenderer.invoke('library:get'),

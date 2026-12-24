@@ -41,6 +41,7 @@ import {
   setLastHotkeyFailures,
   setWin,
   soundsDir,
+  writeLibrarySync,
   writing,
 } from './ipc-library-store.js';
 import { purgeTrash } from './ipc-library-delete.js';
@@ -61,6 +62,7 @@ import { extensionPanelResponse, isAllowedPanelFrameNavigation } from './extensi
 import { isAllowedAppPermission } from './permissions.js';
 import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
+import { resetThemeSetting, themeBackground } from '../src/shared/themes.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -185,6 +187,35 @@ function applyLoginItem(): void {
   }
 }
 
+// Tray and --reset-theme both return to Default without opening Settings.
+// Startup writes synchronously before writers exist; runtime resets use the
+// serialized persist path so they cannot race an in-flight save.
+function resetAppearance(source: string, save: 'sync' | 'async'): void {
+  const settings = getLibrary().settings;
+  if (!resetThemeSetting(settings)) {
+    log(`[theme] ${source}: appearance is already Default (dark)`);
+    return;
+  }
+  log(`[theme] ${source}: appearance reset to Default (dark)`);
+  const failed = (err: unknown): void =>
+    log(`[theme] ${source}: appearance reset in memory, but saving failed: ${(err as Error).message}`);
+  if (save === 'sync') {
+    try {
+      writeLibrarySync();
+    } catch (err) {
+      failed(err);
+    }
+  } else {
+    void persist(false).catch(failed);
+  }
+  updateTrayMenu();
+  const win = getWin();
+  if (win && typeof win.setBackgroundColor === 'function') {
+    win.setBackgroundColor(themeBackground(settings.themeId));
+  }
+  win?.webContents?.send('settings:changed', settings);
+}
+
 function updateTrayMenu(): void {
   if (!tray) return;
   const show = getLibrary().settings.showHotkey
@@ -208,6 +239,7 @@ function updateTrayMenu(): void {
           getWin()?.webContents.send('settings:changed', getLibrary().settings);
         },
       },
+      { label: 'Reset appearance', click: () => resetAppearance('tray menu', 'async') },
       { type: 'separator' },
       {
         label: 'Quit Sidetone',
@@ -482,7 +514,7 @@ function createWindow(): void {
     minWidth: 940,
     minHeight: 620,
     show: false,
-    backgroundColor: '#0d0f14',
+    backgroundColor: themeBackground(getLibrary().settings.themeId),
     autoHideMenuBar: true,
     title: 'Sidetone',
     // Without this, Windows shows the Electron logo in Alt-Tab and on the taskbar.
@@ -704,8 +736,12 @@ if (process.platform === 'win32') app.setAppUserModelId(APP_ID);
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on('second-instance', () => {
-    showWindow();
+  app.on('second-instance', (_event, argv) => {
+    const resetRequested = argv.includes('--reset-theme');
+    void app.whenReady().then(() => {
+      if (resetRequested) resetAppearance('--reset-theme', 'async');
+      showWindow();
+    });
   });
 
   app.whenReady().then(async () => {
@@ -777,6 +813,7 @@ if (!app.requestSingleInstanceLock()) {
     const hadExistingAppData = hasExistingAppData(app.getPath('userData'));
     ensureDirs();
     loadLibrary();
+    if (process.argv.includes('--reset-theme')) resetAppearance('--reset-theme', 'sync');
     applyLoginItem();
     setLastHotkeyFailures(reconcileHotkeys());
     await scanSoundsFolder();

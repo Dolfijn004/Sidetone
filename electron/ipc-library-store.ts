@@ -120,7 +120,7 @@ export function setLastHotkeyFailures(next: string[]): void {
 export function loadLibrary(): void {
   for (const candidate of [libraryPath(), backupPath()]) {
     try {
-      library = normalizeLibrary(JSON.parse(fs.readFileSync(candidate, 'utf8')));
+      library = normalizeLibrary(JSON.parse(fs.readFileSync(candidate, 'utf8')), (message) => log(message));
       if (candidate !== libraryPath()) log(`[library] recovered from ${path.basename(candidate)}`);
       return;
     } catch {

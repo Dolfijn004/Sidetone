@@ -58,6 +58,7 @@
   --text-icon: #cfd7e8;
   --on-accent: #ffffff;
   --shadow-tint: #000000;
+  --icon-hover: #ffffff;
   --accent-hover: #8060ff;
   --accent-text-bright: #d9d0ff;
   --focus-ring: #a78bfa;
@@ -1045,7 +1046,7 @@ button {
 .iconBtn:hover {
   border-color: var(--line);
   background: var(--surface-3);
-  color: var(--on-accent);
+  color: var(--icon-hover);
 }
 
 .pad.dragging {
@@ -1311,6 +1312,74 @@ button {
   width: 18px;
   color: var(--accent-text);
   font-size: 15px;
+}
+
+.themeChoices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+}
+
+.themeChoice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text);
+  text-align: left;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.themeChoice:hover {
+  background: var(--surface-hover);
+}
+
+.themeChoice.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent);
+}
+
+.themeSwatches {
+  display: flex;
+  height: 22px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+.themeSwatch {
+  flex: 1;
+  min-width: 0;
+}
+
+.themeChoiceRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.themeChoiceName {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.themeChoiceCheck {
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.themeChoiceHint {
+  color: var(--muted);
+  font-size: 10.5px;
+  line-height: 1.35;
 }
 
 .successIcon {
@@ -4260,7 +4329,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .deckTileNav .deckTileName,
 .deckTileNav .deckTileIcon {
-  color: var(--deck-ink);
+  color: var(--on-accent);
 }
 
 .deckTileNavBusy {
@@ -5039,6 +5108,7 @@ input[type="range"]::-webkit-slider-thumb {
     color-mix(in srgb, var(--deck-nav) 92%, var(--deck-ink)) 0%,
     color-mix(in srgb, var(--deck-nav) 72%, var(--deck-board)) 100%
   );
+  color: var(--on-accent);
 }
 
 .deckMenuMini-folder {

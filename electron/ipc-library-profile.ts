@@ -20,6 +20,7 @@ import { normalizeLibrary, normalizeSettings, normalizeSound } from './library-s
 import type { DeckController } from './deck.js';
 import type { Library, Settings, Sound } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import { themeBackground } from '../src/shared/themes.js';
 import { adoptCovers, availableCover, type AdoptedCovers, type CoverIpcContext } from './ipc-library-covers.js';
 import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
@@ -98,7 +99,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     const stat = await fsp.stat(filePath).catch(() => null);
     if (!stat || stat.size > MAX_PROFILE_BYTES) throw new Error('That profile could not be read.');
     const parsed = parseProfile(await fsp.readFile(filePath));
-    const settings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
+    const settings = normalizeSettings(parsed.manifest.settings as Partial<Settings>, (message) => ctx.log(message));
     return {
       path: filePath,
       name: path.basename(filePath),
@@ -131,7 +132,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       const dir = path.join(root, entry.name);
       let backupLibrary: Library;
       try {
-        backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(dir, 'library.json'), 'utf8')));
+        backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(dir, 'library.json'), 'utf8')), (message) => ctx.log(message));
       } catch {
         continue;
       }
@@ -235,7 +236,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     }
     let backupLibrary: Library;
     try {
-      backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(target, 'library.json'), 'utf8')));
+      backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(target, 'library.json'), 'utf8')), (message) => ctx.log(message));
     } catch {
       throw new Error('That backup is damaged and cannot be restored.');
     }
@@ -268,7 +269,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     const previous = ctx.getLibrary();
     const previousRevision = getLibraryRevision();
     const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
-    const normalizedSettings = normalizeSettings(parsed.manifest.settings as Partial<Settings>);
+    const normalizedSettings = normalizeSettings(parsed.manifest.settings as Partial<Settings>, (message) => ctx.log(message));
     const deduped = dedupeGlobalHotkeys(normalizedSettings);
     const settings: Settings = {
       ...normalizedSettings,
@@ -359,6 +360,10 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     // files go to the Recycle Bin instead of reappearing in the restored library.
     await invalidatePendingDeletes();
     ctx.applyLoginItem();
+    const restoredWin = ctx.getWin();
+    if (restoredWin && typeof restoredWin.setBackgroundColor === 'function') {
+      restoredWin.setBackgroundColor(themeBackground(settings.themeId));
+    }
     ctx.updateTrayMenu();
     if (parsed.manifest.deck) ctx.getDeck()?.setProfile(parsed.manifest.deck);
 

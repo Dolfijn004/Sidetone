@@ -8,6 +8,7 @@
     />
     <title>Sidetone</title>
     <link rel="stylesheet" href="./styles.css" />
+    <script src="./theme-boot.js"></script>
   </head>
   <body>
     <div class="appShell">
@@ -314,6 +315,14 @@
           <div class="pageScroll">
             <div class="settingsGrid">
               <div class="settingsColumn">
+                <section class="card">
+                  <div class="cardHead">
+                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3>Appearance</h3></div>
+                  </div>
+                  <div id="themeChoices" class="themeChoices" role="radiogroup" aria-label="Theme"></div>
+                  <span class="hint">Choose one theme for the whole app. It does not follow the system theme.</span>
+                </section>
+
                 <section class="card">
                   <div class="cardHead">
                     <div class="cardTitle"><span class="cardIcon" aria-hidden="true">▭</span><h3>Window &amp; startup</h3></div>

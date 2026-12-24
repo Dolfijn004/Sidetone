@@ -20,6 +20,9 @@ const electronMock = {
       invoked.push([channel, ...args]);
       return Promise.resolve({ channel, args });
     },
+    sendSync(channel) {
+      return channel === 'theme:initial' ? { id: 'dark', css: ':root {}' } : undefined;
+    },
   },
   contextBridge: {
     exposeInMainWorld(name, api) {

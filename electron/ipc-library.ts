@@ -4,6 +4,7 @@ import * as path from 'node:path';
 import { normalizeSettings, normalizeSound } from './library-state.js';
 import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
 import type { Settings, Sound } from '../src/shared/helpers.js';
+import { themeBackground, themePayload } from '../src/shared/themes.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeckIpc } from './ipc-library-deck.js';
 import { registerDeleteIpc } from './ipc-library-delete.js';
@@ -53,6 +54,14 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   } = deps;
 
   ipcMain.handle('library:get', () => getLibrary());
+  const setWindowTheme = (themeId: string): void => {
+    const win = getWin();
+    if (win && typeof win.setBackgroundColor === 'function') win.setBackgroundColor(themeBackground(themeId));
+  };
+  // Preload asks synchronously before the page first draws, so a Light window never flashes dark.
+  ipcMain.on('theme:initial', (event) => {
+    event.returnValue = themePayload(getLibrary().settings.themeId);
+  });
 
   registerDeckIpc({ getDeck, getLibrary, getWin, persist, ensureDirs, storeBuffer, log });
 
@@ -83,14 +92,16 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   ipcMain.handle('library:patchSettings', async (_event, incoming: unknown) => {
-    const next = normalizeSettings((incoming ?? {}) as Partial<Settings>);
+    const next = normalizeSettings((incoming ?? {}) as Partial<Settings>, (message) => log(message));
     const library = getLibrary();
     const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
     const showChanged = next.showHotkey !== library.settings.showHotkey;
     const recordChanged = next.recordHotkey !== library.settings.recordHotkey;
     const loginChanged = next.openAtLogin !== library.settings.openAtLogin;
+    const themeChanged = next.themeId !== library.settings.themeId;
     library.settings = next;
     if (loginChanged) applyLoginItem();
+    if (themeChanged) setWindowTheme(next.themeId);
     updateTrayMenu();
     return { hotkeyFailures: await persist(panicChanged || showChanged || recordChanged) };
   });
@@ -184,7 +195,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         }
       }
       if (value.settings && typeof value.settings === 'object') {
-        library.settings = normalizeSettings(value.settings as Partial<Settings>);
+        library.settings = normalizeSettings(value.settings as Partial<Settings>, (message) => log(message));
       }
       if (Array.isArray(value.scenes)) {
         library.scenes = value.scenes.filter((scene): scene is string => typeof scene === 'string');

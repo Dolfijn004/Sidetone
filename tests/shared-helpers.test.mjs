@@ -100,6 +100,7 @@ test('both processes start from the same settings', () => {
     recordChannel: 'both',
     closeToTray: true,
     openAtLogin: false,
+    themeId: 'dark',
   };
   assert.deepEqual(defaultSettings(), expected);
 });
