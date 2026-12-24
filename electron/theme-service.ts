@@ -37,10 +37,15 @@ import {
 import { COLOR_TOKENS, THEMES, resolveThemeId, type ThemeExportResult } from '../src/shared/themes.js';
 import {
   MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPETS,
   ThemeCssError,
+  isSnippetFileName,
   normalizeThemeCssText,
   parseThemeCssFile,
+  serializeThemeCssFile,
+  validateSnippetName,
   validateThemeCss,
+  type ThemeCssSnippetRecord,
 } from '../src/shared/theme-css.js';
 
 export type ThemeInfo = {
@@ -82,8 +87,15 @@ export type ThemeService = {
   deleteTheme(id: string): Promise<boolean>;
   /** Snapshot every stored custom theme with its id, for profiles and backups. */
   snapshotThemes(): Promise<ThemeDocumentRecord[]>;
-  /** Atomically replace all custom themes with a validated profile set. */
-  replaceThemes(entries: ThemeDocumentRecord[]): Promise<ThemeSwapResult>;
+  /**
+   * Atomically replace all custom themes with a validated profile set.
+   * When `snippets` is given, replace the loose custom CSS snippets too;
+   * otherwise keep local snippets as older profiles did.
+   */
+  replaceThemes(
+    entries: ThemeDocumentRecord[],
+    snippets?: ThemeCssSnippetRecord[],
+  ): Promise<ThemeSwapResult>;
 };
 
 export type ThemeSwap = {
@@ -1215,11 +1227,17 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     );
   }
 
-  function replaceThemes(entries: ThemeDocumentRecord[]): Promise<ThemeSwapResult> {
+  function replaceThemes(
+    entries: ThemeDocumentRecord[],
+    snippets?: ThemeCssSnippetRecord[],
+  ): Promise<ThemeSwapResult> {
     return enqueue(async () => {
       assertActive();
       if (!Array.isArray(entries)) {
         throw new ThemeServiceError('THEME_IO', 'The profile theme list is invalid.');
+      }
+      if (snippets !== undefined && !Array.isArray(snippets)) {
+        throw new ThemeServiceError('THEME_IO', 'The profile custom CSS snippet list is invalid.');
       }
       if (entries.length > maxThemes) {
         throw new ThemeServiceError(
@@ -1290,6 +1308,90 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         });
       }
 
+      // Validate a profile snippet set before staging anything, so a bad
+      // snippet cannot half-replace the themes folder.
+      const stagedSnippets: { file: string; data: Buffer }[] = [];
+      if (snippets !== undefined) {
+        const seenFiles = new Set<string>();
+        const seenNames = new Set<string>();
+        const perTheme = new Map<string, number>();
+        for (const rawSnippet of snippets) {
+          if (!rawSnippet || typeof rawSnippet !== 'object' || Array.isArray(rawSnippet)) {
+            throw new ThemeServiceError('THEME_IO', 'A custom CSS snippet in the profile is invalid.');
+          }
+          const snippet = rawSnippet as Partial<ThemeCssSnippetRecord>;
+          if (!isSnippetFileName(snippet.file)) {
+            throw new ThemeServiceError('THEME_IO', 'A custom CSS snippet in the profile has an invalid file name.');
+          }
+          const file = snippet.file as string;
+          const themeId = typeof snippet.themeId === 'string' ? snippet.themeId.trim() : '';
+          if (!themeId || (resolveThemeId(themeId) === null && !isUserThemeId(themeId))) {
+            throw new ThemeServiceError('THEME_IO', 'A custom CSS snippet in the profile has an invalid theme id.');
+          }
+          if (resolveThemeId(themeId) === null && !seen.has(themeId)) {
+            log(`[theme] ignored custom CSS "${file}" for theme not in profile (${themeId})`);
+            continue;
+          }
+          const fileKey = file.toLowerCase();
+          if (seenFiles.has(fileKey)) {
+            throw new ThemeServiceError('THEME_IO', `Duplicate custom CSS file "${file}" in the profile.`);
+          }
+          let name: string;
+          try {
+            name = validateSnippetName(snippet.name);
+          } catch (err) {
+            throw new ThemeServiceError('THEME_IO', `A custom CSS snippet in the profile has an invalid name: ${errorMessage(err)}`);
+          }
+          const nameKey = `${themeId}\u0000${name.toLowerCase()}`;
+          if (seenNames.has(nameKey)) {
+            throw new ThemeServiceError('THEME_IO', `Duplicate custom CSS snippet "${name}" in the profile.`);
+          }
+          const count = perTheme.get(themeId) ?? 0;
+          if (count >= MAX_THEME_CSS_SNIPPETS) {
+            throw new ThemeServiceError('THEME_IO', `Too many custom CSS snippets for theme "${themeId}" in the profile.`);
+          }
+          if (typeof snippet.css !== 'string') {
+            throw new ThemeServiceError('THEME_IO', `Custom CSS snippet "${name}" in the profile has no CSS text.`);
+          }
+          let css: string;
+          try {
+            validateThemeCss(snippet.css);
+            css = normalizeThemeCssText(snippet.css);
+          } catch (err) {
+            throw new ThemeServiceError(
+              'THEME_IO',
+              `Custom CSS snippet "${name}" in the profile is not valid: ${errorMessage(err)}`,
+            );
+          }
+          if (snippet.enabled !== undefined && typeof snippet.enabled !== 'boolean') {
+            throw new ThemeServiceError('THEME_IO', `Custom CSS snippet "${name}" in the profile has an invalid on/off state.`);
+          }
+          const enabled = snippet.enabled !== false;
+          const cssBytes = Buffer.byteLength(css, 'utf8');
+          const itemBytes = Buffer.byteLength(serializeThemeCssFile(name, themeId, css, enabled), 'utf8');
+          total += itemBytes;
+          if (total > maxTotalBytes) {
+            throw new ThemeServiceError(
+              'TOTAL_TOO_LARGE',
+              `Theme storage limit reached: stored themes may use at most ${formatBytes(maxTotalBytes)} in total.`,
+            );
+          }
+          if (cssBytes > MAX_THEME_CSS_BYTES) {
+            throw new ThemeServiceError(
+              'THEME_IO',
+              `Custom CSS snippet "${name}" in the profile is too large. The maximum is ${MAX_THEME_CSS_BYTES / 1024} KB per snippet.`,
+            );
+          }
+          seenFiles.add(fileKey);
+          seenNames.add(nameKey);
+          perTheme.set(themeId, count + 1);
+          stagedSnippets.push({
+            file,
+            data: Buffer.from(serializeThemeCssFile(name, themeId, css, enabled), 'utf8'),
+          });
+        }
+      }
+
       const stage = path.join(userData, `.themes-restore-${randomUUID()}.tmp`);
       try {
         await fsp.mkdir(stage, { recursive: true });
@@ -1305,10 +1407,15 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
             }
           }
         }
-        // Custom CSS snippets are separate .css files tied to theme ids. Keep
-        // snippets for built-in themes and for custom themes in the restored
-        // profile; drop snippets of custom themes the profile removes.
-        if (await exists(dir)) {
+        if (snippets !== undefined) {
+          // The profile's snippet list, including off snippets, is authoritative.
+          for (const snippet of stagedSnippets) {
+            await fsp.writeFile(path.join(stage, snippet.file), snippet.data);
+          }
+        } else if (await exists(dir)) {
+          // Old profiles carry no snippets: keep local snippets for built-in
+          // themes and for custom themes in the restored profile; drop
+          // snippets of custom themes the profile removes.
           const entries = await fsp.readdir(dir, { withFileTypes: true });
           for (const entry of entries) {
             if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.css')) continue;

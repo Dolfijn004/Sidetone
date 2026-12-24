@@ -67,6 +67,8 @@ const dom = installAppDom({
     loadThemeCss: (themeId, file) => (apiHooks.load ? apiHooks.load(themeId, file) : store.load(themeId, file)),
     saveThemeCss: (request) => (apiHooks.save ? apiHooks.save(request) : store.save(request)),
     renameThemeCss: (request) => (apiHooks.rename ? apiHooks.rename(request) : store.rename(request)),
+    setThemeCssEnabled: (request) =>
+      apiHooks.setEnabled ? apiHooks.setEnabled(request) : store.setEnabled(request),
     deleteThemeCss: (request) => (apiHooks.delete ? apiHooks.delete(request) : store.remove(request)),
   },
 });
@@ -635,4 +637,151 @@ test('Escape keeps the Themes panel open while a Custom CSS dialog is open', asy
   assert.equal(core.state.view, 'themes');
   assert.equal(manage.closeThemesPanel(), true);
   assert.notEqual(core.state.view, 'themes');
+});
+
+test('the on/off toggle clears the CSS layer, keeps the text, and survives save, rename and Save as', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  const box = dom.get('themeCssEnabled');
+  assert.equal(box.checked, true);
+  assert.equal(appliedCss(), CSS_A);
+
+  box.checked = false;
+  box.dispatch('change');
+  await waitFor(
+    () => appliedCss() === '' && dom.get('themeCssStatus').textContent === 'Custom CSS "Neon" is off.',
+    'snippet turns off',
+  );
+  assert.equal(dom.get('themeCssText').value, CSS_A, 'text stays in the editor');
+  assert.equal(dom.get('themeCssDirty').hidden, true);
+  assert.equal((await store.load('dark', 'neon.css')).enabled, false);
+
+  setTextarea(CSS_SAVE);
+  dom.get('btnThemeCssSave').click();
+  await waitFor(
+    () =>
+      dom.get('themeCssDirty').hidden &&
+      dom.get('themeCssStatus').textContent === 'Saved custom CSS "Neon" (off).',
+    'off snippet saves',
+  );
+  assert.equal(appliedCss(), '', 'saving an off snippet keeps the layer off');
+  assert.equal(dom.get('themeCssEnabled').checked, false);
+  const raw = await fsp.readFile(path.join(root, 'themes', 'neon.css'), 'utf8');
+  assert.match(raw, /"enabled":false/);
+  assert.equal(raw.endsWith(CSS_SAVE), true);
+
+  dom.get('btnThemeCssRename').click();
+  await waitFor(() => dom.get('themeCssNameDialog').open, 'rename dialog opens');
+  dom.get('themeCssNameInput').value = 'Glow';
+  dom.get('btnThemeCssNameConfirm').click();
+  await waitFor(
+    () => !dom.get('themeCssNameDialog').open && dom.get('themeCssSnippet').value === 'glow.css',
+    'off snippet renamed',
+  );
+  assert.equal(appliedCss(), '', 'rename keeps the snippet off');
+  assert.equal(dom.get('themeCssEnabled').checked, false);
+  assert.match(await fsp.readFile(path.join(root, 'themes', 'glow.css'), 'utf8'), /"enabled":false/);
+
+  dom.get('btnThemeCssSaveAs').click();
+  await waitFor(() => dom.get('themeCssNameDialog').open, 'Save as dialog opens');
+  assert.equal(dom.get('themeCssNameInput').value, 'Glow copy');
+  dom.get('themeCssNameInput').value = 'Glow Copy Two';
+  dom.get('btnThemeCssNameConfirm').click();
+  await waitFor(
+    () => !dom.get('themeCssNameDialog').open && dom.get('themeCssSnippet').value === 'glow-copy-two.css',
+    'off copy saved',
+  );
+  assert.equal(appliedCss(), '');
+  assert.equal((await store.load('dark', 'glow-copy-two.css')).enabled, false);
+
+  const select = dom.get('themeCssSnippet');
+  select.value = 'glow.css';
+  select.dispatch('change');
+  await waitFor(
+    () =>
+      dom.get('themeCssSnippet').value === 'glow.css' &&
+      dom.get('themeCssText').value === CSS_SAVE &&
+      dom.get('themeCssStatus').textContent === 'Custom CSS "Glow" is off.',
+    'off snippet loads',
+  );
+  assert.equal(appliedCss(), '', 'loading an off snippet clears the layer');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Custom CSS "Glow" is off.');
+  const boxNow = dom.get('themeCssEnabled');
+  boxNow.checked = true;
+  boxNow.dispatch('change');
+  await waitFor(
+    () => appliedCss() === CSS_SAVE && dom.get('themeCssStatus').textContent === 'Custom CSS "Glow" is on.',
+    'snippet turns on',
+  );
+  assert.equal((await store.load('dark', 'glow.css')).enabled, true);
+});
+
+test('toggling a snippet refreshes the accent picker and its snippet lock', async () => {
+  const hadAccent = Object.prototype.hasOwnProperty.call(window.api, 'getThemeAccent');
+  const originalAccent = window.api.getThemeAccent;
+  let accentCalls = 0;
+  window.api.getThemeAccent = async () => {
+    accentCalls += 1;
+    let accent = DARK.tokens['--accent'];
+    let locked = false;
+    const listed = await store.list(activeId);
+    if (listed.activeFile) {
+      const snippet = await store.load(activeId, listed.activeFile);
+      if (snippet.enabled) {
+        const match = /--accent:\s*(#[0-9a-f]{6})/i.exec(snippet.css);
+        if (match) {
+          accent = match[1];
+          locked = true;
+        }
+      }
+    }
+    return {
+      themeId: activeId,
+      themeName: activeId === 'user-sunset' ? 'Sunset' : 'Dark',
+      accent,
+      accentHex: accent,
+      originalAccent: null,
+      originalAccentHex: null,
+      sourceName: null,
+      canReset: false,
+      accentLocked: locked,
+      ...(locked ? { accentLockSource: 'snippet' } : {}),
+    };
+  };
+  try {
+    await reset({
+      seed: async (s) => {
+        await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+      },
+    });
+    await waitFor(
+      () => dom.get('themeAccent').value === '#ff0000' && dom.get('themeAccent').disabled === true,
+      'accent picker shows the snippet accent and lock',
+    );
+    assert.equal(
+      dom.get('themeAccentHint').textContent,
+      'Dark sets its accent in a custom CSS snippet, so it cannot be changed here.',
+    );
+    const callsBefore = accentCalls;
+    const box = dom.get('themeCssEnabled');
+    box.checked = false;
+    box.dispatch('change');
+    await waitFor(
+      () =>
+        accentCalls > callsBefore &&
+        dom.get('themeAccent').value === DARK.tokens['--accent'] &&
+        dom.get('themeAccent').disabled === false,
+      'accent picker unlocks after the snippet is off',
+    );
+    assert.equal(
+      dom.get('themeAccentHint').textContent,
+      'Changing the accent saves a copy of Dark; Dark itself stays unchanged.',
+    );
+  } finally {
+    if (hadAccent) window.api.getThemeAccent = originalAccent;
+    else delete window.api.getThemeAccent;
+  }
 });

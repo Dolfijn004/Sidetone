@@ -2,6 +2,7 @@ import type { Library, Settings, Sound } from './shared/helpers.js';
 import type {
   ThemeCssDeleteRequest,
   ThemeCssDeleteResult,
+  ThemeCssEnabledRequest,
   ThemeCssList,
   ThemeCssRenameRequest,
   ThemeCssSaveRequest,
@@ -145,6 +146,9 @@ export type ProfileInfo = {
   themesIncluded: boolean;
   themeCount: number;
   skippedThemes: string[];
+  snippetsIncluded: boolean;
+  snippetCount: number;
+  skippedSnippets: string[];
   /** English warning when restoring these themes would hit a theme limit. */
   themeLimitWarning?: string;
   settings: Settings;
@@ -179,6 +183,8 @@ export type BackupInfo = {
   /** True when the backup carries a custom theme list (automatic or new safety copy). */
   themesIncluded: boolean;
   themeCount: number;
+  snippetsIncluded: boolean;
+  snippetCount: number;
 };
 
 export type DeleteResult = { hotkeyFailures: string[]; token: string | null; count: number };
@@ -386,6 +392,8 @@ export interface Api {
   saveThemeCss(request: ThemeCssSaveRequest): Promise<ThemeCssSnippet>;
   /** Renames a snippet and updates its metadata and file name. */
   renameThemeCss(request: ThemeCssRenameRequest): Promise<ThemeCssSnippet>;
+  /** Turns one snippet on or off without changing its CSS text. */
+  setThemeCssEnabled(request: ThemeCssEnabledRequest): Promise<ThemeCssSnippet>;
   /** Deletes one loose .css snippet file. */
   deleteThemeCss(request: ThemeCssDeleteRequest): Promise<ThemeCssDeleteResult>;
   /** Extension API for the Extensions page. */

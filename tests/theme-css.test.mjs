@@ -113,6 +113,7 @@ test('snippet names, file names and the metadata header keep the display name', 
   assert.deepEqual(parsed, {
     name: 'Neon Glow',
     themeId: 'dark',
+    enabled: true,
     css: ':root { --accent: #ff0000; }',
   });
   assert.equal(parseThemeCssFile(':root { --accent: #ff0000; }'), null);
@@ -152,7 +153,9 @@ test('editing CSS keeps the snippet name, also after the file name changed outsi
   // Rename the file on disk, as a user might do in Explorer.
   await fsp.rename(path.join(dir, 'neon-glow.css'), path.join(dir, 'renamed-by-hand.css'));
   const listed = await store.list('dark');
-  assert.deepEqual(listed.snippets, [{ file: 'renamed-by-hand.css', name: 'Neon Glow', themeId: 'dark' }]);
+  assert.deepEqual(listed.snippets, [
+    { file: 'renamed-by-hand.css', name: 'Neon Glow', themeId: 'dark', enabled: true },
+  ]);
   const loaded = await store.load('dark', 'renamed-by-hand.css');
   assert.equal(loaded.name, 'Neon Glow');
   const nextCss = ':root { --accent: #00ff00; }';
@@ -316,7 +319,9 @@ test('replaceThemes keeps loose .css snippets when .sbtheme files are restored f
   await result.swap.commit();
   await service.stop();
   const listed = await cssStore.list('user-sunset');
-  assert.deepEqual(listed.snippets, [{ file: 'neon.css', name: 'Neon', themeId: 'user-sunset' }]);
+  assert.deepEqual(listed.snippets, [
+    { file: 'neon.css', name: 'Neon', themeId: 'user-sunset', enabled: true },
+  ]);
   assert.match(await fsp.readFile(path.join(root, 'themes', 'neon.css'), 'utf8'), /Neon/);
   const themes = fs
     .readdirSync(path.join(root, 'themes'))
@@ -361,4 +366,109 @@ test('replaceThemes prunes snippets for removed custom themes and keeps built-in
   assert.deepEqual(files, ['built-in-glow.css', 'kept.css']);
   assert.equal((await cssStore.list('user-removed')).snippets.length, 0);
   assert.equal((await cssStore.list('dark')).snippets.length, 1);
+});
+
+test('snippets can be turned off without losing text and save or rename keeps that state', async () => {
+  const { dir, store } = await tempStore();
+  const css = ':root { --accent: #e0a84f; }';
+  const saved = await store.save({ themeId: 'dark', name: 'Dark Amber', css });
+  assert.equal(saved.enabled, true);
+  assert.equal(await store.activeCss('dark'), css);
+  const off = await store.setEnabled({ themeId: 'dark', file: 'dark-amber.css', enabled: false });
+  assert.equal(off.enabled, false);
+  assert.equal(off.css, css, 'text is kept');
+  assert.equal(await store.activeCss('dark'), null);
+  const raw = await fsp.readFile(path.join(dir, 'dark-amber.css'), 'utf8');
+  assert.match(raw, /^\/\* sidetone-snippet \{"name":"Dark Amber","theme":"dark","enabled":false\} \*\/\n/);
+  assert.deepEqual(await store.list('dark'), {
+    themeId: 'dark',
+    snippets: [{ file: 'dark-amber.css', name: 'Dark Amber', themeId: 'dark', enabled: false }],
+    activeFile: 'dark-amber.css',
+  });
+  assert.equal((await store.load('dark', 'dark-amber.css')).enabled, false);
+  const edited = await store.save({
+    themeId: 'dark',
+    file: 'dark-amber.css',
+    css: ':root { --accent: #112233; }',
+  });
+  assert.equal(edited.enabled, false, 'save keeps the off state');
+  assert.equal(await store.activeCss('dark'), null);
+  const renamed = await store.rename({ themeId: 'dark', file: 'dark-amber.css', name: 'Warm Amber' });
+  assert.equal(renamed.enabled, false, 'rename keeps the off state');
+  assert.match(await fsp.readFile(path.join(dir, 'warm-amber.css'), 'utf8'), /"enabled":false/);
+  assert.equal(await store.activeCss('dark'), null);
+  const back = await store.setEnabled({ themeId: 'dark', file: 'warm-amber.css', enabled: true });
+  assert.equal(back.enabled, true);
+  assert.equal(await store.activeCss('dark'), ':root { --accent: #112233; }');
+  assert.doesNotMatch(await fsp.readFile(path.join(dir, 'warm-amber.css'), 'utf8'), /"enabled"/);
+  assert.deepEqual(await store.snapshotAll(), [
+    {
+      file: 'warm-amber.css',
+      name: 'Warm Amber',
+      themeId: 'dark',
+      enabled: true,
+      css: ':root { --accent: #112233; }',
+    },
+  ]);
+  await assert.rejects(
+    () => store.setEnabled({ themeId: 'dark', file: 'warm-amber.css', enabled: 'no' }),
+    (err) => err instanceof ThemeCssError && err.code === 'INVALID_ENABLED',
+  );
+  await store.setEnabled({ themeId: 'dark', file: 'warm-amber.css', enabled: false });
+  assert.equal((await store.snapshotAll())[0].enabled, false);
+});
+
+test('replaceThemes writes profile snippets including off state and replaces old loose snippets', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sidetone-theme-snippets-profile-'));
+  roots.push(root);
+  const service = createThemeService({ userData: root });
+  await service.start();
+  const cssStore = createThemeCssStore({ userData: root });
+  await cssStore.save({ themeId: 'dark', name: 'Old', css: ':root { --accent: #ff0000; }' });
+  const doc = { format: 'sidetone-theme', version: 1, name: 'Sunset', base: 'dark', tokens: { ...CORE } };
+  const result = await service.replaceThemes(
+    [{ id: 'user-sunset', document: doc }],
+    [
+      {
+        file: 'dark-amber.css',
+        name: 'Dark Amber',
+        themeId: 'dark',
+        enabled: false,
+        css: ':root { --accent: #e0a84f; }',
+      },
+      {
+        file: 'sunset.css',
+        name: 'Sunset Glow',
+        themeId: 'user-sunset',
+        enabled: true,
+        css: ':root { --accent: #00a86b; }',
+      },
+      {
+        file: 'empty.css',
+        name: 'Empty',
+        themeId: 'dark',
+        enabled: true,
+        css: '',
+      },
+      {
+        file: 'removed.css',
+        name: 'Removed',
+        themeId: 'user-removed',
+        enabled: true,
+        css: ':root { --accent: #123456; }',
+      },
+    ],
+  );
+  await result.swap.commit();
+  await service.stop();
+  const dir = path.join(root, 'themes');
+  const files = fs.readdirSync(dir).filter((name) => name.endsWith('.css')).sort();
+  assert.deepEqual(files, ['dark-amber.css', 'empty.css', 'sunset.css']);
+  assert.match(fs.readFileSync(path.join(dir, 'dark-amber.css'), 'utf8'), /"enabled":false/);
+  const fresh = createThemeCssStore({ userData: root });
+  assert.equal((await fresh.load('dark', 'empty.css')).css, '', 'an empty unused snippet still restores');
+  assert.equal((await fresh.load('dark', 'dark-amber.css')).enabled, false);
+  assert.equal((await fresh.load('dark', 'dark-amber.css')).css, ':root { --accent: #e0a84f; }');
+  assert.equal(await fresh.activeCss('dark'), null);
+  assert.equal(await fresh.activeCss('user-sunset'), ':root { --accent: #00a86b; }');
 });

@@ -449,3 +449,63 @@ test('broken or duplicate profile theme entries are skipped instead of failing t
   assert.deepEqual(malformed.themes, []);
   assert.equal(malformed.skippedThemes.length, 1, 'a malformed themes list is skipped, not fatal');
 });
+
+test('profiles carry custom CSS snippets and their on/off state, skipping invalid entries', () => {
+  const parsed = parseProfile(
+    createProfile(
+      profileManifest({
+        snippets: [
+          {
+            file: 'dark-amber.css',
+            name: 'Dark Amber',
+            themeId: 'dark',
+            enabled: false,
+            css: ':root { --accent: #e0a84f; }',
+          },
+          {
+            file: 'sunset-off.css',
+            name: 'Sunset Off',
+            themeId: 'user-sunset',
+            enabled: false,
+            css: ':root { --accent: #00a86b; }',
+          },
+        ],
+      }),
+      new Map(),
+    ),
+  );
+  assert.equal(parsed.snippetsPresent, true);
+  assert.deepEqual(
+    parsed.snippets.map((snippet) => [snippet.file, snippet.enabled]),
+    [
+      ['dark-amber.css', false],
+      ['sunset-off.css', false],
+    ],
+  );
+  assert.deepEqual(parsed.skippedSnippets, []);
+
+  const old = parseProfile(createProfile(profileManifest(), new Map()));
+  assert.equal(old.snippetsPresent, false, 'an old profile has no snippets field');
+  assert.deepEqual(old.snippets, []);
+  assert.deepEqual(old.skippedSnippets, []);
+
+  const broken = parseProfile(
+    createProfile(
+      profileManifest({
+        snippets: [
+          { file: '../bad.css', name: 'Bad', themeId: 'dark', enabled: true, css: ':root { --accent: #fff; }' },
+          { file: 'state.css', name: 'State', themeId: 'dark', enabled: 'no', css: ':root { --accent: #fff; }' },
+          { file: 'bad-css.css', name: 'Bad CSS', themeId: 'dark', enabled: true, css: 'body { display: none; }' },
+          { file: 'ok.css', name: 'Good', themeId: 'dark', enabled: true, css: ':root { --accent: #123456; }' },
+        ],
+      }),
+      new Map(),
+    ),
+  );
+  assert.equal(broken.snippets.length, 1);
+  assert.equal(broken.snippets[0].enabled, true);
+  assert.equal(broken.skippedSnippets.length, 3);
+  const malformed = parseProfile(createProfile(profileManifest({ snippets: null }), new Map()));
+  assert.equal(malformed.snippetsPresent, true);
+  assert.equal(malformed.skippedSnippets.length, 1);
+});

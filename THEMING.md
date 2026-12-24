@@ -40,7 +40,10 @@ custom CSS snippets. Step 13 adds optional own colours per pad and per
 collection through local `--pad-accent` variables that fall back to
 `var(--accent)`, readable pad text colours checked with the existing theme
 contrast formula, colour pickers in the pad and collection menus, and theme
-card swatches that include `theme.css` overrides.
+card swatches that include `theme.css` overrides. Step 14 makes the accent
+picker follow the enabled custom CSS snippet on the active theme, with the same
+lock as `theme.css`, and adds an on/off toggle per snippet whose state is kept
+in the snippet header and travels in profiles, backups and safety copies.
 
 ## Fixed token rule
 
@@ -406,7 +409,7 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:list` | `listThemes()` | Built-in and custom cards with `id`, `name`, `description`, `base`, `source` and `swatches`; no full token set. |
 | `themes:getActive` | `getActiveTheme()` | The resolved `{ id, css }` for the active selection, including fallback. |
 | `themes:setActive` | `setActiveTheme(themeId)` | Validates the id, saves `settings.themeId` through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
-| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName` and `canReset`. |
+| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName`, `canReset` and `accentLocked` (plus `accentLockSource: \"snippet\"` when an enabled custom CSS snippet holds the lock). |
 | `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
 | `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
 | `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with clear English messages. |
@@ -414,10 +417,11 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
 | `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, the 16 opaque core `values`, the dark/light `baseValues` and raw stored `overrides`. |
 | `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. |
-| `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names and the active file. |
-| `themes:cssLoad` | `loadThemeCss(themeId, file)` | Reads, validates and returns one snippet (`{ file, name, themeId, css }`). Invalid CSS is rejected with an English message. |
-| `themes:cssSave` | `saveThemeCss(request)` | Validates and atomically writes an existing snippet (keeping its stored name) or a new `<name>.css` snippet; returns `{ file, name, themeId, css }`. |
-| `themes:cssRename` | `renameThemeCss(request)` | Changes a snippet's display name, writes the new `<slug>.css` file and removes the old one. |
+| `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names, on/off state (`enabled`) and the active file. |
+| `themes:cssLoad` | `loadThemeCss(themeId, file)` | Reads, validates and returns one snippet (`{ file, name, themeId, enabled, css }`), also when it is off. Invalid CSS is rejected with an English message. |
+| `themes:cssSave` | `saveThemeCss(request)` | Validates and atomically writes an existing snippet (keeping its stored name and on/off state) or a new `<name>.css` snippet (on by default, or created with `enabled: false`); returns `{ file, name, themeId, enabled, css }`. |
+| `themes:cssRename` | `renameThemeCss(request)` | Changes a snippet's display name, writes the new `<slug>.css` file, removes the old one and keeps the on/off state. |
+| `themes:cssSetEnabled` | `setThemeCssEnabled(request)` | Turns one snippet on or off in its metadata header without changing its CSS text; returns `{ file, name, themeId, enabled, css }`. |
 | `themes:cssDelete` | `deleteThemeCss(request)` | Removes one snippet file and returns `{ deletedFile, activeFile }`. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
 
@@ -472,18 +476,22 @@ was deleted, the stored `accentFrom.accent` is derived again on the copy's own
 tokens. The copy remains selected and named; choosing the original card returns
 to the original theme.
 
-A version 2 folder theme's `theme.css` applies after the theme tokens. The
-accent picker, window background, theme card swatches and editor contrast
-warning therefore use the effective tokens from `src/shared/theme-effective.ts`
-(`theme.json` tokens overlaid with validated `theme.css` declarations and
-resolved `var()` references). When `theme.css` overrides `--accent` or one of
-the accent-derived tokens, the accent picker shows that effective accent and
-locks the controls with an English hint; `themes:setAccent` and
-`themes:resetAccent` refuse with `ACCENT_LOCKED_BY_CSS` and write nothing. A
-folder theme whose `theme.css` leaves the accent tokens alone derives accent
-copies from its effective colours and copies `theme.css` into the new copy.
-The editor contrast warning checks the effective colours, including `theme.css`
-after the draft tokens.
+A version 2 folder theme's `theme.css` applies after the theme tokens, and an
+enabled loose custom CSS snippet applies after both. The accent picker, window
+background, theme card swatches and editor contrast warning therefore use the
+effective tokens from `src/shared/theme-effective.ts` (`theme.json` tokens
+overlaid with validated `theme.css` declarations, then the active enabled
+snippet's declarations, with resolved `var()` references). When `theme.css` or
+the enabled snippet overrides `--accent` or one of the accent-derived tokens,
+the accent picker shows that effective accent and locks the controls with an
+English hint, using the snippet-specific hint when a snippet holds the lock;
+`themes:setAccent` and `themes:resetAccent` refuse with
+`ACCENT_LOCKED_BY_CSS` and write nothing. A snippet that is off is not applied,
+so it neither changes the shown accent nor locks the picker. A folder theme
+whose `theme.css` leaves the accent tokens alone derives accent copies from its
+effective colours and copies `theme.css` into the new copy. The editor contrast
+warning checks the effective colours, including `theme.css` after the draft
+tokens.
 
 The native colour picker commits on `change` (when the picker closes), so it
 does not write while a colour is still being dragged. Pads keep their own optional local
@@ -691,20 +699,23 @@ save rules in `electron/theme-management.ts`, and the dialog logic in
 ## Custom CSS (Step 11)
 
 The Themes panel has a **Custom CSS** card below the management card. It shows
-the target theme (`For Dark`), a snippet dropdown, a textarea, the buttons
-`Save`, `Save as`, `Rename` and `Delete`, a hint, an `Unsaved changes.` marker
-and a status line. All controls and messages are English. The shared rules live
-in `src/shared/theme-css.ts`, the main-process file store in
-`electron/theme-css.ts`, the IPC handlers in `electron/ipc-themes.ts` and the
-panel controller in `src/renderer-theme-css.ts`.
+the target theme (`For Dark`), a snippet dropdown, a `Snippet on` checkbox, a
+textarea, the buttons `Save`, `Save as`, `Rename` and `Delete`, a hint, an
+`Unsaved changes.` marker and a status line. All controls and messages are
+English. The shared rules live in `src/shared/theme-css.ts`, the main-process
+file store in `electron/theme-css.ts`, the IPC handlers in
+`electron/ipc-themes.ts` and the panel controller in
+`src/renderer-theme-css.ts`.
 
 - **Files and names:** each snippet is one loose `<name>.css` file directly in
   `userData/themes`, next to the `.sbtheme` files and never inside them. The
   first line is a metadata comment
   `/* sidetone-snippet {"name":"Neon","theme":"dark"} */`; the display name
   and theme link stay in that header, so editing the CSS or renaming the file
-  in Explorer keeps the snippet name. A file renamed outside Sidetone is also
-  found again on the next Save while the app stays open. Snippet names are
+  in Explorer keeps the snippet name. Off snippets add `"enabled":false` to
+the same header; files without the field are on, and a non-boolean `enabled`
+is rejected as invalid metadata. A file renamed outside Sidetone is also
+found again on the next Save while the app stays open. Snippet names are
   plain single-line text of at most 60 characters; file names use a safe
   lowercase slug (Windows reserved device names get a `-css` suffix), and only
   bare `.css` names inside the themes folder are accepted. At most 20 snippets
@@ -721,17 +732,30 @@ panel controller in `src/renderer-theme-css.ts`.
   properties, `//` comments and blocks are rejected with an English
   explanation, both when saving and when loading from disk. Line endings are
   normalized to LF so a CRLF file does not appear dirty after loading.
-- **Applying CSS:** the renderer validates the CSS again and writes it into a
-  separate `<style id="sidetone-theme-custom-css">` layer after the token layer
-  (`sidetone-theme-tokens`), so it applies on top of the active theme without a
-  restart. The token layer contains the theme's generated colours followed by
-  that theme's own `theme.css` when it is a version 2 folder theme; a loose
-  custom snippet layer therefore applies after both. Built-in themes can have snippets without changing the theme file or
-  its tokens. The layer is cleared when the snippet is deleted or the snippet
-  has no usable CSS, and it is replaced when the theme switches or another
-  snippet loads. A failed load shows the English error, keeps the working CSS
-  and textarea draft, disables editing for the broken snippet and still allows
-  `Delete`.
+- **On/off toggle:** the `Snippet on` checkbox turns the selected snippet off
+  or on through `themes:cssSetEnabled`. Turning off keeps the file and all CSS
+  text, clears the `<style id="sidetone-theme-custom-css">` layer while it is
+  off and shows `Custom CSS "Neon" is off.` in the status line; turning on
+  applies the saved CSS again and shows `Custom CSS "Neon" is on.`. Saving an
+  off snippet (and Save as or Rename on one) keeps it off; an off snippet never
+  silently turns on or loses its text. Loading an off snippet shows its text,
+  leaves the layer empty and shows the off status. The checkbox is disabled
+  when there is no snippet, the snippet failed to load or another action is in
+  flight.
+- **Applying CSS:** the renderer validates the CSS again and writes an enabled
+  snippet into a separate `<style id="sidetone-theme-custom-css">` layer after
+  the token layer (`sidetone-theme-tokens`), so it applies on top of the active
+  theme without a restart. The token layer contains the theme's generated
+  colours followed by that theme's own `theme.css` when it is a version 2
+  folder theme; a loose custom snippet layer therefore applies after both. A
+  snippet that is off contributes no layer, so the theme's own tokens and
+  `theme.css` show through. Built-in themes can have snippets without changing
+  the theme file or its tokens. The layer is cleared when the snippet is
+  deleted, turned off, or has no usable CSS, and it is replaced when the theme
+  switches or another snippet loads. A failed load shows the English error,
+  keeps the working CSS and textarea draft, disables editing for the broken
+  snippet and still allows `Delete`. The accent picker refreshes after every
+  layer change so it shows the snippet's real accent and lock state.
 - **Unsaved safety:** the textarea is dirty when its text differs from the
   saved snippet (or from empty for a new draft). Loading another snippet,
   switching themes, saving an accent that creates a theme copy, saving a
@@ -744,16 +768,21 @@ panel controller in `src/renderer-theme-css.ts`.
   same before it applies CSS or updates the panel. Rename keeps unsaved
   textarea edits and only changes the name, file and saved baseline. Delete
   asks for confirmation first, removes the file and loads the next sorted
-  snippet or clears the layer. The panel stays open with Escape while any CSS
-dialog is open.
-- **Profile restores:** `replaceThemes` copies snippets whose theme is built-in
-  or present in the restored profile and drops snippets of custom themes the
-  profile removes. Before a profile or backup restore starts, the renderer asks
-  the same Save / Discard / Cancel question when custom CSS is dirty. Profile
-  manifests and automatic backups carry themes but not loose CSS snippets; a
-  safety copy written before a restore stores `library.json`, moved old sounds
-  and `themes.json`, not snippets. Keep a profile export if snippets must be
-  kept before replacing the profile.
+    snippet or clears the layer. The panel stays open with Escape while any CSS
+  dialog is open.
+- **Profile restores and backups:** profile manifests and automatic backups
+  carry an optional `snippets` list with every loose snippet (`file`, `name`,
+  `themeId`, `enabled` and `css`), always including off snippets. A new profile
+  or backup therefore restore replaces the live snippets with the profile's set
+  while keeping each on/off state; snippets of custom themes not present in the
+  restored theme list are ignored. Old profiles and backups without a `snippets`
+  field keep the existing local snippets for built-in and restored custom
+  themes and drop snippets of removed custom themes. Invalid snippet entries
+  are skipped with a log line like invalid themes. A safety copy written before
+  a restore stores `library.json`, moved old sounds, `themes.json` and
+  `snippets.json` (the previous snippets including off state). Before a profile
+  or backup restore starts, the renderer asks the same Save / Discard / Cancel
+  question when custom CSS is dirty.
 - **Active snippet and restart:** the active snippet choice is remembered in
   memory for the running app (last loaded or saved snippet per theme). After a
   restart the first snippet in sorted order loads. A main-process appearance
@@ -766,7 +795,10 @@ dialog is open.
   existing snippet, unsaved Save/Discard/Cancel flows, busy-state theme
   guards, deleting the active theme with unsaved CSS, applying/removing the CSS
   layer on theme switches, deleting snippets and themes, and profile restore
-  preservation and pruning.
+  preservation and pruning. The toggle, accent lock, profile/backup snippet
+  round trip and safety copy are covered there and in `tests/theme-ipc.test.mjs`,
+  `tests/theme-accent-ui.test.mjs`, `tests/profile-pack.test.mjs`,
+  `tests/auto-backup.test.mjs` and `tests/library-ipc.test.mjs`.
 
 ## Themes in profiles and automatic backups
 
@@ -838,6 +870,9 @@ A new profile or automatic backup has this optional field in `profile.json`:
   "themes": [
     { "id": "user-sunset", "document": { "format": "sidetone-theme", "version": 1, "name": "Sunset", "base": "dark", "tokens": {} } },
     { "id": "user-folder", "document": { "format": "sidetone-theme", "version": 2, "name": "Folder", "base": "dark", "tokens": {} }, "css": ":root { --accent: #ff0055; }" }
+  ],
+  "snippets": [
+    { "file": "dark-amber.css", "name": "Dark Amber", "themeId": "dark", "enabled": false, "css": ":root { --accent: #e0a84f; }" }
   ]
 }
 ```
@@ -845,18 +880,23 @@ A new profile or automatic backup has this optional field in `profile.json`:
 `document` is the same validated stored document that `.sbtheme` or `theme.json`
 holds; `css` is the validated, normalised text of a version 2 folder theme's
 `theme.css`, omitted when there is none. `id` keeps the `user-...` id so an
-active selection and `accentFrom` references survive a restore. The profile
-manifest is still private to one person. Old Sidetone versions ignore the
-unknown `themes` field and extra `themes.json` in safety copies, while new
-versions treat an absent `themes` field as the old format (local themes stay in
-place).
+active selection and `accentFrom` references survive a restore. Each entry in
+the optional `snippets` list is one loose `.css` snippet with its file name,
+display name, theme id, `enabled` on/off state and validated CSS text. The
+profile manifest is still private to one person. Old Sidetone versions ignore
+the unknown `themes` and `snippets` fields and extra files in safety copies,
+while new versions treat absent fields as the old format (local themes and
+local snippets stay in place).
 
 On restore, the safety copy folder `userData/backups/restore-...` holds
-`library.json`, the moved old sounds and `themes.json` (the previous custom
-theme list). Old safety copies without `themes.json` still restore their
-library and leave the current themes alone. The Backups drawer reads the same
-optional list to show how many custom themes an automatic backup or safety copy
-will bring back.
+`library.json`, the moved old sounds, `themes.json` (the previous custom theme
+list) and `snippets.json` (the previous custom CSS snippets including off
+state). Old safety copies without `themes.json` or `snippets.json` still
+  restore their library and leave the current themes or snippets alone. The
+Backups drawer reads the same optional theme and snippet lists to show how many
+custom themes and custom CSS snippets an automatic backup or safety copy will
+bring back, and the restore confirmation and profile preview name whether
+snippets are replaced, removed or kept (with their on/off state).
 
 
 ## Theme file format version 1 (`.sbtheme`)

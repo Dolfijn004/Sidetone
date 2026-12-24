@@ -134,3 +134,23 @@ test('the fingerprint follows custom themes as well as the library', () => {
   changed.document.tokens['--accent'] = '#00a86b';
   assert.notEqual(stateFingerprint(base, null, [theme]), stateFingerprint(base, null, [changed]), 'an accent edit triggers a new backup');
 });
+
+test('the fingerprint follows custom CSS snippets and their on/off state', () => {
+  const base = library();
+  const snippet = {
+    file: 'dark-amber.css',
+    name: 'Dark Amber',
+    themeId: 'dark',
+    enabled: false,
+    css: ':root { --accent: #e0a84f; }',
+  };
+  assert.equal(stateFingerprint(base, null, null, []), stateFingerprint(base, null, null, null));
+  assert.notEqual(stateFingerprint(base, null, null, []), stateFingerprint(base, null, null, [snippet]));
+  const on = JSON.parse(JSON.stringify(snippet));
+  on.enabled = true;
+  assert.notEqual(
+    stateFingerprint(base, null, null, [snippet]),
+    stateFingerprint(base, null, null, [on]),
+    'turning a snippet on or off triggers a new backup',
+  );
+});

@@ -229,6 +229,7 @@ function normalizeAccentInfo(raw: unknown): ThemeAccentInfo | null {
     sourceName: typeof value.sourceName === 'string' && value.sourceName ? value.sourceName : null,
     canReset: value.canReset === true,
     accentLocked: value.accentLocked === true,
+    ...(value.accentLockSource === 'snippet' ? { accentLockSource: 'snippet' as const } : {}),
   };
 }
 
@@ -272,7 +273,10 @@ function drawAccentUi(): void {
   if (resetBtn) resetBtn.disabled = blocked || !accentInfo.canReset;
   if (hintEl) {
     if (locked) {
-      hintEl.textContent = `${accentInfo.themeName} sets its accent in theme.css, so it cannot be changed here.`;
+      hintEl.textContent =
+        accentInfo.accentLockSource === 'snippet'
+          ? `${accentInfo.themeName} sets its accent in a custom CSS snippet, so it cannot be changed here.`
+          : `${accentInfo.themeName} sets its accent in theme.css, so it cannot be changed here.`;
     } else if (isCopy) {
       const source = accentInfo.sourceName ?? 'its original theme';
       hintEl.textContent = accentInfo.canReset
@@ -540,6 +544,7 @@ export async function initThemeUi(reload = true): Promise<void> {
   initThemeCss({
     getActiveTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
     hasTheme: (id) => themeSummaries.some((theme) => theme.id === id),
+    accentChanged: () => refreshAccentUi(),
   });
   initThemeManagement({
     getSelectedTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,

@@ -8,7 +8,8 @@ import type { Library } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
 import { syncCollectionColors } from '../src/shared/pad-color.js';
 import type { ThemeService } from './theme-service.js';
-import { snapshotThemesForProfile } from './theme-management.js';
+import type { ThemeCssStore } from './theme-css.js';
+import { snapshotSnippetsForProfile, snapshotThemesForProfile } from './theme-management.js';
 
 export type ProfileBundle = {
   manifest: ProfileManifest;
@@ -23,6 +24,8 @@ export type ProfileBundleContext = CoverIpcContext & {
   soundsDir(): string;
   /** Main passes the theme service so custom themes travel in profiles and backups. */
   getThemeService: () => ThemeService | null;
+  /** Main passes the shared snippet store so custom CSS and on/off state travel too. */
+  getThemeCssStore?: () => ThemeCssStore | null;
 };
 
 /**
@@ -45,6 +48,7 @@ export async function bundleCurrentProfile(
   // comes back on another PC with the same keys, names and folders.
   const deck = ctx.getDeck()?.profile() ?? null;
   const themes = await snapshotThemesForProfile(ctx.getThemeService());
+  const snippets = await snapshotSnippetsForProfile(ctx.getThemeCssStore?.() ?? null);
   let missing = 0;
   for (const sound of snapshot) {
     if (!sound.file) {
@@ -74,6 +78,7 @@ export async function bundleCurrentProfile(
       sounds,
       deck,
       themes,
+      ...(ctx.getThemeCssStore ? { snippets } : {}),
     },
     audio,
     covers,

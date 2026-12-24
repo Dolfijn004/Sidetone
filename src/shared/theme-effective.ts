@@ -1,6 +1,7 @@
 /**
  * Effective theme tokens: the stored theme tokens with a version 2 folder
- * theme's validated theme.css declarations on top, resolving var() references.
+ * theme's validated theme.css declarations on top and then the active loose
+ * custom CSS snippet when it is on, resolving var() references.
  *
  * Accent controls, the window background, theme card swatches and the editor
  * contrast warning all use this resolver so they agree with the CSS layer that
@@ -83,16 +84,33 @@ export function themeCssLocksAccent(themeCss?: string): boolean {
   return ACCENT_DERIVED_TOKENS.some((token) => Object.prototype.hasOwnProperty.call(declarations, token));
 }
 
+/** True when a loose custom CSS snippet sets an accent token. */
+export function snippetCssLocksAccent(snippetCss?: string): boolean {
+  if (!snippetCss) return false;
+  const declarations = themeCssDeclarations(snippetCss);
+  return ACCENT_DERIVED_TOKENS.some((token) => Object.prototype.hasOwnProperty.call(declarations, token));
+}
+
+export type AccentLockSource = 'theme.css' | 'snippet';
+
+/** Which custom CSS layer sets the accent, or null when the accent is free. */
+export function accentLockSource(themeCss?: string, snippetCss?: string): AccentLockSource | null {
+  if (themeCssLocksAccent(themeCss)) return 'theme.css';
+  if (snippetCssLocksAccent(snippetCss)) return 'snippet';
+  return null;
+}
+
 /**
- * Overlay theme.css on the stored tokens and resolve var() references. A
- * self-reference or unresolved var() falls back to the stored theme token, so
- * a broken cycle never blanks a colour.
+ * Overlay theme.css and then the active loose snippet on the stored tokens
+ * and resolve var() references. A self-reference or unresolved var() falls
+ * back to the stored theme token, so a broken cycle never blanks a colour.
  */
 export function effectiveThemeTokens(
   tokens: Record<string, string>,
   themeCss?: string,
+  snippetCss?: string,
 ): Record<string, string> {
-  const declarations = themeCssDeclarations(themeCss);
+  const declarations = { ...themeCssDeclarations(themeCss), ...themeCssDeclarations(snippetCss) };
   const combined: Record<string, string> = { ...tokens, ...declarations };
   const cache = new Map<string, string | null>();
   const resolve = (token: string, stack: Set<string> = new Set()): string | null => {

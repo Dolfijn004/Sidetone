@@ -1004,3 +1004,57 @@ test('folder theme without accent overrides copies theme.css on accent change an
   assert.deepEqual(lockedIpc.persistCalls, []);
   assert.equal(lockedEnv.service.getTheme('user-locked-copy').tokens['--accent'], '#00a86b', 'stored tokens stay unchanged');
 });
+
+test('a custom CSS snippet drives the accent picker and locks accent changes while it is on', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  const saved = await ipc.invoke('themes:cssSave', {
+    themeId: 'dark',
+    name: 'Dark Amber',
+    css: ':root { --accent: #e0a84f; }',
+  });
+  assert.equal(saved.file, 'dark-amber.css');
+
+  const locked = await ipc.invoke('themes:getAccent');
+  assert.equal(locked.accent, '#e0a84f', 'the picker shows the accent the snippet applies');
+  assert.equal(locked.accentHex, '#e0a84f');
+  assert.equal(locked.accentLocked, true);
+  assert.equal(locked.accentLockSource, 'snippet');
+  assert.equal(locked.canReset, false);
+  await assert.rejects(
+    ipc.invoke('themes:setAccent', '#00a86b'),
+    (err) =>
+      err.code === 'ACCENT_LOCKED_BY_CSS' &&
+      /sets its accent in a custom CSS snippet/.test(err.message),
+  );
+  assert.equal(env.library.settings.themeId, 'dark');
+  assert.deepEqual(ipc.persistCalls, [], 'a locked accent writes nothing');
+
+  await ipc.invoke('themes:cssSetEnabled', {
+    themeId: 'dark',
+    file: saved.file,
+    enabled: false,
+  });
+  const unlocked = await ipc.invoke('themes:getAccent');
+  assert.equal(unlocked.accent, '#6f4bf0', 'an off snippet no longer changes the picker');
+  assert.equal(unlocked.accentLocked, false);
+  assert.equal('accentLockSource' in unlocked, false);
+
+  const payload = await ipc.invoke('themes:setAccent', '#00a86b');
+  assert.equal(payload.id, 'user-dark-custom', 'the accent can be changed again while the snippet is off');
+  assert.equal(payload.css.includes('--accent: #00a86b;'), true);
+  await ipc.invoke('themes:cssSave', {
+    themeId: 'user-dark-custom',
+    name: 'Amber Copy',
+    css: ':root { --accent: #e0a84f; }',
+  });
+  const copyLocked = await ipc.invoke('themes:getAccent');
+  assert.equal(copyLocked.accent, '#e0a84f');
+  assert.equal(copyLocked.accentLockSource, 'snippet');
+  await assert.rejects(
+    ipc.invoke('themes:resetAccent'),
+    (err) =>
+      err.code === 'ACCENT_LOCKED_BY_CSS' &&
+      /sets its accent in a custom CSS snippet/.test(err.message),
+  );
+});

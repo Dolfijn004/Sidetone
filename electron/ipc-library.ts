@@ -7,6 +7,7 @@ import { syncCollectionColors } from '../src/shared/pad-color.js';
 import type { Settings, Sound } from '../src/shared/helpers.js';
 import { themeBackground } from '../src/shared/themes.js';
 import type { ThemeService, ActionQueue } from './theme-service.js';
+import type { ThemeCssStore } from './theme-css.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeckIpc } from './ipc-library-deck.js';
 import { registerDeleteIpc } from './ipc-library-delete.js';
@@ -47,6 +48,8 @@ export type LibraryIpcDeps = {
   themeBackground?(themeId: string): string;
   /** Main passes the theme service so profile restores carry custom themes. */
   getThemeService: () => ThemeService | null;
+  /** Main passes the shared snippet store so profiles and backups carry custom CSS. */
+  getThemeCssStore?: () => ThemeCssStore | null;
   /** Shared queue with theme IPC so restores and theme edits run one at a time. */
   enqueueTheme: ActionQueue;
 };
@@ -168,6 +171,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     isThemeAvailable,
     themeBackground: themeBackgroundFor,
     getThemeService: deps.getThemeService,
+    getThemeCssStore: deps.getThemeCssStore,
     enqueueTheme: deps.enqueueTheme,
   });
 

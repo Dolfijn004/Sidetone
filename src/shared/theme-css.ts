@@ -2,9 +2,10 @@
  * Custom CSS snippets for themes.
  *
  * A snippet is a separate `<name>.css` file in userData/themes. The file starts
- * with a small metadata comment that links it to one theme and keeps its
- * display name when the CSS or the file name is edited later. Only colour
- * custom properties inside `:root` blocks and comments are accepted.
+ * with a small metadata comment that links it to one theme, keeps its display
+ * name when the CSS or the file name is edited later, and remembers whether
+ * the snippet is on or off. Only colour custom properties inside `:root`
+ * blocks and comments are accepted.
  */
 import { COLOR_TOKENS, resolveThemeId } from './themes.js';
 import { isUserThemeId } from './theme-id.js';
@@ -22,6 +23,17 @@ export type ThemeCssSnippetSummary = {
   /** Display name kept in the snippet metadata. */
   name: string;
   themeId: string;
+  /** False when the snippet is turned off; its CSS layer is then not applied. */
+  enabled: boolean;
+};
+
+/** One snippet as carried by a private profile or backup. */
+export type ThemeCssSnippetRecord = {
+  file: string;
+  name: string;
+  themeId: string;
+  enabled: boolean;
+  css: string;
 };
 
 export type ThemeCssSnippet = ThemeCssSnippetSummary & {
@@ -40,6 +52,8 @@ export type ThemeCssSaveRequest = {
   file?: string | null;
   name?: string;
   css: string;
+  /** New snippets default to on; new snippets can start off too. */
+  enabled?: boolean;
 };
 
 export type ThemeCssRenameRequest = {
@@ -58,6 +72,12 @@ export type ThemeCssDeleteResult = {
   activeFile: string | null;
 };
 
+export type ThemeCssEnabledRequest = {
+  themeId: string;
+  file: string;
+  enabled: boolean;
+};
+
 export type ThemeCssErrorCode =
   | 'INVALID_THEME_ID'
   | 'INVALID_NAME'
@@ -65,6 +85,7 @@ export type ThemeCssErrorCode =
   | 'CSS_TOO_LARGE'
   | 'SNIPPET_LIMIT'
   | 'INVALID_FILE'
+  | 'INVALID_ENABLED'
   | 'SNIPPET_NOT_FOUND'
   | 'DUPLICATE_NAME'
   | 'THEME_CSS_IO';
@@ -175,7 +196,9 @@ export function isSnippetFileName(value: unknown): value is string {
 }
 
 /** Parse an optional snippet metadata header from a `.css` file. */
-export function parseThemeCssFile(text: string): { name: string; themeId: string; css: string } | null {
+export function parseThemeCssFile(
+  text: string,
+): { name: string; themeId: string; enabled: boolean; css: string } | null {
   if (typeof text !== 'string') return null;
   const header =
     /^\uFEFF?\s*\/\*\s*sidetone-snippet\s+(\{[^\r\n]*\})\s*\*\/[ \t]*(?:\r?\n)?/.exec(text);
@@ -187,21 +210,37 @@ export function parseThemeCssFile(text: string): { name: string; themeId: string
     return null;
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const meta = parsed as { name?: unknown; theme?: unknown };
+  const meta = parsed as { name?: unknown; theme?: unknown; enabled?: unknown };
   if (typeof meta.theme !== 'string') return null;
   if (resolveThemeId(meta.theme) === null && !isUserThemeId(meta.theme)) return null;
+  if (meta.enabled !== undefined && typeof meta.enabled !== 'boolean') return null;
   let name: string;
   try {
     name = validateSnippetName(meta.name);
   } catch {
     return null;
   }
-  return { name, themeId: meta.theme, css: text.slice(header[0].length) };
+  return {
+    name,
+    themeId: meta.theme,
+    enabled: meta.enabled !== false,
+    css: text.slice(header[0].length),
+  };
 }
 
-export function serializeThemeCssFile(name: string, themeId: string, css: string): string {
+export function serializeThemeCssFile(
+  name: string,
+  themeId: string,
+  css: string,
+  enabled = true,
+): string {
   const cleanName = validateSnippetName(name);
-  const meta = JSON.stringify({ name: cleanName, theme: themeId });
+  // Keep the old header for enabled snippets; off snippets add one field.
+  const meta = JSON.stringify({
+    name: cleanName,
+    theme: themeId,
+    ...(enabled === false ? { enabled: false } : {}),
+  });
   return `/* ${SNIPPET_META_MARKER} ${meta} */\n${css}`;
 }
 

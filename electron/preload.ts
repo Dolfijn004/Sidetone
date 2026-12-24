@@ -23,6 +23,7 @@ const api = {
   loadThemeCss: (themeId: string, file: string) => ipcRenderer.invoke('themes:cssLoad', themeId, file),
   saveThemeCss: (request: unknown) => ipcRenderer.invoke('themes:cssSave', request),
   renameThemeCss: (request: unknown) => ipcRenderer.invoke('themes:cssRename', request),
+  setThemeCssEnabled: (request: unknown) => ipcRenderer.invoke('themes:cssSetEnabled', request),
   deleteThemeCss: (request: unknown) => ipcRenderer.invoke('themes:cssDelete', request),
   listAvailableExtensions: () => ipcRenderer.invoke('extensions:listAvailable'),
   listInstalledExtensions: () => ipcRenderer.invoke('extensions:listInstalled'),

@@ -64,6 +64,7 @@ import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 import { resetThemeSetting } from '../src/shared/themes.js';
 import { createThemeService, createActionQueue, type ThemeService } from './theme-service.js';
+import { createThemeCssStore, type ThemeCssStore } from './theme-css.js';
 import { activeThemeBackground } from './theme-selection.js';
 import { registerThemeIpc } from './ipc-themes.js';
 
@@ -125,6 +126,7 @@ let extensionsShutdownDone = false;
 let extensionsShutdownPromise: Promise<void> | null = null;
 let installingUpdate = false;
 let themeService: ThemeService | null = null;
+let themeCssStore: ThemeCssStore | null = null;
 let themeShutdownDone = false;
 let themeShutdownPromise: Promise<void> | null = null;
 
@@ -750,6 +752,7 @@ function registerIpc(): void {
     isThemeAvailable: themeIsAvailable,
     themeBackground: themeBackgroundFor,
     getThemeService: () => themeService,
+    getThemeCssStore: () => themeCssStore,
     enqueueTheme: themeQueue,
   });
   registerThemeIpc({
@@ -764,6 +767,7 @@ function registerIpc(): void {
     getWin,
     enqueue: themeQueue,
     userData: app.getPath('userData'),
+    ...(themeCssStore ? { cssStore: themeCssStore } : {}),
   });
   registerTtsIpc({ trackChild, persist });
   registerLinkIpc({ trackChild, killTree, persist });
@@ -866,6 +870,7 @@ if (!app.requestSingleInstanceLock()) {
     ensureDirs();
     const customThemes = createThemeService({ userData: app.getPath('userData'), log });
     themeService = customThemes;
+    themeCssStore = createThemeCssStore({ userData: app.getPath('userData'), log });
     await customThemes.start().catch((err) => log(`[theme] could not start the theme service: ${(err as Error).message}`));
     loadLibrary({ isThemeAvailable: themeIsAvailable });
     if (process.argv.includes('--reset-theme')) resetAppearance('--reset-theme', 'sync');
@@ -947,6 +952,7 @@ if (!app.requestSingleInstanceLock()) {
       coversDir,
       autoBackupsDir,
       getThemeService: () => themeService,
+      getThemeCssStore: () => themeCssStore,
       log,
     });
     autoBackups.start();
@@ -972,6 +978,7 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('will-quit', () => {
     themeService = null;
+    themeCssStore = null;
     autoBackups?.stop();
     autoBackups = null;
     getDeck()?.shutdown();

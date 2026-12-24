@@ -271,8 +271,10 @@ export type ThemeAccentInfo = {
   originalAccentHex: string | null;
   sourceName: string | null;
   canReset: boolean;
-  /** True when the active folder theme's theme.css overrides accent tokens. */
+  /** True when theme.css or the active custom CSS snippet overrides accent tokens. */
   accentLocked: boolean;
+  /** Set only when a loose custom CSS snippet, not theme.css, holds the lock. */
+  accentLockSource?: 'snippet';
 };
 
 /** Result of importing one .sbtheme file into a new custom theme. */

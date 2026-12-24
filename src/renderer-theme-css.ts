@@ -23,6 +23,8 @@ export type ThemeCssHost = {
   getActiveTheme(): { id: string; name: string } | null;
   /** True when a theme id still exists in the current theme list. */
   hasTheme?(id: string): boolean;
+  /** Refresh accent state after the active CSS layer changes. */
+  accentChanged?: () => unknown;
 };
 
 type UnsavedChoice = 'save' | 'discard' | 'cancel';
@@ -53,6 +55,7 @@ function apiReady(): boolean {
     typeof window.api?.loadThemeCss === 'function' &&
     typeof window.api?.saveThemeCss === 'function' &&
     typeof window.api?.renameThemeCss === 'function' &&
+    typeof window.api?.setThemeCssEnabled === 'function' &&
     typeof window.api?.deleteThemeCss === 'function'
   );
 }
@@ -112,7 +115,10 @@ function setStatus(message: string, bad = false): void {
   statusBad = bad;
   const el = $<HTMLElement>('themeCssStatus');
   if (el) {
-    el.textContent = message;
+    const shown =
+      message ||
+      (selected && !selected.enabled && !loadError ? `Custom CSS "${selected.name}" is off.` : '');
+    el.textContent = shown;
     el.classList.toggle('bad', bad);
   }
 }
@@ -156,12 +162,14 @@ function writeCustomCssLayer(css: string): void {
       style.remove();
     }
     viewHooks.padColors?.();
+    void host?.accentChanged?.();
     return;
   }
   if (!style) return;
   if (style.textContent !== css) style.textContent = css;
   keepCustomLayerAfterTokens(style);
   viewHooks.padColors?.();
+  void host?.accentChanged?.();
 }
 
 function clearCustomCssLayer(): void {
@@ -184,6 +192,12 @@ function applySnippetCss(css: string): void {
   writeCustomCssLayer(css);
 }
 
+/** Apply the layer only while the snippet is on; an off snippet clears it. */
+function applySnippetState(snippet: Pick<ThemeCssSnippet, 'css' | 'enabled'>): void {
+  if (snippet.enabled) applySnippetCss(snippet.css);
+  else clearCustomCssLayer();
+}
+
 /* -------------------------------------------------------------- data helpers */
 
 function normalizeList(raw: unknown, themeId: string): ThemeCssList {
@@ -201,6 +215,7 @@ function normalizeList(raw: unknown, themeId: string): ThemeCssList {
         file: entry.file,
         name: typeof entry.name === 'string' && entry.name ? entry.name : entry.file.replace(/\.css$/i, ''),
         themeId,
+        enabled: entry.enabled !== false,
       });
     }
   }
@@ -232,11 +247,22 @@ function normalizeSnippet(
   if (!file) throw new Error('The custom CSS snippet has no file name.');
   const name =
     typeof value.name === 'string' && value.name.trim() ? value.name : fallbackName || file.replace(/\.css$/i, '');
-  return { file, name, themeId, css: normalizeThemeCssText(value.css) };
+  return {
+    file,
+    name,
+    themeId,
+    enabled: value.enabled !== false,
+    css: normalizeThemeCssText(value.css),
+  };
 }
 
 function summaryFromSnippet(snippet: ThemeCssSnippet): ThemeCssSnippetSummary {
-  return { file: snippet.file, name: snippet.name, themeId: snippet.themeId };
+  return {
+    file: snippet.file,
+    name: snippet.name,
+    themeId: snippet.themeId,
+    enabled: snippet.enabled,
+  };
 }
 
 /* ---------------------------------------------------------------- dialogs */
@@ -372,7 +398,9 @@ function finishDeleteDialog(ok: boolean): void {
 /* ------------------------------------------------------------ controls state */
 
 function snippetsSignature(): string {
-  return snippets.map((snippet) => `${snippet.file}\u0000${snippet.name}`).join('\u0001');
+  return snippets
+    .map((snippet) => `${snippet.file}\u0000${snippet.name}\u0000${snippet.enabled ? '1' : '0'}`)
+    .join('\u0001');
 }
 
 function drawControls(): void {
@@ -415,6 +443,16 @@ function drawControls(): void {
           ? `Save changes to "${selected.name}"`
           : 'Save this CSS as a new snippet';
   }
+  const enabledBox = $<HTMLInputElement>('themeCssEnabled');
+  if (enabledBox) {
+    enabledBox.checked = selected ? selected.enabled : true;
+    enabledBox.disabled = blocked || !selected || loadError;
+    enabledBox.title = selected
+      ? selected.enabled
+        ? `Turn off "${selected.name}" without deleting its text`
+        : `Turn on "${selected.name}"`
+      : 'Choose a snippet first.';
+  }
   const saveAsBtn = $<HTMLButtonElement>('btnThemeCssSaveAs');
   if (saveAsBtn) {
     saveAsBtn.disabled = blocked || loadError;
@@ -442,7 +480,10 @@ function drawControls(): void {
   }
   const statusEl = $<HTMLElement>('themeCssStatus');
   if (statusEl) {
-    statusEl.textContent = statusMessage;
+    const shown =
+      statusMessage ||
+      (selected && !selected.enabled && !loadError ? `Custom CSS "${selected.name}" is off.` : '');
+    statusEl.textContent = shown;
     statusEl.classList.toggle('bad', statusBad);
   }
   const confirmBtn = $<HTMLButtonElement>('btnThemeCssDeleteConfirm');
@@ -487,14 +528,17 @@ async function saveExisting(): Promise<boolean> {
     });
     if (activeTheme()?.id !== theme.id) return false;
     const snippet = normalizeSnippet(raw, theme.id, selected.file, selected.name);
-    // Validation runs again here before any style is applied.
-    applySnippetCss(snippet.css);
+    // Validation runs again here before any style is applied. Saving keeps
+    // the snippet's on/off state, so an off snippet stays off.
+    applySnippetState(snippet);
     updateSummary(snippet);
     baseCss = snippet.css;
     loadError = false;
     const area = textarea();
     if (area) area.value = snippet.css;
-    const message = `Saved custom CSS "${snippet.name}".`;
+    const message = snippet.enabled
+      ? `Saved custom CSS "${snippet.name}".`
+      : `Saved custom CSS "${snippet.name}" (off).`;
     setStatus(message, false);
     toast(message);
     return true;
@@ -524,10 +568,11 @@ async function saveNewSnippet(): Promise<boolean> {
     return false;
   }
   const css = textareaValue();
+  const enabled = selected ? selected.enabled : true;
   busy = true;
   drawControls();
   try {
-    const raw = await window.api.saveThemeCss({ themeId: theme.id, name, css });
+    const raw = await window.api.saveThemeCss({ themeId: theme.id, name, css, enabled });
     if (activeTheme()?.id !== theme.id) return false;
     const snippet = normalizeSnippet(raw, theme.id, `${name}.css`, name);
     // Refresh the summary list so the new file appears in the dropdown.
@@ -540,7 +585,7 @@ async function saveNewSnippet(): Promise<boolean> {
       if (activeTheme()?.id !== theme.id) return false;
       // Keep the saved snippet visible even if the listing call failed.
     }
-    applySnippetCss(snippet.css);
+    applySnippetState(snippet);
     selected = summaryFromSnippet(snippet);
     snippets = freshSnippets;
     if (!snippets.some((entry) => entry.file === snippet.file)) {
@@ -556,7 +601,9 @@ async function saveNewSnippet(): Promise<boolean> {
     loadError = false;
     const area = textarea();
     if (area) area.value = snippet.css;
-    const message = `Saved custom CSS "${snippet.name}".`;
+    const message = snippet.enabled
+      ? `Saved custom CSS "${snippet.name}".`
+      : `Saved custom CSS "${snippet.name}" (off).`;
     setStatus(message, false);
     toast(message);
     return true;
@@ -614,7 +661,7 @@ async function renameSnippet(): Promise<boolean> {
     } catch {
       if (activeTheme()?.id !== theme.id) return false;
     }
-    applySnippetCss(snippet.css);
+    applySnippetState(snippet);
     selected = summaryFromSnippet(snippet);
     baseCss = snippet.css;
     loadError = false;
@@ -645,6 +692,56 @@ async function renameSnippet(): Promise<boolean> {
     const message = `Could not rename custom CSS: ${errorText(err)}`;
     showError(message);
     return false;
+  } finally {
+    busy = false;
+    drawControls();
+  }
+}
+
+async function toggleSelectedSnippet(): Promise<void> {
+  const theme = activeTheme();
+  if (!theme || !selected || busy) {
+    drawControls();
+    return;
+  }
+  const box = $<HTMLInputElement>('themeCssEnabled');
+  const nextEnabled = box ? box.checked : !selected.enabled;
+  if (typeof window.api?.setThemeCssEnabled !== 'function') {
+    showError('Could not change custom CSS: custom CSS controls are not available.');
+    drawControls();
+    return;
+  }
+  const target = selected;
+  busy = true;
+  drawControls();
+  try {
+    const raw = await window.api.setThemeCssEnabled({
+      themeId: theme.id,
+      file: target.file,
+      enabled: nextEnabled,
+    });
+    if (activeTheme()?.id !== theme.id) return;
+    const snippet = normalizeSnippet(raw, theme.id, target.file, target.name);
+    validateThemeCss(snippet.css);
+    // Keep any unsaved textarea edits; only the on/off state and saved baseline change.
+    const keepDraft = isDirty();
+    const area = textarea();
+    selected = summaryFromSnippet(snippet);
+    snippets = snippets.map((entry) =>
+      entry.file === snippet.file ? summaryFromSnippet(snippet) : entry,
+    );
+    baseCss = snippet.css;
+    loadError = false;
+    if (area && !keepDraft) area.value = snippet.css;
+    applySnippetState(snippet);
+    setStatus(
+      snippet.enabled ? `Custom CSS "${snippet.name}" is on.` : `Custom CSS "${snippet.name}" is off.`,
+      false,
+    );
+  } catch (err) {
+    if (activeTheme()?.id !== theme.id) return;
+    const message = `Could not turn custom CSS ${nextEnabled ? 'on' : 'off'}: ${errorText(err)}`;
+    showError(message);
   } finally {
     busy = false;
     drawControls();
@@ -698,8 +795,13 @@ async function loadSnippetFromPicker(file: string): Promise<void> {
     loadError = false;
     const area = textarea();
     if (area) area.value = snippet.css;
-    applySnippetCss(snippet.css);
-    setStatus(`Loaded custom CSS "${snippet.name}".`, false);
+    applySnippetState(snippet);
+    setStatus(
+      snippet.enabled
+        ? `Loaded custom CSS "${snippet.name}".`
+        : `Custom CSS "${snippet.name}" is off.`,
+      false,
+    );
   } catch (err) {
     selected = previousSelected;
     baseCss = previousBase;
@@ -758,8 +860,10 @@ async function deleteSelectedSnippet(): Promise<boolean> {
         baseCss = snippet.css;
         loadError = false;
         if (area) area.value = snippet.css;
-        applySnippetCss(snippet.css);
-        const message = `Deleted custom CSS "${target.name}". Loaded "${snippet.name}".`;
+        applySnippetState(snippet);
+        const message = snippet.enabled
+          ? `Deleted custom CSS "${target.name}". Loaded "${snippet.name}".`
+          : `Deleted custom CSS "${target.name}". Loaded "${snippet.name}" (off).`;
         setStatus(message, false);
         toast(message);
         return true;
@@ -803,6 +907,7 @@ function fallbackFromList(file: string, themeId: string): ThemeCssSnippetSummary
       file,
       name: file.replace(/\.css$/i, ''),
       themeId,
+      enabled: true,
     }
   );
 }
@@ -903,8 +1008,8 @@ export async function syncThemeCssForTheme(
       baseCss = snippet.css;
       loadError = false;
       if (area) area.value = snippet.css;
-      applySnippetCss(snippet.css);
-      setStatus('', false);
+      applySnippetState(snippet);
+      setStatus(snippet.enabled ? '' : `Custom CSS "${snippet.name}" is off.`, false);
       drawControls();
     } catch (err) {
       if (generation !== loadGeneration) return;
@@ -954,6 +1059,7 @@ export function initThemeCss(nextHost: ThemeCssHost): void {
     }
     void loadSnippetFromPicker(file);
   });
+  $<HTMLInputElement>('themeCssEnabled')?.addEventListener('change', () => void toggleSelectedSnippet());
   $<HTMLButtonElement>('btnThemeCssSave')?.addEventListener('click', () => void saveFromButton());
   $<HTMLButtonElement>('btnThemeCssSaveAs')?.addEventListener('click', () => void saveNewSnippet());
   $<HTMLButtonElement>('btnThemeCssRename')?.addEventListener('click', () => void renameSnippet());

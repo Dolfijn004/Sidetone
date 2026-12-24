@@ -11,6 +11,7 @@ import { THEME_EXTENSION } from '../src/shared/theme-format.js';
 import type {
   ThemeCssDeleteRequest,
   ThemeCssDeleteResult,
+  ThemeCssEnabledRequest,
   ThemeCssList,
   ThemeCssRenameRequest,
   ThemeCssSaveRequest,
@@ -43,8 +44,9 @@ import {
   opaqueColorToHex,
 } from '../src/shared/theme-accent.js';
 import {
+  accentLockSource as resolveAccentLock,
   effectiveThemeTokens,
-  themeCssLocksAccent,
+  type AccentLockSource,
 } from '../src/shared/theme-effective.js';
 import {
   activeThemeInfo,
@@ -52,7 +54,7 @@ import {
   resolveThemeInfo,
 } from './theme-selection.js';
 import { createThemeManager } from './theme-management.js';
-import { createThemeCssStore } from './theme-css.js';
+import { createThemeCssStore, type ThemeCssStore } from './theme-css.js';
 import { createActionQueue, type ActionQueue, type ThemeService } from './theme-service.js';
 
 export type ThemeIpcDeps = {
@@ -67,6 +69,8 @@ export type ThemeIpcDeps = {
   enqueue?: ActionQueue;
   /** Folder that holds themes and loose custom CSS snippets. */
   userData?: string;
+  /** Shared snippet store so profiles and accent controls see the same state. */
+  cssStore?: ThemeCssStore;
 };
 
 function canonicalAccent(value: string | undefined): string {
@@ -110,10 +114,12 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   // click cannot overwrite the selection while an accent copy is saved or a
   // theme is deleted.
   const themeQueue = deps.enqueue ?? createActionQueue();
-  const cssStore = createThemeCssStore({
-    userData: deps.userData ?? app.getPath('userData'),
-    log: deps.log,
-  });
+  const cssStore =
+    deps.cssStore ??
+    createThemeCssStore({
+      userData: deps.userData ?? app.getPath('userData'),
+      log: deps.log,
+    });
   const manager = createThemeManager({
     service: deps.service,
     getLibrary: deps.getLibrary,
@@ -126,19 +132,39 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   const currentPayload = (): ThemePayload =>
     activeThemePayload(deps.service, deps.getLibrary().settings.themeId, deps.log);
 
-  function accentLockedMessage(active: { name: string }, action: string): string {
+  function accentLockedMessage(
+    active: { name: string },
+    action: string,
+    source: AccentLockSource | null,
+  ): string {
+    if (source === 'snippet') {
+      return `Theme "${active.name}" sets its accent in a custom CSS snippet, so the accent cannot be ${action} here. Turn off or edit the snippet first.`;
+    }
     return `Theme "${active.name}" sets its accent in theme.css, so the accent cannot be ${action} here. Remove the accent overrides from theme.css first.`;
   }
 
-  const currentAccentInfo = (): ThemeAccentInfo => {
+  async function activeSnippetCss(themeId: string): Promise<string | null> {
+    try {
+      return await cssStore.activeCss(themeId);
+    } catch (err) {
+      deps.log(
+        `[theme] could not read active custom CSS for ${themeId}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return null;
+    }
+  }
+
+  const currentAccentInfo = async (): Promise<ThemeAccentInfo> => {
     const library = deps.getLibrary();
     const active = activeThemeInfo(deps.service, library.settings.themeId, deps.log);
-    const effective = effectiveThemeTokens(active.tokens, active.themeCss);
+    const snippetCss = await activeSnippetCss(active.id);
+    const effective = effectiveThemeTokens(active.tokens, active.themeCss, snippetCss ?? undefined);
     const accent = canonicalAccent(effective['--accent']);
     const source = active.accentFrom ?? null;
     const originalAccent = source ? canonicalAccent(source.accent) : null;
     const sourceInfo = source ? resolveThemeInfo(deps.service, source.themeId) : null;
-    const accentLocked = themeCssLocksAccent(active.themeCss);
+    const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
+    const accentLocked = lock !== null;
     return {
       themeId: active.id,
       themeName: active.name,
@@ -149,12 +175,13 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       sourceName: source ? sourceInfo?.name ?? source.themeId : null,
       canReset: Boolean(source) && !accentLocked && accent !== originalAccent,
       accentLocked,
+      ...(lock === 'snippet' ? { accentLockSource: 'snippet' as const } : {}),
     };
   };
 
   ipcMain.handle('themes:list', (): ThemeSummary[] => manager.listThemes());
   ipcMain.handle('themes:getActive', (): ThemePayload => currentPayload());
-  ipcMain.handle('themes:getAccent', (): ThemeAccentInfo => currentAccentInfo());
+  ipcMain.handle('themes:getAccent', (): Promise<ThemeAccentInfo> => currentAccentInfo());
   // Preload asks synchronously before the page first draws, so a custom theme
   // (or Light) applies through the same token layer without a dark flash.
   ipcMain.on('theme:initial', (event) => {
@@ -214,6 +241,9 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   ipcMain.handle('themes:cssRename', (_event, request: unknown): Promise<ThemeCssSnippet> =>
     themeQueue(() => cssStore.rename(request as ThemeCssRenameRequest)),
   );
+  ipcMain.handle('themes:cssSetEnabled', (_event, request: unknown): Promise<ThemeCssSnippet> =>
+    themeQueue(() => cssStore.setEnabled(request as ThemeCssEnabledRequest)),
+  );
   ipcMain.handle(
     'themes:cssDelete',
     (_event, request: unknown): Promise<ThemeCssDeleteResult> =>
@@ -248,10 +278,12 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       const accent = normalizeAccentColor(requested);
       const library = deps.getLibrary();
       const active = activeThemeInfo(service, library.settings.themeId, deps.log);
-      if (themeCssLocksAccent(active.themeCss)) {
-        throw new ThemeAccentError('ACCENT_LOCKED_BY_CSS', accentLockedMessage(active, 'changed'));
+      const snippetCss = await activeSnippetCss(active.id);
+      const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
+      if (lock) {
+        throw new ThemeAccentError('ACCENT_LOCKED_BY_CSS', accentLockedMessage(active, 'changed', lock));
       }
-      const effectiveActive = effectiveThemeTokens(active.tokens, active.themeCss);
+      const effectiveActive = effectiveThemeTokens(active.tokens, active.themeCss, snippetCss ?? undefined);
       const activeColors = colorTokensFrom(effectiveActive);
       const existingCopy = Boolean(active.accentFrom);
       const sourceThemeId = active.accentFrom?.themeId ?? active.id;
@@ -317,16 +349,23 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       if (!active.accentFrom) {
         throw new ThemeAccentError('NO_ORIGINAL_ACCENT', 'The active theme is not a custom accent copy.');
       }
-      if (themeCssLocksAccent(active.themeCss)) {
-        throw new ThemeAccentError('ACCENT_LOCKED_BY_CSS', accentLockedMessage(active, 'restored'));
+      const snippetCss = await activeSnippetCss(active.id);
+      const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
+      if (lock) {
+        throw new ThemeAccentError('ACCENT_LOCKED_BY_CSS', accentLockedMessage(active, 'restored', lock));
       }
-      const effectiveActive = effectiveThemeTokens(active.tokens, active.themeCss);
+      const effectiveActive = effectiveThemeTokens(active.tokens, active.themeCss, snippetCss ?? undefined);
       const copyTokens = colorTokensFrom(active.tokens);
       const source = resolveThemeInfo(service, active.accentFrom.themeId);
       let nextTokens: Record<string, string>;
       let nextAccentFrom: ThemeAccentSource = { ...active.accentFrom };
       if (source) {
-        const effectiveSource = effectiveThemeTokens(source.tokens, source.themeCss);
+        const sourceSnippetCss = await activeSnippetCss(source.id);
+        const effectiveSource = effectiveThemeTokens(
+          source.tokens,
+          source.themeCss,
+          sourceSnippetCss ?? undefined,
+        );
         nextTokens = { ...copyTokens };
         for (const token of ACCENT_DERIVED_TOKENS) {
           const value = effectiveSource[token];

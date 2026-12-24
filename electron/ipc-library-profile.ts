@@ -31,10 +31,13 @@ import { adoptCovers, availableCover, type AdoptedCovers, type CoverIpcContext }
 import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
 import type { ThemeService, ActionQueue } from './theme-service.js';
+import type { ThemeCssStore } from './theme-css.js';
 import {
+  parseProfileSnippets,
   parseProfileThemes,
   profileThemeLimitWarning,
   restoreProfileThemes,
+  snapshotSnippetsForProfile,
   snapshotThemesForProfile,
   type ProfileThemeRestore,
 } from './theme-management.js';
@@ -62,6 +65,8 @@ type BackupEntry = {
   missingAudio: string[];
   themesIncluded: boolean;
   themeCount: number;
+  snippetsIncluded: boolean;
+  snippetCount: number;
 };
 
 function backupStamp(): string {
@@ -81,6 +86,8 @@ export type ProfileIpcContext = CoverIpcContext & StoreIpcContext & {
   themeBackground?(themeId: string): string;
   /** Main passes the theme service so profiles and backups carry custom themes. */
   getThemeService: () => ThemeService | null;
+  /** Main passes the shared snippet store so custom CSS and on/off state travel. */
+  getThemeCssStore?: () => ThemeCssStore | null;
   /** Shared queue with theme IPC so a restore cannot interleave with theme edits. */
   enqueueTheme: ActionQueue;
 };
@@ -149,6 +156,9 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       themesIncluded: parsed.themesPresent,
       themeCount: parsed.themes.length,
       skippedThemes: parsed.skippedThemes.map((issue) => issue.name || issue.id || 'theme'),
+      snippetsIncluded: parsed.snippetsPresent,
+      snippetCount: parsed.snippets.length,
+      skippedSnippets: parsed.skippedSnippets.map((issue) => issue.name || issue.id || 'snippet'),
       ...(limitWarning ? { themeLimitWarning: limitWarning } : {}),
       settings,
       currentSounds: ctx.getLibrary().sounds.length,
@@ -167,6 +177,20 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         ctx.log(`[theme] could not read themes in backup ${path.basename(dir)}: ${(err as Error).message}`);
       }
       return { present: false, themes: [], skipped: [] };
+    }
+  }
+
+  async function readBackupSnippets(dir: string) {
+    try {
+      const parsed = parseProfileSnippets(
+        JSON.parse(await fsp.readFile(path.join(dir, 'snippets.json'), 'utf8')),
+      );
+      return { present: parsed.present, snippets: parsed.snippets, skipped: parsed.skipped };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        ctx.log(`[theme] could not read custom CSS in backup ${path.basename(dir)}: ${(err as Error).message}`);
+      }
+      return { present: false, snippets: [], skipped: [] };
     }
   }
 
@@ -222,6 +246,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       const stat = await fsp.stat(dir).catch(() => null);
       const created = stat?.birthtime && stat.birthtime.getTime() > 0 ? stat.birthtime : stat?.mtime ?? new Date();
       const backupThemes = await readBackupThemes(dir);
+      const backupSnippets = await readBackupSnippets(dir);
       backups.push({
         path: dir,
         name: entry.name,
@@ -234,6 +259,8 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         missingAudio,
         themesIncluded: backupThemes.present,
         themeCount: backupThemes.themes.length,
+        snippetsIncluded: backupSnippets.present,
+        snippetCount: backupSnippets.snippets.length,
       });
     }
     backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -266,6 +293,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       }
       const exported = Date.parse(manifest.exportedAt);
       const manifestThemes = parseProfileThemes(manifest.themes);
+      const manifestSnippets = parseProfileSnippets(manifest.snippets);
       backups.push({
         path: file,
         name: entry.name,
@@ -278,6 +306,8 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         missingAudio: [],
         themesIncluded: manifestThemes.present,
         themeCount: manifestThemes.themes.length,
+        snippetsIncluded: manifestSnippets.present,
+        snippetCount: manifestSnippets.snippets.length,
       });
     }
     return backups;
@@ -300,6 +330,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     const themesPresent = backupThemesFile.present;
     const backupThemes: ParsedProfile['themes'] = backupThemesFile.themes;
     const skippedThemes: ParsedProfile['skippedThemes'] = backupThemesFile.skipped;
+    const backupSnippetsFile = await readBackupSnippets(target);
     const backupThemeIds = new Set(backupThemes.map((theme) => theme.id));
     const backupThemeOptions: NormalizeSettingsOptions = themesPresent
       ? { isThemeAvailable: (themeId) => backupThemeIds.has(themeId) }
@@ -333,6 +364,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       collectionColors: syncCollectionColors(backupLibrary.scenes, backupLibrary.collectionColors),
       tags: libraryTagList(backupLibrary.tags, backupLibrary.sounds),
       sounds,
+      ...(backupSnippetsFile.present ? { snippets: backupSnippetsFile.snippets } : {}),
     };
     return restoreParsedProfile(
       {
@@ -344,6 +376,9 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         themesPresent,
         themes: backupThemes,
         skippedThemes,
+        snippetsPresent: backupSnippetsFile.present,
+        snippets: backupSnippetsFile.snippets,
+        skippedSnippets: backupSnippetsFile.skipped,
       },
       `backup ${path.basename(target)}`,
     );
@@ -365,6 +400,11 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     for (const issue of parsed.skippedThemes) {
       ctx.log(
         `[theme] skipped theme "${issue.name || issue.id || 'themes'}" in ${source}: ${issue.reason}`,
+      );
+    }
+    for (const issue of parsed.skippedSnippets) {
+      ctx.log(
+        `[theme] skipped custom CSS "${issue.name || issue.id || 'snippets'}" in ${source}: ${issue.reason}`,
       );
     }
     const normalizedSettings = normalizeSettings(
@@ -393,6 +433,11 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       await fsp.writeFile(path.join(backupDir, 'library.json'), JSON.stringify(previous, null, 2), 'utf8');
       const previousThemes = await snapshotThemesForProfile(themeService);
       await fsp.writeFile(path.join(backupDir, 'themes.json'), JSON.stringify(previousThemes, null, 2), 'utf8');
+      const snippetStore = ctx.getThemeCssStore?.() ?? null;
+      if (snippetStore) {
+        const previousSnippets = await snapshotSnippetsForProfile(snippetStore);
+        await fsp.writeFile(path.join(backupDir, 'snippets.json'), JSON.stringify(previousSnippets, null, 2), 'utf8');
+      }
     } catch (err) {
       throw new Error(`Could not save a safety backup before restoring: ${(err as Error).message}`);
     }
@@ -441,8 +486,21 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         );
       }
 
-      if (parsed.themesPresent && (parsed.themes.length > 0 || themeService)) {
-        themeRestore = await restoreProfileThemes(themeService, parsed.themes);
+      if (
+        (parsed.themesPresent || parsed.snippetsPresent) &&
+        (parsed.themes.length > 0 || parsed.snippets.length > 0 || themeService)
+      ) {
+        // A profile with snippets but no themes field keeps the current custom
+        // themes and only replaces the snippets; old profiles without snippets
+        // keep their local snippets.
+        const themeEntries = parsed.themesPresent
+          ? parsed.themes
+          : await snapshotThemesForProfile(themeService);
+        themeRestore = await restoreProfileThemes(
+          themeService,
+          themeEntries,
+          parsed.snippetsPresent ? parsed.snippets : undefined,
+        );
         themesRestored = themeRestore.count;
       }
 

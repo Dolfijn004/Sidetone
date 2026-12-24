@@ -38,6 +38,7 @@ export function backupKindLabel(info: BackupInfo): string {
 }
 
 type ThemeCountInfo = { themesIncluded: boolean; themeCount: number };
+type SnippetCountInfo = { snippetsIncluded?: boolean; snippetCount?: number };
 
 function customThemeCount(count: number): string {
   return `${count} custom theme${count === 1 ? '' : 's'}`;
@@ -63,6 +64,35 @@ export function profileThemeRestoreWarning(info: ThemeCountInfo): string {
   return `Restoring replaces your current custom themes with the ${customThemeCount(info.themeCount)} from this profile.`;
 }
 
+function customCssSnippetCount(count: number): string {
+  return `${count} custom CSS snippet${count === 1 ? '' : 's'}`;
+}
+
+/** Meta label for a backup's custom CSS snippets; empty for old backups without a snippets list. */
+export function backupSnippetCountLabel(info: SnippetCountInfo): string {
+  if (!info.snippetsIncluded) return '';
+  const count = info.snippetCount ?? 0;
+  return count > 0 ? ` · ${customCssSnippetCount(count)}` : ' · no custom CSS snippets';
+}
+
+/** Snippet note in the backup restore confirmation. */
+export function backupSnippetRestoreNote(info: SnippetCountInfo): string {
+  if (!info.snippetsIncluded) {
+    return ' This backup contains no custom CSS snippets; your current custom CSS snippets stay in place.';
+  }
+  const count = info.snippetCount ?? 0;
+  if (count === 0) return ' Restoring removes your current custom CSS snippets; this backup contains none.';
+  return ` Restoring replaces your current custom CSS snippets with the ${customCssSnippetCount(count)} from this backup, keeping each on/off state.`;
+}
+
+/** Snippet warning in the profile preview. */
+export function profileSnippetRestoreWarning(info: SnippetCountInfo): string {
+  if (!info.snippetsIncluded) return '';
+  const count = info.snippetCount ?? 0;
+  if (count === 0) return 'Restoring removes your current custom CSS snippets; this profile contains none.';
+  return `Restoring replaces your current custom CSS snippets with the ${customCssSnippetCount(count)} from this profile, keeping each on/off state.`;
+}
+
 export function renderBackupList(): void {
   if (!state.backups.length) {
     backupListEl.replaceChildren(
@@ -82,6 +112,7 @@ export function renderBackupList(): void {
         ? `${info.collections.length} collection${info.collections.length === 1 ? '' : 's'}`
         : 'no collections';
       const themes = backupThemeCountLabel(info);
+      const snippets = backupSnippetCountLabel(info);
       return h(
         'div',
         { class: 'backupItem' },
@@ -91,7 +122,7 @@ export function renderBackupList(): void {
           h('div', { class: 'linkPreviewTitle', text: `${backupKindLabel(info)} · ${backupDate(info)}` }),
           h('div', {
             class: 'linkPreviewMeta',
-            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${themes}${missing}`,
+            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${themes}${snippets}${missing}`,
           }),
         ),
         h('button', {
@@ -124,6 +155,7 @@ export function confirmBackupRestore(info: BackupInfo): void {
   const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': 'Restore backup' });
   const title = h('h2', { text: 'Restore this backup?' });
   const themeNote = backupThemeRestoreNote(info);
+  const snippetNote = backupSnippetRestoreNote(info);
   const body = h('p', {
     text:
       (info.kind === 'auto'
@@ -132,7 +164,7 @@ export function confirmBackupRestore(info: BackupInfo): void {
           )}. Cover art comes along. A fresh safety copy is written first.`
         : `This replaces your current library, collections and settings with the safety copy from ${backupDate(
             info,
-          )}. A fresh safety copy is written first.`) + themeNote,
+          )}. A fresh safety copy is written first.`) + themeNote + snippetNote,
   });
   const actions = h('div', { class: 'confirmActions' });
   const cancel = h('button', { class: 'btn ghost', text: 'Cancel' });
@@ -359,6 +391,17 @@ export function renderProfilePanel(): void {
       `${info.skippedThemes.length} custom theme${
         info.skippedThemes.length === 1 ? ' could' : 's could'
       } not be read and will be skipped. If the active theme is missing, Sidetone uses Dark.`,
+    );
+  }
+  if (info.snippetsIncluded) {
+    addProfileWarning(profileSnippetRestoreWarning(info));
+  }
+  const skippedSnippets = info.skippedSnippets ?? [];
+  if (skippedSnippets.length) {
+    addProfileWarning(
+      `${skippedSnippets.length} custom CSS snippet${
+        skippedSnippets.length === 1 ? ' could' : 's could'
+      } not be read and will be skipped.`,
     );
   }
   if (info.themeLimitWarning) {

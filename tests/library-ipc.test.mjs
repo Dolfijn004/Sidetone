@@ -101,11 +101,13 @@ const { autoBackupTime, createAutoBackupRunner } = require('../dist/electron/aut
 const { registerLibraryIpc } = require('../dist/electron/ipc-library.js');
 const { registerRecordIpc } = require('../dist/electron/ipc-record.js');
 const { createThemeService } = require('../dist/electron/theme-service.js');
+const { createThemeCssStore } = require('../dist/electron/theme-css.js');
 
 let failNextPersist = false;
 let themeIsAvailableForTest = () => false;
 let themeBackgroundForTest = null;
 let themeServiceForTest = null;
+let themeCssStoreForTest = null;
 let trayShouldThrow = false;
 async function persist() {
   if (failNextPersist) {
@@ -135,6 +137,7 @@ registerLibraryIpc({
   themeBackground: (themeId) =>
     themeBackgroundForTest ? themeBackgroundForTest(themeId) : themeId === 'light' ? '#f3f5fa' : '#0b0d12',
   getThemeService: () => themeServiceForTest,
+  getThemeCssStore: () => themeCssStoreForTest,
   enqueueTheme: (task) => Promise.resolve().then(task),
 });
 registerRecordIpc({ persist });
@@ -159,6 +162,7 @@ function freshData() {
   themeIsAvailableForTest = () => false;
   themeBackgroundForTest = null;
   themeServiceForTest = null;
+  themeCssStoreForTest = null;
   trayShouldThrow = false;
   saveDialogResult = { canceled: true };
   openDialogResult = { canceled: true, filePaths: [] };
@@ -1424,6 +1428,151 @@ test('collection colours are saved, synchronized, carried by packs and profiles 
     assert.deepEqual(restored.library.collectionColors, { Restored: '#ff00aa' });
     assert.equal(restored.library.sounds[0].color, '#00ff88');
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('profile export, safety backup and restore carry custom CSS snippets with their off state', async () => {
+  const root = freshData();
+  try {
+    setWin({ setBackgroundColor() {} });
+    const service = await useThemeService();
+    const cssStore = createThemeCssStore({ userData });
+    themeCssStoreForTest = cssStore;
+    await service.saveTheme('user-sunset', profileThemeDoc());
+    await invoke('sounds:importBuffers', [{ name: 'Horn.wav', data: new Uint8Array([1, 2, 3]) }]);
+    await invoke('library:patchSettings', { ...defaultSettings(), themeId: 'user-sunset' });
+    await cssStore.save({
+      themeId: 'user-sunset',
+      name: 'Sunset Glow',
+      css: ':root { --accent: #e0a84f; }',
+    });
+    await cssStore.setEnabled({ themeId: 'user-sunset', file: 'sunset-glow.css', enabled: false });
+    await cssStore.save({
+      themeId: 'dark',
+      name: 'Dark On',
+      css: ':root { --accent: #00a86b; }',
+    });
+
+    const exported = path.join(documents, 'css profile.sbprofile');
+    saveDialogResult = { canceled: false, filePath: exported };
+    await invoke('profile:export');
+    const parsed = parseProfile(fs.readFileSync(exported));
+    assert.equal(parsed.snippetsPresent, true);
+    openDialogResult = { canceled: false, filePaths: [exported] };
+    const inspected = await invoke('profile:inspect');
+    assert.equal(inspected.snippetsIncluded, true);
+    assert.equal(inspected.snippetCount, 2);
+    assert.deepEqual(inspected.skippedSnippets, []);
+    assert.deepEqual(
+      parsed.snippets.map((snippet) => ({ file: snippet.file, enabled: snippet.enabled })),
+      [
+        { file: 'dark-on.css', enabled: true },
+        { file: 'sunset-glow.css', enabled: false },
+      ],
+    );
+
+    // Change the live snippets before restoring the profile.
+    await cssStore.remove({ themeId: 'dark', file: 'dark-on.css' });
+    await cssStore.setEnabled({ themeId: 'user-sunset', file: 'sunset-glow.css', enabled: true });
+    const restored = await invoke('profile:restore', { path: exported });
+    assert.equal(restored.restored, 1);
+    const themeDir = path.join(userData, 'themes');
+    assert.match(fs.readFileSync(path.join(themeDir, 'sunset-glow.css'), 'utf8'), /"enabled":false/);
+    assert.equal(fs.existsSync(path.join(themeDir, 'dark-on.css')), true);
+    const fresh = createThemeCssStore({ userData });
+    assert.equal((await fresh.load('user-sunset', 'sunset-glow.css')).enabled, false);
+    assert.equal(await fresh.activeCss('user-sunset'), null);
+    assert.equal(await fresh.activeCss('dark'), ':root { --accent: #00a86b; }');
+
+    const safety = JSON.parse(fs.readFileSync(path.join(restored.backupPath, 'snippets.json'), 'utf8'));
+    assert.deepEqual(
+      safety.map((snippet) => ({ file: snippet.file, enabled: snippet.enabled })),
+      [{ file: 'sunset-glow.css', enabled: true }],
+      'the safety backup keeps the snippets that were live before the restore',
+    );
+  } finally {
+    themeCssStoreForTest = null;
+    await themeServiceForTest?.stop().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('a profile with snippets but no themes field replaces snippets and keeps current themes', async () => {
+  const root = freshData();
+  try {
+    setWin({ setBackgroundColor() {} });
+    const service = await useThemeService();
+    const cssStore = createThemeCssStore({ userData });
+    themeCssStoreForTest = cssStore;
+    await service.saveTheme('user-local', profileThemeDoc({ name: 'Local' }));
+    await cssStore.save({ themeId: 'dark', name: 'Live', css: ':root { --accent: #ff0000; }' });
+    const manifest = profileManifest({
+      snippets: [
+        {
+          file: 'dark-amber.css',
+          name: 'Dark Amber',
+          themeId: 'dark',
+          enabled: false,
+          css: ':root { --accent: #e0a84f; }',
+        },
+      ],
+    });
+    delete manifest.themes;
+    const profile = createProfile(manifest, new Map([['restored.wav', Buffer.from([1, 4, 7])]]));
+    const profilePath = path.join(documents, 'snippets-only.sbprofile');
+    await fsp.writeFile(profilePath, profile);
+    const restored = await invoke('profile:restore', { path: profilePath });
+    assert.equal(restored.restored, 1);
+    assert.equal(service.getTheme('user-local')?.name, 'Local', 'local custom themes stay in place');
+    const dir = path.join(userData, 'themes');
+    assert.equal(fs.existsSync(path.join(dir, 'dark-amber.css')), true);
+    assert.equal(fs.existsSync(path.join(dir, 'live.css')), false);
+    const fresh = createThemeCssStore({ userData });
+    assert.equal((await fresh.load('dark', 'dark-amber.css')).enabled, false);
+  } finally {
+    themeCssStoreForTest = null;
+    await themeServiceForTest?.stop().catch(() => {});
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('an automatic backup profile carries custom CSS snippets and their off state', async () => {
+  const root = freshData();
+  try {
+    const cssStore = createThemeCssStore({ userData });
+    themeCssStoreForTest = cssStore;
+    await cssStore.save({
+      themeId: 'dark',
+      name: 'Dark Amber',
+      css: ':root { --accent: #e0a84f; }',
+    });
+    await cssStore.setEnabled({ themeId: 'dark', file: 'dark-amber.css', enabled: false });
+    await invoke('sounds:importBuffers', [{ name: 'Horn.wav', data: new Uint8Array([1]) }]);
+    const logs = [];
+    const runner = createAutoBackupRunner(
+      {
+        getLibrary,
+        getDeck,
+        soundsDir,
+        coversDir,
+        autoBackupsDir,
+        getThemeService: () => themeServiceForTest,
+        getThemeCssStore: () => themeCssStoreForTest,
+        log: (line) => logs.push(line),
+      },
+      { now: () => new Date('2026-12-19T10:00:00.000Z') },
+    );
+    assert.equal(await runner.check(), 'created');
+    const file = fs.readdirSync(autoBackupsDir()).find((name) => autoBackupTime(name) !== null);
+    const parsed = parseProfile(fs.readFileSync(path.join(autoBackupsDir(), file)));
+    assert.equal(parsed.snippetsPresent, true);
+    assert.equal(parsed.snippets.length, 1);
+    assert.equal(parsed.snippets[0].file, 'dark-amber.css');
+    assert.equal(parsed.snippets[0].enabled, false);
+    assert.ok(logs.some((line) => line.includes('1 custom CSS snippets')));
+  } finally {
+    themeCssStoreForTest = null;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

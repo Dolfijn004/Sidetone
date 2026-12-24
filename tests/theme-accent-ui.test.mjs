@@ -82,6 +82,7 @@ function infoFor() {
     sourceName: source ? source.name : theme.sourceId,
     canReset: Boolean(original) && accent.toLowerCase() !== original.toLowerCase(),
     accentLocked: theme.accentLocked === true,
+    ...(theme.accentLockSource ? { accentLockSource: theme.accentLockSource } : {}),
   };
 }
 
@@ -424,4 +425,20 @@ test('card clicks are ignored while an accent save is in flight', async () => {
   } finally {
     window.api.setThemeAccent = originalSetAccent;
   }
+});
+
+test('accent controls show a custom CSS snippet hint when a snippet locks the accent', async () => {
+  reset();
+  themeData.get('dark').accentLocked = true;
+  themeData.get('dark').accentLockSource = 'snippet';
+  await themeUi.initThemeUi();
+  assert.equal(dom.get('themeAccent').disabled, true);
+  assert.equal(dom.get('btnThemeAccentReset').disabled, true);
+  assert.equal(
+    dom.get('themeAccentHint').textContent,
+    'Dark sets its accent in a custom CSS snippet, so it cannot be changed here.',
+  );
+  pick('#123456');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(calls.setAccent, [], 'a snippet-locked accent never calls setAccent');
 });

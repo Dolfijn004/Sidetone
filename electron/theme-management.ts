@@ -24,8 +24,12 @@ import {
 } from '../src/shared/theme-format.js';
 import {
   MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPETS,
+  isSnippetFileName,
   normalizeThemeCssText,
+  validateSnippetName,
   validateThemeCss,
+  type ThemeCssSnippetRecord,
 } from '../src/shared/theme-css.js';
 import {
   CORE_COLOR_TOKENS,
@@ -115,6 +119,95 @@ export type ProfileThemeRestore = {
   commit(): Promise<void>;
   rollback(): Promise<void>;
 };
+
+export type ParsedProfileSnippets = {
+  /** False for a profile made before custom CSS snippets travelled with profiles. */
+  present: boolean;
+  snippets: ThemeCssSnippetRecord[];
+  skipped: ProfileThemeIssue[];
+};
+
+/** Validate the optional custom CSS snippet list in a profile or backup. */
+export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
+  if (raw === undefined) return { present: false, snippets: [], skipped: [] };
+  if (!Array.isArray(raw)) {
+    return {
+      present: true,
+      snippets: [],
+      skipped: [{ id: '', name: 'snippets', reason: 'the snippets list is not an array' }],
+    };
+  }
+  const snippets: ThemeCssSnippetRecord[] = [];
+  const skipped: ProfileThemeIssue[] = [];
+  const seenFiles = new Set<string>();
+  const seenNames = new Set<string>();
+  const perTheme = new Map<string, number>();
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      skipped.push({ id: '', name: 'snippet', reason: 'not a snippet object' });
+      continue;
+    }
+    const record = entry as Record<string, unknown>;
+    const file = typeof record.file === 'string' ? record.file.trim() : '';
+    const label = typeof record.name === 'string' && record.name.trim() ? record.name.trim() : file || 'snippet';
+    if (!isSnippetFileName(file)) {
+      skipped.push({ id: file, name: label, reason: 'invalid snippet file name' });
+      continue;
+    }
+    const themeId = typeof record.themeId === 'string' ? record.themeId.trim() : '';
+    if (!themeId || (resolveThemeId(themeId) === null && !isUserThemeId(themeId))) {
+      skipped.push({ id: file, name: label, reason: 'invalid theme id' });
+      continue;
+    }
+    const fileKey = file.toLowerCase();
+    if (seenFiles.has(fileKey)) {
+      skipped.push({ id: file, name: label, reason: 'duplicate snippet file name' });
+      continue;
+    }
+    let name: string;
+    try {
+      name = validateSnippetName(record.name);
+    } catch (err) {
+      skipped.push({ id: file, name: label, reason: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
+    const nameKey = `${themeId}\u0000${name.toLowerCase()}`;
+    if (seenNames.has(nameKey)) {
+      skipped.push({ id: file, name, reason: 'duplicate snippet name for this theme' });
+      continue;
+    }
+    if (record.enabled !== undefined && typeof record.enabled !== 'boolean') {
+      skipped.push({ id: file, name, reason: 'snippet on/off state is not valid' });
+      continue;
+    }
+    if (typeof record.css !== 'string') {
+      skipped.push({ id: file, name, reason: 'snippet CSS is not text' });
+      continue;
+    }
+    let css: string;
+    try {
+      validateThemeCss(record.css);
+      css = normalizeThemeCssText(record.css);
+    } catch (err) {
+      skipped.push({ id: file, name, reason: err instanceof Error ? err.message : String(err) });
+      continue;
+    }
+    if (Buffer.byteLength(css, 'utf8') > MAX_THEME_CSS_BYTES) {
+      skipped.push({ id: file, name, reason: 'snippet CSS is too large' });
+      continue;
+    }
+    const count = perTheme.get(themeId) ?? 0;
+    if (count >= MAX_THEME_CSS_SNIPPETS) {
+      skipped.push({ id: file, name, reason: 'too many snippets for this theme' });
+      continue;
+    }
+    seenFiles.add(fileKey);
+    seenNames.add(nameKey);
+    perTheme.set(themeId, count + 1);
+    snippets.push({ file, name, themeId, enabled: record.enabled !== false, css });
+  }
+  return { present: true, snippets, skipped };
+}
 
 /** Validate the optional themes list in a profile without failing the profile. */
 export function parseProfileThemes(raw: unknown): ParsedProfileThemes {
@@ -218,10 +311,19 @@ export async function snapshotThemesForProfile(service: ThemeService | null): Pr
   return service.snapshotThemes();
 }
 
+/** Snapshot stored custom CSS snippets, including off snippets, for profiles and backups. */
+export async function snapshotSnippetsForProfile(
+  store: { snapshotAll(): Promise<ThemeCssSnippetRecord[]> } | null | undefined,
+): Promise<ThemeCssSnippetRecord[]> {
+  if (!store) return [];
+  return store.snapshotAll();
+}
+
 /** Replace all custom themes with the profile set, with English limit messages. */
 export async function restoreProfileThemes(
   service: ThemeService | null,
   entries: ThemeDocumentRecord[],
+  snippets?: ThemeCssSnippetRecord[],
 ): Promise<ProfileThemeRestore> {
   if (!service) {
     throw new ThemeManagementError(
@@ -230,7 +332,7 @@ export async function restoreProfileThemes(
     );
   }
   try {
-    const result = await service.replaceThemes(entries);
+    const result = await service.replaceThemes(entries, snippets);
     return { count: result.count, commit: result.swap.commit, rollback: result.swap.rollback };
   } catch (err) {
     if (err instanceof ThemeServiceError) {

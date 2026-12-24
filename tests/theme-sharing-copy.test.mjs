@@ -132,3 +132,31 @@ test('backup list, restore confirmation and profile preview show correct English
     /2 custom themes could not be read and will be skipped\./,
   );
 });
+
+test('backup and profile snippet copy covers old, empty, one and many snippets', () => {
+  assert.equal(sharing.backupSnippetCountLabel({ snippetsIncluded: false, snippetCount: 0 }), '');
+  assert.equal(sharing.backupSnippetCountLabel({ snippetsIncluded: true, snippetCount: 0 }), ' · no custom CSS snippets');
+  assert.equal(sharing.backupSnippetCountLabel({ snippetsIncluded: true, snippetCount: 1 }), ' · 1 custom CSS snippet');
+  assert.equal(sharing.backupSnippetCountLabel({ snippetsIncluded: true, snippetCount: 2 }), ' · 2 custom CSS snippets');
+  assert.equal(
+    sharing.backupSnippetRestoreNote({ snippetsIncluded: false, snippetCount: 0 }),
+    ' This backup contains no custom CSS snippets; your current custom CSS snippets stay in place.',
+  );
+  assert.equal(
+    sharing.backupSnippetRestoreNote({ snippetsIncluded: true, snippetCount: 0 }),
+    ' Restoring removes your current custom CSS snippets; this backup contains none.',
+  );
+  assert.equal(
+    sharing.backupSnippetRestoreNote({ snippetsIncluded: true, snippetCount: 1 }),
+    ' Restoring replaces your current custom CSS snippets with the 1 custom CSS snippet from this backup, keeping each on/off state.',
+  );
+  assert.equal(sharing.profileSnippetRestoreWarning({ snippetsIncluded: false, snippetCount: 0 }), '');
+  assert.equal(
+    sharing.profileSnippetRestoreWarning({ snippetsIncluded: true, snippetCount: 0 }),
+    'Restoring removes your current custom CSS snippets; this profile contains none.',
+  );
+  assert.equal(
+    sharing.profileSnippetRestoreWarning({ snippetsIncluded: true, snippetCount: 3 }),
+    'Restoring replaces your current custom CSS snippets with the 3 custom CSS snippets from this profile, keeping each on/off state.',
+  );
+});

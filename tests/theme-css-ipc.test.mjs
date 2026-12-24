@@ -157,7 +157,7 @@ async function setup() {
   };
 }
 
-test('preload exposes the five custom CSS methods on their IPC channels', async () => {
+test('preload exposes the custom CSS methods on their IPC channels', async () => {
   assert.ok(exposed.api, 'api exposed');
   const list = await exposed.api.listThemeCss('dark');
   assert.equal(list.channel, 'themes:cssList');
@@ -167,9 +167,11 @@ test('preload exposes the five custom CSS methods on their IPC channels', async 
   assert.equal(save.channel, 'themes:cssSave');
   const rename = await exposed.api.renameThemeCss({ themeId: 'dark', file: 'neon.css', name: 'Glow' });
   assert.equal(rename.channel, 'themes:cssRename');
+  const toggle = await exposed.api.setThemeCssEnabled({ themeId: 'dark', file: 'neon.css', enabled: false });
+  assert.equal(toggle.channel, 'themes:cssSetEnabled');
   const del = await exposed.api.deleteThemeCss({ themeId: 'dark', file: 'neon.css' });
   assert.equal(del.channel, 'themes:cssDelete');
-  assert.equal(invoked.length, 5);
+  assert.equal(invoked.length, 6);
   invoked.length = 0;
 });
 
@@ -183,12 +185,29 @@ test('CSS IPC lists, saves, loads, renames and deletes loose snippet files', asy
   assert.equal(fs.existsSync(path.join(env.dir, 'user-sunset.sbtheme')), true);
 
   const listed = await env.invoke('themes:cssList', 'user-sunset');
-  assert.deepEqual(listed.snippets, [{ file: 'neon.css', name: 'Neon', themeId: 'user-sunset' }]);
+  assert.deepEqual(listed.snippets, [
+    { file: 'neon.css', name: 'Neon', themeId: 'user-sunset', enabled: true },
+  ]);
   assert.equal(listed.activeFile, 'neon.css');
   assert.equal((await env.invoke('themes:cssList', 'dark')).snippets.length, 0);
   const loaded = await env.invoke('themes:cssLoad', 'user-sunset', 'neon.css');
   assert.equal(loaded.css, css);
   assert.equal(loaded.name, 'Neon');
+
+  const turnedOff = await env.invoke('themes:cssSetEnabled', {
+    themeId: 'user-sunset',
+    file: 'neon.css',
+    enabled: false,
+  });
+  assert.equal(turnedOff.enabled, false);
+  assert.equal(turnedOff.css, css, 'turning off keeps the CSS text');
+  assert.equal((await env.invoke('themes:cssList', 'user-sunset')).snippets[0].enabled, false);
+  const turnedOn = await env.invoke('themes:cssSetEnabled', {
+    themeId: 'user-sunset',
+    file: 'neon.css',
+    enabled: true,
+  });
+  assert.equal(turnedOn.enabled, true);
 
   const renamed = await env.invoke('themes:cssRename', { themeId: 'user-sunset', file: 'neon.css', name: 'Warm Glow' });
   assert.equal(renamed.file, 'warm-glow.css');
