@@ -77,18 +77,18 @@ Sidetone runs on **Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Fed
 <a id="screenshots"></a>
 ## 📸 Screenshots
 
-All screenshots come from the app in this repository. The Deck screenshots are from version 1.0.17; the Linux screenshots are from version 1.0.6.
+All screenshots come from version 1.3.0 of the app. The window looks the same on Windows and Linux.
 
-![The Deck page on an Ajazz AKP03E, with the bar on the side keys](docs/deck/deck-lumen-ajazz.jpg)
+![The Deck page on an Ajazz AKP03E, with the bar on the side keys](docs/screenshots/deck-ajazz.png)
 
-| Deck · key palette with search on an Ajazz AKP03E | Linux · import from a Spotify link |
+| Deck · key palette with search on an Ajazz AKP03E | Sounds · import from a Spotify link |
 | --- | --- |
-| ![The key palette open with a search typed](docs/deck/deck-lumen-menu.jpg) | ![The Sounds page on Ubuntu with the Import from link panel open](docs/linux-screenshots/linux-ubuntu-spotify.png) |
+| ![The key palette open with a search typed](docs/screenshots/deck-palette.png) | ![The Sounds page with the Import from link panel open](docs/screenshots/sounds-link.png) |
 
 <p align="center">
-  <img src="docs/deck/deck-lumen-6.jpg" alt="Six keys on an Elgato Mini, two bar keys and no Back" width="70%" />
+  <img src="docs/screenshots/deck-mini.png" alt="Six keys on an Elgato Mini, two bar keys and no Back" width="70%" />
   <br />
-  <sub>Elgato Stream Deck Mini (6 keys): two bar keys, no Back, and the Undo line under the board.</sub>
+  <sub>Elgato Stream Deck Mini (6 keys): two bar keys, no Back, and the rest for sounds.</sub>
 </p>
 
 ---
@@ -267,7 +267,7 @@ A page turn slides the board 16 px and fades it over about 190 ms. Nothing else 
 
 The colours and the fonts are the app's own, lifted into named tokens at the top of `styles.css` (`--deck-stage`, `--deck-tile`, `--deck-nav`, `--deck-folder` and so on), so the Deck section cannot drift from the rest of the window. The canvas that draws a real deck's keys is unchanged: what the window shows, the hardware shows too.
 
-![Fifteen keys on an Elgato MK.2, the bar at the end of the last row](docs/deck/deck-lumen-15.jpg)
+![Fifteen keys on an Elgato MK.2, the bar at the end of the last row](docs/screenshots/deck-mk2.png)
 
 <a id="undo"></a>
 ### Undo
@@ -282,7 +282,7 @@ The list lives in memory beside `deck.json` and is not written into it. It there
 
 A normal pick of a sound or a folder is not an undo step. Only the five actions above are. `deck.json` keeps its version and the profile format does not change.
 
-![The line after deleting a page, with Undo](docs/deck/deck-lumen-undo.jpg)
+![The line after deleting a page, with Undo](docs/screenshots/deck-undo.png)
 
 <details>
 <summary><strong>🧱 Add a deck model</strong></summary>
