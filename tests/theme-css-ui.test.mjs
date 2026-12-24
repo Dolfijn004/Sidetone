@@ -107,7 +107,7 @@ function setTextarea(value) {
 
 async function cleanDraftForReset() {
   const dirty = dom.get('themeCssDirty');
-  if (!dirty || dirty.hidden || dom.get('themeChoices').children.length === 0) {
+  if (!dirty || dirty.hidden || dom.get('themePanelChoices').children.length === 0) {
     // Close any stray dialog from a failed assertion state.
     for (const id of ['themeCssUnsavedDialog', 'themeCssNameDialog', 'themeCssDeleteDialog']) {
       const dialog = dom.get(id);
@@ -116,7 +116,7 @@ async function cleanDraftForReset() {
     return;
   }
   const target = activeId === 'dark' ? 'light' : 'dark';
-  themeCard('themeChoices', target)?.click();
+  themeCard('themePanelChoices', target)?.click();
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt before reset');
   dom.get('btnThemeCssUnsavedDiscard').click();
   await waitFor(
@@ -137,7 +137,7 @@ async function reset({ active = 'dark', seed } = {}) {
     ...core.state.lib,
     settings: { ...core.state.lib.settings, themeId: active },
   };
-  dom.get('themeChoices').replaceChildren();
+  dom.get('themePanelChoices').replaceChildren();
   core.toastsEl.replaceChildren();
   dom.get('themeCssStatus').textContent = '';
   dom.get('themeCssStatus').classList.remove('bad');
@@ -184,13 +184,13 @@ test('Custom CSS applies on top of the theme tokens and follows theme switches',
     );
   }
 
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(() => activeId === 'light' && appliedCss() === CSS_B, 'Light snippet applies');
   assert.equal(dom.get('themeCssFor').textContent, 'For Light');
   assert.equal(dom.get('themeCssText').value, CSS_B);
   assert.equal(dom.get('themeCssSnippet').value, 'daylight.css');
 
-  themeCard('themeChoices', 'user-sunset').click();
+  themeCard('themePanelChoices', 'user-sunset').click();
   await waitFor(() => activeId === 'user-sunset' && appliedCss() === '', 'custom layer disappears without a snippet');
   assert.equal(dom.get('themeCssText').value, '');
   assert.equal(dom.get('themeCssSnippet').children.length, 0);
@@ -199,7 +199,7 @@ test('Custom CSS applies on top of the theme tokens and follows theme switches',
   assert.equal(dom.get('btnThemeCssDelete').disabled, true);
   assert.equal(dom.get('themeCssFor').textContent, 'For Sunset');
 
-  themeCard('themeChoices', 'dark').click();
+  themeCard('themePanelChoices', 'dark').click();
   await waitFor(() => activeId === 'dark' && appliedCss() === CSS_A, 'Dark snippet returns');
   assert.equal(dom.get('themeCssText').value, CSS_A);
   assert.equal(dom.get('themeCssSnippet').value, 'neon.css');
@@ -287,9 +287,9 @@ test('save validates CSS, keeps the existing snippet on errors, and saves copies
   // Rename the file outside Sidetone, reload the theme and save again: the
   // display name must still come from the snippet metadata.
   await fsp.rename(path.join(root, 'themes', 'mint-glow.css'), path.join(root, 'themes', 'hand-edited.css'));
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(() => activeId === 'light' && appliedCss() === '', 'switch to Light');
-  themeCard('themeChoices', 'dark').click();
+  themeCard('themePanelChoices', 'dark').click();
   await waitFor(
     () => activeId === 'dark' && dom.get('themeCssSnippet').value === 'hand-edited.css',
     'reload dark after external rename',
@@ -322,7 +322,7 @@ test('unsaved CSS asks Save, Discard or Cancel before loading another snippet or
 
   const draft = ':root { --accent: #ffffff; }';
   setTextarea(draft);
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'theme switch prompt');
   assert.equal(activeId, 'dark');
   assert.match(dom.get('themeCssUnsavedText').textContent, /Neon/);
@@ -333,21 +333,21 @@ test('unsaved CSS asks Save, Discard or Cancel before loading another snippet or
   await waitFor(() => appliedCss() === draft, 'Cancel keeps the live preview');
   assert.equal(dom.get('themeCssDirty').hidden, false);
 
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'theme switch prompt again');
   dom.get('btnThemeCssUnsavedDiscard').click();
   await waitFor(() => activeId === 'light' && appliedCss() === ':root { --accent: #0088ff; }', 'Discard switches theme');
   assert.equal(dom.get('themeCssDirty').hidden, true);
-  themeCard('themeChoices', 'dark').click();
+  themeCard('themePanelChoices', 'dark').click();
   await waitFor(() => activeId === 'dark' && dom.get('themeCssText').value === CSS_A, 'discarded draft was not saved');
 
   setTextarea(CSS_SAVE);
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'save-before-switch prompt');
   dom.get('btnThemeCssUnsavedSave').click();
   await waitFor(() => activeId === 'light' && dom.get('themeCssUnsavedDialog').open === false, 'Save then switch');
   assert.equal((await store.load('dark', 'neon.css')).css, CSS_SAVE);
-  themeCard('themeChoices', 'dark').click();
+  themeCard('themePanelChoices', 'dark').click();
   await waitFor(() => activeId === 'dark' && appliedCss() === CSS_SAVE, 'saved CSS loads after switch back');
 
   // Switching the snippet picker while the textarea is dirty.
@@ -377,7 +377,7 @@ test('Save on a new unsaved snippet uses the snippet name field before switching
   const freshCss = ':root { --accent: #445566; }';
   setTextarea(freshCss);
   assert.equal(dom.get('themeCssDirty').hidden, false);
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'new draft prompt');
   dom.get('themeCssSnippetName').value = 'Fresh';
   dom.get('btnThemeCssUnsavedSave').click();
@@ -388,7 +388,7 @@ test('Save on a new unsaved snippet uses the snippet name field before switching
   const saved = await store.load('dark', 'fresh.css');
   assert.equal(saved.name, 'Fresh');
   assert.equal(saved.css, freshCss);
-  themeCard('themeChoices', 'dark').click();
+  themeCard('themePanelChoices', 'dark').click();
   await waitFor(() => activeId === 'dark' && appliedCss() === freshCss, 'new snippet loads on Dark');
   assert.equal(dom.get('themeCssSnippet').value, 'fresh.css');
 });
@@ -420,7 +420,7 @@ test('invalid CSS on disk is rejected on load without replacing working CSS and 
   const lightPath = path.join(root, 'themes', 'daylight.css');
   const invalidLight = serializeThemeCssFile('Daylight', 'light', '@import "evil.css";');
   await fsp.writeFile(lightPath, invalidLight);
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(
     () => activeId === 'light' && /Could not load custom CSS/.test(dom.get('themeCssStatus').textContent) && /Daylight/.test(dom.get('themeCssStatus').textContent),
     'light load rejected',
@@ -526,14 +526,14 @@ test('theme cards and accent controls wait while a custom CSS save is in flight'
   setTextarea(nextCss);
   dom.get('btnThemeCssSave').click();
   await started;
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.equal(activeId, 'dark', 'theme switch waits for the CSS save');
   assert.equal(appliedCss(), CSS_A, 'old snippet stays while saving');
   release();
   await waitFor(() => appliedCss() === nextCss && dom.get('themeCssDirty').hidden, 'save completes');
   assert.equal(activeId, 'dark');
-  themeCard('themeChoices', 'light').click();
+  themeCard('themePanelChoices', 'light').click();
   await waitFor(() => activeId === 'light' && dom.get('themeCssText').value === '', 'theme switch works after save');
 });
 
@@ -979,7 +979,7 @@ test('Use my CSS, Undo changes, Insert example and Save snippet work with the st
   assert.equal(dom.get('btnThemeCssUndo').disabled, true);
   assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
 
-  themeCard('themeChoices', 'user-sunset').click();
+  themeCard('themePanelChoices', 'user-sunset').click();
   await waitFor(() => activeId === 'user-sunset' && dom.get('themeCssText').value === '', 'Sunset draft');
   await new Promise((resolve) => setTimeout(resolve, 30));
   const box = dom.get('themeCssEnabled');

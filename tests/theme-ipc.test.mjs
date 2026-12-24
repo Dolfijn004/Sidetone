@@ -1021,6 +1021,7 @@ test('a custom CSS snippet drives the accent picker and locks accent changes whi
   assert.equal(locked.accentLocked, true);
   assert.equal(locked.accentLockSource, 'snippet');
   assert.equal(locked.canReset, false);
+  assert.match(locked.contrastWarning, /^Contrast warning: text on the accent colour has [\d.]+:1 contrast\./, 'a locked and unreadable accent sends the contrast warning');
   await assert.rejects(
     ipc.invoke('themes:setAccent', '#00a86b'),
     (err) =>
@@ -1039,6 +1040,7 @@ test('a custom CSS snippet drives the accent picker and locks accent changes whi
   assert.equal(unlocked.accent, '#6f4bf0', 'an off snippet no longer changes the picker');
   assert.equal(unlocked.accentLocked, false);
   assert.equal('accentLockSource' in unlocked, false);
+  assert.equal('contrastWarning' in unlocked, false, 'a readable accent sends no contrast warning');
 
   const payload = await ipc.invoke('themes:setAccent', '#00a86b');
   assert.equal(payload.id, 'user-dark-custom', 'the accent can be changed again while the snippet is off');
@@ -1062,9 +1064,11 @@ test('a custom CSS snippet drives the accent picker and locks accent changes whi
   assert.equal(preview.accent, '#112233', 'a valid live preview accent reaches the picker');
   assert.equal(preview.accentLocked, true);
   assert.equal(preview.accentLockSource, 'snippet');
+  assert.match(preview.contrastWarning, /^Contrast warning: text on the accent colour/, 'live preview updates the contrast warning');
   const previewFree = await ipc.invoke('themes:getAccent', ':root { --bg: #101820; }');
   assert.equal(previewFree.accent, '#00a86b', 'preview CSS without an accent falls back to the theme token');
   assert.equal(previewFree.accentLocked, false, 'preview CSS without an accent unlocks the picker');
+  assert.equal('contrastWarning' in previewFree, false, 'a readable preview accent sends no contrast warning');
   const savedAgain = await ipc.invoke('themes:getAccent');
   assert.equal(savedAgain.accent, '#e0a84f', 'without a preview the saved snippet still drives the picker');
   assert.equal(savedAgain.accentLocked, true);

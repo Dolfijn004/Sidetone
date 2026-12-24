@@ -362,7 +362,7 @@ export interface Api {
   initialTheme: { id: string; css: string };
   fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
-  /** Built-in and custom themes for Settings → Appearance. */
+  /** Built-in and custom themes for the Themes panel. */
   listThemes(): Promise<ThemeSummary[]>;
   /** The active theme id and token CSS, with fallback already applied. */
   getActiveTheme(): Promise<ThemePayload>;
@@ -380,7 +380,7 @@ export interface Api {
   exportTheme(themeId: string): Promise<ThemeExportResult | null>;
   /** Deletes a custom theme, falling back to Dark when it was active. */
   deleteTheme(themeId: string): Promise<ThemeDeleteResult>;
-  /** Loads the core colours and metadata for the Appearance theme editor. */
+  /** Loads the core colours and metadata for the theme editor. */
   getThemeEditor(themeId: string): Promise<ThemeEditorInfo>;
   /** Saves editor changes through the theme service and makes the result active. */
   saveThemeEditor(request: ThemeEditorSaveRequest): Promise<ThemeEditorSaveResult>;

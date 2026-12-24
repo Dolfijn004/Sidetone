@@ -1,4 +1,4 @@
-// Appearance accent picker: choosing an accent saves and applies a copy of the
+// Themes panel accent card: choosing an accent saves and applies a copy of the
 // active theme, reset returns to the original accent, and errors are clear.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -192,12 +192,14 @@ function reset({ selected = 'dark' } = {}) {
   };
   dom.document.documentElement.dataset.theme = '';
   dom.get('sidetone-theme-tokens').textContent = '';
-  dom.get('themeChoices').replaceChildren();
+  dom.get('themePanelChoices').replaceChildren();
   core.toastsEl.replaceChildren();
   dom.get('themeAccent').value = '';
   dom.get('themeAccent').disabled = false;
   dom.get('themeAccentValue').textContent = '';
   dom.get('themeAccentHint').textContent = '';
+  dom.get('themeAccentWarning').textContent = '';
+  dom.get('themeAccentWarning').hidden = true;
   dom.get('btnThemeAccentReset').disabled = true;
 }
 
@@ -210,7 +212,7 @@ async function waitFor(check, message = 'condition') {
 }
 
 function card(id) {
-  return dom.get('themeChoices').querySelector(`.themeChoice[data-theme-id="${id}"]`);
+  return dom.get('themePanelChoices').querySelector(`.themeChoice[data-theme-id="${id}"]`);
 }
 
 function pick(value) {
@@ -276,7 +278,7 @@ test('changing the accent again updates the same copy and reset restores the ori
   await waitFor(() => dom.get('sidetone-theme-tokens').textContent.includes('--accent: #ff8800;'), 'second accent applied');
   await waitFor(() => dom.get('themeAccentValue').textContent === '#FF8800', 'second accent value shown');
   assert.deepEqual(calls.setAccent, ['#00a86b', '#ff8800']);
-  const customCards = [...dom.get('themeChoices').querySelectorAll('.themeChoice')].filter((button) =>
+  const customCards = [...dom.get('themePanelChoices').querySelectorAll('.themeChoice')].filter((button) =>
     String(button.getAttribute('data-theme-id')).startsWith('user-dark-custom'),
   );
   assert.equal(customCards.length, 1, 'no duplicate copy card');
@@ -441,4 +443,28 @@ test('accent controls show a custom CSS snippet hint when a snippet locks the ac
   pick('#123456');
   await new Promise((resolve) => setTimeout(resolve, 25));
   assert.deepEqual(calls.setAccent, [], 'a snippet-locked accent never calls setAccent');
+});
+
+test('accent controls show the effective contrast warning and hide it when contrast is fine', async () => {
+  reset();
+  const original = window.api.getThemeAccent;
+  const warning = 'Contrast warning: text on the accent colour has 4.48:1 contrast. Aim for at least 4.5:1. You can still save.';
+  window.api.getThemeAccent = async () => ({
+    ...infoFor(),
+    accentLocked: true,
+    accentLockSource: 'snippet',
+    contrastWarning: warning,
+  });
+  try {
+    await themeUi.initThemeUi();
+    assert.equal(dom.get('themeAccentWarning').hidden, false);
+    assert.equal(dom.get('themeAccentWarning').textContent, warning);
+    window.api.getThemeAccent = original;
+    reset();
+    await themeUi.initThemeUi();
+    assert.equal(dom.get('themeAccentWarning').hidden, true);
+    assert.equal(dom.get('themeAccentWarning').textContent, '');
+  } finally {
+    window.api.getThemeAccent = original;
+  }
 });

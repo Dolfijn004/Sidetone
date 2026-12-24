@@ -24,9 +24,7 @@ built-in copies, custom in-place edits, English contrast warnings and snapshot
 rollback on cancel. Step 10 moves full theme management into a dedicated
 `Themes` panel in the sidebar, built like the extension panels: the full theme
 list, target picker, import, export, delete and `Edit theme` with the editor.
-Settings → Appearance keeps a compact quick theme choice and a `Manage themes`
-button that opens the panel. Both lists draw the same cards from one state and
-one renderer. Step 11 adds a Custom CSS block to the Themes panel: colour-only
+Step 11 adds a Custom CSS block to the Themes panel: colour-only
 snippets stored as loose `<name>.css` files in `userData/themes`, tied to one
 theme, with English validation errors, an unsaved-changes prompt and cleanup
 when a snippet or custom theme is deleted. Step 12 adds theme format version 2:
@@ -44,6 +42,11 @@ card swatches that include `theme.css` overrides. Step 14 makes the accent
 picker follow the enabled custom CSS snippet on the active theme, with the same
 lock as `theme.css`, and adds an on/off toggle per snippet whose state is kept
 in the snippet header and travels in profiles, backups and safety copies.
+Step 15 removes the redundant theme block from Settings → Appearance and moves
+the accent picker into the Themes panel: Appearance keeps one compact row with
+the active theme name and an `Open Themes panel` button, while the theme cards,
+management controls and accent picker live in the panel as cards in the same
+style.
 
 ## Fixed token rule
 
@@ -192,12 +195,12 @@ the app (16 core and 19 deck), 36 semantic colour tokens added in Step 1/2 and
 
 ## Built-in themes
 
-The Themes panel and the Settings → Appearance quick choice offer twelve fixed
-built-in themes: Dark (Default), Light and ten extra themes. The choice is
-stored as `settings.themeId` and never follows the operating system theme.
-Every built-in id below is reserved; custom user themes start with `user-` and
-appear after the built-in cards when they exist. With no custom themes, both
-lists show the twelve built-in cards and no empty section.
+The Themes panel offers twelve fixed built-in themes: Dark (Default), Light and
+ten extra themes. The choice is stored as `settings.themeId` and never follows
+the operating system theme. Every built-in id below is reserved; custom user
+themes start with `user-` and appear after the built-in cards when they exist.
+With no custom themes, the list shows the twelve built-in cards and no empty
+section.
 
 | Id | Name | Base | Description |
 | --- | --- | --- | --- |
@@ -239,8 +242,8 @@ theme has the full token set. The UI, IPC and theme service read `THEMES` and
    contrast (3:1) and light `--line` contrast (3:1);
    `tests/theme-accent.test.mjs` also derives accent copies for every built-in
    theme. Do not add a palette that fails these checks.
-4. View the new theme in the dev app in the Themes panel and in Settings →
-   Appearance, at normal size and at 125% scaling, before committing.
+4. View the new theme in the dev app in the Themes panel, at normal size and
+   at 125% scaling, before committing.
 
 Those two edits (the `ThemeId` union and one `EXTRA_THEME_SPECS` entry) are
 the only code changes needed for a regular core palette; the UI, IPC, theme
@@ -391,14 +394,14 @@ the restored theme immediately.
 
 ## Custom themes in the app
 
-The Themes panel and the Appearance quick choice show the built-in cards
-first, followed by the loaded custom themes sorted by name. Both hosts draw the
-same card component from one `themeSummaries` list and one active selection:
-name, description (or `Custom theme.` when a custom theme has none), a five
-colour swatch strip (`--bg`, `--surface`, `--accent`, `--ok`, `--text`), a
-selected check mark, `role="radio"` and arrow/Home/End keyboard navigation over
-the whole list. Choosing a card in either list applies the theme at once, saves
-it and redraws both lists so they never drift apart.
+The Themes panel shows the built-in cards first, followed by the loaded custom
+themes sorted by name. One card component draws the list from one
+`themeSummaries` list and one active selection: name, description (or `Custom
+theme.` when a custom theme has none), a five colour swatch strip (`--bg`,
+`--surface`, `--accent`, `--ok`, `--text`), a selected check mark,
+`role="radio"` and arrow/Home/End keyboard navigation over the whole list.
+Choosing a card applies the theme at once, saves it and redraws the list, and
+updates the active theme name in Settings → Appearance.
 
 The main-process resolver is `electron/theme-selection.ts`; the IPC handlers
 live in `electron/ipc-themes.ts` and follow the small existing invoke pattern.
@@ -409,7 +412,7 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:list` | `listThemes()` | Built-in and custom cards with `id`, `name`, `description`, `base`, `source` and `swatches`; no full token set. |
 | `themes:getActive` | `getActiveTheme()` | The resolved `{ id, css }` for the active selection, including fallback. |
 | `themes:setActive` | `setActiveTheme(themeId)` | Validates the id, saves `settings.themeId` through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
-| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName`, `canReset` and `accentLocked` (plus `accentLockSource: \"snippet\"` when an enabled custom CSS snippet holds the lock). |
+| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName`, `canReset` and `accentLocked` (plus `accentLockSource: \"snippet\"` when an enabled custom CSS snippet holds the lock, and `contrastWarning` when the effective tokens fail the text-on-accent contrast check). |
 | `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
 | `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
 | `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with clear English messages. |
@@ -434,14 +437,15 @@ unknown theme id ... in settings; using Default (dark)` log line, both on
 reading the active theme and when choosing it. `themes:setActive` saves before
 it updates the window and rolls the in-memory choice back when the write fails.
 The app keeps starting and the renderer shows Dark as the selected card.
-Import, export, delete and the theme editor are available from the Themes
-panel; Appearance keeps only the compact theme choice, the accent picker and
-the `Manage themes` button. Pads and collections can also carry optional own
-colours (Step 13).
+Import, export, delete, the accent picker and the theme editor are available
+from the Themes panel. Settings → Appearance keeps only one compact row with
+the active theme name (`appearanceThemeName`) and an `Open Themes panel` button
+(`btnOpenThemesPanel`); Window & startup, Shortcuts and About stay below it.
+Pads and collections can also carry optional own colours (Step 13).
 
 ## Accent picker and accent copies
 
-An accent belongs to a theme, so the accent picker in Settings → Appearance
+An accent belongs to a theme, so the accent picker card in the Themes panel
 never edits a built-in theme or an imported custom theme in place. Choosing an
 accent while an original theme is active creates a copy with a `user-...` id,
 the original's tokens and a unique name such as `Midnight custom` (or
@@ -491,7 +495,11 @@ so it neither changes the shown accent nor locks the picker. A folder theme
 whose `theme.css` leaves the accent tokens alone derives accent copies from its
 effective colours and copies `theme.css` into the new copy. The editor contrast
 warning checks the effective colours, including `theme.css` after the draft
-tokens.
+tokens. `themes:getAccent` also compares the effective text and accent colours
+with `themeContrastWarning()`: when text on the accent is below 4.5:1 it sends
+an optional English `contrastWarning`, which the panel shows in
+`themeAccentWarning` below the hint. It is a warning only; the controls stay
+usable unless the accent is locked by CSS.
 
 The native colour picker commits on `change` (when the picker closes), so it
 does not write while a colour is still being dragged. Pads keep their own optional local
@@ -499,59 +507,73 @@ does not write while a colour is still being dragged. Pads keep their own option
 theme accent drives the app chrome, buttons, focus rings, active selections,
 drop highlight and the on-screen deck navigation and focus tokens.
 
-## Themes panel and Appearance quick choice (Step 10)
+## Themes panel and compact Appearance row (Steps 10 and 15)
 
 The sidebar has its own `Themes` item (`navThemes`, order: Sounds, Deck, Themes,
 Audio routing, Extensions, Settings). It opens the full-page `themesView` panel
 with the same header structure as extension panels (`pageHead`, title, short
 English summary), its own close button (`btnThemesPanelClose`, title and
-`aria-label` `Close themes`) and `themePanelChoices` as the full card list.
-The management card below the list holds the target picker (`themeManageTarget`),
-`Edit theme`, `Import theme`, `Export theme`, `Delete theme` and the status line.
-No management control remains in Settings → Appearance.
+`aria-label` `Close themes`) and `themePanelChoices` as the only card list.
+Below the list are three cards in the standard card style: the management card
+(`themeManageTarget`, `Edit theme`, `Import theme`, `Export theme`,
+`Delete theme`, status line), the accent card (`themePanelAccent` with
+`themeAccent`, `themeAccentValue`, `btnThemeAccentReset`, `themeAccentHint` and
+`themeAccentWarning`) and the Custom CSS card. The accent card sits between
+Manage themes and Custom CSS so the panel reads top to bottom as choose theme,
+manage themes, adjust accent, edit custom CSS. It has the same snippet and
+`theme.css` lock rules (`ACCENT_LOCKED_BY_CSS`), `user-...` copy on built-in
+themes, reset to the original accent, optional contrast warning and live
+preview as before; `theme-effective.ts` remains the only source for effective
+colours.
 
-Settings → Appearance keeps the compact `themeChoices` list (`themeQuickChoices`,
-fixed height 168 px, scrollable), the accent picker and a `Manage themes`
-button (`btnManageThemes`) that opens the panel. `src/renderer-theme.ts` draws
-one card component through `drawThemeCard` into both hosts (`themeChoices` and
-`themePanelChoices`) and uses one selection function and one keyboard handler
-for both; `visibleThemeHostId()` in `src/renderer-theme-manage.ts` picks the list
-that belongs to the current view for focus and reveal. There is no separate
-state, copy or management path for the panel.
+Settings → Appearance no longer has the theme card list, `Manage themes`
+button or accent picker. It starts with one compact row: the `Appearance`
+heading, the active theme name (`appearanceThemeName`) and an
+`Open Themes panel` button (`btnOpenThemesPanel`) that opens the panel in the
+sidebar. Window & startup, Shortcuts and About stay below it. The old
+`themeChoices`, `themeQuickChoices`, `themeQuickFoot` CSS, `.accentPicker` CSS
+and `visibleThemeHostId()` host switching are removed.
+`src/renderer-theme.ts` draws the cards through `drawThemeCard` into
+`themePanelChoices` only, uses one selection function and one keyboard handler,
+and updates `appearanceThemeName` after every draw and when Settings opens
+(`viewHooks.settings`). There is no duplicate list, state or render path.
 
 - **Opening and closing:** `openThemesPanel()` stores the previous view and
   opener, then switches to `themes`. Opening from the sidebar keeps focus on
-  `navThemes`, like extension panels; opening from `Manage themes` moves focus
-  to the active card in the panel (fallback: the close button). Escape or the
-  close button calls `closeThemesPanel()`, which restores the previous view and
-  the opener if it is still usable and falls back to `navThemes` otherwise.
+  `navThemes`, like extension panels; opening from `Open Themes panel` moves
+  focus to the active card in the panel (fallback: the close button). Escape or
+  the close button calls `closeThemesPanel()`, which restores the previous view
+  and the opener if it is still usable and falls back to `navThemes` otherwise.
   When the theme editor is opening, open or saving, or the delete confirmation
   or a Custom CSS dialog is open, the panel stays open and the dialog handles
-  Escape first. The global capture-phase
-  Escape handler in `src/renderer.ts` returns early in the `themes` view so it
-  never calls `stopAll` by accident.
-- **Focus and keyboard:** Enter or Space on `navThemes` opens the panel; Tab
-  reaches the cards, the management card and the close button. Arrow keys,
-  Home and End move through the cards in whichever list is focused and keep
-  focus inside that list after the redraw. Cancel, Escape and Save in the editor
-  return focus to the selected card in the visible host. After delete, focus
-  returns to the new active card in the panel; import and export restore focus
-  to their button after the action finishes.
-- **Scrolling and small windows:** both lists scroll. The active card is
-  brought into view with `scrollIntoView({ block: 'nearest' })` after drawing,
-  when Settings opens (`viewHooks.settings`) and when the panel opens
-  (`viewHooks.themes`), so a long list never hides the active theme. The panel
-  body is a flex column: the card list takes the remaining height and scrolls,
-  while the management card stays visible. At 980 px and narrower the panel
-  header stays on one row with the close button on the right and the body
-  padding shrinks, so 125% scaling and a small window keep the list, management
-  controls and close button in view.
+  Escape first. The global capture-phase Escape handler in `src/renderer.ts`
+  returns early in the `themes` view so it never calls `stopAll` by accident.
+- **Focus and keyboard:** Enter or Space on `navThemes` or `Open Themes panel`
+  opens the panel; Tab reaches the cards, the management card, the accent card,
+  the Custom CSS card and the close button. Arrow keys, Home and End move
+  through the cards and keep focus inside the list after the redraw. Cancel,
+  Escape and Save in the editor return focus to the selected card in the panel.
+  After delete, focus returns to the new active card; import and export restore
+  focus to their button after the action finishes.
+- **Scrolling and small windows:** the panel body scrolls as one vertical
+  flex column: the card list flows at its natural height (`flex: none`) and the
+  management, accent and Custom CSS cards follow below it without overlapping.
+  The active card is
+  brought into view with `scrollIntoView({ block: 'nearest' })` after drawing
+  and when the panel opens (`viewHooks.themes`), so a long list never hides the
+  active theme. At 980 px and narrower the panel header stays on one row with
+  the close button on the right and the body padding shrinks, so 125% scaling
+  and the 940×620 minimum window keep the cards, accent controls and close
+  button reachable by scrolling.
 
-`tests/theme-panel-ui.test.mjs` covers the panel markup, shared cards and
-synchronised selection, keyboard open/Escape/focus return from both openers,
-Escape with open editor/delete dialogs, active-card scrolling, opening from
-another view, hidden-opener fallback, management actions from the panel and
-focus after delete.
+`tests/theme-panel-ui.test.mjs` covers the panel markup, the absence of theme
+controls in Appearance, the compact active-theme row, the accent card in the
+panel, keyboard open/Escape/focus return from both openers, Escape with open
+editor/delete dialogs, active-card scrolling, opening from another view,
+hidden-opener fallback, management actions from the panel and focus after
+delete. `tests/theme-ui.test.mjs`, `tests/theme-accent-ui.test.mjs`,
+`tests/theme-css-ui.test.mjs`, `tests/theme-editor-ui.test.mjs` and
+`tests/theme-manage-ui.test.mjs` use `themePanelChoices` as the card host.
 
 ## Importing, exporting and deleting themes
 
@@ -617,9 +639,9 @@ that theme actually has snippets (or its active draft is dirty), and deleting
 the active theme while its snippet has unsaved edits first asks Save / Discard /
 Cancel. The export default file name also avoids Windows
 reserved device names such as `CON`.
-- **Messages:** the Themes panel controls, Appearance quick choice, confirmation
-  dialog, status line and error messages are English; existing labels from
-  earlier steps stay as they were.
+- **Messages:** the Themes panel controls, the compact Appearance theme row,
+  confirmation dialog, status line and error messages are English; existing
+  labels from earlier steps stay as they were.
 
 ## Theme editor
 
@@ -1028,8 +1050,8 @@ process. At startup it creates `userData/themes/` when needed, loads loose
 version 1 `.sbtheme` files and version 2 folders (`<user-id>/theme.json` with
 optional `theme.css`), and logs `[theme] service ready: ...`. Its list contains
 the twelve built-in themes and the custom `user-...` themes. The Themes panel
-and the Appearance quick choice read that list through the theme IPC route
-above, and choosing a theme saves it as `settings.themeId`.
+reads that list through the theme IPC route above, and choosing a theme saves
+it as `settings.themeId`.
 
 Saving, importing and deleting run one at a time through an action queue, so
 an import cannot see a half-finished save or delete. Version 1 writes go to a

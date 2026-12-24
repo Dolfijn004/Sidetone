@@ -1,4 +1,4 @@
-// Appearance theme management controls: import, export and delete through the
+// Themes panel management controls: import, export and delete through the
 // thin UI layer, with English success/error text and delete confirmation.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
@@ -142,7 +142,7 @@ function reset({ themes = [...BUILTINS, ...CUSTOMS], active = 'dark', selected =
     ...core.state.lib,
     settings: { ...core.state.lib.settings, themeId: selected },
   };
-  dom.get('themeChoices').replaceChildren();
+  dom.get('themePanelChoices').replaceChildren();
   core.toastsEl.replaceChildren();
   dom.document.documentElement.dataset.theme = '';
   dom.get('sidetone-theme-tokens').textContent = '';
@@ -163,7 +163,7 @@ async function waitFor(check, message = 'condition') {
 }
 
 function card(id) {
-  return dom.get('themeChoices').querySelector(`.themeChoice[data-theme-id="${id}"]`);
+  return dom.get('themePanelChoices').querySelector(`.themeChoice[data-theme-id="${id}"]`);
 }
 
 test('management buttons follow the selected card and disable delete for built-ins', async () => {

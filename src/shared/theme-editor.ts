@@ -1,5 +1,5 @@
 /**
- * Theme editor helpers shared by main and the Settings → Appearance dialog.
+ * Theme editor helpers shared by main and the Themes panel editor dialog.
  *
  * The editor changes the 16 required core colour tokens in five clear groups.
  * Every other colour token inherits from the base built-in theme as before.

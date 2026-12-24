@@ -49,6 +49,7 @@ import {
   effectiveThemeTokens,
   type AccentLockSource,
 } from '../src/shared/theme-effective.js';
+import { themeContrastWarning } from '../src/shared/theme-editor.js';
 import {
   activeThemeInfo,
   activeThemePayload,
@@ -167,6 +168,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     const sourceInfo = source ? resolveThemeInfo(deps.service, source.themeId) : null;
     const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
     const accentLocked = lock !== null;
+    const contrastWarning = themeContrastWarning(effective);
     return {
       themeId: active.id,
       themeName: active.name,
@@ -178,6 +180,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       canReset: Boolean(source) && !accentLocked && accent !== originalAccent,
       accentLocked,
       ...(lock === 'snippet' ? { accentLockSource: 'snippet' as const } : {}),
+      ...(contrastWarning ? { contrastWarning } : {}),
     };
   };
 

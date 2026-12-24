@@ -99,7 +99,7 @@ export function activeThemeBackground(
   return windowBackground(effective['--bg'], themeBackground(DEFAULT_THEME_ID));
 }
 
-/** The small list for Settings → Appearance: built-ins first, then customs. */
+/** The small list for the Themes panel: built-ins first, then customs. */
 export function listThemeSummaries(service: ThemeService | null): ThemeSummary[] {
   const themes: ThemeInfo[] = service
     ? service.listThemes()

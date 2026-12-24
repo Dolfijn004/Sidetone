@@ -1,7 +1,7 @@
 /**
  * Core logic for importing, exporting and deleting custom themes.
  *
- * This layer is independent of the Settings → Appearance UI so a dedicated
+ * This layer is independent of the Themes panel UI so a dedicated
  * themes panel can move the controls later without changing the rules.
  * The service queue serialises file writes; the optional shared queue keeps
  * selection, accent edits and management actions in one order.

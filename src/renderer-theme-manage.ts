@@ -51,20 +51,15 @@ function focusTargetUsable(target: HTMLElement | null): target is HTMLElement {
   return true;
 }
 
-/** The card list that is visible in the current view. */
-export function visibleThemeHostId(): 'themePanelChoices' | 'themeChoices' {
-  return state.view === 'themes' ? 'themePanelChoices' : 'themeChoices';
-}
-
 function activeThemeCard(): HTMLButtonElement | null {
-  return $<HTMLElement>(visibleThemeHostId())?.querySelector<HTMLButtonElement>('.themeChoice.active') ?? null;
+  return $<HTMLElement>('themePanelChoices')?.querySelector<HTMLButtonElement>('.themeChoice.active') ?? null;
 }
 
 function focusActiveThemeCard(): void {
   (activeThemeCard() ?? $<HTMLElement>('themeManageTarget'))?.focus();
 }
 
-/** Open the Themes panel from the sidebar or the Appearance quick choice. */
+/** Open the Themes panel from the sidebar or the Appearance theme row. */
 export function openThemesPanel(opener?: HTMLElement | null): void {
   if (state.view === 'themes') return;
   const nav = $<HTMLElement>('navThemes');
@@ -389,8 +384,8 @@ export function initThemeManagement(nextHost: ThemeManageHost): void {
   }
   wired = true;
   $<HTMLButtonElement>('navThemes')?.addEventListener('click', () => openThemesPanel($<HTMLElement>('navThemes')));
-  $<HTMLButtonElement>('btnManageThemes')?.addEventListener('click', () =>
-    openThemesPanel($<HTMLElement>('btnManageThemes')),
+  $<HTMLButtonElement>('btnOpenThemesPanel')?.addEventListener('click', () =>
+    openThemesPanel($<HTMLElement>('btnOpenThemesPanel')),
   );
   $<HTMLButtonElement>('btnThemesPanelClose')?.addEventListener('click', () => closeThemesPanel());
   window.addEventListener('keydown', (event) => {

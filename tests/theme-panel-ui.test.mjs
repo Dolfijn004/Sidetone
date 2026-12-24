@@ -1,6 +1,6 @@
-// Themes panel in the sidebar: shared theme cards in Appearance and the panel,
-// panel open/close with keyboard and focus return, Escape, and management
-// actions updating both places from one state.
+// Themes panel in the sidebar: theme cards, accent block and management, the
+// compact Appearance row, panel open/close with keyboard and focus return,
+// Escape, and one theme state for the whole panel.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -187,14 +187,13 @@ function reset() {
   calls.editor.length = 0;
   calls.saveEditor.length = 0;
   stopAllCalls = 0;
-  dom.get('btnManageThemes').hidden = false;
+  dom.get('btnOpenThemesPanel').hidden = false;
   dom.get('navThemes').hidden = false;
   core.setView('sounds');
   core.state.lib = {
     ...core.state.lib,
     settings: { ...core.state.lib.settings, themeId: 'dark' },
   };
-  dom.get('themeChoices').replaceChildren();
   dom.get('themePanelChoices').replaceChildren();
   core.toastsEl.replaceChildren();
   dom.get('themeManageStatus').textContent = '';
@@ -230,7 +229,7 @@ function scene() {
   return choices.map((item) => `${item.getAttribute('data-theme-id')}:${item.getAttribute('aria-checked')}`);
 }
 
-test('sidebar and panel markup match the extension panel pattern and Appearance keeps only quick choice', () => {
+test('sidebar and panel markup keep theme controls out of Appearance and use the panel', () => {
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   const deck = html.indexOf('id="navDeck"');
   const navThemes = html.indexOf('id="navThemes"');
@@ -240,12 +239,28 @@ test('sidebar and panel markup match the extension panel pattern and Appearance 
   assert.match(html, /id="navThemes"[\s\S]*?<span>Themes<\/span>/);
 
   const settingsHtml = html.slice(html.indexOf('id="settingsView"'), html.indexOf('id="themesView"'));
-  assert.match(settingsHtml, /id="themeChoices" class="themeChoices themeQuickChoices"/);
-  assert.match(settingsHtml, />Manage themes<\/button>/);
-  assert.match(settingsHtml, /id="btnManageThemes"/);
-  assert.match(settingsHtml, /id="themeAccent"/);
-  for (const id of ['themePanelChoices', 'themeManageTarget', 'btnThemeEdit', 'btnThemeImport', 'btnThemeExport', 'btnThemeDelete', 'themeManageStatus']) {
-    assert.equal(settingsHtml.includes(`id="${id}"`), false, `${id} is not duplicated in Appearance`);
+  assert.match(settingsHtml, /id="appearanceThemeName"/);
+  assert.match(settingsHtml, /id="btnOpenThemesPanel"[^>]*>Open Themes panel<\/button>/);
+  assert.match(settingsHtml, /<h3>Window &amp; startup<\/h3>/);
+  assert.match(settingsHtml, /<h3>Shortcuts<\/h3>/);
+  assert.match(settingsHtml, /<h3>About<\/h3>/);
+  for (const id of [
+    'themeChoices',
+    'btnManageThemes',
+    'themeAccent',
+    'btnThemeAccentReset',
+    'themeAccentHint',
+    'themeAccentWarning',
+    'themePanelChoices',
+    'themePanelAccent',
+    'themeManageTarget',
+    'btnThemeEdit',
+    'btnThemeImport',
+    'btnThemeExport',
+    'btnThemeDelete',
+    'themeManageStatus',
+  ]) {
+    assert.equal(settingsHtml.includes(`id="${id}"`), false, `${id} is not in Appearance`);
   }
 
   const panelStart = html.indexOf('id="themesView"');
@@ -254,60 +269,77 @@ test('sidebar and panel markup match the extension panel pattern and Appearance 
   assert.match(panelHtml, /<header class="pageHead">/);
   assert.match(panelHtml, /<h2 id="themesPanelTitle">Themes<\/h2>/);
   assert.match(panelHtml, /id="btnThemesPanelClose" class="iconBtn themePanelClose" type="button" title="Close themes" aria-label="Close themes"/);
-  assert.match(panelHtml, /id="themePanelChoices" class="themeChoices themePanelChoices" role="radiogroup" aria-label="Themes"/);
-  for (const id of ['themeManageTarget', 'btnThemeEdit', 'btnThemeImport', 'btnThemeExport', 'btnThemeDelete', 'themeManageStatus']) {
+  assert.match(panelHtml, /id="themePanelChoices" class="themePanelChoices" role="radiogroup" aria-label="Themes"/);
+  assert.match(panelHtml, /<section id="themePanelAccent" class="card themePanelAccent" aria-labelledby="themeAccentTitle">/);
+  assert.match(panelHtml, /<h3 id="themeAccentTitle">Accent colour<\/h3>/);
+  assert.match(panelHtml, /id="themeAccent" class="accentInput" type="color"/);
+  assert.match(panelHtml, /id="btnThemeAccentReset"[^>]*>Use original accent<\/button>/);
+  assert.match(panelHtml, /id="themeAccentHint"/);
+  assert.match(panelHtml, /id="themeAccentWarning"[^>]*hidden/);
+  for (const id of [
+    'themePanelChoices',
+    'themePanelAccent',
+    'themeAccent',
+    'btnThemeAccentReset',
+    'themeAccentHint',
+    'themeAccentWarning',
+    'themeManageTarget',
+    'btnThemeEdit',
+    'btnThemeImport',
+    'btnThemeExport',
+    'btnThemeDelete',
+    'themeManageStatus',
+  ]) {
     assert.ok(panelHtml.includes(`id="${id}"`), `${id} lives in the Themes panel`);
     assert.equal(html.split(`id="${id}"`).length - 1, 1, `${id} exists once`);
   }
 });
 
-test('Appearance and the Themes panel share one card component and stay in sync', async () => {
+test('Themes panel keeps one card list and syncs the Appearance theme name', async () => {
   reset();
   await themeUi.initThemeUi();
-  const appearanceIds = [...host('themeChoices').querySelectorAll('.themeChoice')].map((item) =>
-    item.getAttribute('data-theme-id'),
-  );
   const panelIds = [...host('themePanelChoices').querySelectorAll('.themeChoice')].map((item) =>
     item.getAttribute('data-theme-id'),
   );
-  assert.deepEqual(panelIds, appearanceIds, 'both lists use the same cards in the same order');
   assert.ok(panelIds.includes('user-sunset'));
+  assert.equal(dom.get('appearanceThemeName').textContent, 'Dark');
 
-  cardIn('themeChoices', 'user-sunset').click();
+  cardIn('themePanelChoices', 'user-sunset').click();
   await waitFor(
     () => core.state.lib.settings.themeId === 'user-sunset' && cardIn('themePanelChoices', 'user-sunset')?.getAttribute('aria-checked') === 'true',
-    'Appearance choice updates the panel card',
+    'panel choice selects Sunset',
   );
-  assert.equal(cardIn('themeChoices', 'user-sunset').classList.contains('active'), true);
-  assert.equal(dom.document.activeElement, cardIn('themeChoices', 'user-sunset'), 'selection focus stays in the clicked list');
+  assert.equal(dom.get('appearanceThemeName').textContent, 'Sunset');
+  assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'user-sunset'), 'selection focus stays in the panel list');
 
   core.setView('settings');
-  const manageBtn = dom.get('btnManageThemes');
-  manageBtn.focus();
-  manageBtn.click();
+  const openBtn = dom.get('btnOpenThemesPanel');
+  openBtn.focus();
+  openBtn.click();
   assert.equal(core.state.view, 'themes');
   assert.equal(dom.get('themesView').hidden, false);
   assert.equal(dom.get('settingsView').hidden, true);
   assert.equal(dom.get('navThemes').classList.contains('active'), true);
   assert.equal(dom.get('navThemes').getAttribute('aria-current'), 'page');
-  assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'user-sunset'), 'Manage themes moves focus to the active panel card');
+  assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'user-sunset'), 'Open Themes panel moves focus to the active card');
 
   cardIn('themePanelChoices', 'light').click();
   await waitFor(
-    () => core.state.lib.settings.themeId === 'light' && cardIn('themeChoices', 'light')?.getAttribute('aria-checked') === 'true',
-    'panel choice updates the Appearance card',
+    () => core.state.lib.settings.themeId === 'light' && cardIn('themePanelChoices', 'light')?.getAttribute('aria-checked') === 'true',
+    'panel choice selects Light',
   );
-  assert.equal(cardIn('themeChoices', 'user-sunset').getAttribute('aria-checked'), 'false');
-  assert.equal(cardIn('themePanelChoices', 'light').classList.contains('active'), true);
+  assert.equal(dom.get('appearanceThemeName').textContent, 'Light');
+  assert.equal(cardIn('themePanelChoices', 'user-sunset').getAttribute('aria-checked'), 'false');
   assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'light'));
 
   const panelHost = host('themePanelChoices');
   cardIn('themePanelChoices', 'light').focus();
   panelHost.onkeydown({ key: 'ArrowRight', preventDefault() {} });
   await waitFor(
-    () => core.state.lib.settings.themeId === 'midnight' && cardIn('themeChoices', 'midnight')?.getAttribute('aria-checked') === 'true',
-    'arrow key in the panel updates both lists',
+    () => core.state.lib.settings.themeId === 'midnight' && cardIn('themePanelChoices', 'midnight')?.getAttribute('aria-checked') === 'true',
+    'arrow key selects Midnight',
   );
+  assert.equal(dom.get('appearanceThemeName').textContent, 'Midnight');
   assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'midnight'));
 
   dom.get('btnThemesPanelClose').click();
@@ -315,7 +347,7 @@ test('Appearance and the Themes panel share one card component and stay in sync'
   assert.equal(dom.get('themesView').hidden, true);
   assert.equal(dom.get('settingsView').hidden, false);
   assert.equal(dom.get('navThemes').getAttribute('aria-current'), null);
-  assert.equal(dom.document.activeElement, manageBtn, 'closing returns focus to Manage themes');
+  assert.equal(dom.document.activeElement, openBtn, 'closing returns focus to Open Themes panel');
 });
 
 test('the sidebar opens the panel, reveals the active card, and Escape returns focus', async () => {
@@ -323,7 +355,7 @@ test('the sidebar opens the panel, reveals the active card, and Escape returns f
   activeId = 'sky';
   core.state.lib.settings.themeId = 'sky';
   await themeUi.initThemeUi();
-  await waitFor(() => cardIn('themeChoices', 'sky')?.classList.contains('active'), 'Sky active');
+  await waitFor(() => cardIn('themePanelChoices', 'sky')?.classList.contains('active'), 'Sky active');
 
   const panelActive = cardIn('themePanelChoices', 'sky');
   const revealed = [];
@@ -357,9 +389,9 @@ test('the sidebar opens the panel, reveals the active card, and Escape returns f
   assert.equal(stopped, true);
 
   core.setView('settings');
-  const manageBtn = dom.get('btnManageThemes');
-  manageBtn.focus();
-  manageBtn.click();
+  const openBtn = dom.get('btnOpenThemesPanel');
+  openBtn.focus();
+  openBtn.click();
   assert.equal(core.state.view, 'themes');
   let prevented2 = false;
   dom.window.dispatch('keydown', {
@@ -369,11 +401,11 @@ test('the sidebar opens the panel, reveals the active card, and Escape returns f
     },
   });
   assert.equal(core.state.view, 'settings', 'Escape returns to the view that opened the panel');
-  assert.equal(dom.document.activeElement, manageBtn, 'focus returns to Manage themes after Escape');
+  assert.equal(dom.document.activeElement, openBtn, 'focus returns to Open Themes panel after Escape');
   assert.equal(prevented2, true);
 });
 
-test('import, export and delete work from the panel and refresh both card lists', async () => {
+test('import, export and delete work from the panel and keep the Appearance theme name in sync', async () => {
   reset();
   await themeUi.initThemeUi();
   dom.get('navThemes').click();
@@ -383,7 +415,6 @@ test('import, export and delete work from the panel and refresh both card lists'
   dom.get('btnThemeImport').click();
   await waitFor(() => /Theme "Ocean Breeze" imported\./.test(dom.get('themeManageStatus').textContent), 'import status');
   assert.ok(cardIn('themePanelChoices', 'user-ocean-breeze'), 'the panel shows the imported card');
-  assert.ok(cardIn('themeChoices', 'user-ocean-breeze'), 'Appearance shows the imported card too');
   assert.deepEqual(scene().includes('user-ocean-breeze:false'), true);
 
   const select = dom.get('themeManageTarget');
@@ -401,17 +432,16 @@ test('import, export and delete work from the panel and refresh both card lists'
   dom.get('btnThemeDeleteConfirm').click();
   await waitFor(() => /Theme "Sunset" deleted\./.test(dom.get('themeManageStatus').textContent), 'delete status');
   assert.equal(cardIn('themePanelChoices', 'user-sunset'), null);
-  assert.equal(cardIn('themeChoices', 'user-sunset'), null);
   assert.equal(dom.get('themeManageTarget').value, 'dark', 'the target falls back to the active theme');
   assert.equal(cardIn('themePanelChoices', 'dark').classList.contains('active'), true);
   assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'dark'), 'delete focus returns to the active panel card');
 
-  // Choosing a card in the panel while Appearance is hidden updates both lists.
   cardIn('themePanelChoices', 'user-ocean').click();
   await waitFor(
-    () => core.state.lib.settings.themeId === 'user-ocean' && cardIn('themeChoices', 'user-ocean')?.classList.contains('active'),
-    'panel selection updates the hidden Appearance list',
+    () => core.state.lib.settings.themeId === 'user-ocean' && cardIn('themePanelChoices', 'user-ocean')?.classList.contains('active'),
+    'panel selection updates the active card',
   );
+  assert.equal(dom.get('appearanceThemeName').textContent, 'Ocean Breeze');
   assert.deepEqual(calls.set.at(-1), 'user-ocean');
 });
 
@@ -419,7 +449,7 @@ test('Escape keeps the panel open while a theme dialog is open and never stops a
   reset();
   await themeUi.initThemeUi();
   core.setView('settings');
-  dom.get('btnManageThemes').click();
+  dom.get('btnOpenThemesPanel').click();
   assert.equal(core.state.view, 'themes');
 
   dom.get('btnThemeEdit').click();
@@ -461,15 +491,15 @@ test('the panel returns to another view and falls back to the sidebar when the o
   assert.equal(dom.document.activeElement, nav, 'sidebar focus is restored from another view');
 
   core.setView('settings');
-  const manageBtn = dom.get('btnManageThemes');
-  manageBtn.focus();
-  manageBtn.click();
+  const openBtn = dom.get('btnOpenThemesPanel');
+  openBtn.focus();
+  openBtn.click();
   assert.equal(core.state.view, 'themes');
-  manageBtn.hidden = true;
+  openBtn.hidden = true;
   dom.window.dispatch('keydown', { key: 'Escape' });
   assert.equal(core.state.view, 'settings');
   assert.equal(dom.document.activeElement, nav, 'a hidden opener falls back to the Themes sidebar item');
-  manageBtn.hidden = false;
+  openBtn.hidden = false;
 });
 
 test('Edit theme in the panel returns focus to the panel card after cancel and save', async () => {
@@ -493,7 +523,7 @@ test('Edit theme in the panel returns focus to the panel card after cancel and s
   await waitFor(() => calls.saveEditor.length === 1 && !dom.get('themeEditorDialog').open, 'save closes the editor');
   assert.equal(core.state.lib.settings.themeId, 'user-dark-custom');
   assert.ok(cardIn('themePanelChoices', 'user-dark-custom'));
-  assert.ok(cardIn('themeChoices', 'user-dark-custom'));
+  assert.equal(dom.get('appearanceThemeName').textContent, 'Dark custom');
   assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'user-dark-custom'), 'save focus returns to the new panel card');
   assert.match(core.toastsEl.textContent, /Theme "Dark custom" created\./);
 });
@@ -558,9 +588,9 @@ test('deleting the active theme from the panel returns focus to the new active c
   activeId = 'user-sunset';
   core.state.lib.settings.themeId = 'user-sunset';
   await themeUi.initThemeUi();
-  await waitFor(() => cardIn('themeChoices', 'user-sunset')?.classList.contains('active'), 'Sunset active');
+  await waitFor(() => cardIn('themePanelChoices', 'user-sunset')?.classList.contains('active'), 'Sunset active');
   core.setView('settings');
-  dom.get('btnManageThemes').click();
+  dom.get('btnOpenThemesPanel').click();
   await waitFor(() => dom.document.activeElement === cardIn('themePanelChoices', 'user-sunset'), 'active card focused');
   dom.get('btnThemeDelete').click();
   await waitFor(() => dom.get('themeDeleteDialog').open, 'delete confirm opens');
@@ -571,9 +601,9 @@ test('deleting the active theme from the panel returns focus to the new active c
   );
   await waitFor(() => dom.document.activeElement === cardIn('themePanelChoices', 'dark'), 'focus returns to active panel card');
   assert.equal(core.state.view, 'themes', 'the panel stays open after delete');
-  assert.equal(cardIn('themeChoices', 'dark').classList.contains('active'), true, 'Appearance quick list shows the fallback too');
+  assert.equal(cardIn('themePanelChoices', 'dark').classList.contains('active'), true);
+  assert.equal(dom.get('appearanceThemeName').textContent, 'Dark');
   assert.equal(cardIn('themePanelChoices', 'user-sunset'), null);
-  assert.equal(cardIn('themeChoices', 'user-sunset'), null);
   assert.match(dom.get('themeManageStatus').textContent, /Switched back to Dark\./);
   assert.match(core.toastsEl.textContent, /Switched back to Dark\./);
 });

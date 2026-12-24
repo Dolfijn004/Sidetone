@@ -319,23 +319,16 @@
           <div class="pageScroll">
             <div class="settingsGrid">
               <div class="settingsColumn">
-                <section class="card">
-                  <div class="cardHead">
-                    <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3>Appearance</h3></div>
-                  </div>
-                  <div id="themeChoices" class="themeChoices themeQuickChoices" role="radiogroup" aria-label="Theme"></div>
-                  <div class="themeQuickFoot">
-                    <span class="hint">Choose one theme for the whole app. It does not follow the system theme.</span>
-                    <button id="btnManageThemes" class="btn ghost small" type="button" title="Open the Themes panel to edit, import, export or delete themes">Manage themes</button>
-                  </div>
-                  <div class="accentPicker">
-                    <div class="accentRow">
-                      <label class="accentLabel" for="themeAccent">Accent colour</label>
-                      <input id="themeAccent" class="accentInput" type="color" value="#6f4bf0" aria-describedby="themeAccentHint" />
-                      <span id="themeAccentValue" class="accentValue" aria-live="polite">#6F4BF0</span>
-                      <button id="btnThemeAccentReset" class="btn ghost small accentReset" type="button" disabled>Use original accent</button>
+                <section class="card appearanceRefCard" aria-labelledby="appearanceTitle">
+                  <div class="cardHead appearanceRefRow">
+                    <div class="cardTitle">
+                      <span class="cardIcon" aria-hidden="true">🎨</span>
+                      <h3 id="appearanceTitle">Appearance</h3>
                     </div>
-                    <span id="themeAccentHint" class="hint">Changing the accent saves a copy of the active theme; the original theme stays unchanged.</span>
+                    <div class="appearanceRefActions">
+                      <span class="appearanceThemeSummary">Active theme: <strong id="appearanceThemeName">Dark</strong></span>
+                      <button id="btnOpenThemesPanel" class="btn ghost small" type="button" title="Open the Themes panel in the sidebar">Open Themes panel</button>
+                    </div>
                   </div>
                 </section>
 
@@ -456,14 +449,14 @@
           <header class="pageHead">
             <div class="pageHeadCopy">
               <h2 id="themesPanelTitle">Themes</h2>
-              <p>Choose, edit, import, export and delete themes, and add colour-only custom CSS.</p>
+              <p>Choose a theme, set its accent, manage themes and add colour-only custom CSS.</p>
             </div>
             <div class="pageActions">
               <button id="btnThemesPanelClose" class="iconBtn themePanelClose" type="button" title="Close themes" aria-label="Close themes">✕</button>
             </div>
           </header>
           <div class="themePanelBody">
-            <div id="themePanelChoices" class="themeChoices themePanelChoices" role="radiogroup" aria-label="Themes"></div>
+            <div id="themePanelChoices" class="themePanelChoices" role="radiogroup" aria-label="Themes"></div>
             <section class="card themePanelManage" aria-labelledby="themeManageTitle">
               <div class="cardHead">
                 <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎛</span><h3 id="themeManageTitle">Manage themes</h3></div>
@@ -480,6 +473,21 @@
                   <button id="btnThemeDelete" class="btn danger small" type="button" title="Choose a theme first." disabled>🗑 Delete theme</button>
                 </div>
                 <span id="themeManageStatus" class="hint" aria-live="polite"></span>
+              </div>
+            </section>
+            <section id="themePanelAccent" class="card themePanelAccent" aria-labelledby="themeAccentTitle">
+              <div class="cardHead">
+                <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3 id="themeAccentTitle">Accent colour</h3></div>
+              </div>
+              <div class="themeAccentBody">
+                <div class="accentRow">
+                  <label class="srOnly" for="themeAccent">Accent colour</label>
+                  <input id="themeAccent" class="accentInput" type="color" value="#6f4bf0" aria-describedby="themeAccentHint themeAccentWarning" />
+                  <span id="themeAccentValue" class="accentValue" aria-live="polite">#6F4BF0</span>
+                  <button id="btnThemeAccentReset" class="btn ghost small accentReset" type="button" disabled>Use original accent</button>
+                </div>
+                <span id="themeAccentHint" class="hint">Changing the accent saves a copy of the active theme; the original theme stays unchanged.</span>
+                <span id="themeAccentWarning" class="hint themeAccentWarning" hidden></span>
               </div>
             </section>
             <section id="themePanelCss" class="card themePanelCss" aria-labelledby="themeCssTitle">

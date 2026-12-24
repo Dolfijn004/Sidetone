@@ -245,7 +245,7 @@ export type ThemeDefinition = {
 
 export type ThemeSource = 'built-in' | 'user';
 
-/** The small theme list the renderer needs for the Appearance cards. */
+/** The small theme list the renderer needs for the Themes panel cards. */
 export type ThemeSummary = {
   id: string;
   name: string;
@@ -261,7 +261,7 @@ export type ThemePayload = {
   css: string;
 };
 
-/** Accent picker state for the active theme in Settings → Appearance. */
+/** Accent picker state for the active theme in the Themes panel. */
 export type ThemeAccentInfo = {
   themeId: string;
   themeName: string;
@@ -275,6 +275,8 @@ export type ThemeAccentInfo = {
   accentLocked: boolean;
   /** Set only when a loose custom CSS snippet, not theme.css, holds the lock. */
   accentLockSource?: 'snippet';
+  /** English contrast warning from the effective tokens when text on the accent is below 4.5:1. */
+  contrastWarning?: string;
 };
 
 /** Result of importing one .sbtheme file into a new custom theme. */
@@ -781,7 +783,7 @@ export function themePayloadFor(
   };
 }
 
-/** The Appearance card data, including the colour swatch strip. */
+/** The Themes panel card data, including the colour swatch strip. */
 export function themeSummaryFor(theme: ThemeInfoLike): ThemeSummary {
   const swatches: Record<string, string> = {};
   for (const token of THEME_SWATCH_TOKENS) swatches[token] = theme.tokens[token] ?? '';
