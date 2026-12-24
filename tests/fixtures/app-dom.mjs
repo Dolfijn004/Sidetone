@@ -165,6 +165,22 @@ export function makeElement(tag = 'div') {
       item.parentNode = element;
       element.children.push(item);
     },
+    insertBefore(item, reference) {
+      if (item.parentNode) {
+        const siblings = item.parentNode.children;
+        const at = siblings.indexOf(item);
+        if (at >= 0) siblings.splice(at, 1);
+      }
+      const at = reference ? element.children.indexOf(reference) : -1;
+      if (at < 0) {
+        item.parentNode = element;
+        element.children.push(item);
+        return item;
+      }
+      item.parentNode = element;
+      element.children.splice(at, 0, item);
+      return item;
+    },
     replaceChildren(...items) {
       for (const child of element.children) child.parentNode = null;
       element.children.length = 0;

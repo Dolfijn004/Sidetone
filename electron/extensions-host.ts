@@ -108,8 +108,10 @@ export type ExtensionHost = {
   ): ExtensionHostResult | Promise<ExtensionHostResult>;
   /** Calls onPanelMessage for one validated panel message. */
   emitPanelMessage(id: string, message: unknown): ExtensionHostResult | Promise<ExtensionHostResult>;
-  /** Marks whether the renderer currently shows this extension's panel dialog. */
+  /** Marks whether the renderer currently shows this extension's panel view. */
   setPanelOpen(id: string, open: boolean): void;
+  /** True while the renderer currently shows this extension's panel view. */
+  isPanelOpen(id: string): boolean;
   /** Forget every open panel, for example when the app page reloads. */
   clearOpenPanels(): void;
   stopAll(): Promise<void>;
@@ -624,6 +626,7 @@ export function createExtensionHost(
       if (open && active.has(id)) openPanels.add(id);
       else openPanels.delete(id);
     },
+    isPanelOpen: (id) => openPanels.has(id),
     clearOpenPanels() {
       openPanels.clear();
     },
