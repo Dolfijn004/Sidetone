@@ -1,13 +1,19 @@
 /**
  * Small theme IPC surface: list the available themes, read the active theme
- * payload, set the active theme and edit an accent on a saved copy. The
- * blocking boot path uses the same resolver through `theme:initial`.
+ * payload, set the active theme, edit an accent on a saved copy, and import,
+ * export or delete a theme. The blocking boot path uses the same resolver
+ * through `theme:initial`.
  */
-import { ipcMain } from 'electron';
+import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
+import * as path from 'node:path';
 import type { Library } from '../src/shared/helpers.js';
+import { THEME_EXTENSION } from '../src/shared/theme-format.js';
 import {
   themePayloadFor,
   type ThemeAccentInfo,
+  type ThemeDeleteResult,
+  type ThemeExportResult,
+  type ThemeImportResult,
   type ThemePayload,
   type ThemeSummary,
 } from '../src/shared/themes.js';
@@ -31,9 +37,9 @@ import {
 import {
   activeThemeInfo,
   activeThemePayload,
-  listThemeSummaries,
   resolveThemeInfo,
 } from './theme-selection.js';
+import { createThemeManager } from './theme-management.js';
 import { createActionQueue, type ThemeService } from './theme-service.js';
 
 export type ThemeIpcDeps = {
@@ -42,6 +48,8 @@ export type ThemeIpcDeps = {
   persist(register?: boolean): Promise<string[]>;
   setWindowTheme(themeId: string): void;
   log(message: string): void;
+  /** The window that owns the theme import and export dialogs. */
+  getWin: () => BrowserWindow | null;
 };
 
 function canonicalAccent(value: string | undefined): string {
@@ -67,10 +75,31 @@ function buildThemeDoc(input: {
   };
 }
 
+function safeExportName(name: string): string {
+  const clean = name
+    .replace(/[<>:"/\\|?*\u0000-\u001f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 60)
+    .replace(/[. ]+$/g, '');
+  if (!clean) return 'thema';
+  // Windows reserves these device names even when they have an extension.
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(clean) ? `${clean}-thema` : clean;
+}
+
 export function registerThemeIpc(deps: ThemeIpcDeps): void {
-  // Theme selection and accent edits share one queue so a card click cannot
-  // overwrite the selection while an accent copy is being saved.
+  // Theme selection, accent edits and management share one queue so a card
+  // click cannot overwrite the selection while an accent copy is saved or a
+  // theme is deleted.
   const themeQueue = createActionQueue();
+  const manager = createThemeManager({
+    service: deps.service,
+    getLibrary: deps.getLibrary,
+    persist: deps.persist,
+    setWindowTheme: deps.setWindowTheme,
+    log: deps.log,
+    enqueue: themeQueue,
+  });
   const currentPayload = (): ThemePayload =>
     activeThemePayload(deps.service, deps.getLibrary().settings.themeId, deps.log);
 
@@ -93,7 +122,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     };
   };
 
-  ipcMain.handle('themes:list', (): ThemeSummary[] => listThemeSummaries(deps.service));
+  ipcMain.handle('themes:list', (): ThemeSummary[] => manager.listThemes());
   ipcMain.handle('themes:getActive', (): ThemePayload => currentPayload());
   ipcMain.handle('themes:getAccent', (): ThemeAccentInfo => currentAccentInfo());
   // Preload asks synchronously before the page first draws, so a custom theme
@@ -101,6 +130,38 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   ipcMain.on('theme:initial', (event) => {
     event.returnValue = currentPayload();
   });
+
+  ipcMain.handle('themes:import', async (): Promise<ThemeImportResult | null> => {
+    const win = deps.getWin();
+    if (!win) throw new Error('Themabeheer is nu niet beschikbaar.');
+    const picked = await dialog.showOpenDialog(win, {
+      title: 'Thema importeren',
+      buttonLabel: 'Importeren',
+      filters: [{ name: 'Sidetone-thema', extensions: [THEME_EXTENSION] }],
+      properties: ['openFile'],
+    });
+    if (picked.canceled || !picked.filePaths[0]) return null;
+    return manager.importTheme(picked.filePaths[0]);
+  });
+
+  ipcMain.handle('themes:export', async (_event, requested: unknown): Promise<ThemeExportResult | null> => {
+    const win = deps.getWin();
+    if (!win) throw new Error('Themabeheer is nu niet beschikbaar.');
+    const theme = resolveThemeInfo(deps.service, requested);
+    if (!theme) throw new Error('Dit thema bestaat niet meer.');
+    const picked = await dialog.showSaveDialog(win, {
+      title: 'Thema exporteren',
+      buttonLabel: 'Exporteren',
+      defaultPath: path.join(app.getPath('documents'), `${safeExportName(theme.name)}.${THEME_EXTENSION}`),
+      filters: [{ name: 'Sidetone-thema', extensions: [THEME_EXTENSION] }],
+    });
+    if (picked.canceled || !picked.filePath) return null;
+    return manager.exportTheme(theme.id, picked.filePath);
+  });
+
+  ipcMain.handle('themes:delete', (_event, requested: unknown): Promise<ThemeDeleteResult> =>
+    manager.deleteTheme(requested),
+  );
 
   ipcMain.handle('themes:setActive', (_event, requested: unknown): Promise<ThemePayload> =>
     themeQueue(async () => {

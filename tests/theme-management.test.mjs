@@ -1,0 +1,416 @@
+// Theme management layer: list, import, export and delete rules independent
+// of the Settings UI. Dutch user messages, duplicate rejection, limits,
+// built-in protection and fallback to Dark when an active theme is removed.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import test, { after } from 'node:test';
+
+const require = createRequire(import.meta.url);
+const { createThemeService } = require('../dist/electron/theme-service.js');
+const { createThemeManager, ThemeManagementError } = require('../dist/electron/theme-management.js');
+const format = require('../dist/src/shared/theme-format.js');
+
+const roots = [];
+after(() => {
+  for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
+});
+
+const CORE = {
+  '--bg': '#101418',
+  '--sidebar': '#151a20',
+  '--surface': '#1b222a',
+  '--surface-2': '#242c36',
+  '--surface-3': '#303a47',
+  '--text': '#eef2f7',
+  '--muted': '#9aa7b8',
+  '--line': '#3a4655',
+  '--accent': '#d97757',
+  '--accent-soft': '#35201a',
+  '--accent-text': '#ffb199',
+  '--danger': '#ff6b81',
+  '--danger-soft': '#331820',
+  '--ok': '#4fd1a5',
+  '--ok-soft': '#122b24',
+  '--warn': '#ffc453',
+};
+
+function themeDoc(overrides = {}) {
+  const { tokens, ...rest } = overrides;
+  return {
+    format: 'sidetone-theme',
+    version: 1,
+    name: 'Sunset',
+    description: 'Warm dark colours.',
+    base: 'dark',
+    ...rest,
+    tokens: { ...CORE, ...(tokens ?? {}) },
+  };
+}
+
+function tempRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sidetone-theme-manage-'));
+  roots.push(root);
+  return root;
+}
+
+async function setup({ files = [['user-sunset', themeDoc()]], settings = {}, serviceOptions = {} } = {}) {
+  const root = tempRoot();
+  const userData = path.join(root, 'userData');
+  const themesDir = path.join(userData, 'themes');
+  await fsp.mkdir(themesDir, { recursive: true });
+  for (const [id, doc] of files) {
+    await fsp.writeFile(path.join(themesDir, `${id}.sbtheme`), JSON.stringify(doc), 'utf8');
+  }
+  const logs = [];
+  const service = createThemeService({ userData, log: (line) => logs.push(line), ...serviceOptions });
+  await service.start();
+  const library = {
+    version: 1,
+    sounds: [],
+    scenes: [],
+    tags: [],
+    settings: { themeId: 'dark', ...settings },
+  };
+  return { root, userData, themesDir, logs, service, library };
+}
+
+function createManager(env, overrides = {}) {
+  const persistCalls = [];
+  const windowThemes = [];
+  const manager = createThemeManager({
+    service: env.service,
+    getLibrary: () => env.library,
+    persist: async (register = false) => {
+      persistCalls.push(register);
+      if (overrides.persistError) throw overrides.persistError;
+      return [];
+    },
+    setWindowTheme: (id) => windowThemes.push(id),
+    log: (line) => env.logs.push(line),
+    enqueue: overrides.enqueue,
+    ...(overrides.service ? { service: overrides.service } : {}),
+  });
+  return { manager, persistCalls, windowThemes };
+}
+
+function isManagementError(code, pattern) {
+  return (err) => {
+    assert.ok(err instanceof ThemeManagementError, `expected ThemeManagementError, got ${err}`);
+    assert.equal(err.code, code);
+    if (pattern) assert.match(err.message, pattern);
+    return true;
+  };
+}
+
+test('import stores a valid file and rejects duplicate names or content with a Dutch message', async () => {
+  const env = await setup({ files: [] });
+  const { manager } = createManager(env);
+  assert.deepEqual(
+    manager.listThemes().map((theme) => theme.id),
+    ['dark', 'light'],
+  );
+
+  const sources = path.join(env.root, 'sources');
+  await fsp.mkdir(sources, { recursive: true });
+  const source = path.join(sources, 'sunset.sbtheme');
+  await fsp.writeFile(source, JSON.stringify(themeDoc()), 'utf8');
+
+  const imported = await manager.importTheme(source);
+  assert.equal(imported.id, 'user-sunset');
+  assert.equal(imported.name, 'Sunset');
+  assert.equal(imported.description, 'Warm dark colours.');
+  assert.equal(imported.base, 'dark');
+  assert.equal(fs.existsSync(path.join(env.themesDir, 'user-sunset.sbtheme')), true);
+  assert.deepEqual(
+    manager.listThemes().map((theme) => theme.id),
+    ['dark', 'light', 'user-sunset'],
+  );
+  const originalText = await fsp.readFile(path.join(env.themesDir, 'user-sunset.sbtheme'), 'utf8');
+
+  await assert.rejects(
+    manager.importTheme(source),
+    isManagementError('DUPLICATE_THEME', /duplicaat: er bestaat al een thema met de naam "Sunset".*niets geïmporteerd.*niet overschreven/),
+  );
+  assert.equal(await fsp.readFile(path.join(env.themesDir, 'user-sunset.sbtheme'), 'utf8'), originalText);
+  assert.equal(
+    fs.readdirSync(env.themesDir).filter((name) => name.endsWith('.sbtheme')).length,
+    1,
+    'a duplicate import writes no second theme',
+  );
+
+  const sameContent = path.join(sources, 'renamed.sbtheme');
+  await fsp.writeFile(sameContent, JSON.stringify(themeDoc({ name: 'Other name' })), 'utf8');
+  await assert.rejects(
+    manager.importTheme(sameContent),
+    isManagementError('DUPLICATE_THEME', /"Sunset"/),
+  );
+
+  const sameName = path.join(sources, 'same-name.sbtheme');
+  await fsp.writeFile(
+    sameName,
+    JSON.stringify(themeDoc({ name: ' sunset ', tokens: { '--accent': '#00a86b' } })),
+    'utf8',
+  );
+  await assert.rejects(manager.importTheme(sameName), isManagementError('DUPLICATE_THEME', /"Sunset"/));
+
+  const fresh = path.join(sources, 'fresh.sbtheme');
+  await fsp.writeFile(fresh, JSON.stringify(themeDoc({ name: 'Ocean', base: 'light' })), 'utf8');
+  assert.equal((await manager.importTheme(fresh)).id, 'user-ocean');
+});
+
+test('import rejects invalid files, bad versions, oversize files and limits in Dutch', async () => {
+  const env = await setup({ files: [] });
+  const { manager } = createManager(env);
+  const sources = path.join(env.root, 'sources');
+  await fsp.mkdir(sources, { recursive: true });
+
+  const broken = path.join(sources, 'broken.sbtheme');
+  await fsp.writeFile(broken, '{ nope', 'utf8');
+  await assert.rejects(manager.importTheme(broken), isManagementError('INVALID_THEME_FILE', /geen geldige JSON/));
+
+  const wrongExt = path.join(sources, 'theme.json');
+  await fsp.writeFile(wrongExt, JSON.stringify(themeDoc()), 'utf8');
+  await assert.rejects(manager.importTheme(wrongExt), isManagementError('INVALID_THEME_FILE', /geen geldig \.sbtheme-bestand/));
+
+  const badColor = path.join(sources, 'bad-color.sbtheme');
+  await fsp.writeFile(badColor, JSON.stringify(themeDoc({ tokens: { '--bg': 'red' } })), 'utf8');
+  await assert.rejects(manager.importTheme(badColor), isManagementError('INVALID_THEME_FILE', /ongeldige kleur/));
+
+  const missingToken = path.join(sources, 'missing.sbtheme');
+  const partial = themeDoc();
+  delete partial.tokens['--bg'];
+  await fsp.writeFile(missingToken, JSON.stringify(partial), 'utf8');
+  await assert.rejects(manager.importTheme(missingToken), isManagementError('INVALID_THEME_FILE', /verplichte kleur-tokens/));
+
+  const version2 = path.join(sources, 'v2.sbtheme');
+  await fsp.writeFile(version2, JSON.stringify(themeDoc({ version: 2 })), 'utf8');
+  await assert.rejects(manager.importTheme(version2), isManagementError('UNSUPPORTED_VERSION', /versie 1/));
+
+  const tooBig = path.join(sources, 'big.sbtheme');
+  const base = JSON.stringify(themeDoc());
+  await fsp.writeFile(tooBig, base + ' '.repeat(65537 - Buffer.byteLength(base)), 'utf8');
+  await assert.rejects(manager.importTheme(tooBig), isManagementError('FILE_TOO_LARGE', /64 KB/));
+
+  const absent = path.join(sources, 'absent.sbtheme');
+  await assert.rejects(manager.importTheme(absent), isManagementError('THEME_IO', /kon niet worden gelezen/));
+  await assert.rejects(manager.importTheme(''), isManagementError('INVALID_THEME_FILE', /Kies een \.sbtheme-bestand/));
+
+  assert.deepEqual(
+    fs.readdirSync(env.themesDir).filter((name) => name.endsWith('.sbtheme')),
+    [],
+    'rejected imports write nothing',
+  );
+
+  const countEnv = await setup({ files: [], serviceOptions: { maxThemes: 1 } });
+  const countManager = createManager(countEnv).manager;
+  const first = path.join(sources, 'one.sbtheme');
+  const second = path.join(sources, 'two.sbtheme');
+  await fsp.writeFile(first, JSON.stringify(themeDoc({ name: 'One' })), 'utf8');
+  await fsp.writeFile(second, JSON.stringify(themeDoc({ name: 'Two', tokens: { '--accent': '#00a86b' } })), 'utf8');
+  await countManager.importTheme(first);
+  await assert.rejects(countManager.importTheme(second), isManagementError('THEME_IO', /themalimiet.*200/));
+
+  const sizeEnv = await setup({ files: [], serviceOptions: { maxTotalBytes: 50 } });
+  const sizeManager = createManager(sizeEnv).manager;
+  await assert.rejects(
+    sizeManager.importTheme(first),
+    isManagementError('THEME_IO', /thema-opslag is vol.*5 MB/),
+  );
+
+  const stopped = await setup({ files: [] });
+  await stopped.service.stop();
+  await assert.rejects(
+    createManager(stopped).manager.importTheme(first),
+    isManagementError('SERVICE_UNAVAILABLE', /niet beschikbaar/),
+  );
+});
+
+test('two concurrent imports of the same theme reject the second as duplicate', async () => {
+  const env = await setup({ files: [] });
+  const { manager } = createManager(env);
+  const source = path.join(env.root, 'race.sbtheme');
+  await fsp.writeFile(source, JSON.stringify(themeDoc({ name: 'Race' })), 'utf8');
+  const results = await Promise.allSettled([manager.importTheme(source), manager.importTheme(source)]);
+  const fulfilled = results.filter((result) => result.status === 'fulfilled');
+  const rejected = results.filter((result) => result.status === 'rejected');
+  assert.equal(fulfilled.length, 1);
+  assert.equal(rejected.length, 1);
+  assert.equal(rejected[0].reason.code, 'DUPLICATE_THEME');
+  assert.equal(manager.listThemes().filter((theme) => theme.source === 'user').length, 1);
+});
+
+test('export writes canonical .sbtheme files for built-ins and custom themes that import again', async () => {
+  const accentDoc = themeDoc({
+    name: 'Sunset custom',
+    description: 'Custom accent copy of Sunset.',
+    tokens: { '--accent': '#00a86b' },
+    accentFrom: { themeId: 'user-sunset', accent: '#d97757' },
+  });
+  const env = await setup({ files: [['user-sunset', themeDoc()], ['user-sunset-custom', accentDoc]] });
+  const { manager, logs } = { ...createManager(env), logs: env.logs };
+  const out = path.join(env.root, 'exports');
+
+  const darkTarget = path.join(out, 'dark-export');
+  const darkResult = await manager.exportTheme('dark', darkTarget);
+  assert.equal(darkResult.path, `${darkTarget}.sbtheme`, 'the .sbtheme extension is added');
+  assert.equal(darkResult.id, 'dark');
+  assert.equal(darkResult.name, 'Dark');
+  const darkText = await fsp.readFile(darkResult.path, 'utf8');
+  const darkParsed = format.parseThemeText(darkText, Buffer.byteLength(darkText));
+  assert.equal(darkParsed.name, 'Dark');
+  assert.equal(darkParsed.base, 'dark');
+  assert.equal(darkParsed.tokens['--bg'], '#0b0d12');
+  assert.equal(darkParsed.tokens['--deck-board'], '#0b0d12');
+  assert.equal(darkParsed.tokens['--font-ui'], undefined, 'font tokens are never exported');
+  assert.equal(darkParsed.accentFrom, undefined);
+  assert.ok(logs.some((line) => line.includes('exported "Dark" (dark)')));
+
+  const freshRoot = path.join(env.root, 'fresh');
+  const freshUserData = path.join(freshRoot, 'userData');
+  const freshService = createThemeService({ userData: freshUserData });
+  await freshService.start();
+  const freshManager = createThemeManager({
+    service: freshService,
+    getLibrary: () => ({ version: 1, sounds: [], scenes: [], tags: [], settings: { themeId: 'dark' } }),
+    persist: async () => [],
+    setWindowTheme: () => undefined,
+    log: () => undefined,
+  });
+  const reimportedDark = await freshManager.importTheme(darkResult.path);
+  assert.equal(reimportedDark.id, 'user-dark');
+  assert.equal(reimportedDark.base, 'dark');
+  assert.equal(freshService.getTheme('user-dark').tokens['--accent'], '#6f4bf0');
+
+  const lightResult = await manager.exportTheme('light', path.join(out, 'light.sbtheme'));
+  const lightParsed = format.parseThemeText(await fsp.readFile(lightResult.path, 'utf8'));
+  assert.equal(lightParsed.name, 'Light');
+  assert.equal(lightParsed.base, 'light');
+  assert.equal(lightParsed.tokens['--bg'], '#f3f5fa');
+  const reimportedLight = await freshManager.importTheme(lightResult.path);
+  assert.equal(reimportedLight.id, 'user-light');
+  assert.equal(freshService.getTheme('user-light').tokens['--bg'], '#f3f5fa');
+
+  const customResult = await manager.exportTheme('user-sunset-custom', path.join(out, 'custom.sbtheme'));
+  const customParsed = format.parseThemeText(await fsp.readFile(customResult.path, 'utf8'));
+  assert.equal(customParsed.name, 'Sunset custom');
+  assert.deepEqual(customParsed.accentFrom, { themeId: 'user-sunset', accent: '#d97757' });
+  assert.equal(customParsed.tokens['--accent'], '#00a86b');
+  const reimportedCustom = await freshManager.importTheme(customResult.path);
+  assert.equal(reimportedCustom.id, 'user-sunset-custom');
+  assert.deepEqual(freshService.getTheme('user-sunset-custom').accentFrom, {
+    themeId: 'user-sunset',
+    accent: '#d97757',
+  });
+
+  await assert.rejects(manager.exportTheme('user-missing', path.join(out, 'x.sbtheme')), isManagementError('THEME_NOT_FOUND', /bestaat niet meer/));
+  await assert.rejects(manager.exportTheme('..\\evil', path.join(out, 'x.sbtheme')), isManagementError('INVALID_THEME_ID', /geen geldig thema/));
+  await assert.rejects(manager.exportTheme('dark', ''), isManagementError('THEME_IO', /waar je het themabestand/));
+
+  const blocked = path.join(out, 'blocked.sbtheme');
+  await fsp.mkdir(blocked, { recursive: true });
+  await assert.rejects(manager.exportTheme('dark', blocked), isManagementError('THEME_IO', /kon niet worden opgeslagen/));
+  await freshService.stop();
+});
+
+test('delete protects built-ins, removes custom themes and falls back to Dark when active', async () => {
+  const env = await setup({
+    files: [
+      ['user-sunset', themeDoc()],
+      ['user-ocean', themeDoc({ name: 'Ocean', base: 'light' })],
+    ],
+    settings: { themeId: 'user-ocean' },
+  });
+  const { manager, persistCalls, windowThemes } = createManager(env);
+
+  for (const id of ['dark', 'light']) {
+    await assert.rejects(manager.deleteTheme(id), isManagementError('BUILT_IN_PROTECTED', /Ingebouwde thema's kunnen niet worden verwijderd/));
+  }
+  await assert.rejects(manager.deleteTheme('../ocean'), isManagementError('INVALID_THEME_ID', /geen eigen thema/));
+  assert.equal(fs.existsSync(path.join(env.themesDir, 'user-ocean.sbtheme')), true);
+
+  const inactive = await manager.deleteTheme('user-sunset');
+  assert.deepEqual(
+    { deletedId: inactive.deletedId, deletedName: inactive.deletedName, fellBack: inactive.fellBack, activeId: inactive.activeId },
+    { deletedId: 'user-sunset', deletedName: 'Sunset', fellBack: false, activeId: 'user-ocean' },
+  );
+  assert.equal(inactive.active.id, 'user-ocean');
+  assert.equal(fs.existsSync(path.join(env.themesDir, 'user-sunset.sbtheme')), false);
+  assert.deepEqual(persistCalls, []);
+  assert.deepEqual(windowThemes, []);
+
+  await assert.rejects(manager.deleteTheme('user-sunset'), isManagementError('THEME_NOT_FOUND', /bestaat niet meer/));
+
+  const active = await manager.deleteTheme('user-ocean');
+  assert.equal(active.fellBack, true);
+  assert.equal(active.activeId, 'dark');
+  assert.equal(active.active.id, 'dark');
+  assert.equal(env.library.settings.themeId, 'dark');
+  assert.deepEqual(persistCalls, [false]);
+  assert.deepEqual(windowThemes, ['dark']);
+  assert.equal(fs.existsSync(path.join(env.themesDir, 'user-ocean.sbtheme')), false);
+  assert.ok(env.logs.some((line) => line.includes('removed custom theme "Ocean"')));
+  assert.deepEqual(
+    manager.listThemes().map((theme) => theme.id),
+    ['dark', 'light'],
+  );
+});
+
+test('deleting the source of an active accent copy keeps the active copy and its file', async () => {
+  const source = themeDoc({ name: 'Sunset' });
+  const copyDoc = themeDoc({
+    name: 'Sunset custom',
+    description: 'Custom accent copy of Sunset.',
+    tokens: { '--accent': '#00a86b' },
+    accentFrom: { themeId: 'user-sunset', accent: '#d97757' },
+  });
+  const env = await setup({
+    files: [
+      ['user-sunset', source],
+      ['user-sunset-custom', copyDoc],
+    ],
+    settings: { themeId: 'user-sunset-custom' },
+  });
+  const { manager, persistCalls, windowThemes } = createManager(env);
+  const result = await manager.deleteTheme('user-sunset');
+  assert.equal(result.fellBack, false);
+  assert.equal(result.activeId, 'user-sunset-custom');
+  assert.equal(result.active.id, 'user-sunset-custom');
+  assert.match(result.active.css, /--accent: #00a86b;/);
+  assert.equal(env.library.settings.themeId, 'user-sunset-custom');
+  assert.deepEqual(persistCalls, []);
+  assert.deepEqual(windowThemes, []);
+  assert.equal(fs.existsSync(path.join(env.themesDir, 'user-sunset.sbtheme')), false);
+  assert.equal(fs.existsSync(path.join(env.themesDir, 'user-sunset-custom.sbtheme')), true);
+  assert.deepEqual(env.service.getTheme('user-sunset-custom').accentFrom, {
+    themeId: 'user-sunset',
+    accent: '#d97757',
+  });
+});
+
+test('a failed selection save keeps an active theme and a failed service delete rolls the choice back', async () => {
+  const env = await setup({ files: [['user-sunset', themeDoc()]], settings: { themeId: 'user-sunset' } });
+  const persistFailure = createManager(env, { persistError: new Error('disk full') });
+  await assert.rejects(persistFailure.manager.deleteTheme('user-sunset'), isManagementError('PERSIST_FAILED', /themakeuze kon niet worden bewaard/));
+  assert.equal(env.library.settings.themeId, 'user-sunset');
+  assert.equal(fs.existsSync(path.join(env.themesDir, 'user-sunset.sbtheme')), true);
+  assert.deepEqual(persistFailure.persistCalls, [false]);
+  assert.deepEqual(persistFailure.windowThemes, []);
+
+  const env2 = await setup({ files: [['user-sunset', themeDoc()]], settings: { themeId: 'user-sunset' } });
+  const failingService = {
+    ...env2.service,
+    deleteTheme: async () => {
+      throw new Error('boom');
+    },
+  };
+  const failedDelete = createManager(env2, { service: failingService });
+  await assert.rejects(failedDelete.manager.deleteTheme('user-sunset'), isManagementError('THEME_IO', /kon niet worden verwijderd/));
+  assert.equal(env2.library.settings.themeId, 'user-sunset', 'selection is restored after rollback');
+  assert.equal(fs.existsSync(path.join(env2.themesDir, 'user-sunset.sbtheme')), true);
+  assert.deepEqual(failedDelete.persistCalls, [false, false]);
+  assert.deepEqual(failedDelete.windowThemes, []);
+});

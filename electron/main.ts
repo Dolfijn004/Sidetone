@@ -758,6 +758,7 @@ function registerIpc(): void {
       if (win && typeof win.setBackgroundColor === 'function') win.setBackgroundColor(themeBackgroundFor(themeId));
     },
     log,
+    getWin,
   });
   registerTtsIpc({ trackChild, persist });
   registerLinkIpc({ trackChild, killTree, persist });

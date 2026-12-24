@@ -73,6 +73,10 @@ let documents = '';
 const handlers = new Map();
 const invoked = [];
 const exposed = {};
+const fakeWindow = { id: 'main-window' };
+const dialogCalls = [];
+let openDialogResult = { canceled: true, filePaths: [] };
+let saveDialogResult = { canceled: true, filePath: '' };
 
 const electronMock = {
   app: {
@@ -110,6 +114,16 @@ const electronMock = {
   contextBridge: {
     exposeInMainWorld(name, api) {
       exposed[name] = api;
+    },
+  },
+  dialog: {
+    async showOpenDialog(win, options) {
+      dialogCalls.push({ kind: 'open', win, options });
+      return openDialogResult;
+    },
+    async showSaveDialog(win, options) {
+      dialogCalls.push({ kind: 'save', win, options });
+      return saveDialogResult;
     },
   },
   webUtils: { getPathForFile: () => '' },
@@ -150,6 +164,9 @@ async function writeThemeFile(dir, id, doc) {
 }
 
 async function setup({ themes = [['user-ocean', OCEAN], ['user-sunset', SUNSET]], settings = {} } = {}) {
+  openDialogResult = { canceled: true, filePaths: [] };
+  saveDialogResult = { canceled: true, filePath: '' };
+  dialogCalls.length = 0;
   const root = tempRoot();
   userData = path.join(root, 'userData');
   documents = path.join(root, 'documents');
@@ -182,6 +199,7 @@ function attach({ service, library, logs }, { persistError = null } = {}) {
     },
     setWindowTheme: (themeId) => windowThemes.push(themeId),
     log: (message) => logs.push(message),
+    getWin: () => fakeWindow,
   });
   return {
     persistCalls,
@@ -643,4 +661,196 @@ test('setAccent rolls the selection back and removes a new copy when the library
   const info = await ipc.invoke('themes:getAccent');
   assert.equal(info.themeId, 'dark');
   assert.equal(info.originalAccent, null);
+});
+
+test('preload exposes import, export and delete on the expected IPC channels', async () => {
+  assert.equal(typeof exposed.api.importTheme, 'function');
+  assert.equal(typeof exposed.api.exportTheme, 'function');
+  assert.equal(typeof exposed.api.deleteTheme, 'function');
+  await exposed.api.importTheme();
+  await exposed.api.exportTheme('user-ocean');
+  await exposed.api.deleteTheme('user-sunset');
+  assert.deepEqual(invoked.slice(-3), [
+    ['themes:import'],
+    ['themes:export', 'user-ocean'],
+    ['themes:delete', 'user-sunset'],
+  ]);
+});
+
+test('themes:import picks a file, imports it and rejects a duplicate without overwriting', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  const sources = path.join(env.root, 'sources');
+  await fsp.mkdir(sources, { recursive: true });
+  const source = path.join(sources, 'sunset.sbtheme');
+  await fsp.writeFile(source, JSON.stringify(SUNSET), 'utf8');
+
+  openDialogResult = { canceled: true, filePaths: [] };
+  assert.equal(await ipc.invoke('themes:import'), null, 'a cancelled picker imports nothing');
+  assert.equal(dialogCalls.length, 1);
+  assert.equal(dialogCalls[0].win, fakeWindow);
+  assert.equal(dialogCalls[0].options.title, 'Thema importeren');
+  assert.deepEqual(dialogCalls[0].options.filters, [{ name: 'Sidetone-thema', extensions: ['sbtheme'] }]);
+  assert.deepEqual(dialogCalls[0].options.properties, ['openFile']);
+
+  openDialogResult = { canceled: false, filePaths: [source] };
+  const imported = await ipc.invoke('themes:import');
+  assert.deepEqual(imported, {
+    id: 'user-sunset',
+    name: 'Sunset',
+    description: 'Warm dark colours.',
+    base: 'dark',
+  });
+  const storedFile = path.join(env.userData, 'themes', 'user-sunset.sbtheme');
+  const original = await fsp.readFile(storedFile, 'utf8');
+  assert.equal(JSON.parse(original).tokens['--accent'], '#d97757');
+  assert.ok(env.logs.some((line) => line.includes('imported "Sunset"')));
+
+  await assert.rejects(
+    ipc.invoke('themes:import'),
+    (err) => /duplicaat: er bestaat al een thema met de naam "Sunset"/.test(err.message) && /niet overschreven/.test(err.message),
+  );
+  assert.equal(await fsp.readFile(storedFile, 'utf8'), original, 'the existing theme file is untouched');
+  assert.equal(fs.readdirSync(path.join(env.userData, 'themes')).filter((name) => name.endsWith('.sbtheme')).length, 1);
+
+  const bad = path.join(sources, 'bad.sbtheme');
+  await fsp.writeFile(bad, '{ nope', 'utf8');
+  openDialogResult = { canceled: false, filePaths: [bad] };
+  await assert.rejects(ipc.invoke('themes:import'), /geen geldige JSON/);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), ['dark', 'light', 'user-sunset']);
+});
+
+test('themes:export opens a save dialog and writes built-ins and custom themes as .sbtheme', async () => {
+  const env = await setup();
+  const ipc = attach(env);
+  const exportsDir = path.join(env.root, 'exports');
+
+  saveDialogResult = { canceled: true, filePath: '' };
+  assert.equal(await ipc.invoke('themes:export', 'dark'), null, 'a cancelled save dialog exports nothing');
+  assert.equal(dialogCalls.length, 1);
+  assert.equal(dialogCalls[0].win, fakeWindow);
+  assert.equal(dialogCalls[0].options.title, 'Thema exporteren');
+  assert.equal(dialogCalls[0].options.defaultPath, path.join(env.documents, 'Dark.sbtheme'));
+  assert.deepEqual(dialogCalls[0].options.filters, [{ name: 'Sidetone-thema', extensions: ['sbtheme'] }]);
+
+  const darkTarget = path.join(exportsDir, 'dark-copy');
+  saveDialogResult = { canceled: false, filePath: darkTarget };
+  const dark = await ipc.invoke('themes:export', 'dark');
+  assert.deepEqual(dark, { path: `${darkTarget}.sbtheme`, id: 'dark', name: 'Dark' });
+  const darkDoc = JSON.parse(await fsp.readFile(dark.path, 'utf8'));
+  assert.equal(darkDoc.format, 'sidetone-theme');
+  assert.equal(darkDoc.version, 1);
+  assert.equal(darkDoc.name, 'Dark');
+  assert.equal(darkDoc.tokens['--bg'], '#0b0d12');
+  assert.equal(darkDoc.tokens['--accent'], '#6f4bf0');
+  assert.equal(darkDoc.tokens['--font-ui'], undefined);
+
+  const customTarget = path.join(exportsDir, 'Ocean Breeze.sbtheme');
+  saveDialogResult = { canceled: false, filePath: customTarget };
+  const custom = await ipc.invoke('themes:export', 'user-ocean');
+  assert.equal(custom.id, 'user-ocean');
+  assert.equal(custom.name, 'Ocean Breeze');
+  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.documents, 'Ocean Breeze.sbtheme'));
+  const customDoc = JSON.parse(await fsp.readFile(custom.path, 'utf8'));
+  assert.equal(customDoc.name, 'Ocean Breeze');
+  assert.equal(customDoc.base, 'light');
+  assert.equal(customDoc.tokens['--bg'], '#e8f4ff');
+  assert.ok(env.logs.some((line) => line.includes('exported "Ocean Breeze" (user-ocean)')));
+
+  saveDialogResult = { canceled: false, filePath: path.join(exportsDir, 'never.sbtheme') };
+  await assert.rejects(ipc.invoke('themes:export', 'user-gone'), /Dit thema bestaat niet meer/);
+  assert.equal(fs.existsSync(path.join(exportsDir, 'never.sbtheme')), false);
+});
+
+test('themes:delete protects built-ins, falls back to Dark from an active theme and persists it', async () => {
+  const env = await setup({
+    themes: [['user-ocean', OCEAN], ['user-sunset', SUNSET]],
+    settings: { themeId: 'user-ocean' },
+  });
+  const ipc = attach(env);
+
+  for (const id of ['dark', 'light']) {
+    await assert.rejects(
+      ipc.invoke('themes:delete', id),
+      (err) => /Ingebouwde thema's kunnen niet worden verwijderd/.test(err.message),
+    );
+  }
+  assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-ocean.sbtheme')), true);
+
+  const inactive = await ipc.invoke('themes:delete', 'user-sunset');
+  assert.equal(inactive.deletedId, 'user-sunset');
+  assert.equal(inactive.deletedName, 'Sunset');
+  assert.equal(inactive.fellBack, false);
+  assert.equal(inactive.activeId, 'user-ocean');
+  assert.deepEqual(ipc.persistCalls, []);
+  assert.deepEqual(ipc.windowThemes, []);
+  assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-sunset.sbtheme')), false);
+
+  const active = await ipc.invoke('themes:delete', 'user-ocean');
+  assert.equal(active.fellBack, true);
+  assert.equal(active.activeId, 'dark');
+  assert.equal(active.active.id, 'dark');
+  assert.equal(env.library.settings.themeId, 'dark');
+  assert.deepEqual(ipc.persistCalls, [false]);
+  assert.deepEqual(ipc.windowThemes, ['dark']);
+  assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-ocean.sbtheme')), false);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), ['dark', 'light']);
+  assert.equal(ipc.initial().id, 'dark');
+
+  await assert.rejects(ipc.invoke('themes:delete', 'user-ocean'), /Dit thema bestaat niet meer/);
+});
+
+test('deleting the source of an active accent copy keeps the copy and reset still works', async () => {
+  const env = await setup({ themes: [['user-sunset', SUNSET]], settings: { themeId: 'user-sunset' } });
+  const ipc = attach(env);
+  const copyPayload = await ipc.invoke('themes:setAccent', '#00a86b');
+  assert.equal(copyPayload.id, 'user-sunset-custom');
+  const copyFile = path.join(env.userData, 'themes', 'user-sunset-custom.sbtheme');
+  assert.equal(fs.existsSync(copyFile), true);
+
+  const removed = await ipc.invoke('themes:delete', 'user-sunset');
+  assert.equal(removed.deletedId, 'user-sunset');
+  assert.equal(removed.fellBack, false);
+  assert.equal(removed.activeId, 'user-sunset-custom');
+  assert.equal(removed.active.id, 'user-sunset-custom');
+  assert.match(removed.active.css, /--accent: #00a86b;/);
+  assert.equal(env.library.settings.themeId, 'user-sunset-custom', 'the active copy stays selected');
+  assert.equal(fs.existsSync(copyFile), true, 'the active copy file is not deleted');
+  assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-sunset.sbtheme')), false);
+
+  const info = await ipc.invoke('themes:getAccent');
+  assert.equal(info.themeId, 'user-sunset-custom');
+  assert.equal(info.sourceName, 'user-sunset', 'a missing source falls back to its stored id');
+  assert.equal(info.canReset, true);
+
+  const reset = await ipc.invoke('themes:resetAccent');
+  assert.equal(reset.id, 'user-sunset-custom');
+  const restoredDoc = JSON.parse(await fsp.readFile(copyFile, 'utf8'));
+  assert.equal(restoredDoc.tokens['--accent'], '#d97757', 'reset uses the stored original accent');
+  assert.deepEqual(restoredDoc.accentFrom, { themeId: 'user-sunset', accent: '#d97757' });
+  assert.equal(fs.existsSync(copyFile), true);
+
+  const activeCopyRemoved = await ipc.invoke('themes:delete', 'user-sunset-custom');
+  assert.equal(activeCopyRemoved.fellBack, true);
+  assert.equal(activeCopyRemoved.activeId, 'dark');
+  assert.equal(env.library.settings.themeId, 'dark');
+});
+
+test('themes:delete keeps the active theme and selection when the library save fails', async () => {
+  const env = await setup({ themes: [['user-sunset', SUNSET]], settings: { themeId: 'user-sunset' } });
+  const ipc = attach(env, { persistError: new Error('disk full') });
+  await assert.rejects(ipc.invoke('themes:delete', 'user-sunset'), /themakeuze kon niet worden bewaard/);
+  assert.equal(env.library.settings.themeId, 'user-sunset');
+  assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-sunset.sbtheme')), true);
+  assert.deepEqual(ipc.persistCalls, [false]);
+  assert.deepEqual(ipc.windowThemes, []);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), ['dark', 'light', 'user-sunset']);
+});
+
+test('themes:export avoids Windows reserved device names in the default file name', async () => {
+  const env = await setup({ themes: [['user-con', themeDoc({ name: 'CON' })]] });
+  const ipc = attach(env);
+  saveDialogResult = { canceled: true, filePath: '' };
+  assert.equal(await ipc.invoke('themes:export', 'user-con'), null);
+  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.documents, 'CON-thema.sbtheme'));
 });

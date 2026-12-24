@@ -12,6 +12,8 @@ import {
   MAX_THEMES,
   MAX_TOTAL_THEME_BYTES,
   THEME_EXTENSION,
+  THEME_FORMAT,
+  THEME_VERSION,
   ThemeFormatError,
   isUserThemeId,
   parseThemeText,
@@ -22,7 +24,7 @@ import {
   type ThemeBase,
   type ThemeDocumentV1,
 } from '../src/shared/theme-format.js';
-import { THEMES } from '../src/shared/themes.js';
+import { COLOR_TOKENS, THEMES, type ThemeExportResult } from '../src/shared/themes.js';
 
 export type ThemeInfo = {
   id: string;
@@ -51,7 +53,8 @@ export type ThemeService = {
   getTheme(id: string): ThemeInfo | null;
   saveTheme(id: string, input: unknown): Promise<UserTheme>;
   uniqueThemeId(name: string): Promise<string>;
-  importTheme(filePath: string): Promise<UserTheme>;
+  importTheme(filePath: string, options?: { rejectDuplicate?: boolean }): Promise<UserTheme>;
+  exportTheme(id: string, targetPath: string): Promise<ThemeExportResult>;
   deleteTheme(id: string): Promise<boolean>;
 };
 
@@ -68,15 +71,19 @@ export type ThemeServiceErrorCode =
   | 'INVALID_THEME_ID'
   | 'TOO_MANY_THEMES'
   | 'TOTAL_TOO_LARGE'
-  | 'THEME_IO';
+  | 'THEME_IO'
+  | 'DUPLICATE_THEME'
+  | 'THEME_NOT_FOUND';
 
 export class ThemeServiceError extends Error {
   readonly code: ThemeServiceErrorCode;
+  readonly details?: { existingName?: string };
 
-  constructor(code: ThemeServiceErrorCode, message: string) {
+  constructor(code: ThemeServiceErrorCode, message: string, details?: { existingName?: string }) {
     super(message);
     this.name = 'ThemeServiceError';
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -363,6 +370,23 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     }
   }
 
+  /** Same name (case-insensitive) or identical base, tokens and accent source. */
+  function findDuplicate(doc: ThemeDocumentV1): StoredTheme | null {
+    const name = doc.name.trim().toLowerCase();
+    const content = (value: ThemeDocumentV1): string =>
+      JSON.stringify({
+        base: value.base,
+        tokens: value.tokens,
+        ...(value.accentFrom ? { accentFrom: value.accentFrom } : {}),
+      });
+    const wanted = content(doc);
+    for (const record of records.values()) {
+      if (record.doc.name.trim().toLowerCase() === name) return record;
+      if (content(record.doc) === wanted) return record;
+    }
+    return null;
+  }
+
   async function uniqueUserId(name: string): Promise<string> {
     const base = `user-${slugifyThemeName(name)}`;
     let candidate = base;
@@ -505,7 +529,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     });
   }
 
-  function importTheme(filePath: string): Promise<UserTheme> {
+  function importTheme(filePath: string, options?: { rejectDuplicate?: boolean }): Promise<UserTheme> {
     return enqueue(async () => {
       assertActive();
       if (typeof filePath !== 'string' || !filePath.trim()) {
@@ -537,10 +561,75 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         );
       }
       const { doc } = await readAndValidate(source);
+      if (options?.rejectDuplicate) {
+        const duplicate = findDuplicate(doc);
+        if (duplicate) {
+          throw new ThemeServiceError(
+            'DUPLICATE_THEME',
+            `A custom theme named "${duplicate.doc.name}" already exists with the same name or content.`,
+            { existingName: duplicate.doc.name },
+          );
+        }
+      }
       const id = await uniqueUserId(doc.name);
       const stored = await saveRecord(id, doc);
       log(`[theme] imported "${doc.name}" from ${path.basename(source)} as ${id}`);
       return stored;
+    });
+  }
+
+  function exportTheme(id: string, targetPath: string): Promise<ThemeExportResult> {
+    return enqueue(async () => {
+      assertActive();
+      if (typeof targetPath !== 'string' || !targetPath.trim()) {
+        throw new ThemeServiceError('THEME_IO', 'Choose where to save the theme file.');
+      }
+      const target = path.resolve(targetPath.trim());
+      if (path.extname(target).toLowerCase() !== `.${THEME_EXTENSION}`) {
+        throw new ThemeFormatError('INVALID_THEME', `Theme files must use the .${THEME_EXTENSION} extension.`);
+      }
+      let doc: ThemeDocumentV1;
+      let name: string;
+      let exportId: string;
+      const builtIn = THEMES.find((theme) => theme.id === id);
+      if (builtIn) {
+        exportId = builtIn.id;
+        name = builtIn.name;
+        const tokens: Record<string, string> = {};
+        for (const token of COLOR_TOKENS) tokens[token] = builtIn.tokens[token];
+        doc = validateThemeDocument({
+          format: THEME_FORMAT,
+          version: THEME_VERSION,
+          name: builtIn.name,
+          description: builtIn.description,
+          base: builtIn.base,
+          tokens,
+        });
+      } else {
+        const cleanId = validateUserId(id);
+        const record = records.get(cleanId);
+        if (!record) {
+          throw new ThemeServiceError('THEME_NOT_FOUND', `Theme "${cleanId}" does not exist.`);
+        }
+        exportId = cleanId;
+        name = record.doc.name;
+        doc = record.doc;
+      }
+      const data = Buffer.from(serializeThemeDocument(doc), 'utf8');
+      if (data.byteLength > maxFileBytes) {
+        throw new ThemeFormatError(
+          'FILE_TOO_LARGE',
+          `Theme file is too large (${data.byteLength} bytes). The maximum is ${fileLimitLabel(maxFileBytes)}.`,
+        );
+      }
+      try {
+        await fsp.mkdir(path.dirname(target), { recursive: true });
+        await replaceFile(target, data);
+      } catch (err) {
+        throw new ThemeServiceError('THEME_IO', `Could not export theme "${name}": ${errorMessage(err)}`);
+      }
+      log(`[theme] exported "${name}" (${exportId}) to ${target}`);
+      return { path: target, id: exportId, name };
     });
   }
 
@@ -550,7 +639,8 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       const cleanId = validateUserId(id);
       const existing = records.get(cleanId);
       let removed = false;
-      for (const target of [themeFile(cleanId), backupFile(cleanId), path.join(dir, cleanId)]) {
+      // Remove the primary file last so a failed cleanup leaves a loadable theme.
+      for (const target of [backupFile(cleanId), path.join(dir, cleanId), themeFile(cleanId)]) {
         try {
           await fsp.lstat(target);
           await fsp.rm(target, { recursive: true, force: true });
@@ -570,5 +660,5 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     });
   }
 
-  return { start, stop, listThemes, getTheme, saveTheme, uniqueThemeId, importTheme, deleteTheme };
+  return { start, stop, listThemes, getTheme, saveTheme, uniqueThemeId, importTheme, exportTheme, deleteTheme };
 }

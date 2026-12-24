@@ -10,6 +10,12 @@ import {
   type ThemeSummary,
 } from './shared/themes.js';
 import { isUserThemeId } from './shared/theme-format.js';
+import {
+  errorText,
+  initThemeManagement,
+  isThemeManagementBusy,
+  renderThemeManagement,
+} from './renderer-theme-manage.js';
 
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
 const ACCENT_HEX_RE = /^#[0-9a-f]{6}$/i;
@@ -157,11 +163,6 @@ function focusThemeChoice(id: string): void {
     ?.focus();
 }
 
-function errorText(err: unknown): string {
-  const message = err instanceof Error ? err.message : String(err);
-  return message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
-}
-
 function normalizeAccentInfo(raw: unknown): ThemeAccentInfo | null {
   if (!raw || typeof raw !== 'object') return null;
   const value = raw as Partial<ThemeAccentInfo>;
@@ -241,7 +242,7 @@ function applyThemeResult(payload: unknown): void {
 }
 
 async function saveAccent(requested: string): Promise<void> {
-  if (accentBusy) return;
+  if (accentBusy || isThemeManagementBusy()) return;
   if (typeof window.api?.setThemeAccent !== 'function') {
     toast('Could not save accent: accent controls are not available.', true);
     return;
@@ -265,7 +266,7 @@ async function saveAccent(requested: string): Promise<void> {
 }
 
 async function resetAccent(): Promise<void> {
-  if (accentBusy) return;
+  if (accentBusy || isThemeManagementBusy()) return;
   if (typeof window.api?.resetThemeAccent !== 'function') {
     toast('Could not restore original accent: accent controls are not available.', true);
     return;
@@ -309,6 +310,7 @@ function wireAccentUi(): void {
 }
 
 async function chooseTheme(id: string): Promise<void> {
+  if (isThemeManagementBusy()) return;
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
   if (currentThemeId() === id && currentDomThemeId() === id) {
@@ -404,11 +406,26 @@ function drawThemeChoices(): void {
       );
     }),
   );
+  const activeCard = host.querySelector<HTMLButtonElement>('.themeChoice.active');
+  if (activeCard && typeof activeCard.scrollIntoView === 'function') {
+    activeCard.scrollIntoView({ block: 'nearest' });
+  }
+  renderThemeManagement(themeSummaries.find((theme) => theme.id === current) ?? null);
 }
 
 /** Boot, Settings changes and profile restores all refresh the active theme. */
 export async function initThemeUi(reload = true): Promise<void> {
   wireAccentUi();
+  initThemeManagement({
+    getSelectedTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
+    getThemes: () => themeSummaries,
+    isThemeActive: (id) => currentThemeId() === id,
+    applyPayload: (payload) => applyThemeResult(payload),
+    refresh: async () => {
+      await renderThemeChoices(true);
+      await refreshAccentUi();
+    },
+  });
   await applyTheme(state.lib.settings.themeId);
   await renderThemeChoices(reload);
   await refreshAccentUi();

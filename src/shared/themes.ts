@@ -261,6 +261,30 @@ export type ThemeAccentInfo = {
   canReset: boolean;
 };
 
+/** Result of importing one .sbtheme file into a new custom theme. */
+export type ThemeImportResult = {
+  id: string;
+  name: string;
+  description: string;
+  base: 'dark' | 'light';
+};
+
+/** Result of exporting one theme to a .sbtheme file. */
+export type ThemeExportResult = {
+  path: string;
+  id: string;
+  name: string;
+};
+
+/** Result of deleting a custom theme, including the active theme after fallback. */
+export type ThemeDeleteResult = {
+  deletedId: string;
+  deletedName: string;
+  fellBack: boolean;
+  activeId: string;
+  active: ThemePayload;
+};
+
 export type ThemeInfoLike = {
   id: string;
   name: string;

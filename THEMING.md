@@ -11,9 +11,10 @@ Settings, and the reset routes before custom themes. Step 3 adds the version 1
 custom theme cards in Settings → Appearance and the small IPC/preload surface
 that lists, reads, chooses and falls back for custom themes. Step 5 adds the
 accent picker in Settings → Appearance: choosing an accent edits a saved copy
-of the active theme and derives matching readable accent tokens. Importing,
-exporting, editing/deleting custom themes in the UI and pad colours come in
-later steps.
+of the active theme and derives matching readable accent tokens. Step 6 adds
+importing, exporting and deleting custom themes in Settings → Appearance, with
+the rules in a separate management layer and a scrollable theme list. Editing
+theme colours in the UI and pad colours come in later steps.
 
 ## Fixed token rule
 
@@ -320,6 +321,9 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName` and `canReset`. |
 | `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
 | `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
+| `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with Dutch messages. |
+| `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for Dark, Light or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
+| `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
 
 The theme service starts before `loadLibrary()`, so loaded custom ids stay valid
@@ -330,8 +334,9 @@ that is unknown or has disappeared resolves to Default (dark) with a `[theme]
 unknown theme id ... in settings; using Default (dark)` log line, both on
 reading the active theme and when choosing it. `themes:setActive` saves before
 it updates the window and rolls the in-memory choice back when the write fails.
-The app keeps starting and the renderer shows Dark as the selected card. Import,
-export, editing and deleting custom themes in the UI are later steps.
+The app keeps starting and the renderer shows Dark as the selected card.
+Import, export and delete are available from Settings → Appearance; editing
+custom theme colours in the UI and pad colours are later steps.
 
 ## Accent picker and accent copies
 
@@ -372,6 +377,62 @@ does not write while a colour is still being dragged. Pads keep their per-sound
 inline `--accent` colour from Step 1 as a fixed piece; the theme accent drives
 the app chrome, buttons, focus rings, active selections, drop highlight and the
 on-screen deck navigation and focus tokens.
+
+## Importing, exporting and deleting themes
+
+The rules live in `electron/theme-management.ts` (`createThemeManager` in
+`electron/theme-service.ts` style, independent of the Settings UI) so a
+dedicated themes panel can move the controls later without changing the
+behaviour. `electron/ipc-themes.ts` binds the pickers, the save dialog and one
+shared action queue with theme selection and accent edits;
+`src/renderer-theme-manage.ts` is only the thin Settings → Appearance layer
+with Dutch messages, and `src/renderer-theme.ts` calls it after drawing the
+cards. The Appearance theme list has a fixed height and scrolls when custom
+themes make it longer; after drawing, the active card is brought into view with
+`scrollIntoView({ block: 'nearest' })` so a long list does not hide the chosen
+theme. A target dropdown above the action buttons lets you export or delete
+another theme without activating it; the active theme is only changed by
+clicking a card, and card selection and accent edits are ignored while a
+management action runs.
+
+- **Import:** the file picker accepts `.sbtheme` files. The service validates
+the version 1 format and limits (64 KB per file, 200 custom themes, 5 MB total
+including `.bak` backups) and stores the canonical JSON through the existing
+queue and atomic temp/sync/rename write under a new `user-...` id. Invalid
+files, unsupported versions, oversize files and limit errors become clear
+Dutch messages and write nothing.
+- **Duplicates:** the management layer asks the service to reject a duplicate
+before it chooses an id. A theme is a duplicate when a custom theme has the
+same name (case-insensitive) or identical base, tokens and optional
+`accentFrom`. Importing a duplicate is refused with a message that names the
+existing theme, says it is a duplicate and states that nothing was imported
+or overwritten. Built-in `Dark` and `Light` are not counted as duplicates, so
+exporting a built-in theme and importing that file again works.
+- **Export:** Dark, Light and custom themes (including accent copies) export
+through the save dialog as canonical version 1 `.sbtheme` files. The target
+dropdown selects the theme to export, so exporting Dark or another custom
+theme does not change the active appearance. Built-ins get
+all colour tokens from their built-in definition (fonts are never written);
+custom themes keep their stored tokens and `accentFrom`. The `.sbtheme`
+extension is added when missing, and the file writes atomically. Exported
+files import again.
+- **Delete:** built-in ids cannot be deleted. The UI asks for confirmation in a
+Dutch dialog and names the target theme; the target dropdown can select any
+custom card, including an inactive source theme, without changing the active
+theme. Deleting the active custom theme first saves `settings.themeId = dark`
+through `persist(false)`, then removes the files and updates the window theme;
+when the save fails the choice is rolled back and the theme stays. Deleting
+another theme leaves the active selection alone, and when the active theme is
+an accent copy, deleting its source custom theme keeps the active copy and its
+file. Its `accentFrom` still points at the removed source, so the existing
+reset route restores the stored original accent on the copy. A non-active
+custom delete does not touch `settings`. The service removes the backup and
+folder entry before the primary `.sbtheme` file, so a failed cleanup leaves a
+loadable theme. The export default file name also avoids Windows reserved
+device names such as `CON`.
+- **Messages:** the new Appearance controls, confirmation dialog, status line
+and error messages are Dutch; existing Appearance labels from earlier steps
+stay as they were.
 
 ## Theme file format version 1 (`.sbtheme`)
 
@@ -488,7 +549,10 @@ a log line so they cannot replace a built-in theme.
 Import uses a `.sbtheme` source file with the same validation and then stores
 the canonical JSON under the assigned `user-...` id. Folders, other file
 extensions and imports over the file, count or total-size limit are rejected
-with a clear message and write nothing.
+with a clear message and write nothing. The default service call keeps the
+unique-id behaviour; the management layer passes `{ rejectDuplicate: true }`
+to refuse duplicates instead of creating a renamed copy, and calls
+`exportTheme(id, targetPath)` inside the same queue for atomic exports.
 
 ### Future version 2 folder form
 

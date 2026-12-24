@@ -1,5 +1,12 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
-import type { ThemeAccentInfo, ThemePayload, ThemeSummary } from './shared/themes.js';
+import type {
+  ThemeAccentInfo,
+  ThemeDeleteResult,
+  ThemeExportResult,
+  ThemeImportResult,
+  ThemePayload,
+  ThemeSummary,
+} from './shared/themes.js';
 import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
@@ -336,6 +343,12 @@ export interface Api {
   setThemeAccent(accent: string): Promise<ThemePayload>;
   /** Restores the accent of the theme the active accent copy came from. */
   resetThemeAccent(): Promise<ThemePayload>;
+  /** Opens a .sbtheme picker and imports the theme; null when cancelled. */
+  importTheme(): Promise<ThemeImportResult | null>;
+  /** Opens a save dialog and exports the theme; null when cancelled. */
+  exportTheme(themeId: string): Promise<ThemeExportResult | null>;
+  /** Deletes a custom theme, falling back to Dark when it was active. */
+  deleteTheme(themeId: string): Promise<ThemeDeleteResult>;
   /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;
