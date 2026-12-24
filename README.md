@@ -28,9 +28,6 @@
   <a href="#license">License</a>
 </p>
 
-> [!NOTE]
-> **Sidetone is the new name of Soundboard, from version 1.0.4.** Your sounds, settings and hotkeys stay where they are; only the name, the window and the installer file change.
-
 Sidetone runs on **Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Fedora/openSUSE, Arch and derivatives) as a distro package, an AppImage or from source. Sidetone is free software under the GNU General Public License, version 3. The Windows installer is not signed with a commercial certificate.
 
 ---
