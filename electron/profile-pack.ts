@@ -4,6 +4,7 @@ import { createZip, MAX_PACK_BYTES, readZip, readZipEntryFromFile, type PackSoun
 import { COVER_FILE_RE, parsePackedSound } from './sound-fields.js';
 import { finite, text } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
 import type { ThemeDocumentRecord } from '../src/shared/theme-format.js';
 import { parseProfileThemes, type ProfileThemeIssue } from './theme-management.js';
 
@@ -32,6 +33,8 @@ export type ProfileManifest = {
   exportedAt: string;
   settings: Record<string, unknown>;
   collections: string[];
+  /** Optional own colour per collection; old profiles have none and fall back to the theme accent. */
+  collectionColors: Record<string, string>;
   /** The library tag list, including unused tags; old profiles derive it from sounds. */
   tags: string[];
   sounds: ProfileSound[];
@@ -196,6 +199,10 @@ function readManifest(raw: unknown): ProfileManifest {
     exportedAt: text(value.exportedAt, '', 40),
     settings,
     collections,
+    collectionColors: syncCollectionColors(
+      [...collections, ...sounds.map((sound) => sound.collection).filter(Boolean)],
+      value.collectionColors,
+    ),
     tags: libraryTagList(value.tags, sounds),
     sounds,
     deck: normalizeDeckProfile(value.deck),

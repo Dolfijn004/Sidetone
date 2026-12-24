@@ -6,7 +6,7 @@
  * theme token layer. Main validates and stores every snippet; this layer keeps
  * unsaved text safe with an explicit Save / Discard / Cancel prompt.
  */
-import { $, toast } from './renderer-core.js';
+import { $, toast, viewHooks } from './renderer-core.js';
 import {
   normalizeThemeCssText,
   validateSnippetName,
@@ -141,11 +141,13 @@ function writeCustomCssLayer(css: string): void {
       style.textContent = '';
       style.remove();
     }
+    viewHooks.padColors?.();
     return;
   }
   if (!style) return;
   if (style.textContent !== css) style.textContent = css;
   keepCustomLayerAfterTokens(style);
+  viewHooks.padColors?.();
 }
 
 function clearCustomCssLayer(): void {

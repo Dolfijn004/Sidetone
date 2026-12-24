@@ -386,6 +386,25 @@ export function normalizeThemeCssText(css: string): string {
 }
 
 /**
+ * Read the colour declarations from validated theme CSS, last declaration wins.
+ * Used by the theme cards so swatches show the same colours the active theme uses.
+ */
+export function extractThemeCssDeclarations(css: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  const clean = stripCssComments(css);
+  const block = /:root\s*\{([^}]*)\}/gi;
+  let match: RegExpExecArray | null;
+  while ((match = block.exec(clean))) {
+    const declaration = /(--[A-Za-z0-9-]+)\s*:\s*([^;]+);/g;
+    let entry: RegExpExecArray | null;
+    while ((entry = declaration.exec(match[1]))) {
+      values[entry[1]] = entry[2].trim();
+    }
+  }
+  return values;
+}
+
+/**
  * Validate colour-only CSS and return it unchanged. Throws ThemeCssError with
  * an English explanation when anything except `:root` colour variables and
  * comments is present.

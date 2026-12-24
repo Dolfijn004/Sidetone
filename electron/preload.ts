@@ -80,6 +80,7 @@ const api = {
   patchSound: (sound: unknown) => ipcRenderer.invoke('library:patchSound', sound),
   patchSettings: (settings: unknown) => ipcRenderer.invoke('library:patchSettings', settings),
   setScenes: (scenes: unknown) => ipcRenderer.invoke('library:setScenes', scenes),
+  setCollectionColors: (colors: unknown) => ipcRenderer.invoke('library:setCollectionColors', colors),
   setTags: (tags: unknown) => ipcRenderer.invoke('library:setTags', tags),
   importFiles: () => ipcRenderer.invoke('sounds:import'),
   importBuffers: (items: { name: string; data: Uint8Array }[]) => ipcRenderer.invoke('sounds:importBuffers', items),

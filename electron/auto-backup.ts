@@ -48,6 +48,7 @@ export function stateFingerprint(
       JSON.stringify({
         sounds: library.sounds,
         scenes: library.scenes,
+        collectionColors: library.collectionColors ?? {},
         tags: library.tags ?? [],
         settings: library.settings,
         deck: deck ?? null,

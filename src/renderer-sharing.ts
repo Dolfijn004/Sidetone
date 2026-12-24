@@ -249,6 +249,7 @@ export async function runPackImport(): Promise<void> {
         state.lib.scenes.push(collection);
       }
     }
+    if (result.collectionColors) state.lib.collectionColors = { ...result.collectionColors };
     state.lib.tags = Array.isArray(result.tags) ? result.tags : state.lib.tags ?? [];
     for (const sound of result.created) adoptSound(sound);
     if (!result.created.length) {

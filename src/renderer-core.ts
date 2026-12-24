@@ -4,6 +4,7 @@ import { filterCountText, filterDescription, hasActiveFilters, type SoundFilterK
 import { renderGrid, renderStatus } from './renderer-library.js';
 import { refreshDevices, updateRouteSummary } from './renderer-routing.js';
 import { sortedLibraryTags } from './shared/tags.js';
+import { PAD_FALLBACK_THEME, normalizePadColor, type PadColorTheme } from './shared/pad-color.js';
 import { defaultSettings } from './types.js';
 import type { BackupInfo, Library, LibraryPackInfo, ProfileInfo, Settings, Sound, UpdateState } from './types.js';
 
@@ -64,12 +65,14 @@ export const viewHooks = {
   settings: null as (() => void) | null,
   /** Shows the Themes panel, bringing the active theme card into view. */
   themes: null as (() => void) | null,
+  /** Recomputes readable text colours on pads and collection tabs after a theme change. */
+  padColors: null as (() => void) | null,
 };
 
 /** The deck card in Settings; null until the window is ready to draw it. */
 
 export const state = {
-  lib: { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() } as Library,
+  lib: { version: 1, sounds: [], scenes: [], collectionColors: {}, tags: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
   view: 'sounds' as ViewName,
   scene: 'all',
@@ -145,6 +148,39 @@ window.addEventListener('unhandledrejection', (event) => {
 });
 
 // ------------------------------------------------------------------ helpers
+
+/**
+ * Read the active theme colours from :root. Tests without a CSS engine keep the
+ * fallbacks. When a real theme uses a token value the contrast helper cannot
+ * measure, this returns null so pads with an own colour fall back to the plain
+ * theme accent instead of using ink for the wrong background.
+ */
+export function uiThemeColors(): PadColorTheme | null {
+  let style: CSSStyleDeclaration | null = null;
+  try {
+    if (typeof getComputedStyle === 'function' && document?.documentElement) {
+      style = getComputedStyle(document.documentElement);
+    }
+  } catch {
+    style = null;
+  }
+  const raw = (name: string): string => style?.getPropertyValue?.(name)?.trim() ?? '';
+  const surface = normalizePadColor(raw('--surface'));
+  const surfacePadEnd = normalizePadColor(raw('--surface-pad-end'));
+  const text = normalizePadColor(raw('--text'));
+  const muted = normalizePadColor(raw('--muted'));
+  const accent = normalizePadColor(raw('--accent'));
+  if (surface && surfacePadEnd && text && muted && accent) {
+    return { surface, surfacePadEnd, text, muted, accent };
+  }
+  if (style && (raw('--surface') || raw('--text') || raw('--accent'))) return null;
+  return PAD_FALLBACK_THEME;
+}
+
+/** Fallback value for the editor colour input when the active accent cannot be read. */
+export function uiThemeAccent(): string {
+  return uiThemeColors()?.accent ?? PAD_FALLBACK_THEME.accent;
+}
 
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -588,6 +624,7 @@ export const lastSent = {
   sounds: new Map<string, string>(),
   settings: '',
   scenes: '',
+  collectionColors: '{}',
   tags: '',
 };
 
@@ -602,6 +639,7 @@ export function markLibrarySynced(): void {
   for (const sound of state.lib.sounds) lastSent.sounds.set(sound.id, JSON.stringify(sound));
   lastSent.settings = JSON.stringify(state.lib.settings);
   lastSent.scenes = JSON.stringify(state.lib.scenes);
+  lastSent.collectionColors = JSON.stringify(state.lib.collectionColors ?? {});
   lastSent.tags = JSON.stringify(state.lib.tags ?? []);
 }
 
@@ -654,6 +692,13 @@ export async function flushSave(): Promise<void> {
       lastSent.scenes = scenes;
     }
 
+    const collectionColors = JSON.stringify(state.lib.collectionColors ?? {});
+    if (collectionColors !== lastSent.collectionColors && typeof window.api.setCollectionColors === 'function') {
+      const result = await window.api.setCollectionColors(state.lib.collectionColors ?? {});
+      failures = result?.hotkeyFailures ?? failures;
+      lastSent.collectionColors = collectionColors;
+    }
+
     const tags = JSON.stringify(state.lib.tags ?? []);
     if (tags !== lastSent.tags) {
       const result = await window.api.setTags(state.lib.tags ?? []);
@@ -688,6 +733,7 @@ export function flushOnUnload(): void {
       deletedIds,
       settings: state.lib.settings,
       scenes: state.lib.scenes,
+      collectionColors: state.lib.collectionColors ?? {},
       tags: state.lib.tags ?? [],
     });
   } catch {

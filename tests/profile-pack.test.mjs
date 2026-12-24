@@ -99,6 +99,32 @@ test('a profile round-trips settings, hotkeys, collections, favorites and sound 
   assert.deepEqual(parsed.hotkeyConflicts, []);
 });
 
+test('a profile carries collection and sound colours, and old profiles without colours stay readable', () => {
+  const parsed = parseProfile(
+    createProfile(
+      profileManifest({
+        collections: ['Funny', 'Empty'],
+        collectionColors: { funny: '#123456', Empty: '#abcdef', Gone: '#ffffff' },
+        sounds: [profileSound({ color: '#00ff88' })],
+      }),
+      new Map([['airhorn.wav', Buffer.from('audio')]]),
+    ),
+  );
+  assert.deepEqual(parsed.manifest.collectionColors, { Funny: '#123456', Empty: '#abcdef' });
+  assert.equal(parsed.manifest.sounds[0].color, '#00ff88');
+
+  const old = parseProfile(
+    createProfile(
+      profileManifest({
+        sounds: [{ ...profileSound(), color: undefined }],
+      }),
+      new Map([['airhorn.wav', Buffer.from('audio')]]),
+    ),
+  );
+  assert.deepEqual(old.manifest.collectionColors, {});
+  assert.equal(old.manifest.sounds[0].color, '', 'an old profile sound has no own colour');
+});
+
 test('a profile carries the library tag list with unused tags and old profiles migrate', () => {
   const withList = parseProfile(
     createProfile(profileManifest({ tags: [' Unused ', 'unused', 'Live', '', 7, 'Funny'] }), new Map()),

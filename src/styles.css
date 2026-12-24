@@ -698,6 +698,8 @@ button {
 }
 
 .tab {
+  --pad-accent: var(--accent);
+  --pad-ink: var(--text);
   flex: none;
   padding: 6px 12px;
   border: 1px solid transparent;
@@ -718,6 +720,22 @@ button {
   border-color: color-mix(in srgb, var(--accent) 42%, transparent);
   background: var(--accent-soft);
   color: var(--accent-text);
+}
+
+.tab.hasPadColor {
+  border-color: color-mix(in srgb, var(--pad-accent) 45%, var(--line));
+  color: var(--pad-ink);
+}
+
+.tab.hasPadColor:hover {
+  border-color: color-mix(in srgb, var(--pad-accent) 60%, var(--line));
+  color: var(--pad-ink);
+}
+
+.tab.hasPadColor.active {
+  border-color: color-mix(in srgb, var(--pad-accent) 62%, var(--line));
+  background: color-mix(in srgb, var(--pad-accent) 22%, var(--surface));
+  color: var(--pad-ink);
 }
 
 .tab.add {
@@ -789,25 +807,28 @@ button {
 }
 
 .pad {
+  --pad-accent: var(--accent);
+  --pad-ink: var(--text);
+  --pad-muted: var(--muted);
   position: relative;
   min-height: 124px;
   overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--accent) 26%, var(--line));
+  border: 1px solid color-mix(in srgb, var(--pad-accent) 26%, var(--line));
   border-radius: 14px;
   background:
-    linear-gradient(150deg, color-mix(in srgb, var(--accent) 17%, var(--surface)) 0%, var(--surface-pad-end) 72%),
+    linear-gradient(150deg, color-mix(in srgb, var(--pad-accent) 17%, var(--surface)) 0%, var(--surface-pad-end) 72%),
     var(--surface);
   transition: transform 0.09s, border-color 0.15s, box-shadow 0.15s;
 }
 
 .pad:hover {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--line));
+  border-color: color-mix(in srgb, var(--pad-accent) 55%, var(--line));
   box-shadow: 0 10px 28px color-mix(in srgb, var(--shadow-tint) 38%, transparent);
 }
 
 .pad.flash {
   transform: scale(0.98);
-  box-shadow: 0 0 0 2px var(--accent), 0 0 28px color-mix(in srgb, var(--accent) 45%, transparent);
+  box-shadow: 0 0 0 2px var(--pad-accent), 0 0 28px color-mix(in srgb, var(--pad-accent) 45%, transparent);
 }
 
 .pad .hit {
@@ -824,12 +845,14 @@ button {
 }
 
 .pad .emoji {
+  color: var(--pad-ink);
   font-size: 24px;
   line-height: 1;
   filter: drop-shadow(0 2px 5px color-mix(in srgb, var(--shadow-tint) 35%, transparent));
 }
 
 .pad .name {
+  color: var(--pad-ink);
   margin-top: auto;
   overflow: hidden;
   display: -webkit-box;
@@ -845,7 +868,7 @@ button {
   display: flex;
   align-items: center;
   gap: 7px;
-  color: var(--muted);
+  color: var(--pad-muted);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
@@ -864,7 +887,7 @@ button {
   border: 1px solid color-mix(in srgb, var(--on-accent) 10%, transparent);
   border-radius: 999px;
   background: color-mix(in srgb, var(--on-accent) 6%, transparent);
-  color: var(--muted);
+  color: var(--pad-muted);
   font-size: 9.5px;
   line-height: 1.45;
   text-overflow: ellipsis;
@@ -911,7 +934,7 @@ button {
   z-index: 1;
   background:
     linear-gradient(180deg, color-mix(in srgb, var(--cover-fade) 30%, transparent) 0%, color-mix(in srgb, var(--cover-fade) 47%, transparent) 46%, color-mix(in srgb, var(--cover-fade) 68%, transparent) 100%),
-    linear-gradient(130deg, color-mix(in srgb, var(--accent) 26%, transparent) 0%, transparent 62%);
+    linear-gradient(130deg, color-mix(in srgb, var(--pad-accent) 26%, transparent) 0%, transparent 62%);
   content: "";
   pointer-events: none;
 }
@@ -922,7 +945,7 @@ button {
 }
 
 .pad.hasCover:active {
-  border-color: color-mix(in srgb, var(--accent) 72%, var(--line));
+  border-color: color-mix(in srgb, var(--pad-accent) 72%, var(--line));
 }
 
 .pad.hasCover:active .padBackdrop img {
@@ -950,6 +973,7 @@ button {
 }
 
 .pad.hasCover .name {
+  color: var(--text);
   max-width: 100%;
   margin-top: 3px;
   font-size: 12px;
@@ -967,6 +991,10 @@ button {
 .pad.hasCover .meta {
   color: color-mix(in srgb, var(--text) 78%, transparent);
   text-shadow: 0 1px 3px color-mix(in srgb, var(--shadow-tint) 70%, transparent);
+}
+
+.pad.hasCover .emoji {
+  color: var(--text);
 }
 
 .pad.hasCover .padTools {
@@ -1058,11 +1086,11 @@ button {
 }
 
 .pad.dropBefore {
-  box-shadow: inset 3px 0 0 var(--accent);
+  box-shadow: inset 3px 0 0 var(--pad-accent);
 }
 
 .pad.dropAfter {
-  box-shadow: inset -3px 0 0 var(--accent);
+  box-shadow: inset -3px 0 0 var(--pad-accent);
 }
 
 .pad.missing {
@@ -1076,7 +1104,7 @@ button {
 }
 
 .pad.missing .name {
-  color: var(--muted);
+  color: var(--pad-muted);
 }
 
 .empty {
@@ -2591,6 +2619,10 @@ input[type="range"]::-webkit-slider-thumb {
   text-transform: uppercase;
 }
 
+.peAppearanceRow .peColorReset {
+  margin-left: auto;
+}
+
 .peFooter {
   display: flex;
   flex-wrap: wrap;
@@ -3007,7 +3039,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .pad .padArtist {
   overflow: hidden;
-  color: var(--muted);
+  color: var(--pad-muted);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3132,11 +3164,11 @@ input[type="range"]::-webkit-slider-thumb {
 .padMenu {
   position: fixed;
   z-index: 110;
-  min-width: 180px;
+  min-width: 200px;
 }
 
 .padMenu {
-  min-width: 210px;
+  min-width: 230px;
 }
 
 .filterMenu {
@@ -3244,6 +3276,35 @@ input[type="range"]::-webkit-slider-thumb {
 
 .padMenuGroup {
   position: relative;
+}
+
+.padMenuColor {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 9px 7px;
+}
+
+.padColorRow {
+  flex-wrap: nowrap;
+}
+
+.padColorRow .accentLabel {
+  flex: 1 1 auto;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.padColorValue {
+  flex: none;
+  min-width: 76px;
+  font-size: 10.5px;
+  text-align: right;
+}
+
+.padMenuColor .padColorReset {
+  align-self: flex-start;
+  margin-left: 0;
 }
 
 .padSubmenu {

@@ -69,6 +69,7 @@ function writeThemeLayer(css: string, id: string): void {
   }
   if (style.textContent !== css) style.textContent = css;
   if (root.dataset) root.dataset.theme = id;
+  viewHooks.padColors?.();
 }
 
 /** Validate and apply a payload from main; returns the applied id or null. */

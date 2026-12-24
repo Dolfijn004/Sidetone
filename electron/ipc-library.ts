@@ -3,6 +3,7 @@ import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { normalizeSettings, normalizeSound, type NormalizeSettingsOptions } from './library-state.js';
 import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
 import type { Settings, Sound } from '../src/shared/helpers.js';
 import { themeBackground } from '../src/shared/themes.js';
 import type { ThemeService, ActionQueue } from './theme-service.js';
@@ -121,6 +122,13 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     library.scenes = Array.isArray(incoming)
       ? incoming.filter((scene): scene is string => typeof scene === 'string')
       : [];
+    library.collectionColors = syncCollectionColors(library.scenes, library.collectionColors);
+    return { hotkeyFailures: await persist(false) };
+  });
+
+  ipcMain.handle('library:setCollectionColors', async (_event, incoming: unknown) => {
+    const library = getLibrary();
+    library.collectionColors = syncCollectionColors(library.scenes, incoming);
     return { hotkeyFailures: await persist(false) };
   });
 
@@ -185,6 +193,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         deletedIds?: unknown;
         settings?: unknown;
         scenes?: unknown;
+        collectionColors?: unknown;
         tags?: unknown;
       };
       const library = getLibrary();
@@ -217,6 +226,11 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
       }
       if (Array.isArray(value.scenes)) {
         library.scenes = value.scenes.filter((scene): scene is string => typeof scene === 'string');
+      }
+      if (value.collectionColors !== undefined) {
+        library.collectionColors = syncCollectionColors(library.scenes, value.collectionColors);
+      } else {
+        library.collectionColors = syncCollectionColors(library.scenes, library.collectionColors);
       }
       if (value.tags !== undefined) {
         library.tags = libraryTagList(value.tags, library.sounds);

@@ -53,7 +53,8 @@ import {
   type WaveHit,
   type WaveView,
 } from './editor-wave.js';
-import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, undoState, updatePadDuration } from './renderer-core.js';
+import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, uiThemeAccent, undoState, updatePadDuration } from './renderer-core.js';
+import { normalizePadColor } from './shared/pad-color.js';
 import { fillDuration, measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
@@ -1174,21 +1175,36 @@ export function renderEditor(): void {
     renderGrid();
   });
 
-  const colorValue = h('span', { class: 'peColorValue', text: sound.color.toUpperCase() });
+  const initialPadColor = normalizePadColor(sound.color);
+  const colorValue = h('span', {
+    class: 'peColorValue',
+    text: initialPadColor ? initialPadColor.toUpperCase() : 'Theme colour',
+  });
   const colorInput = h('input', {
     class: 'peColorInput',
     type: 'color',
-    value: sound.color,
+    value: initialPadColor || uiThemeAccent(),
     'aria-label': 'Pad color',
   }) as HTMLInputElement;
-  colorInput.addEventListener('input', () => {
-    sound.color = colorInput.value;
-    colorValue.textContent = colorInput.value.toUpperCase();
+  const applyPadColor = (color: string): void => {
+    const next = normalizePadColor(color);
+    sound.color = next;
+    colorValue.textContent = next ? next.toUpperCase() : 'Theme colour';
+    if (!next) colorInput.value = uiThemeAccent();
+    colorReset.disabled = !next;
     recordChange('color', 'Color');
     save();
     renderGrid();
     drawWave(canvas, sound);
-  });
+  };
+  const colorReset = h('button', {
+    class: 'btn ghost small peColorReset',
+    type: 'button',
+    text: 'Use theme colour',
+    disabled: !initialPadColor,
+    onclick: () => applyPadColor(''),
+  }) as HTMLButtonElement;
+  colorInput.addEventListener('input', () => applyPadColor(colorInput.value));
 
   const loopInput = h('input', { type: 'checkbox' }) as HTMLInputElement;
   loopInput.checked = sound.loop;
@@ -1480,6 +1496,7 @@ export function renderEditor(): void {
       emojiInput,
       colorInput,
       colorValue,
+      colorReset,
     ),
     h('span', { class: 'peHint', text: 'Pad color and emoji show in the grid.' }),
   );

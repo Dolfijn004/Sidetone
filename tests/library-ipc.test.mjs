@@ -1355,3 +1355,75 @@ test('automatic backups include custom themes and restore them with the active s
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('collection colours are saved, synchronized, carried by packs and profiles and kept on flushSync', async () => {
+  const root = freshData();
+  try {
+    setLibrary(
+      normalizeLibrary({
+        scenes: ['Taunts', 'Music'],
+        sounds: [{ id: 's1', name: 'Horn', file: 's1.wav', collection: 'Taunts' }],
+        collectionColors: { taunts: '#00aa88', Music: '#ff8800', Ghost: '#ffffff' },
+      }),
+    );
+    assert.deepEqual(getLibrary().collectionColors, { Taunts: '#00aa88', Music: '#ff8800' });
+
+    await invoke('library:setCollectionColors', { Taunts: '#112233', Music: 'nope', Nope: '#445566' });
+    assert.deepEqual(getLibrary().collectionColors, { Taunts: '#112233' });
+    let onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.deepEqual(onDisk.collectionColors, { Taunts: '#112233' }, 'collection colours are saved on disk');
+
+    await invoke('library:setCollectionColors', { Taunts: '#112233', Music: '#ff8800' });
+    await invoke('library:setScenes', ['Taunts']);
+    assert.deepEqual(getLibrary().collectionColors, { Taunts: '#112233' }, 'removing a collection drops its colour');
+
+    const flush = handlers.get('library:flushSync');
+    const event = { returnValue: undefined };
+    flush(event, {
+      deletedIds: [],
+      sounds: [],
+      settings: getLibrary().settings,
+      scenes: ['Taunts', 'Music'],
+      collectionColors: { Taunts: '#abcdef', Music: '#fedcba', Gone: '#000000' },
+      tags: [],
+    });
+    assert.equal(event.returnValue, true);
+    onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.deepEqual(onDisk.collectionColors, { Taunts: '#abcdef', Music: '#fedcba' });
+
+    const pack = createPack(
+      {
+        format: PACK_FORMAT,
+        version: PACK_VERSION,
+        app: 'Sidetone',
+        exportedAt: '2026-12-24T12:00:00.000Z',
+        collections: ['Packed'],
+        collectionColors: { Packed: '#3366ff', Ghost: '#ffffff' },
+        sounds: [packSound({ color: '#ffcc00' })],
+      },
+      new Map([['pack-horn.wav', Buffer.from([1, 2, 3])]]),
+    );
+    const packPath = path.join(documents, 'colors.sbpack');
+    fs.writeFileSync(packPath, pack);
+    const imported = await invoke('library:importPack', { path: packPath, target: { mode: 'keep' } });
+    assert.equal(imported.collectionColors.Packed, '#3366ff');
+    assert.equal(getLibrary().collectionColors.Packed, '#3366ff');
+    assert.equal(imported.created[0].color, '#ffcc00');
+
+    const profile = createProfile(
+      profileManifest({
+        collections: ['Restored'],
+        collectionColors: { Restored: '#ff00aa', Gone: '#ffffff' },
+        sounds: [{ ...profileManifest().sounds[0], color: '#00ff88' }],
+      }),
+      new Map([['restored.wav', Buffer.from([4, 5, 6])]]),
+    );
+    const profilePath = path.join(documents, 'colors.sbprofile');
+    await fsp.writeFile(profilePath, profile);
+    const restored = await invoke('profile:restore', { path: profilePath });
+    assert.deepEqual(restored.library.collectionColors, { Restored: '#ff00aa' });
+    assert.equal(restored.library.sounds[0].color, '#00ff88');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

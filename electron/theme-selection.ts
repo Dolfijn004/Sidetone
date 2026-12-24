@@ -14,6 +14,7 @@ import {
   type ThemeSummary,
 } from '../src/shared/themes.js';
 import { isUserThemeId } from '../src/shared/theme-format.js';
+import { themeSwatchesWithCss } from '../src/shared/theme-swatches.js';
 import type { ThemeInfo, ThemeService } from './theme-service.js';
 
 type ThemeLookup = Pick<ThemeService, 'getTheme'> | null;
@@ -108,5 +109,9 @@ export function listThemeSummaries(service: ThemeService | null): ThemeSummary[]
         source: 'built-in' as const,
         tokens: { ...theme.tokens },
       }));
-  return themes.map(themeSummaryFor);
+  return themes.map((theme) => {
+    const summary = themeSummaryFor(theme);
+    if (theme.themeCss) summary.swatches = themeSwatchesWithCss(theme.tokens, theme.themeCss);
+    return summary;
+  });
 }

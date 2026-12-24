@@ -6,6 +6,7 @@ import { profileSoundFrom } from './ipc-library-shared.js';
 import type { DeckController } from './deck.js';
 import type { Library } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
 import type { ThemeService } from './theme-service.js';
 import { snapshotThemesForProfile } from './theme-management.js';
 
@@ -68,6 +69,7 @@ export async function bundleCurrentProfile(
       exportedAt,
       settings: library.settings as unknown as Record<string, unknown>,
       collections: [...library.scenes],
+      collectionColors: syncCollectionColors(library.scenes, library.collectionColors),
       tags: libraryTagList(library.tags, snapshot),
       sounds,
       deck,

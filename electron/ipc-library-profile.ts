@@ -25,6 +25,7 @@ import {
 import type { DeckController } from './deck.js';
 import type { Library, Settings, Sound } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
 import { themeBackground } from '../src/shared/themes.js';
 import { adoptCovers, availableCover, type AdoptedCovers, type CoverIpcContext } from './ipc-library-covers.js';
 import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
@@ -329,6 +330,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       exportedAt: new Date().toISOString(),
       settings: backupLibrary.settings as unknown as Record<string, unknown>,
       collections: [...backupLibrary.scenes],
+      collectionColors: syncCollectionColors(backupLibrary.scenes, backupLibrary.collectionColors),
       tags: libraryTagList(backupLibrary.tags, backupLibrary.sounds),
       sounds,
     };
@@ -382,6 +384,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       ...parsed.manifest.collections,
       ...parsed.manifest.sounds.map((sound) => sound.collection),
     ]);
+    const collectionColors = syncCollectionColors(sceneNames, parsed.manifest.collectionColors);
     const sceneMap = new Map(sceneNames.map((scene) => [scene.toLowerCase(), scene]));
 
     const backupDir = path.join(backupsDir(), `restore-${backupStamp()}`);
@@ -447,6 +450,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         version: 1,
         sounds,
         scenes: sceneNames,
+        collectionColors,
         tags: libraryTagList(parsed.manifest.tags, parsed.manifest.sounds),
         settings,
       });

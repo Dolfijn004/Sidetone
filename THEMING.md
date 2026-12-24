@@ -36,7 +36,11 @@ optional `theme.css` with the same colour-only rules, while version 1 loose
 export as portable version 2 `.sbtheme` files with a `css` field and import
 again; profiles and backups carry both folders and loose files. Editor previews
 and payloads include `theme.css` after the theme colours and before loose
-custom CSS snippets. Pad colours come in a later step.
+custom CSS snippets. Step 13 adds optional own colours per pad and per
+collection through local `--pad-accent` variables that fall back to
+`var(--accent)`, readable pad text colours checked with the existing theme
+contrast formula, colour pickers in the pad and collection menus, and theme
+card swatches that include `theme.css` overrides.
 
 ## Fixed token rule
 
@@ -59,8 +63,12 @@ custom CSS snippets. Pad colours come in a later step.
    - The real deck drawing in `src/deck.ts` keeps its fixed colours (the nav,
      folder and off accents plus the hardware plates), so the device output
      does not change with the app theme.
-   - The colour per sound stays an inline `--accent` value in
-     `src/renderer-library.ts` (set in the pad style), as chosen for Step 1.
+   - The colour per sound and per collection is an optional local
+     `--pad-accent` variable set in the pad or tab style, falling back to
+     `var(--accent)` in `src/styles.css`. It never sets `--accent` itself and
+     never adds per-pad themes or custom CSS. `src/shared/pad-color.ts` also
+     sets readable local `--pad-ink` and `--pad-muted` values for the pad
+     background tint.
    - Cover and photo pixels are not tokens. The cover fade and backdrop tokens
      style only the UI layer above them.
 7. `tests/style-tokens.test.mjs` enforces this document: it rejects loose
@@ -462,10 +470,10 @@ tokens. The copy remains selected and named; choosing the original card returns
 to the original theme.
 
 The native colour picker commits on `change` (when the picker closes), so it
-does not write while a colour is still being dragged. Pads keep their per-sound
-inline `--accent` colour from Step 1 as a fixed piece; the theme accent drives
-the app chrome, buttons, focus rings, active selections, drop highlight and the
-on-screen deck navigation and focus tokens.
+does not write while a colour is still being dragged. Pads keep their own optional local
+`--pad-accent` colour (Step 13); without one they follow the theme accent. The
+theme accent drives the app chrome, buttons, focus rings, active selections,
+drop highlight and the on-screen deck navigation and focus tokens.
 
 ## Themes panel and Appearance quick choice (Step 10)
 
@@ -1017,3 +1025,68 @@ profile restore with rollback; `tests/theme-format.test.mjs`,
 `tests/theme-service.test.mjs`, `tests/theme-management.test.mjs`,
 `tests/theme-editor-ui.test.mjs` and the UI tests cover the v1 and payload
 paths.
+
+## Own pad and collection colours (Step 13)
+
+A pad can have an optional own colour and a collection tab can have one too.
+Without an own colour the pad or tab uses the theme accent, so old data and
+default use look unchanged.
+
+- **Local variables:** `.pad` and `.tab` in `src/styles.css` define
+  `--pad-accent: var(--accent)`, `--pad-ink: var(--text)` and
+  `--pad-muted: var(--muted)`. With an own colour the inline style sets
+  `--pad-accent`, `--pad-ink` and `--pad-muted`; it does not change `--accent`.
+  There are no per-pad themes and no per-pad custom CSS.
+- **Readable text:** `src/shared/pad-color.ts` mixes the theme `--surface`
+  with the own colour at the same 17% tint (pads) or 22% tint (collection tabs)
+  that the CSS uses, then moves the theme text and muted colours toward white
+  or black until both reach 4.5:1 on the tinted top and `--surface-pad-end`.
+  It reuses `contrastRatio` and `CONTRAST_MIN_RATIO` from
+  `src/shared/theme-editor.ts`. The tint values are exported as
+  `PAD_ACCENT_TINT` (0.17) and `COLLECTION_ACCENT_TINT` (0.22). If no readable
+  pair exists, or the active theme tokens cannot be measured as solid colours
+  (for example a `color-mix()` override in `theme.css`), the helper returns no
+  inline style, so the pad falls back to the plain theme accent and normal
+  theme text. `refreshPadColors` recomputes pad and tab inline styles through
+  `viewHooks.padColors` whenever the theme layer or custom CSS layer changes,
+  including theme previews, accent saves and theme switches.
+- **Text on pads:** the name, artist line, metadata and tag pills all use
+  `--pad-ink` or `--pad-muted`. Cover art keeps its dark fade over the photo
+  and uses the normal theme text colour there.
+- **Data:** a pad's colour stays in `sound.color`, now optional; an empty
+  string, missing or invalid value means no own colour. Collection colours
+  live in `library.collectionColors` as `{ [collectionName]: '#rrggbb' }`,
+  synced to existing collections without regard to case. Renaming or deleting
+  a collection moves or drops its colour. New sounds still get a palette
+  colour from `buildSound`; there is no migration that removes old colours.
+- **Choosing a colour:** the pad context menu has a `Pad colour` row and the
+  collection context menu has a `Collection colour` row. Both use the same
+  `<input type="color" class="accentInput">` picker as the theme accent, show
+  the selected hex value or `Theme colour`, update the pad or tab live, and
+  have a `Use theme colour` button that clears the own colour. The sound editor
+  keeps its pad colour picker, shows `Theme colour` for an empty value and has
+  the same reset button. All labels are English.
+- **Profiles, backups and packs:** `profileManifest` and `PackManifest` carry
+  `collectionColors` and sounds keep `color`; `library-state.ts` normalizes
+  missing or invalid colours to `''` and an old file without collection colours
+  gets `{}`. A `.sbpack` export carries the colours of the exported collections
+  and its sounds; import keeps the colours for new collections and fills in
+  missing ones in keep mode. Automatic backup fingerprints include
+  `collectionColors`, and `library:flushSync` carries them on window close.
+  `library:setCollectionColors` persists changes through the normal library
+  store.
+- **Deck stays fixed:** deck tiles use a fixed `#7c5cff` when a sound has no
+  own colour and never read the pad contrast variables; with an own sound
+  colour the existing fixed deck tile colour path is unchanged.
+- **Theme card swatches:** `src/shared/theme-swatches.ts` overlays the
+  validated `:root` colour declarations from a theme's `theme.css` on its
+  `theme.json` tokens for the five card swatches and substitutes `var()` for
+  the swatch preview. `electron/theme-selection.ts` uses it in
+  `listThemeSummaries`, so the card preview matches what the theme applies.
+  Themes without `theme.css` keep their exact token swatches.
+- **Tests:** `tests/pad-colors.test.mjs` covers normalization, 4.5:1 contrast
+  on the real tinted background for bright and dark colours on Dark and Light,
+  theme.css swatches, menu picker/reset, collection rename cleanup, flush to
+  `library:setCollectionColors`, the editor reset, and theme switching that
+  recomputes ink and falls back when theme tokens cannot be measured. Pack, profile and library IPC tests cover old files
+  without colours and round trips through packs, profiles and `flushSync`.

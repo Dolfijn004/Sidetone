@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
 import { libraryTagList, normalizeTags } from '../src/shared/tags.js';
-import { COVER_FILE_RE, DEFAULT_SOUND_COLOR } from './sound-fields.js';
+import { normalizePadColor, syncCollectionColors } from '../src/shared/pad-color.js';
+import { COVER_FILE_RE } from './sound-fields.js';
 import { DEFAULT_THEME_ID, resolveThemeId } from '../src/shared/themes.js';
 import { isUserThemeId } from '../src/shared/theme-format.js';
 
@@ -89,7 +90,8 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Untitled',
     file: typeof raw.file === 'string' ? raw.file : '',
     emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji : '🔊',
-    color: typeof raw.color === 'string' && raw.color ? raw.color : DEFAULT_SOUND_COLOR,
+    // Missing or invalid colours mean no own pad colour: the pad falls back to the theme accent.
+    color: normalizePadColor(raw.color),
     volume: Math.max(0, Math.min(2, num(raw.volume, 1))),
     output: raw.output === 'board' || raw.output === 'monitor' ? raw.output : 'both',
     playback: raw.playback === 'restart' || raw.playback === 'exclusive' ? raw.playback : 'overlap',
@@ -127,10 +129,12 @@ export function normalizeLibrary(
 ): Library {
   const value = (raw ?? {}) as Partial<Library>;
   const sounds = Array.isArray(value.sounds) ? value.sounds.map((sound) => normalizeSound(sound)) : [];
+  const scenes = Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [];
   return {
     version: 1,
     sounds,
-    scenes: Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [],
+    scenes,
+    collectionColors: syncCollectionColors(scenes, value.collectionColors),
     // An old library without a saved tag list gets every tag its sounds use.
     tags: libraryTagList(value.tags, sounds),
     settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>, report, options),

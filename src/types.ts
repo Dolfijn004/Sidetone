@@ -118,6 +118,8 @@ export type LibraryImportResult = {
   created: Sound[];
   skipped: number;
   collections: string[];
+  /** Own colours of collections after the import, including colours carried by the pack. */
+  collectionColors?: Record<string, string>;
   /** The library tag list after the import, including unused tags carried by the pack. */
   tags: string[];
 };
@@ -189,6 +191,7 @@ export type FlushPayload = {
   deletedIds: string[];
   settings: Settings;
   scenes: string[];
+  collectionColors?: Record<string, string>;
   tags: string[];
 };
 
@@ -468,6 +471,7 @@ export interface Api {
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;
   setScenes(scenes: string[]): Promise<SaveResult>;
+  setCollectionColors(colors: Record<string, string>): Promise<SaveResult>;
   setTags(tags: string[]): Promise<SaveResult>;
   importFiles(): Promise<ImportResult>;
   importBuffers(items: { name: string; data: Uint8Array }[]): Promise<ImportResult>;

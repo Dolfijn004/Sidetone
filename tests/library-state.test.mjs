@@ -113,7 +113,7 @@ test('a sound without fields gets a usable id, name, icon and colour', () => {
   assert.equal(sound.name, 'Untitled');
   assert.equal(sound.file, '');
   assert.equal(sound.emoji, '🔊');
-  assert.equal(sound.color, '#7c5cff');
+  assert.equal(sound.color, '', 'an old sound without a colour follows the theme accent');
   assert.equal(sound.volume, 1);
   assert.equal(sound.output, 'both');
   assert.equal(sound.playback, 'overlap');
@@ -243,7 +243,7 @@ test('a cover with a path or a wrong extension is dropped', () => {
 
 test('a library file with wrong parts becomes a usable library', () => {
   const library = normalizeLibrary(null);
-  assert.deepEqual(library, { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() });
+  assert.deepEqual(library, { version: 1, sounds: [], scenes: [], collectionColors: {}, tags: [], settings: defaultSettings() });
 
   const raw = normalizeLibrary({
     version: 99,
@@ -256,6 +256,7 @@ test('a library file with wrong parts becomes a usable library', () => {
   assert.deepEqual(raw.sounds.map((sound) => sound.id), ['a', 'b']);
   assert.deepEqual(raw.scenes, ['Taunts', 'Music']);
   assert.deepEqual(raw.tags, []);
+  assert.deepEqual(raw.collectionColors, {});
   assert.equal(raw.settings.soundsVolume, 0.5);
   assert.equal('extra' in raw, false);
 
