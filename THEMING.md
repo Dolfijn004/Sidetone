@@ -7,8 +7,11 @@ steps for adding a colour or font.
 Step 1 puts every colour and font behind tokens without changing the visible
 Default theme. Step 2 adds the built-in Light theme, the Appearance choice in
 Settings, and the reset routes before custom themes. Step 3 adds the version 1
-`.sbtheme` theme file format and the main-process theme service. The accent
-picker, choosing custom themes in the UI and pad colours come in later steps.
+`.sbtheme` theme file format and the main-process theme service. Step 4 adds
+custom theme cards in Settings → Appearance and the small IPC/preload surface
+that lists, reads, chooses and falls back for custom themes. The accent picker,
+importing/exporting/editing/deleting custom themes in the UI and pad colours
+come in later steps.
 
 ## Fixed token rule
 
@@ -155,19 +158,28 @@ the app (16 core and 19 deck), 36 semantic colour tokens added in Step 1/2 and
 
 Settings → Appearance offers one fixed theme: Dark (Default) or Light. The choice
 is stored as `settings.themeId` and never follows the operating system theme.
-Built-in ids `dark` and `light` are reserved; later user themes start with
-`user-`.
+Built-in ids `dark` and `light` are reserved; custom user themes start with
+`user-` and appear after the built-in cards when they exist. With no custom
+themes, Appearance shows only Dark and Light, with no empty section.
 
 The active theme is written to a generated `<style id="sidetone-theme-tokens">`
 layer on `:root`. The generated layer sets the same tokens as the Default block
-and `color-scheme` (`dark` or `light`). Preload reads the active theme from the
-main process synchronously, and `src/theme-boot.js` (a blocking script after
-`styles.css` in `<head>`) writes that layer before the first paint. The main
-process also sets the window background to the active theme `--bg`.
+and `color-scheme` (`dark` or `light`, or the custom theme's `base`). Preload
+reads the active theme from the main process synchronously, and
+`src/theme-boot.js` (a blocking script after `styles.css` in `<head>`) writes
+that layer before the first paint. For a custom theme, main resolves its full
+tokens and sends the same `{ id, css }` payload. The main process also sets the
+window background to the active theme `--bg`; custom `rgb()`/`rgba()` and
+`#rrggbbaa` values are converted to a plain hex colour for Electron.
 
-An unknown or broken `themeId` falls back to Default (dark), logs a `[theme]`
-message, and lets the app start. A missing `themeId` from an older library starts
-on Default without a warning.
+An unknown, broken or disappeared `themeId` falls back to Default (dark), logs a
+`[theme]` message, and lets the app start. A missing `themeId` from an older
+library starts on Default without a warning. Main validates a `user-...` id
+against the theme service when it loads the library, inspects or restores a
+profile, patches settings or handles a last-chance `flushSync`; a valid loaded
+custom id stays selected, and an absent one falls back with a log line. The
+startup fallback is saved once to `library.json`, so the stale id does not log
+on every start.
 
 ### Light theme values
 
@@ -276,8 +288,40 @@ Two routes return the appearance to Default (Dark) without opening Settings:
 
 The main process writes the Default theme to `library.json`, logs a `[theme]`
 line, updates the tray menu and tells the renderer through `settings:changed`.
-The Settings choice saves through `library:patchSettings`. A full profile restore
-re-applies the restored theme immediately.
+The Settings choice saves through `themes:setActive`. Both reset routes also
+return a custom theme selection to Default. A full profile restore re-applies
+the restored theme immediately.
+
+## Custom themes in the app
+
+Settings → Appearance shows the built-in cards first, followed by the loaded
+custom themes sorted by name. Each card has the same style as Dark and Light:
+name, description (or `Custom theme.` when a custom theme has none), a five
+colour swatch strip (`--bg`, `--surface`, `--accent`, `--ok`, `--text`), a
+selected check mark, `role="radio"` and arrow/Home/End keyboard navigation over
+the whole list. Choosing a card applies the theme at once and saves it.
+
+The main-process resolver is `electron/theme-selection.ts`; the IPC handlers
+live in `electron/ipc-themes.ts` and follow the small existing invoke pattern.
+The preload API exposes them in `electron/preload.ts`:
+
+| Channel | Preload API | Result |
+| --- | --- | --- |
+| `themes:list` | `listThemes()` | Built-in and custom cards with `id`, `name`, `description`, `base`, `source` and `swatches`; no full token set. |
+| `themes:getActive` | `getActiveTheme()` | The resolved `{ id, css }` for the active selection, including fallback. |
+| `themes:setActive` | `setActiveTheme(themeId)` | Validates the id, saves `settings.themeId` through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
+| `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
+
+The theme service starts before `loadLibrary()`, so loaded custom ids stay valid
+at startup and in profile restores, `library:patchSettings` and `flushSync`. It
+stays reachable while the window flushes on quit; only `will-quit` clears the
+reference, so a graceful quit keeps the saved custom theme. A custom theme id
+that is unknown or has disappeared resolves to Default (dark) with a `[theme]
+unknown theme id ... in settings; using Default (dark)` log line, both on
+reading the active theme and when choosing it. `themes:setActive` saves before
+it updates the window and rolls the in-memory choice back when the write fails.
+The app keeps starting and the renderer shows Dark as the selected card. Import,
+export, editing and deleting custom themes in the UI are later steps.
 
 ## Theme file format version 1 (`.sbtheme`)
 
@@ -370,8 +414,8 @@ The theme service lives in `electron/theme-service.ts` and runs in the main
 process. At startup it creates `userData/themes/` when needed, loads the
 version 1 files in that folder and logs `[theme] service ready: ...`. Its list
 contains the built-in themes (`dark`, `light`) and the custom `user-...` themes.
-Choosing a custom theme in the UI is a later step; the Settings choice and the
-reset routes from Step 2 keep working as before.
+Settings → Appearance reads that list through the theme IPC route above, and
+choosing a custom theme saves it as `settings.themeId`.
 
 Saving, importing and deleting run one at a time through an action queue, so
 an import cannot see a half-finished save or delete. A write goes to a unique

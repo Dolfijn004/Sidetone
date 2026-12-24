@@ -301,6 +301,8 @@ export function installAppDom({ api = {} } = {}) {
   const appShell = makeElement('div');
   appShell.className = 'appShell';
   const body = makeElement('body');
+  const head = makeElement('head');
+  const documentElement = makeElement('html');
 
   const listen = (store, type, handler) => {
     if (!store.has(type)) store.set(type, []);
@@ -333,6 +335,8 @@ export function installAppDom({ api = {} } = {}) {
 
   const documentMock = {
     body,
+    head,
+    documentElement,
     activeElement: null,
     hasFocus: () => true,
     createElement: (tag) => makeElement(tag),

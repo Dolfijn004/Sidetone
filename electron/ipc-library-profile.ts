@@ -16,7 +16,12 @@ import {
   type ProfileManifest,
   type ProfileSound,
 } from './profile-pack.js';
-import { normalizeLibrary, normalizeSettings, normalizeSound } from './library-state.js';
+import {
+  normalizeLibrary,
+  normalizeSettings,
+  normalizeSound,
+  type NormalizeSettingsOptions,
+} from './library-state.js';
 import type { DeckController } from './deck.js';
 import type { Library, Settings, Sound } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
@@ -61,9 +66,14 @@ export type ProfileIpcContext = CoverIpcContext & StoreIpcContext & {
   autoBackupsDir(): string;
   audioExt: Set<string>;
   soundHashes: Map<string, string>;
+  isThemeAvailable?(themeId: string): boolean;
+  themeBackground?(themeId: string): string;
 };
 
 export function registerProfileIpc(ctx: ProfileIpcContext): void {
+  const themeOptions: NormalizeSettingsOptions = ctx.isThemeAvailable
+    ? { isThemeAvailable: ctx.isThemeAvailable }
+    : {};
   ipcMain.handle('profile:export', async () => {
     const win = ctx.getWin();
     if (!win) return null;
@@ -99,7 +109,11 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     const stat = await fsp.stat(filePath).catch(() => null);
     if (!stat || stat.size > MAX_PROFILE_BYTES) throw new Error('That profile could not be read.');
     const parsed = parseProfile(await fsp.readFile(filePath));
-    const settings = normalizeSettings(parsed.manifest.settings as Partial<Settings>, (message) => ctx.log(message));
+    const settings = normalizeSettings(
+      parsed.manifest.settings as Partial<Settings>,
+      (message) => ctx.log(message),
+      themeOptions,
+    );
     return {
       path: filePath,
       name: path.basename(filePath),
@@ -132,7 +146,11 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       const dir = path.join(root, entry.name);
       let backupLibrary: Library;
       try {
-        backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(dir, 'library.json'), 'utf8')), (message) => ctx.log(message));
+        backupLibrary = normalizeLibrary(
+          JSON.parse(await fsp.readFile(path.join(dir, 'library.json'), 'utf8')),
+          (message) => ctx.log(message),
+          themeOptions,
+        );
       } catch {
         continue;
       }
@@ -236,7 +254,11 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     }
     let backupLibrary: Library;
     try {
-      backupLibrary = normalizeLibrary(JSON.parse(await fsp.readFile(path.join(target, 'library.json'), 'utf8')), (message) => ctx.log(message));
+      backupLibrary = normalizeLibrary(
+        JSON.parse(await fsp.readFile(path.join(target, 'library.json'), 'utf8')),
+        (message) => ctx.log(message),
+        themeOptions,
+      );
     } catch {
       throw new Error('That backup is damaged and cannot be restored.');
     }
@@ -269,7 +291,11 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     const previous = ctx.getLibrary();
     const previousRevision = getLibraryRevision();
     const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
-    const normalizedSettings = normalizeSettings(parsed.manifest.settings as Partial<Settings>, (message) => ctx.log(message));
+    const normalizedSettings = normalizeSettings(
+      parsed.manifest.settings as Partial<Settings>,
+      (message) => ctx.log(message),
+      themeOptions,
+    );
     const deduped = dedupeGlobalHotkeys(normalizedSettings);
     const settings: Settings = {
       ...normalizedSettings,
@@ -362,7 +388,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     ctx.applyLoginItem();
     const restoredWin = ctx.getWin();
     if (restoredWin && typeof restoredWin.setBackgroundColor === 'function') {
-      restoredWin.setBackgroundColor(themeBackground(settings.themeId));
+      restoredWin.setBackgroundColor((ctx.themeBackground ?? themeBackground)(settings.themeId));
     }
     ctx.updateTrayMenu();
     if (parsed.manifest.deck) ctx.getDeck()?.setProfile(parsed.manifest.deck);

@@ -5,7 +5,7 @@ import { adoptSound, fillDuration, renderAll } from './renderer-library.js';
 import { cleanIpcError, formatBytes } from './renderer-link.js';
 import { effectiveSettings, refreshControls, refreshDevices, resetRoutingTransient } from './renderer-routing.js';
 import { setSelecting } from './renderer-selection.js';
-import { applyTheme, renderThemeChoices } from './renderer-theme.js';
+import { initThemeUi } from './renderer-theme.js';
 import type { BackupInfo, LibraryImportTarget, ProfileRestoreResult, Settings } from './types.js';
 
 // ---------------------------------------------------------- library sharing
@@ -374,8 +374,7 @@ export async function inspectProfile(): Promise<void> {
 
 export async function applyRestoredLibrary(result: ProfileRestoreResult): Promise<void> {
   state.lib = result.library;
-  applyTheme(state.lib.settings.themeId);
-  renderThemeChoices();
+  await initThemeUi();
   state.missing.clear();
   state.scene = 'all';
   state.query = '';

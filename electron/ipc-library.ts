@@ -1,10 +1,10 @@
 import { app, clipboard, ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { normalizeSettings, normalizeSound } from './library-state.js';
+import { normalizeSettings, normalizeSound, type NormalizeSettingsOptions } from './library-state.js';
 import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
 import type { Settings, Sound } from '../src/shared/helpers.js';
-import { themeBackground, themePayload } from '../src/shared/themes.js';
+import { themeBackground } from '../src/shared/themes.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeckIpc } from './ipc-library-deck.js';
 import { registerDeleteIpc } from './ipc-library-delete.js';
@@ -39,6 +39,10 @@ export type LibraryIpcDeps = {
   linuxFuseReport(): Promise<{ present: boolean; hint: string }>;
   diagnosticsReport(devices: unknown): string;
   scanSoundsFolder(): Promise<Sound[]>;
+  /** Main passes the theme service, so present custom theme ids stay valid. */
+  isThemeAvailable?(themeId: string): boolean;
+  /** Main resolves a custom theme's `--bg`; falls back to the built-in palette. */
+  themeBackground?(themeId: string): string;
 };
 
 export function registerLibraryIpc(deps: LibraryIpcDeps): void {
@@ -51,17 +55,18 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     linuxFuseReport,
     diagnosticsReport,
     scanSoundsFolder,
+    isThemeAvailable,
+    themeBackground: themeBackgroundFor,
   } = deps;
+  const themeOptions: NormalizeSettingsOptions = isThemeAvailable ? { isThemeAvailable } : {};
 
   ipcMain.handle('library:get', () => getLibrary());
   const setWindowTheme = (themeId: string): void => {
     const win = getWin();
-    if (win && typeof win.setBackgroundColor === 'function') win.setBackgroundColor(themeBackground(themeId));
+    if (win && typeof win.setBackgroundColor === 'function') {
+      win.setBackgroundColor((themeBackgroundFor ?? themeBackground)(themeId));
+    }
   };
-  // Preload asks synchronously before the page first draws, so a Light window never flashes dark.
-  ipcMain.on('theme:initial', (event) => {
-    event.returnValue = themePayload(getLibrary().settings.themeId);
-  });
 
   registerDeckIpc({ getDeck, getLibrary, getWin, persist, ensureDirs, storeBuffer, log });
 
@@ -92,7 +97,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   ipcMain.handle('library:patchSettings', async (_event, incoming: unknown) => {
-    const next = normalizeSettings((incoming ?? {}) as Partial<Settings>, (message) => log(message));
+    const next = normalizeSettings((incoming ?? {}) as Partial<Settings>, (message) => log(message), themeOptions);
     const library = getLibrary();
     const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
     const showChanged = next.showHotkey !== library.settings.showHotkey;
@@ -147,6 +152,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     audioExt: AUDIO_EXT,
     soundHashes,
     storeBuffer,
+    isThemeAvailable,
+    themeBackground: themeBackgroundFor,
   });
 
   // The window handler stays in the core, as the plan keeps the window here.
@@ -195,7 +202,11 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         }
       }
       if (value.settings && typeof value.settings === 'object') {
-        library.settings = normalizeSettings(value.settings as Partial<Settings>, (message) => log(message));
+        library.settings = normalizeSettings(
+          value.settings as Partial<Settings>,
+          (message) => log(message),
+          themeOptions,
+        );
       }
       if (Array.isArray(value.scenes)) {
         library.scenes = value.scenes.filter((scene): scene is string => typeof scene === 'string');

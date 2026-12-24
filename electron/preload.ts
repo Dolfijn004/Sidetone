@@ -8,6 +8,9 @@ const api = {
   /** Whether FUSE is present, with the install hint the window shows when it is not. */
   fuseStatus: () => ipcRenderer.invoke('env:fuse'),
   getLibrary: () => ipcRenderer.invoke('library:get'),
+  listThemes: () => ipcRenderer.invoke('themes:list'),
+  getActiveTheme: () => ipcRenderer.invoke('themes:getActive'),
+  setActiveTheme: (themeId: string) => ipcRenderer.invoke('themes:setActive', themeId),
   listAvailableExtensions: () => ipcRenderer.invoke('extensions:listAvailable'),
   listInstalledExtensions: () => ipcRenderer.invoke('extensions:listInstalled'),
   getExtensionStoreWarning: () => ipcRenderer.invoke('extensions:storeWarning'),

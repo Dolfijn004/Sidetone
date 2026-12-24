@@ -2,25 +2,42 @@ import { randomUUID } from 'node:crypto';
 import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
 import { libraryTagList, normalizeTags } from '../src/shared/tags.js';
 import { COVER_FILE_RE, DEFAULT_SOUND_COLOR } from './sound-fields.js';
-import { DEFAULT_THEME_ID, resolveThemeId, type ThemeId } from '../src/shared/themes.js';
+import { DEFAULT_THEME_ID, resolveThemeId } from '../src/shared/themes.js';
+import { isUserThemeId } from '../src/shared/theme-format.js';
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
 export type SettingsReporter = (message: string) => void;
 
-function normalizeThemeId(value: unknown, report?: SettingsReporter): ThemeId {
+export type NormalizeSettingsOptions = {
+  /** Main passes the theme service, so a present custom theme keeps its user id. */
+  isThemeAvailable?: (themeId: string) => boolean;
+};
+
+function normalizeThemeId(
+  value: unknown,
+  report: SettingsReporter | undefined,
+  options: NormalizeSettingsOptions,
+): string {
   if (value === undefined) return DEFAULT_THEME_ID;
-  const themeId = resolveThemeId(value);
-  if (themeId) return themeId;
+  const builtin = resolveThemeId(value);
+  if (builtin) return builtin;
+  if (typeof value === 'string' && isUserThemeId(value) && options.isThemeAvailable?.(value) === true) {
+    return value;
+  }
   report?.(`[theme] unknown theme id ${JSON.stringify(value)} in settings; using Default (dark)`);
   return DEFAULT_THEME_ID;
 }
 
-export function normalizeSettings(raw: Partial<Settings>, report?: SettingsReporter): Settings {
+export function normalizeSettings(
+  raw: Partial<Settings>,
+  report?: SettingsReporter,
+  options: NormalizeSettingsOptions = {},
+): Settings {
   const base = defaultSettings();
   const value = raw ?? {};
-  const themeId = normalizeThemeId((value as { themeId?: unknown }).themeId, report);
+  const themeId = normalizeThemeId((value as { themeId?: unknown }).themeId, report, options);
   // Older libraries used masterVolume as the pad bus. Keep the loudness those
   // users already had, and introduce the new final master at unity.
   const legacyMaster =
@@ -103,7 +120,11 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
   };
 }
 
-export function normalizeLibrary(raw: unknown, report?: SettingsReporter): Library {
+export function normalizeLibrary(
+  raw: unknown,
+  report?: SettingsReporter,
+  options: NormalizeSettingsOptions = {},
+): Library {
   const value = (raw ?? {}) as Partial<Library>;
   const sounds = Array.isArray(value.sounds) ? value.sounds.map((sound) => normalizeSound(sound)) : [];
   return {
@@ -112,6 +133,6 @@ export function normalizeLibrary(raw: unknown, report?: SettingsReporter): Libra
     scenes: Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [],
     // An old library without a saved tag list gets every tag its sounds use.
     tags: libraryTagList(value.tags, sounds),
-    settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>, report),
+    settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>, report, options),
   };
 }

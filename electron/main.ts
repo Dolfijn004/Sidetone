@@ -62,8 +62,10 @@ import { extensionPanelResponse, isAllowedPanelFrameNavigation } from './extensi
 import { isAllowedAppPermission } from './permissions.js';
 import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
-import { resetThemeSetting, themeBackground } from '../src/shared/themes.js';
+import { resetThemeSetting } from '../src/shared/themes.js';
 import { createThemeService, type ThemeService } from './theme-service.js';
+import { activeThemeBackground } from './theme-selection.js';
+import { registerThemeIpc } from './ipc-themes.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -144,18 +146,32 @@ function stopExtensions(): Promise<void> {
   return extensionsShutdownPromise;
 }
 
-/** Wait for queued theme saves, imports and deletes before the app exits. */
+/**
+ * Wait for queued theme saves, imports and deletes before the app exits. Keep
+ * the service reference until `will-quit`: the window's beforeunload flushSync
+ * still validates the selected theme id after this stop, and a stopped service
+ * keeps its loaded records for that lookup.
+ */
 function stopThemeService(): Promise<void> {
   if (themeShutdownDone) return Promise.resolve();
   if (themeShutdownPromise) return themeShutdownPromise;
   const current = themeService;
-  themeService = null;
   themeShutdownPromise = (current?.stop() ?? Promise.resolve())
     .catch((err) => log(`[theme] could not stop the theme service: ${(err as Error).message}`))
     .finally(() => {
       themeShutdownDone = true;
     });
   return themeShutdownPromise;
+}
+
+/** Main passes this to library/profile normalisation, so custom ids stay valid. */
+function themeIsAvailable(themeId: string): boolean {
+  return Boolean(themeService?.getTheme(themeId));
+}
+
+/** Window background for a theme id, including a custom theme's `--bg`. */
+function themeBackgroundFor(themeId: string): string {
+  return activeThemeBackground(themeService, themeId, log);
 }
 
 function restartExtensionsAfterFailedUpdate(): void {
@@ -229,7 +245,7 @@ function resetAppearance(source: string, save: 'sync' | 'async'): void {
   updateTrayMenu();
   const win = getWin();
   if (win && typeof win.setBackgroundColor === 'function') {
-    win.setBackgroundColor(themeBackground(settings.themeId));
+    win.setBackgroundColor(themeBackgroundFor(settings.themeId));
   }
   win?.webContents?.send('settings:changed', settings);
 }
@@ -532,7 +548,7 @@ function createWindow(): void {
     minWidth: 940,
     minHeight: 620,
     show: false,
-    backgroundColor: themeBackground(getLibrary().settings.themeId),
+    backgroundColor: themeBackgroundFor(getLibrary().settings.themeId),
     autoHideMenuBar: true,
     title: 'Sidetone',
     // Without this, Windows shows the Electron logo in Alt-Tab and on the taskbar.
@@ -730,6 +746,18 @@ function registerIpc(): void {
     linuxFuseReport,
     diagnosticsReport,
     scanSoundsFolder,
+    isThemeAvailable: themeIsAvailable,
+    themeBackground: themeBackgroundFor,
+  });
+  registerThemeIpc({
+    service: themeService,
+    getLibrary,
+    persist,
+    setWindowTheme: (themeId) => {
+      const win = getWin();
+      if (win && typeof win.setBackgroundColor === 'function') win.setBackgroundColor(themeBackgroundFor(themeId));
+    },
+    log,
   });
   registerTtsIpc({ trackChild, persist });
   registerLinkIpc({ trackChild, killTree, persist });
@@ -830,11 +858,11 @@ if (!app.requestSingleInstanceLock()) {
 
     const hadExistingAppData = hasExistingAppData(app.getPath('userData'));
     ensureDirs();
-    loadLibrary();
-    if (process.argv.includes('--reset-theme')) resetAppearance('--reset-theme', 'sync');
     const customThemes = createThemeService({ userData: app.getPath('userData'), log });
     themeService = customThemes;
     await customThemes.start().catch((err) => log(`[theme] could not start the theme service: ${(err as Error).message}`));
+    loadLibrary({ isThemeAvailable: themeIsAvailable });
+    if (process.argv.includes('--reset-theme')) resetAppearance('--reset-theme', 'sync');
     applyLoginItem();
     setLastHotkeyFailures(reconcileHotkeys());
     await scanSoundsFolder();

@@ -231,6 +231,33 @@ export type ThemeDefinition = {
   tokens: Record<string, string>;
 };
 
+export type ThemeSource = 'built-in' | 'user';
+
+/** The small theme list the renderer needs for the Appearance cards. */
+export type ThemeSummary = {
+  id: string;
+  name: string;
+  description: string;
+  base: 'dark' | 'light';
+  source: ThemeSource;
+  swatches: Record<string, string>;
+};
+
+/** The active theme data for the token layer and the window background. */
+export type ThemePayload = {
+  id: string;
+  css: string;
+};
+
+export type ThemeInfoLike = {
+  id: string;
+  name: string;
+  description: string;
+  base: 'dark' | 'light';
+  source: ThemeSource;
+  tokens: Record<string, string>;
+};
+
 const DARK_THEME: ThemeDefinition = {
   id: 'dark',
   name: 'Dark',
@@ -277,18 +304,42 @@ export function themeTokens(value: unknown): Record<string, string> {
   return { ...getTheme(value).tokens };
 }
 
+/** The generated token layer for a base and a complete token set. */
+export function themeCssFor(base: 'dark' | 'light', tokens: Record<string, string>): string {
+  const lines = Object.entries(tokens).map(([name, tokenValue]) => `  ${name}: ${tokenValue};`);
+  lines.push(`  color-scheme: ${base};`);
+  return `:root {\n${lines.join('\n')}\n}`;
+}
+
 /** The generated token layer that replaces the Default :root values. */
 export function themeCss(value: unknown): string {
   const theme = getTheme(value);
-  const lines = Object.entries(theme.tokens).map(([name, tokenValue]) => `  ${name}: ${tokenValue};`);
-  lines.push(`  color-scheme: ${theme.base};`);
-  return `:root {\n${lines.join('\n')}\n}`;
+  return themeCssFor(theme.base, theme.tokens);
 }
 
 /** The window background and boot data for the active theme. */
 export function themePayload(value: unknown): { id: ThemeId; css: string } {
   const id = resolveThemeId(value) ?? DEFAULT_THEME_ID;
   return { id, css: themeCss(id) };
+}
+
+/** The boot payload and CSS layer for a built-in or resolved custom theme. */
+export function themePayloadFor(theme: Pick<ThemeInfoLike, 'id' | 'base' | 'tokens'>): ThemePayload {
+  return { id: theme.id, css: themeCssFor(theme.base, theme.tokens) };
+}
+
+/** The Appearance card data, including the colour swatch strip. */
+export function themeSummaryFor(theme: ThemeInfoLike): ThemeSummary {
+  const swatches: Record<string, string> = {};
+  for (const token of THEME_SWATCH_TOKENS) swatches[token] = theme.tokens[token] ?? '';
+  return {
+    id: theme.id,
+    name: theme.name,
+    description: theme.description,
+    base: theme.base,
+    source: theme.source,
+    swatches,
+  };
 }
 
 export function themeBackground(value: unknown): string {

@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
-import { normalizeLibrary } from './library-state.js';
+import { normalizeLibrary, type NormalizeSettingsOptions } from './library-state.js';
 import { defaultSettings, type Library, type Sound } from '../src/shared/helpers.js';
 import type { DeckController } from './deck.js';
 
@@ -117,11 +117,29 @@ export function setLastHotkeyFailures(next: string[]): void {
   lastHotkeyFailures = next;
 }
 
-export function loadLibrary(): void {
+export function loadLibrary(options: NormalizeSettingsOptions = {}): void {
   for (const candidate of [libraryPath(), backupPath()]) {
     try {
-      library = normalizeLibrary(JSON.parse(fs.readFileSync(candidate, 'utf8')), (message) => log(message));
-      if (candidate !== libraryPath()) log(`[library] recovered from ${path.basename(candidate)}`);
+      const parsed: unknown = JSON.parse(fs.readFileSync(candidate, 'utf8'));
+      const parsedSettings =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as { settings?: unknown }).settings
+          : undefined;
+      const previousThemeId =
+        parsedSettings && typeof parsedSettings === 'object' && !Array.isArray(parsedSettings)
+          ? (parsedSettings as { themeId?: unknown }).themeId
+          : undefined;
+      library = normalizeLibrary(parsed, (message) => log(message), options);
+      if (candidate !== libraryPath()) {
+        log(`[library] recovered from ${path.basename(candidate)}`);
+      } else if (previousThemeId !== undefined && previousThemeId !== library.settings.themeId) {
+        // Save the fallback once so a disappeared custom theme stops logging on every start.
+        try {
+          writeLibrarySync();
+        } catch (err) {
+          log(`[library] could not save the theme fallback: ${(err as Error).message}`);
+        }
+      }
       return;
     } catch {
       /* try the backup next */

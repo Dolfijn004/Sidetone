@@ -1,5 +1,5 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
-import type { ThemeId } from './shared/themes.js';
+import type { ThemePayload, ThemeSummary } from './shared/themes.js';
 import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
@@ -321,9 +321,15 @@ export type DeckImportResult = {
 export interface Api {
   platform: string;
   /** Active theme data for the blocking boot script. */
-  initialTheme: { id: ThemeId; css: string };
+  initialTheme: { id: string; css: string };
   fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
+  /** Built-in and custom themes for Settings → Appearance. */
+  listThemes(): Promise<ThemeSummary[]>;
+  /** The active theme id and token CSS, with fallback already applied. */
+  getActiveTheme(): Promise<ThemePayload>;
+  /** Saves and applies a theme; returns the resolved theme payload. */
+  setActiveTheme(themeId: string): Promise<ThemePayload>;
   /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;

@@ -99,6 +99,8 @@ const { registerLibraryIpc } = require('../dist/electron/ipc-library.js');
 const { registerRecordIpc } = require('../dist/electron/ipc-record.js');
 
 let failNextPersist = false;
+let themeIsAvailableForTest = () => false;
+let themeBackgroundForTest = null;
 async function persist() {
   if (failNextPersist) {
     failNextPersist = false;
@@ -121,6 +123,9 @@ registerLibraryIpc({
   linuxFuseReport: async () => ({ present: true, hint: '' }),
   diagnosticsReport: () => '',
   scanSoundsFolder: async () => [],
+  isThemeAvailable: (themeId) => themeIsAvailableForTest(themeId),
+  themeBackground: (themeId) =>
+    themeBackgroundForTest ? themeBackgroundForTest(themeId) : themeId === 'light' ? '#f3f5fa' : '#0b0d12',
 });
 registerRecordIpc({ persist });
 
@@ -141,6 +146,8 @@ function freshData() {
   soundHashes.clear();
   trashed.length = 0;
   opened.length = 0;
+  themeIsAvailableForTest = () => false;
+  themeBackgroundForTest = null;
   return root;
 }
 
@@ -528,6 +535,44 @@ test('library:flushSync keeps unused tags and unchecking on close', async () => 
     assert.equal(next.returnValue, true);
     assert.deepEqual(getLibrary().tags, ['Unused', 'Fresh'], 'a flushed sound tag joins the library list');
   } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('library:flushSync keeps a custom theme id while the service still resolves it', async () => {
+  const root = freshData();
+  try {
+    themeIsAvailableForTest = (themeId) => themeId === 'user-sunset';
+    const settings = { ...getLibrary().settings, themeId: 'user-sunset' };
+    getLibrary().settings = settings;
+    const flush = handlers.get('library:flushSync');
+    const event = { returnValue: undefined };
+    flush(event, { deletedIds: [], sounds: [], settings, scenes: [], tags: [] });
+    assert.equal(event.returnValue, true);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.equal(onDisk.settings.themeId, 'user-sunset', 'closing the window keeps the saved custom theme');
+  } finally {
+    themeIsAvailableForTest = () => false;
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('library:patchSettings keeps a selected custom theme and applies its window background', async () => {
+  const root = freshData();
+  try {
+    themeIsAvailableForTest = (themeId) => themeId === 'user-ocean';
+    themeBackgroundForTest = (themeId) => (themeId === 'user-ocean' ? '#e8f4ff' : '#0b0d12');
+    const colors = [];
+    setWin({ setBackgroundColor: (color) => colors.push(color) });
+    await invoke('library:patchSettings', { ...defaultSettings(), themeId: 'user-ocean' });
+    assert.equal(getLibrary().settings.themeId, 'user-ocean');
+    assert.deepEqual(colors, ['#e8f4ff']);
+    const onDisk = JSON.parse(fs.readFileSync(path.join(userData, 'library.json'), 'utf8'));
+    assert.equal(onDisk.settings.themeId, 'user-ocean');
+  } finally {
+    setWin(null);
+    themeIsAvailableForTest = () => false;
+    themeBackgroundForTest = null;
     fs.rmSync(root, { recursive: true, force: true });
   }
 });

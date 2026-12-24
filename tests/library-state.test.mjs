@@ -73,6 +73,28 @@ test('the theme setting accepts built-in ids and falls back to Default with a re
   assert.equal(libraryIssues.length, 1, 'loading a library reports a broken theme for the log');
 });
 
+test('a present custom theme id stays selected, and a missing one still falls back', () => {
+  const issues = [];
+  const available = (id) => id === 'user-sunset';
+  const kept = normalizeSettings({ themeId: 'user-sunset' }, (message) => issues.push(message), {
+    isThemeAvailable: available,
+  });
+  assert.equal(kept.themeId, 'user-sunset');
+  assert.deepEqual(issues, [], 'a loaded custom theme is not reported');
+  const library = normalizeLibrary(
+    { settings: { themeId: 'user-sunset' } },
+    (message) => issues.push(message),
+    { isThemeAvailable: available },
+  );
+  assert.equal(library.settings.themeId, 'user-sunset');
+  const missing = normalizeSettings({ themeId: 'user-gone' }, (message) => issues.push(message), {
+    isThemeAvailable: available,
+  });
+  assert.equal(missing.themeId, 'dark');
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /unknown theme id "user-gone"/);
+});
+
 test('an old library keeps its pad loudness and gets a unity master', () => {
   const old = normalizeSettings({ masterVolume: 0.4 });
   assert.equal(old.soundsVolume, 0.4, 'the old master becomes the pad bus');
