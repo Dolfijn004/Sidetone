@@ -4239,6 +4239,7 @@ input[type="range"]::-webkit-slider-thumb {
 /* ------------------------------------------------------------------ toasts */
 
 .toasts {
+  --toast-gap: 8px;
   position: fixed;
   bottom: 96px;
   left: 50%;
@@ -4266,6 +4267,12 @@ input[type="range"]::-webkit-slider-thumb {
   animation: toastIn 0.18s ease-out;
 }
 
+.toast.leaving {
+  overflow: hidden;
+  pointer-events: none;
+  animation: toastOut 0.16s ease-in forwards;
+}
+
 .toast.bad {
   border-left-color: var(--danger);
 }
@@ -4281,10 +4288,56 @@ input[type="range"]::-webkit-slider-thumb {
   font-weight: 700;
 }
 
+.toastClose {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  margin-right: -5px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.toastClose::before {
+  content: "×";
+  font-size: 16px;
+  line-height: 1;
+}
+
+.toastClose:hover {
+  background: color-mix(in srgb, var(--line) 55%, transparent);
+  color: var(--text);
+}
+
+.toastClose:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
 @keyframes toastIn {
   from {
     opacity: 0;
     transform: translateY(6px);
+  }
+}
+
+@keyframes toastOut {
+  to {
+    opacity: 0;
+    transform: translateY(6px);
+    max-height: 0;
+    padding-top: 0;
+    padding-bottom: 0;
+    margin-bottom: calc(var(--toast-gap, 0px) * -1);
+    border-top-width: 0;
+    border-bottom-width: 0;
   }
 }
 
@@ -6148,6 +6201,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .toast,
+  .toast.leaving,
   .deckMapKeys.deckTurn,
   .deckMenu,
   .deckTilePlaying::before,

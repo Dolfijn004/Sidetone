@@ -224,6 +224,7 @@ export const sideVoicesEl = $<HTMLElement>('sideVoices');
 export const editorEl = $<HTMLElement>('editor');
 export const dropZoneEl = $<HTMLElement>('dropZone');
 export const appShellEl = document.querySelector<HTMLElement>('.appShell') as HTMLElement;
+export const toastLiveEl = $<HTMLElement>('toastLive');
 export const toastsEl = $<HTMLElement>('toasts');
 export const metaEl = $<HTMLElement>('libMeta');
 export const routeSummaryEl = $<HTMLElement>('routeSummary');
@@ -538,29 +539,105 @@ export function syncVolumeControls(settings: Settings): void {
   transportMicStateEl.classList.toggle('on', settings.micPassthrough);
 }
 
+const toastTimers = new WeakMap<HTMLElement, Set<number>>();
+const TOAST_OUT_MS = 260;
+
+function trackToastTimer(node: HTMLElement, timer: number): void {
+  let timers = toastTimers.get(node);
+  if (!timers) {
+    timers = new Set();
+    toastTimers.set(node, timers);
+  }
+  timers.add(timer);
+}
+
+function clearToastTimers(node: HTMLElement): void {
+  const timers = toastTimers.get(node);
+  if (!timers) return;
+  for (const timer of timers) window.clearTimeout(timer);
+  toastTimers.delete(node);
+}
+
+function removeToastNow(node: HTMLElement): void {
+  clearToastTimers(node);
+  node.remove();
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+/** Slide a toast out, then remove it and clean up every timer it owns. */
+function dismissToast(node: HTMLElement): void {
+  clearToastTimers(node);
+  if (prefersReducedMotion()) {
+    node.remove();
+    return;
+  }
+  if (node.classList.contains('leaving')) return;
+  // Start the collapse at the real toast height so the stack slides at once.
+  const rect = node.getBoundingClientRect?.();
+  if (rect && rect.height > 0) node.style.maxHeight = `${Math.ceil(rect.height)}px`;
+  let gap = 8;
+  try {
+    const rawGap = parseFloat(getComputedStyle(toastsEl).rowGap || getComputedStyle(toastsEl).gap || '');
+    if (Number.isFinite(rawGap) && rawGap >= 0) gap = rawGap;
+  } catch {
+    /* keep the stylesheet gap in tests and older engines */
+  }
+  if (typeof node.style.setProperty === 'function') node.style.setProperty('--toast-gap', `${gap}px`);
+  node.classList.add('leaving');
+  let finished = false;
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    node.removeEventListener('animationend', finish);
+    clearToastTimers(node);
+    node.remove();
+  };
+  node.addEventListener('animationend', finish);
+  trackToastTimer(node, window.setTimeout(finish, TOAST_OUT_MS));
+}
+
 export function toast(message: string, bad = false, action?: { label: string; run: () => void }): void {
   const node = h('div', { class: bad ? 'toast bad' : 'toast' }, h('span', { class: 'toastText', text: message }));
   if (action) {
     node.append(
       h('button', {
         class: 'toastAction',
+        type: 'button',
         text: action.label,
         onclick: () => {
-          node.remove();
+          removeToastNow(node);
           action.run();
         },
       }),
     );
   }
+  node.append(
+    h('button', {
+      class: 'toastClose',
+      type: 'button',
+      'aria-label': 'Close notification',
+      title: 'Close notification',
+      onclick: () => dismissToast(node),
+    }),
+  );
+  toastLiveEl.textContent = message;
   toastsEl.append(node);
-  window.setTimeout(() => node.remove(), action ? 9000 : bad ? 6000 : 3200);
+  const timer = window.setTimeout(() => dismissToast(node), action ? 9000 : bad ? 6000 : 3200);
+  trackToastTimer(node, timer);
 }
 
 /** Drop open undo toasts after a restore; their delete token belongs to the old library. */
 export function invalidateUndoToasts(): void {
   undoState.generation += 1;
-  for (const node of [...toastsEl.querySelectorAll('.toast')]) {
-    if (node.querySelector('.toastAction')) node.remove();
+  for (const node of [...toastsEl.querySelectorAll<HTMLElement>('.toast')]) {
+    if (node.querySelector('.toastAction')) removeToastNow(node);
   }
 }
 
