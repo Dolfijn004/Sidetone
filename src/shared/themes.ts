@@ -297,6 +297,41 @@ export type ThemeDeleteResult = {
   active: ThemePayload;
 };
 
+/** Editor model for one theme: its 16 core colours plus the base theme values. */
+export type ThemeEditorInfo = {
+  themeId: string;
+  source: ThemeSource;
+  name: string;
+  description: string;
+  base: 'dark' | 'light';
+  baseName: string;
+  /** Suggested name when saving a built-in theme as a custom copy. */
+  copyName: string;
+  values: Record<string, string>;
+  baseValues: Record<string, string>;
+  /** Stored colour overrides used to resolve the live preview. */
+  overrides: Record<string, string>;
+};
+
+/** Request from the theme editor dialog to save its core colours and metadata. */
+export type ThemeEditorSaveRequest = {
+  themeId: string;
+  name?: string;
+  description?: string;
+  tokens: Record<string, string>;
+  /** Core tokens the user changed; untouched stored values (such as alpha) stay as they are. */
+  changedTokens?: string[];
+};
+
+/** Result of saving the theme editor; a built-in theme becomes a custom copy. */
+export type ThemeEditorSaveResult = {
+  id: string;
+  name: string;
+  description: string;
+  created: boolean;
+  active: ThemePayload;
+};
+
 export type ThemeInfoLike = {
   id: string;
   name: string;

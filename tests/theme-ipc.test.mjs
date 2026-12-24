@@ -349,6 +349,57 @@ test('setActive rolls back the selection and window when the library write fails
   assert.equal(ipc.initial().id, 'dark');
 });
 
+test('themes:getEditor and themes:saveEditor expose editor data and save built-in copies through the queue', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  const light = THEMES.find((theme) => theme.id === 'light');
+  const editor = await ipc.invoke('themes:getEditor', 'light');
+  assert.equal(editor.source, 'built-in');
+  assert.equal(editor.base, 'light');
+  assert.equal(editor.baseName, 'Light');
+  assert.equal(editor.values['--bg'], light.tokens['--bg']);
+  assert.equal(editor.baseValues['--bg'], light.tokens['--bg']);
+  assert.equal(editor.copyName, 'Light custom');
+
+  const saved = await ipc.invoke('themes:saveEditor', {
+    themeId: 'light',
+    tokens: { ...editor.values, '--bg': '#f0f4f0' },
+  });
+  assert.equal(saved.created, true);
+  assert.equal(saved.id, 'user-light-custom');
+  assert.equal(saved.name, 'Light custom');
+  assert.equal(saved.active.id, 'user-light-custom');
+  assert.match(saved.active.css, /color-scheme: light;/);
+  assert.match(saved.active.css, /--bg: #f0f4f0;/);
+  assert.equal(env.library.settings.themeId, 'user-light-custom');
+  assert.deepEqual(ipc.persistCalls, [false]);
+  assert.deepEqual(ipc.windowThemes, ['user-light-custom']);
+
+  const edited = await ipc.invoke('themes:saveEditor', {
+    themeId: 'user-light-custom',
+    name: 'Soft Light',
+    description: 'Edited light copy.',
+    tokens: { ...editor.values, '--bg': '#eef2ee' },
+  });
+  assert.equal(edited.created, false);
+  assert.equal(edited.id, 'user-light-custom');
+  assert.equal(edited.name, 'Soft Light');
+  assert.equal(edited.description, 'Edited light copy.');
+  assert.match(edited.active.css, /--bg: #eef2ee;/);
+  assert.deepEqual(ipc.persistCalls, [false], 'editing the active theme keeps the same selection');
+  assert.deepEqual(ipc.windowThemes, ['user-light-custom', 'user-light-custom']);
+
+  await assert.rejects(ipc.invoke('themes:getEditor', 'user-gone'), /no longer exists/);
+  await assert.rejects(
+    ipc.invoke('themes:saveEditor', { themeId: 'light', tokens: { '--bg': '#ffffff' } }),
+    /needs all 16 core colours/,
+  );
+  assert.equal(typeof exposed.api.getThemeEditor, 'function');
+  assert.equal(typeof exposed.api.saveThemeEditor, 'function');
+  await exposed.api.getThemeEditor('light');
+  await exposed.api.saveThemeEditor({ themeId: 'light', tokens: editor.values });
+});
+
 test('a stopped theme service still resolves lookups for the window close flush', async () => {
   const env = await setup();
   await env.service.stop();

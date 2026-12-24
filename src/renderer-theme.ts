@@ -16,6 +16,11 @@ import {
   isThemeManagementBusy,
   renderThemeManagement,
 } from './renderer-theme-manage.js';
+import {
+  initThemeEditor,
+  isThemeEditorOpen,
+  renderThemeEditorButton,
+} from './renderer-theme-editor.js';
 
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
 const ACCENT_HEX_RE = /^#[0-9a-f]{6}$/i;
@@ -212,11 +217,16 @@ function drawAccentUi(): void {
   const valueEl = $<HTMLElement>('themeAccentValue');
   const resetBtn = $<HTMLButtonElement>('btnThemeAccentReset');
   const hintEl = $<HTMLElement>('themeAccentHint');
-  if (!input && !valueEl && !resetBtn && !hintEl) return;
+  const selected = themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null;
+  if (!input && !valueEl && !resetBtn && !hintEl) {
+    renderThemeEditorButton(selected);
+    return;
+  }
   if (!accentInfo) {
     if (input) input.disabled = true;
     if (resetBtn) resetBtn.disabled = true;
     if (hintEl) hintEl.textContent = 'Accent controls are not available right now.';
+    renderThemeEditorButton(selected);
     return;
   }
   const isCopy = accentInfo.originalAccent !== null;
@@ -237,6 +247,7 @@ function drawAccentUi(): void {
       hintEl.textContent = `Changing the accent saves a copy of ${accentInfo.themeName}; ${accentInfo.themeName} itself stays unchanged.`;
     }
   }
+  renderThemeEditorButton(selected);
 }
 
 function applyThemeResult(payload: unknown): void {
@@ -250,7 +261,7 @@ function applyThemeResult(payload: unknown): void {
 }
 
 async function saveAccent(requested: string): Promise<void> {
-  if (accentBusy || isThemeManagementBusy()) return;
+  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen()) return;
   if (typeof window.api?.setThemeAccent !== 'function') {
     toast('Could not save accent: accent controls are not available.', true);
     return;
@@ -274,7 +285,7 @@ async function saveAccent(requested: string): Promise<void> {
 }
 
 async function resetAccent(): Promise<void> {
-  if (accentBusy || isThemeManagementBusy()) return;
+  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen()) return;
   if (typeof window.api?.resetThemeAccent !== 'function') {
     toast('Could not restore original accent: accent controls are not available.', true);
     return;
@@ -318,7 +329,7 @@ function wireAccentUi(): void {
 }
 
 async function chooseTheme(id: string): Promise<void> {
-  if (isThemeManagementBusy()) return;
+  if (isThemeManagementBusy() || isThemeEditorOpen()) return;
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
   if (currentThemeId() === id && currentDomThemeId() === id) {
@@ -415,7 +426,9 @@ function drawThemeChoices(): void {
     }),
   );
   revealActiveThemeCard();
-  renderThemeManagement(themeSummaries.find((theme) => theme.id === current) ?? null);
+  const selectedSummary = themeSummaries.find((theme) => theme.id === current) ?? null;
+  renderThemeManagement(selectedSummary);
+  renderThemeEditorButton(selectedSummary);
 }
 
 /** Boot, Settings changes and profile restores all refresh the active theme. */
@@ -431,6 +444,31 @@ export async function initThemeUi(reload = true): Promise<void> {
       await renderThemeChoices(true);
       await refreshAccentUi();
     },
+  });
+  initThemeEditor({
+    getActiveTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
+    isBusy: () => accentBusy,
+    captureActiveTheme: () => ({
+      id: currentDomThemeId() ?? state.lib.settings.themeId,
+      css: document.getElementById(THEME_STYLE_ID)?.textContent ?? '',
+    }),
+    applyPreview: (css, id) => writeThemeLayer(css, id),
+    restoreTheme: async (snapshot) => {
+      if (snapshot.css) {
+        writeThemeLayer(snapshot.css, snapshot.id);
+        state.lib.settings.themeId = snapshot.id;
+      } else {
+        state.lib.settings.themeId = snapshot.id;
+        await applyTheme(snapshot.id);
+      }
+      await refreshAccentUi();
+    },
+    applyPayload: (payload) => applyThemeResult(payload),
+    refresh: async () => {
+      await renderThemeChoices(true);
+      await refreshAccentUi();
+    },
+    focusThemeList: (id) => focusThemeChoice(id),
   });
   await applyTheme(state.lib.settings.themeId);
   await renderThemeChoices(reload);

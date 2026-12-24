@@ -18,8 +18,10 @@ carries custom themes, accent copies and the active theme in private profiles
 and automatic backups, restores them with rollback, and keeps old profiles and
 backups working. Step 8 adds ten extra built-in themes next to Dark and Light
 (twelve in total), all read-only but selectable and exportable from one
-extensible list in `src/shared/themes.ts`. Editing theme colours in the UI and
-pad colours come in later steps.
+extensible list in `src/shared/themes.ts`. Step 9 adds the theme editor in
+Settings → Appearance for the 16 core colours with live preview, base reset,
+built-in copies, custom in-place edits, English contrast warnings and snapshot
+rollback on cancel. Pad colours come in a later step.
 
 ## Fixed token rule
 
@@ -382,6 +384,8 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with clear English messages. |
 | `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for any built-in theme or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
 | `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
+| `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, the 16 opaque core `values`, the dark/light `baseValues` and raw stored `overrides`. |
+| `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
 
 The theme service starts before `loadLibrary()`, so loaded custom ids stay valid
@@ -393,8 +397,8 @@ unknown theme id ... in settings; using Default (dark)` log line, both on
 reading the active theme and when choosing it. `themes:setActive` saves before
 it updates the window and rolls the in-memory choice back when the write fails.
 The app keeps starting and the renderer shows Dark as the selected card.
-Import, export and delete are available from Settings → Appearance; editing
-custom theme colours in the UI and pad colours are later steps.
+Import, export, delete and the theme editor are available from Settings →
+Appearance; pad colours are a later step.
 
 ## Accent picker and accent copies
 
@@ -495,6 +499,73 @@ device names such as `CON`.
 - **Messages:** the new Appearance controls, confirmation dialog, status line
   and error messages are English; existing Appearance labels from earlier steps
   stay as they were.
+
+## Theme editor
+
+Settings → Appearance has an **Edit theme** button next to the active theme
+card. The button is disabled with an English title when editing is unavailable,
+no theme is selected, another theme action is running, or an accent save is in
+flight. The editor opens in a modal `<dialog>` for the active theme. It shows
+the 16 required core colour tokens in five labelled blocks: Background
+(`--bg`, `--sidebar`), Panels (`--surface`, `--surface-2`, `--surface-3`),
+Text (`--text`, `--muted`), Accent (`--accent`, `--accent-soft`,
+`--accent-text`, `--danger`, `--danger-soft`, `--ok`, `--ok-soft`, `--warn`) and
+Borders (`--line`). The optional semantic, deck and font tokens are not in the
+editor; they inherit from the Dark or Light base as before.
+
+Each row has a native colour field, a `#rrggbb` text field and a Reset button.
+Valid values apply immediately while dragging or typing; invalid values show
+`Use a colour like #6f4bf0.`, keep the last valid preview colour and block Save
+until corrected. Reset returns the token to the value of the base built-in
+(Dark or Light) that the theme derives from, not to the current built-in's
+colour. Preview writes only the renderer token layer (`sidetone-theme-tokens`);
+the saved theme, selection and profile files are untouched until Save, so
+closing the app during a preview discards the draft.
+
+The editor session captures the active `{ id, css }` token layer when it opens
+and cancels from that snapshot without a main round trip. Cancel, Escape and the
+close button roll back every preview change, restore the previously active
+theme exactly (including translucent stored colours) and return focus to the
+active theme card. While Save is in flight the fields, Save, Cancel and Close
+are disabled and Escape cannot start a second save; a dialog `close` event also
+rolls back any open draft. A failed save keeps the dialog open with the draft
+preview, shows an English error in the status line and toast, re-enables the
+controls and returns focus to Save. The first field (the name for a custom
+theme, the Background hex field for a built-in) gets initial focus. The dialog
+uses a scrollable body and a responsive single-column layout at narrow sizes so
+it stays usable at a small window and 125% scaling; the footer buttons remain
+visible.
+
+Saving a built-in creates a unique `user-...` copy (for example `Dark custom`,
+or `Dark custom 2` when that name exists) with description `Custom theme based
+on Dark.`, switches to it and leaves the built-in unchanged. Saving a custom
+theme edits it in place, including its name and description; built-in name and
+description fields are read-only. Custom theme names must not be empty; plain
+text and length rules come from the `.sbtheme` v1 parser (1–60 characters for a
+name, at most 200 for a description).
+
+The save request sends all 16 core values plus `changedTokens`, the core tokens
+the user actually changed. Main validates every submitted value and builds the
+stored `.sbtheme` v1 document through the theme service (same queue, atomic
+temp/sync/rename write, 64 KB file limit, 200-theme limit and 5 MB total limit).
+For a custom theme, only `changedTokens` are overlaid on its raw stored
+`overrides`, so untouched values such as `#10141880` or `rgb(...)` keep their
+exact saved value and `accentFrom` and optional overrides are preserved; an
+explicit edit or Reset replaces that token with the chosen opaque colour. A
+built-in copy stores the 16 core colours with optional tokens inherited from
+the base. If saving the new theme selection fails, the previous selection is
+kept; main removes a newly created copy or restores the previous custom
+version, and the English error says when that compensation also failed instead
+of claiming nothing changed.
+
+The contrast rule matches the existing accent rule: when `--on-accent` on the
+resolved `--accent` is below 4.5:1, an English warning shows the ratio and says
+`You can still save.` Saving is never blocked by this warning. All editor
+texts are English. The shared helpers live in `src/shared/theme-editor.ts`, the
+save rules in `electron/theme-management.ts`, and the dialog logic in
+`src/renderer-theme-editor.ts`; `tests/theme-editor.test.mjs`,
+`tests/theme-editor-management.test.mjs`, `tests/theme-editor-ui.test.mjs` and
+`tests/theme-ipc.test.mjs` cover the editor.
 
 ## Themes in profiles and automatic backups
 

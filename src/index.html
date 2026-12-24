@@ -336,6 +336,7 @@
                       <select id="themeManageTarget" class="edSelect themeManageTarget" aria-label="Theme to export or delete"></select>
                     </div>
                     <div id="themeManageRow" class="themeManageRow">
+                      <button id="btnThemeEdit" class="btn ghost small" type="button" title="Choose a theme first." disabled>✏️ Edit theme</button>
                       <button id="btnThemeImport" class="btn ghost small" type="button" title="Import a .sbtheme file">📥 Import theme</button>
                       <button id="btnThemeExport" class="btn ghost small" type="button" title="Choose a theme first." disabled>📤 Export theme</button>
                       <button id="btnThemeDelete" class="btn danger small" type="button" title="Choose a theme first." disabled>🗑 Delete theme</button>
@@ -756,6 +757,37 @@
       <div class="themeDeleteActions">
         <button id="btnThemeDeleteCancel" class="btn ghost" type="button">Cancel</button>
         <button id="btnThemeDeleteConfirm" class="btn danger" type="button">Delete theme</button>
+      </div>
+    </dialog>
+
+    <dialog id="themeEditorDialog" class="themeEditorDialog" aria-labelledby="themeEditorTitle" aria-describedby="themeEditorNote">
+      <div class="themeEditorHead">
+        <div>
+          <h2 id="themeEditorTitle">Edit theme</h2>
+          <p id="themeEditorNote" class="hint"></p>
+        </div>
+        <button id="btnThemeEditorClose" class="iconBtn" type="button" title="Close" aria-label="Close">✕</button>
+      </div>
+      <div class="themeEditorBody">
+        <div class="themeEditorFields">
+          <div class="themeEditorField">
+            <label for="themeEditorName">Name</label>
+            <input id="themeEditorName" class="edInput" type="text" maxlength="60" autocomplete="off" />
+          </div>
+          <div class="themeEditorField">
+            <label for="themeEditorDescription">Description</label>
+            <input id="themeEditorDescription" class="edInput" type="text" maxlength="200" autocomplete="off" />
+          </div>
+        </div>
+        <p id="themeEditorWarning" class="themeEditorWarning" role="status" hidden></p>
+        <div id="themeEditorGroups" class="themeEditorGroups"></div>
+      </div>
+      <div class="themeEditorFoot">
+        <span id="themeEditorStatus" class="hint themeEditorStatus" role="status" aria-live="polite"></span>
+        <div class="themeEditorActions">
+          <button id="btnThemeEditorCancel" class="btn ghost" type="button">Cancel</button>
+          <button id="btnThemeEditorSave" class="btn primary" type="button">Save theme</button>
+        </div>
       </div>
     </dialog>
 

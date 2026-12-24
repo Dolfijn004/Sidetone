@@ -12,22 +12,38 @@ import {
   MAX_THEMES,
   MAX_TOTAL_THEME_BYTES,
   THEME_EXTENSION,
+  THEME_FORMAT,
+  THEME_VERSION,
   ThemeFormatError,
   isUserThemeId,
   serializeThemeDocument,
   validateThemeDocument,
   type ThemeDocumentRecord,
+  type ThemeDocumentV1,
 } from '../src/shared/theme-format.js';
 import {
+  CORE_COLOR_TOKENS,
   DEFAULT_THEME_ID,
+  THEMES,
+  getTheme,
   resolveThemeId,
+  themePayloadFor,
   type ThemeDeleteResult,
+  type ThemeEditorInfo,
+  type ThemeEditorSaveResult,
   type ThemeExportResult,
   type ThemeImportResult,
   type ThemeSummary,
 } from '../src/shared/themes.js';
+import { accentCopyName } from '../src/shared/theme-accent.js';
+import { editorColorHex } from '../src/shared/theme-editor.js';
 import { activeThemePayload, listThemeSummaries } from './theme-selection.js';
-import { ThemeServiceError, type ActionQueue, type ThemeService } from './theme-service.js';
+import {
+  ThemeServiceError,
+  type ActionQueue,
+  type ThemeService,
+  type UserTheme,
+} from './theme-service.js';
 
 export type ThemeManagementErrorCode =
   | 'SERVICE_UNAVAILABLE'
@@ -38,6 +54,7 @@ export type ThemeManagementErrorCode =
   | 'FILE_TOO_LARGE'
   | 'UNSUPPORTED_VERSION'
   | 'INVALID_THEME_FILE'
+  | 'INVALID_THEME'
   | 'THEME_IO'
   | 'THEME_LIMIT'
   | 'PERSIST_FAILED';
@@ -67,6 +84,8 @@ export type ThemeManager = {
   importTheme(filePath: unknown): Promise<ThemeImportResult>;
   exportTheme(id: unknown, targetPath: unknown): Promise<ThemeExportResult>;
   deleteTheme(id: unknown): Promise<ThemeDeleteResult>;
+  getThemeEditor(id: unknown): ThemeEditorInfo;
+  saveThemeEditor(requested: unknown): Promise<ThemeEditorSaveResult>;
 };
 
 /** One invalid theme entry in a profile or backup, skipped on restore. */
@@ -301,6 +320,67 @@ function translateExportError(err: unknown): ThemeManagementError {
   );
 }
 
+const CORE_TOKEN_SET = new Set<string>(CORE_COLOR_TOKENS);
+
+function coreColorValues(tokens: Record<string, string>, baseTokens: Record<string, string>): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const token of CORE_COLOR_TOKENS) {
+    const fallback = editorColorHex(baseTokens[token] ?? '', '#000000');
+    values[token] = editorColorHex(tokens[token] ?? '', fallback);
+  }
+  return values;
+}
+
+function storedThemeDocument(theme: UserTheme): ThemeDocumentV1 {
+  return validateThemeDocument({
+    format: THEME_FORMAT,
+    version: THEME_VERSION,
+    name: theme.name,
+    ...(theme.description ? { description: theme.description } : {}),
+    base: theme.base,
+    ...(theme.accentFrom ? { accentFrom: { ...theme.accentFrom } } : {}),
+    tokens: { ...theme.overrides },
+  });
+}
+
+function translateEditorError(err: unknown): ThemeManagementError {
+  if (err instanceof ThemeManagementError) return err;
+  if (err instanceof ThemeServiceError) {
+    switch (err.code) {
+      case 'SERVICE_STOPPED':
+        return new ThemeManagementError(
+          'SERVICE_UNAVAILABLE',
+          'Theme management is not available right now. Nothing was changed.',
+        );
+      case 'TOO_MANY_THEMES':
+        return new ThemeManagementError(
+          'THEME_LIMIT',
+          `Theme limit reached: you can keep at most ${MAX_THEMES} custom themes. Nothing was changed.`,
+        );
+      case 'TOTAL_TOO_LARGE':
+        return new ThemeManagementError(
+          'THEME_LIMIT',
+          `Theme storage is full: custom themes can use at most ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} together, including backups. Nothing was changed.`,
+        );
+      default:
+        return new ThemeManagementError(
+          'THEME_IO',
+          'The theme could not be saved. Nothing was changed.',
+        );
+    }
+  }
+  if (err instanceof ThemeFormatError) {
+    if (err.code === 'FILE_TOO_LARGE') {
+      return new ThemeManagementError(
+        'FILE_TOO_LARGE',
+        `The theme file is too large. At most ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per file. Nothing was changed.`,
+      );
+    }
+    return new ThemeManagementError('INVALID_THEME', err.message);
+  }
+  return new ThemeManagementError('THEME_IO', 'The theme could not be saved. Nothing was changed.');
+}
+
 /** Create the theme management layer for one service and library. */
 export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
   const run: ActionQueue = deps.enqueue ?? (async (task) => task());
@@ -422,5 +502,235 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
     });
   }
 
-  return { listThemes, importTheme, exportTheme, deleteTheme };
+  function getThemeEditor(id: unknown): ThemeEditorInfo {
+    if (typeof id !== 'string' || !id) {
+      throw new ThemeManagementError('INVALID_THEME_ID', 'This is not a valid theme.');
+    }
+    const service = requireService();
+    const builtInId = resolveThemeId(id);
+    if (builtInId) {
+      const builtIn = THEMES.find((theme) => theme.id === builtInId)!;
+      const baseTheme = getTheme(builtIn.base);
+      const baseValues = coreColorValues(baseTheme.tokens, baseTheme.tokens);
+      return {
+        themeId: builtIn.id,
+        source: 'built-in',
+        name: builtIn.name,
+        description: builtIn.description,
+        base: builtIn.base,
+        baseName: baseTheme.name,
+        copyName: accentCopyName(
+          builtIn.name,
+          service.listThemes().map((theme) => theme.name),
+        ),
+        values: coreColorValues(builtIn.tokens, baseTheme.tokens),
+        baseValues,
+        overrides: {},
+      };
+    }
+    if (!isUserThemeId(id)) {
+      throw new ThemeManagementError('INVALID_THEME_ID', 'This is not a valid theme.');
+    }
+    const found = service.getTheme(id);
+    if (!found || found.source !== 'user') {
+      throw new ThemeManagementError('THEME_NOT_FOUND', 'This theme no longer exists.');
+    }
+    const existing = found as UserTheme;
+    const baseTheme = getTheme(existing.base);
+    const baseValues = coreColorValues(baseTheme.tokens, baseTheme.tokens);
+    return {
+      themeId: existing.id,
+      source: 'user',
+      name: existing.name,
+      description: existing.description,
+      base: existing.base,
+      baseName: baseTheme.name,
+      copyName: existing.name,
+      values: coreColorValues(existing.tokens, baseTheme.tokens),
+      baseValues,
+      overrides: { ...existing.overrides },
+    };
+  }
+
+  function saveThemeEditor(requested: unknown): Promise<ThemeEditorSaveResult> {
+    return run(async () => {
+      if (!requested || typeof requested !== 'object' || Array.isArray(requested)) {
+        throw new ThemeManagementError('INVALID_THEME', 'The theme edits are not valid.');
+      }
+      const input = requested as {
+        themeId?: unknown;
+        name?: unknown;
+        description?: unknown;
+        tokens?: unknown;
+        changedTokens?: unknown;
+      };
+      if (typeof input.themeId !== 'string' || !input.themeId) {
+        throw new ThemeManagementError('INVALID_THEME_ID', 'This is not a valid theme.');
+      }
+      if (!input.tokens || typeof input.tokens !== 'object' || Array.isArray(input.tokens)) {
+        throw new ThemeManagementError('INVALID_THEME', 'The theme colours are missing.');
+      }
+      const tokens = input.tokens as Record<string, unknown>;
+      for (const key of Object.keys(tokens)) {
+        if (!CORE_TOKEN_SET.has(key)) {
+          throw new ThemeManagementError(
+            'INVALID_THEME',
+            `The theme editor can change only the 16 core colours; "${key}" cannot be edited here.`,
+          );
+        }
+      }
+      const missing = CORE_COLOR_TOKENS.filter((token) => !Object.prototype.hasOwnProperty.call(tokens, token));
+      if (missing.length) {
+        throw new ThemeManagementError(
+          'INVALID_THEME',
+          `The theme editor needs all 16 core colours; missing: ${missing.join(', ')}.`,
+        );
+      }
+      let changedTokens: Set<string>;
+      if (input.changedTokens === undefined) {
+        changedTokens = new Set<string>(CORE_COLOR_TOKENS);
+      } else {
+        if (!Array.isArray(input.changedTokens)) {
+          throw new ThemeManagementError('INVALID_THEME', 'The list of changed colours is not valid.');
+        }
+        changedTokens = new Set<string>();
+        for (const entry of input.changedTokens) {
+          if (typeof entry !== 'string' || !CORE_TOKEN_SET.has(entry)) {
+            throw new ThemeManagementError(
+              'INVALID_THEME',
+              `The theme editor can change only the 16 core colours; "${String(entry)}" cannot be edited here.`,
+            );
+          }
+          changedTokens.add(entry);
+        }
+      }
+
+      const service = requireService();
+      const library = deps.getLibrary();
+      const previousThemeId = library.settings.themeId;
+      const builtInId = resolveThemeId(input.themeId);
+      let stored: UserTheme | null = null;
+      let previousDoc: ThemeDocumentV1 | null = null;
+      let created = false;
+      let sourceName = '';
+
+      try {
+        if (builtInId) {
+          const builtIn = THEMES.find((theme) => theme.id === builtInId)!;
+          const builtInValues = coreColorValues(builtIn.tokens, getTheme(builtIn.base).tokens);
+          const name = accentCopyName(
+            builtIn.name,
+            service.listThemes().map((theme) => theme.name),
+          );
+          // Validate every submitted core colour, but keep the built-in values
+          // for tokens the editor did not touch.
+          validateThemeDocument({
+            format: THEME_FORMAT,
+            version: THEME_VERSION,
+            name,
+            description: `Custom theme based on ${builtIn.name}.`,
+            base: builtIn.base,
+            tokens: { ...builtInValues, ...tokens },
+          });
+          const copyTokens: Record<string, string> = { ...builtInValues };
+          for (const token of changedTokens) copyTokens[token] = tokens[token] as string;
+          const doc = validateThemeDocument({
+            format: THEME_FORMAT,
+            version: THEME_VERSION,
+            name,
+            description: `Custom theme based on ${builtIn.name}.`,
+            base: builtIn.base,
+            tokens: copyTokens,
+          });
+          const copyId = await service.uniqueThemeId(name);
+          stored = await service.saveTheme(copyId, doc);
+          created = true;
+          sourceName = builtIn.name;
+        } else if (isUserThemeId(input.themeId)) {
+          const found = service.getTheme(input.themeId);
+          if (!found || found.source !== 'user') {
+            throw new ThemeManagementError('THEME_NOT_FOUND', 'This theme no longer exists.');
+          }
+          const existing = found as UserTheme;
+          const name = input.name === undefined ? existing.name : input.name;
+          const description = input.description === undefined ? existing.description : input.description;
+          const accentFrom = existing.accentFrom ? { accentFrom: { ...existing.accentFrom } } : {};
+          // Validate all submitted values (including ones the user did not
+          // touch), then store only the changed core tokens on top of the raw
+          // existing overrides so untouched translucent colours survive.
+          validateThemeDocument({
+            format: THEME_FORMAT,
+            version: THEME_VERSION,
+            name,
+            description,
+            base: existing.base,
+            ...accentFrom,
+            tokens: { ...existing.overrides, ...tokens },
+          });
+          const nextOverrides: Record<string, string> = { ...existing.overrides };
+          for (const token of changedTokens) nextOverrides[token] = tokens[token] as string;
+          const doc = validateThemeDocument({
+            format: THEME_FORMAT,
+            version: THEME_VERSION,
+            name,
+            description,
+            base: existing.base,
+            ...accentFrom,
+            tokens: nextOverrides,
+          });
+          previousDoc = storedThemeDocument(existing);
+          stored = await service.saveTheme(existing.id, doc);
+        } else {
+          throw new ThemeManagementError('INVALID_THEME_ID', 'This is not a valid theme.');
+        }
+      } catch (err) {
+        throw translateEditorError(err);
+      }
+      if (!stored) {
+        throw new ThemeManagementError('THEME_IO', 'The theme could not be saved. Nothing was changed.');
+      }
+      const saved = stored;
+      if (previousThemeId !== saved.id) {
+        library.settings.themeId = saved.id;
+        try {
+          await deps.persist(false);
+        } catch {
+          library.settings.themeId = previousThemeId;
+          let rolledBack = true;
+          if (created) {
+            rolledBack = await service.deleteTheme(saved.id).catch(() => false);
+          } else if (previousDoc) {
+            try {
+              await service.saveTheme(saved.id, previousDoc);
+            } catch {
+              rolledBack = false;
+            }
+          }
+          throw new ThemeManagementError(
+            'PERSIST_FAILED',
+            rolledBack
+              ? 'The theme could not be saved: the theme selection could not be saved. Nothing was changed.'
+              : created
+                ? 'The theme could not be saved: the theme selection could not be saved, and the new custom theme could not be removed. Check the theme list.'
+                : 'The theme could not be saved: the theme selection could not be saved, and the previous version of the theme could not be restored. Check the theme list.',
+          );
+        }
+      }
+      deps.setWindowTheme(saved.id);
+      deps.log(
+        created
+          ? `[theme] created custom theme "${saved.name}" (${saved.id}) based on ${sourceName}`
+          : `[theme] updated custom theme "${saved.name}" (${saved.id})`,
+      );
+      return {
+        id: saved.id,
+        name: saved.name,
+        description: saved.description,
+        created,
+        active: themePayloadFor(saved),
+      };
+    });
+  }
+
+  return { listThemes, importTheme, exportTheme, deleteTheme, getThemeEditor, saveThemeEditor };
 }

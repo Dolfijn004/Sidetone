@@ -2,6 +2,9 @@ import type { Library, Settings, Sound } from './shared/helpers.js';
 import type {
   ThemeAccentInfo,
   ThemeDeleteResult,
+  ThemeEditorInfo,
+  ThemeEditorSaveRequest,
+  ThemeEditorSaveResult,
   ThemeExportResult,
   ThemeImportResult,
   ThemePayload,
@@ -360,6 +363,10 @@ export interface Api {
   exportTheme(themeId: string): Promise<ThemeExportResult | null>;
   /** Deletes a custom theme, falling back to Dark when it was active. */
   deleteTheme(themeId: string): Promise<ThemeDeleteResult>;
+  /** Loads the core colours and metadata for the Appearance theme editor. */
+  getThemeEditor(themeId: string): Promise<ThemeEditorInfo>;
+  /** Saves editor changes through the theme service and makes the result active. */
+  saveThemeEditor(request: ThemeEditorSaveRequest): Promise<ThemeEditorSaveResult>;
   /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;

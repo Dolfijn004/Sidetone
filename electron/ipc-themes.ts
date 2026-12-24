@@ -165,6 +165,13 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     manager.deleteTheme(requested),
   );
 
+  ipcMain.handle('themes:getEditor', async (_event, requested: unknown) =>
+    manager.getThemeEditor(requested),
+  );
+  ipcMain.handle('themes:saveEditor', (_event, requested: unknown) =>
+    manager.saveThemeEditor(requested),
+  );
+
   ipcMain.handle('themes:setActive', (_event, requested: unknown): Promise<ThemePayload> =>
     themeQueue(async () => {
       const library = deps.getLibrary();
