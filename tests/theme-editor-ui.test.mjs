@@ -677,6 +677,71 @@ test('preview keeps a folder theme theme.css over the draft colours and Cancel r
   assert.match(dom.get('sidetone-theme-tokens').textContent, /\/\* Folder CSS \*\//, 'cancel restores theme.css');
 });
 
+test('previewing an inactive theme hides the active loose CSS layer until Cancel restores it', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  const layerCss = ':root {\n  --bg: #151018;\n}\n';
+  let layer = dom.document.getElementById('sidetone-theme-custom-css');
+  layer.textContent = layerCss;
+  try {
+    const select = dom.get('themeManageTarget');
+    select.value = 'user-sunset';
+    select.dispatch('change');
+    dom.get('btnThemeEdit').click();
+    await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for inactive target');
+    assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset');
+    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent ?? '', '', 'old theme snippet hidden during preview');
+    dom.get('btnThemeEditorCancel').click();
+    await waitFor(
+      () => !dom.get('themeEditorDialog').open && dom.document.activeElement === card('dark'),
+      'editor cancelled',
+    );
+    assert.equal(dom.document.documentElement.dataset.theme, 'dark');
+    layer = dom.document.getElementById('sidetone-theme-custom-css');
+    assert.equal(layer?.textContent, layerCss, 'Cancel puts the active loose CSS layer back');
+
+    // Editing the active theme keeps its own loose CSS layer visible.
+    select.value = 'dark';
+    select.dispatch('change');
+    dom.get('btnThemeEdit').click();
+    await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for active theme');
+    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent, layerCss);
+    dom.get('btnThemeEditorCancel').click();
+    await waitFor(() => !dom.get('themeEditorDialog').open, 'active editor cancelled');
+    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent, layerCss);
+  } finally {
+    const leftover = dom.document.getElementById('sidetone-theme-custom-css');
+    if (leftover) leftover.textContent = '';
+  }
+});
+
+test('the contrast warning follows theme.css overrides instead of the stored tokens', async () => {
+  reset();
+  customData = {
+    ...customData,
+    tokens: { ...CUSTOM_CORE, '--accent': '#6f4bf0' },
+    themeCss: '/* Folder CSS */\n:root {\n  --accent: #777777;\n}\n',
+  };
+  activeId = 'user-sunset';
+  core.state.lib.settings.themeId = 'user-sunset';
+  await themeUi.initThemeUi();
+  await waitFor(() => card('user-sunset')?.classList.contains('active'));
+  await openEditor();
+  assert.equal(dom.get('themeEditorWarning').hidden, false, 'theme.css accent triggers the warning');
+  assert.match(dom.get('themeEditorWarning').textContent, /^Contrast warning: text on the accent colour has 4\.4[78]:1 contrast\./);
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #777777;/);
+  const accent = tokenInputs('--accent');
+  accent.hex.value = '#000000';
+  accent.hex.dispatch('input');
+  assert.equal(dom.get('themeEditorWarning').hidden, false, 'theme.css still wins over the edited accent');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #000000;[\s\S]*--accent: #777777;/);
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(
+    () => !dom.get('themeEditorDialog').open && dom.document.activeElement === card('user-sunset'),
+    'cancel finish',
+  );
+});
+
 test('the editor button is disabled with an English title when editing is unavailable', async () => {
   reset();
   const getEditor = window.api.getThemeEditor;

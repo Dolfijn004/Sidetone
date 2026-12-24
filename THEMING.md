@@ -432,7 +432,8 @@ it updates the window and rolls the in-memory choice back when the write fails.
 The app keeps starting and the renderer shows Dark as the selected card.
 Import, export, delete and the theme editor are available from the Themes
 panel; Appearance keeps only the compact theme choice, the accent picker and
-the `Manage themes` button. Pad colours are a later step.
+the `Manage themes` button. Pads and collections can also carry optional own
+colours (Step 13).
 
 ## Accent picker and accent copies
 
@@ -444,7 +445,9 @@ the original's tokens and a unique name such as `Midnight custom` (or
 `accentFrom: { themeId, accent }` so it knows its source theme and the original
 accent. Choosing another accent while the copy is active updates that same
 copy. Every built-in theme and the original custom theme keep their tokens and
-files.
+files. Card clicks and accent saves are mutually exclusive in the renderer, so
+a card click during an accent save and an accent change during a card switch
+are ignored instead of interleaving.
 
 `electron/ipc-themes.ts` handles `themes:setAccent` and `themes:resetAccent`
 through one action queue. `src/shared/theme-accent.ts` derives all accent
@@ -468,6 +471,19 @@ source theme's own accent tokens back into the copy; if the source custom theme
 was deleted, the stored `accentFrom.accent` is derived again on the copy's own
 tokens. The copy remains selected and named; choosing the original card returns
 to the original theme.
+
+A version 2 folder theme's `theme.css` applies after the theme tokens. The
+accent picker, window background, theme card swatches and editor contrast
+warning therefore use the effective tokens from `src/shared/theme-effective.ts`
+(`theme.json` tokens overlaid with validated `theme.css` declarations and
+resolved `var()` references). When `theme.css` overrides `--accent` or one of
+the accent-derived tokens, the accent picker shows that effective accent and
+locks the controls with an English hint; `themes:setAccent` and
+`themes:resetAccent` refuse with `ACCENT_LOCKED_BY_CSS` and write nothing. A
+folder theme whose `theme.css` leaves the accent tokens alone derives accent
+copies from its effective colours and copies `theme.css` into the new copy.
+The editor contrast warning checks the effective colours, including `theme.css`
+after the draft tokens.
 
 The native colour picker commits on `change` (when the picker closes), so it
 does not write while a colour is still being dragged. Pads keep their own optional local
@@ -501,8 +517,9 @@ state, copy or management path for the panel.
   to the active card in the panel (fallback: the close button). Escape or the
   close button calls `closeThemesPanel()`, which restores the previous view and
   the opener if it is still usable and falls back to `navThemes` otherwise.
-  When the theme editor or delete confirmation dialog is open, the panel stays
-  open and the native dialog handles Escape first. The global capture-phase
+  When the theme editor is opening, open or saving, or the delete confirmation
+  or a Custom CSS dialog is open, the panel stays open and the dialog handles
+  Escape first. The global capture-phase
   Escape handler in `src/renderer.ts` returns early in the `themes` view so it
   never calls `stopAll` by accident.
 - **Focus and keyboard:** Enter or Space on `navThemes` opens the panel; Tab
@@ -568,7 +585,8 @@ another custom theme does not change the active appearance. Built-ins get
 all colour tokens from their built-in definition (fonts are never written);
 custom themes keep their stored tokens, `accentFrom` and CSS. The `.sbtheme`
 extension is added when missing, and the file writes atomically. Exported
-files import again.
+files import again when no custom theme has the same name or content; importing
+an unchanged custom export is refused by the duplicate rule.
 - **Delete:** built-in ids cannot be deleted. Deleting a custom theme removes
 its loose `.sbtheme` file or its whole version 2 folder (theme.json, theme.css
 and their `.bak` files), plus its loose custom CSS snippets. The UI asks for
@@ -586,9 +604,10 @@ folder entry before the primary `.sbtheme` file, so a failed cleanup leaves a
 loadable theme. Deleting a custom theme also removes its loose custom CSS
 snippets, both in `ThemeService.deleteTheme` and through the optional
 `deleteThemeCss` callback in the manager; snippets of built-in and other themes
-stay. The delete dialog warns that the theme's custom CSS snippets are deleted
-too, and deleting the active theme while its snippet has unsaved edits first
-asks Save / Discard / Cancel. The export default file name also avoids Windows
+stay. The delete dialog warns that custom CSS snippets are deleted only when
+that theme actually has snippets (or its active draft is dirty), and deleting
+the active theme while its snippet has unsaved edits first asks Save / Discard /
+Cancel. The export default file name also avoids Windows
 reserved device names such as `CON`.
 - **Messages:** the Themes panel controls, Appearance quick choice, confirmation
   dialog, status line and error messages are English; existing labels from
@@ -597,10 +616,15 @@ reserved device names such as `CON`.
 ## Theme editor
 
 The Themes panel management card has an **Edit theme** button for the theme
-picked in the target picker (by default the active theme). The button is
-disabled with an English title when editing is unavailable, no theme is
-selected, another theme action is running, or an accent save is in flight. The
-editor opens in a modal `<dialog>` for that theme. It shows
+picked in the target picker (by default the active theme); changing the target
+picker updates the button title and opens the editor for that theme. The
+button is disabled with an English title when editing is unavailable, no theme
+is selected, another theme action is running, or an accent save is in flight.
+The editor opens in a modal `<dialog>` for that theme. Opening it previews the
+target theme immediately; when the target is not the active theme the active
+theme's loose custom CSS snippet layer is hidden during the preview, and Cancel
+restores both the previously active theme and that layer and returns focus to
+its card, while Save switches to the saved result. It shows
 the 16 required core colour tokens in five labelled blocks: Background
 (`--bg`, `--sidebar`), Panels (`--surface`, `--surface-2`, `--surface-3`),
 Text (`--text`, `--muted`), Accent (`--accent`, `--accent-soft`,
@@ -725,7 +749,17 @@ dialog is open.
 - **Profile restores:** `replaceThemes` copies snippets whose theme is built-in
   or present in the restored profile and drops snippets of custom themes the
   profile removes. Before a profile or backup restore starts, the renderer asks
-  the same Save / Discard / Cancel question when custom CSS is dirty.
+  the same Save / Discard / Cancel question when custom CSS is dirty. Profile
+  manifests and automatic backups carry themes but not loose CSS snippets; a
+  safety copy written before a restore stores `library.json`, moved old sounds
+  and `themes.json`, not snippets. Keep a profile export if snippets must be
+  kept before replacing the profile.
+- **Active snippet and restart:** the active snippet choice is remembered in
+  memory for the running app (last loaded or saved snippet per theme). After a
+  restart the first snippet in sorted order loads. A main-process appearance
+  reset while a snippet has unsaved edits asks Save / Discard / Cancel before
+  switching; Cancel restores the previous theme selection in main and the
+  renderer and keeps the draft and its CSS layer.
 - **Tests:** `tests/theme-css.test.mjs`, `tests/theme-css-ui.test.mjs` and
   `tests/theme-css-ipc.test.mjs` cover validation, metadata and file names,
   externally renamed files, CRLF loading, limits, invalid save/load keeping the
@@ -1052,7 +1086,9 @@ default use look unchanged.
   including theme previews, accent saves and theme switches.
 - **Text on pads:** the name, artist line, metadata and tag pills all use
   `--pad-ink` or `--pad-muted`. Cover art keeps its dark fade over the photo
-  and uses the normal theme text colour there.
+  and uses the normal theme text colour there. A missing pad keeps its dashed
+  border and greyscale icon without dimming the whole pad, so the checked text
+  contrast still holds.
 - **Data:** a pad's colour stays in `sound.color`, now optional; an empty
   string, missing or invalid value means no own colour. Collection colours
   live in `library.collectionColors` as `{ [collectionName]: '#rrggbb' }`,

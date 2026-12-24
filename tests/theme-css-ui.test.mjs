@@ -574,6 +574,50 @@ test('deleting the active theme with unsaved CSS asks first and warns about snip
   assert.equal(dom.get('themeCssText').value, CSS_A);
 });
 
+test('a main-process appearance reset asks before leaving dirty CSS and restores the theme on Cancel', async () => {
+  await reset({
+    active: 'user-sunset',
+    seed: async (s) => {
+      await s.save({ themeId: 'user-sunset', name: 'Neon', css: CSS_A });
+    },
+  });
+  await waitFor(() => appliedCss() === CSS_A, 'Sunset snippet loaded');
+  const draft = ':root { --accent: #ffffff; }';
+  setTextarea(draft);
+
+  // Main has already saved themeId = dark when it sends settings:changed.
+  activeId = 'dark';
+  const cancelled = themeUi.applyExternalSettings({ ...core.state.lib.settings, themeId: 'dark' });
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt before external reset');
+  dom.get('btnThemeCssUnsavedCancel').click();
+  assert.equal(await cancelled, false, 'Cancel keeps the previous theme');
+  await waitFor(() => core.state.lib.settings.themeId === 'user-sunset', 'selection restored');
+  assert.equal(activeId, 'user-sunset', 'main selection restored');
+  assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset');
+  assert.equal(dom.get('themeCssText').value, draft, 'draft is kept');
+  assert.equal(appliedCss(), CSS_A, 'old snippet layer stays');
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+
+  activeId = 'dark';
+  const accepted = themeUi.applyExternalSettings({ ...core.state.lib.settings, themeId: 'dark' });
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'second unsaved prompt');
+  dom.get('btnThemeCssUnsavedDiscard').click();
+  assert.equal(await accepted, true, 'Discard allows the external reset');
+  await waitFor(() => core.state.lib.settings.themeId === 'dark' && appliedCss() === '', 'dark applied without old CSS');
+  assert.equal(dom.document.documentElement.dataset.theme, 'dark');
+  assert.equal(dom.get('themeCssDirty').hidden, true);
+});
+
+test('the delete warning is hidden for an inactive theme without snippets', async () => {
+  await reset({ active: 'dark' });
+  manage.requestDeleteTheme(SUNSET);
+  await waitFor(() => dom.get('themeDeleteDialog').open, 'delete dialog opens');
+  assert.equal(dom.get('themeDeleteCssWarning').hidden, true);
+  assert.equal(dom.get('themeDeleteCssWarning').textContent, '');
+  dom.get('btnThemeDeleteCancel').click();
+  await waitFor(() => !dom.get('themeDeleteDialog').open, 'delete cancelled');
+});
+
 test('Escape keeps the Themes panel open while a Custom CSS dialog is open', async () => {
   await reset({
     seed: async (s) => {

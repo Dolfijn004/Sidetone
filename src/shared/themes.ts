@@ -271,6 +271,8 @@ export type ThemeAccentInfo = {
   originalAccentHex: string | null;
   sourceName: string | null;
   canReset: boolean;
+  /** True when the active folder theme's theme.css overrides accent tokens. */
+  accentLocked: boolean;
 };
 
 /** Result of importing one .sbtheme file into a new custom theme. */

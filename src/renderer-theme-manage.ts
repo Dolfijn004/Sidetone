@@ -18,12 +18,16 @@ export type ThemeManageHost = {
   applyPayload(payload: unknown): void;
   /** Reload cards and accent controls after a change in main. */
   refresh(): Promise<void>;
+  /** Update the Edit button for the theme selected in the target picker. */
+  syncEditButton?(target: ThemeSummary | null): void;
+  /** True while the theme editor is opening, open or saving. */
+  isEditorBusy?(): boolean;
   /** True when deleting this theme must first ask about active custom CSS. */
   needsCssBeforeDelete?(theme: ThemeSummary): boolean;
   /** Optional guard that lets custom CSS save or discard before deleting a theme. */
   beforeDelete?(theme: ThemeSummary): Promise<boolean>;
   /** Optional extra warning for the delete dialog, such as custom CSS cleanup. */
-  deleteCssWarning?(theme: ThemeSummary): string | null;
+  deleteCssWarning?(theme: ThemeSummary): string | Promise<string> | null;
 };
 
 let host: ThemeManageHost | null = null;
@@ -87,6 +91,7 @@ export function closeThemesPanel(): boolean {
   const cssNameDialog = $<HTMLDialogElement>('themeCssNameDialog');
   const cssDeleteDialog = $<HTMLDialogElement>('themeCssDeleteDialog');
   if (
+    host?.isEditorBusy?.() === true ||
     editorDialog?.open ||
     deleteDialog?.open ||
     cssUnsavedDialog?.open ||
@@ -136,6 +141,10 @@ function selectedTheme(): ThemeSummary | null {
 }
 
 /** The theme picked in the management target select, or the selected card. */
+export function getThemeManagementTarget(): ThemeSummary | null {
+  return targetTheme();
+}
+
 function targetTheme(): ThemeSummary | null {
   const themes = host?.getThemes() ?? [];
   if (targetId) {
@@ -206,6 +215,7 @@ export function renderThemeManagement(selected: ThemeSummary | null = selectedTh
           : 'Built-in themes cannot be deleted.';
   }
   if (confirmBtn) confirmBtn.disabled = busy;
+  host?.syncEditButton?.(target);
   const statusEl = $<HTMLElement>('themeManageStatus');
   if (statusEl && statusMessage) statusEl.textContent = statusMessage;
 }
@@ -216,7 +226,7 @@ function closeDeleteDialog(): void {
   if (dialog?.open) dialog.close();
 }
 
-function openDeleteDialog(theme: ThemeSummary): void {
+function openDeleteDialog(theme: ThemeSummary, cssNote = ''): void {
   const dialog = $<HTMLDialogElement>('themeDeleteDialog');
   if (!dialog) return;
   pendingDelete = theme;
@@ -234,9 +244,8 @@ function openDeleteDialog(theme: ThemeSummary): void {
   }
   const cssWarning = $<HTMLElement>('themeDeleteCssWarning');
   if (cssWarning) {
-    const note = host?.deleteCssWarning?.(theme) ?? '';
-    cssWarning.hidden = !note;
-    cssWarning.textContent = note;
+    cssWarning.hidden = !cssNote;
+    cssWarning.textContent = cssNote;
   }
   renderThemeManagement();
   dialog.showModal();
@@ -306,6 +315,29 @@ export async function exportThemeFor(theme: ThemeSummary | null): Promise<void> 
   );
 }
 
+function openDeleteWithWarning(theme: ThemeSummary): void {
+  let note: string | Promise<string> | null = null;
+  try {
+    note = host?.deleteCssWarning?.(theme) ?? '';
+  } catch {
+    note = '';
+  }
+  if (note && typeof (note as Promise<string>).then === 'function') {
+    void (note as Promise<string>).then(
+      (text) => {
+        if (!host?.getThemes().some((entry) => entry.id === theme.id)) return;
+        openDeleteDialog(theme, text);
+      },
+      () => {
+        if (!host?.getThemes().some((entry) => entry.id === theme.id)) return;
+        openDeleteDialog(theme, '');
+      },
+    );
+    return;
+  }
+  openDeleteDialog(theme, typeof note === 'string' ? note : '');
+}
+
 /** Open the delete confirmation for any custom theme card. */
 export function requestDeleteTheme(theme: ThemeSummary | null): void {
   if (!theme) return;
@@ -315,7 +347,7 @@ export function requestDeleteTheme(theme: ThemeSummary | null): void {
   }
   const beforeDelete = host?.beforeDelete;
   if (!beforeDelete || host?.needsCssBeforeDelete?.(theme) !== true) {
-    openDeleteDialog(theme);
+    openDeleteWithWarning(theme);
     return;
   }
   void beforeDelete(theme)
@@ -323,7 +355,7 @@ export function requestDeleteTheme(theme: ThemeSummary | null): void {
       if (!allowed) return;
       const current = host?.getThemes().find((entry) => entry.id === theme.id);
       if (!current) return;
-      openDeleteDialog(current);
+      openDeleteWithWarning(current);
     })
     .catch(() => undefined);
 }

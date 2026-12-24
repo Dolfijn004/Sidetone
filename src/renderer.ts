@@ -13,7 +13,7 @@ import { closeBackup, closePack, closeProfile, exportLibrary, exportProfile, ins
 import { dismissTagDialog, openTagEditor } from './renderer-tags.js';
 import { closeTts, loadTtsVoices, openTts, saveSpeak, speak } from './renderer-tts.js';
 import { bindWhatsNew, dismissWhatsNew, startWhatsNew } from './renderer-whats-new.js';
-import { initThemeUi } from './renderer-theme.js';
+import { applyExternalSettings, initThemeUi } from './renderer-theme.js';
 import { defaultSettings } from './types.js';
 import type { ImportResult, LinkFormat, SortBy } from './types.js';
 
@@ -1016,10 +1016,10 @@ export async function boot(): Promise<void> {
   });
 
   window.api.onSettingsChanged((settings) => {
-    state.lib.settings = { ...defaultSettings(), ...settings };
-    void initThemeUi(false);
-    refreshControls();
-    renderGrid();
+    void applyExternalSettings(settings).then(() => {
+      refreshControls();
+      renderGrid();
+    });
   });
 
   window.addEventListener('resize', () => {

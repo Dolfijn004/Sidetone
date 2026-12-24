@@ -20,15 +20,20 @@ import {
   type ThemeEditorToken,
 } from './shared/theme-editor.js';
 import { normalizeThemeCssText, validateThemeCss } from './shared/theme-css.js';
-import { errorText, isThemeManagementBusy } from './renderer-theme-manage.js';
+import { effectiveThemeTokens } from './shared/theme-effective.js';
+import { errorText, getThemeManagementTarget, isThemeManagementBusy } from './renderer-theme-manage.js';
 
 export type ThemeEditorSnapshot = {
   id: string;
   css: string;
+  /** Loose custom CSS layer that was on the page when the preview started. */
+  customCss?: string;
 };
 
 export type ThemeEditorHost = {
   getActiveTheme(): ThemeSummary | null;
+  /** The theme picked in the Themes panel target picker, for the Edit button. */
+  getEditTheme?(): ThemeSummary | null;
   /** True while another theme action (for example an accent save) is in flight. */
   isBusy(): boolean;
   /** Capture the active saved theme layer so Cancel can restore it exactly. */
@@ -80,6 +85,10 @@ function apiReady(): boolean {
 
 export function isThemeEditorOpen(): boolean {
   return session !== null || opening || saving || restoring;
+}
+
+function buttonTheme(): ThemeSummary | null {
+  return host?.getEditTheme?.() ?? host?.getActiveTheme() ?? null;
 }
 
 function renderButton(theme: ThemeSummary | null): void {
@@ -186,7 +195,10 @@ function applyPreview(current: EditorSession): void {
 function updateWarning(current: EditorSession): void {
   const el = $<HTMLElement>('themeEditorWarning');
   if (!el) return;
-  const warning = themeContrastWarning(previewTokens(current));
+  // theme.css applies after the draft tokens, so the warning matches the
+  // colours the preview and saved theme actually show.
+  const effective = effectiveThemeTokens(previewTokens(current), current.info.themeCss);
+  const warning = themeContrastWarning(effective);
   el.hidden = !warning;
   el.textContent = warning ?? '';
 }
@@ -380,14 +392,14 @@ async function rollback(current: EditorSession): Promise<void> {
   session = null;
   restoring = true;
   closeDialog();
-  renderButton(host?.getActiveTheme() ?? null);
+  renderButton(buttonTheme());
   try {
     await host?.restoreTheme(current.previousSnapshot);
   } catch {
     toast('Could not restore the previous theme.', true);
   } finally {
     restoring = false;
-    renderButton(host?.getActiveTheme() ?? null);
+    renderButton(buttonTheme());
     host?.focusThemeList(current.previousThemeId);
   }
 }
@@ -452,7 +464,7 @@ async function saveEditor(): Promise<void> {
     session = null;
     saving = false;
     closeDialog();
-    renderButton(host?.getActiveTheme() ?? null);
+    renderButton(buttonTheme());
     host?.focusThemeList(result.id);
     toast(result.created ? `Theme "${result.name}" created.` : `Theme "${result.name}" saved.`);
   } catch (err) {
@@ -465,10 +477,10 @@ async function saveEditor(): Promise<void> {
   }
 }
 
-/** Open the editor for the active theme card. */
+/** Open the editor for the theme picked in the target picker (or a given theme). */
 export async function openThemeEditor(themeOverride?: ThemeSummary | null): Promise<void> {
   if (opening || saving || restoring || host?.isBusy() || isThemeManagementBusy()) return;
-  const theme = themeOverride ?? host?.getActiveTheme() ?? null;
+  const theme = themeOverride ?? host?.getEditTheme?.() ?? host?.getActiveTheme() ?? null;
   if (!theme) {
     toast('Choose a theme first.', true);
     return;
@@ -477,7 +489,8 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
     toast('Theme editing is not available right now.', true);
     return;
   }
-  const previousThemeId = theme.id;
+  const activeBefore = host?.getActiveTheme() ?? null;
+  const previousThemeId = activeBefore?.id ?? theme.id;
   const previousSnapshot = host?.captureActiveTheme() ?? { id: previousThemeId, css: '' };
   opening = true;
   renderButton(theme);
@@ -499,6 +512,7 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
     session = next;
     renderSession(next);
     dialog.showModal();
+    applyPreview(next);
     const firstFocus =
       info.source === 'user'
         ? $<HTMLInputElement>('themeEditorName')
@@ -509,7 +523,7 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
     toast(`Could not open theme editor: ${errorText(err)}`, true);
   } finally {
     opening = false;
-    renderButton(host?.getActiveTheme() ?? theme);
+    renderButton(buttonTheme());
   }
 }
 
@@ -517,11 +531,13 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
 export function initThemeEditor(nextHost: ThemeEditorHost): void {
   host = nextHost;
   if (wired) {
-    renderButton(host.getActiveTheme());
+    renderButton(buttonTheme());
     return;
   }
   wired = true;
-  $<HTMLButtonElement>('btnThemeEdit')?.addEventListener('click', () => void openThemeEditor());
+  $<HTMLButtonElement>('btnThemeEdit')?.addEventListener('click', () =>
+    void openThemeEditor(getThemeManagementTarget()),
+  );
   $<HTMLButtonElement>('btnThemeEditorCancel')?.addEventListener('click', () => void cancelEditor());
   $<HTMLButtonElement>('btnThemeEditorClose')?.addEventListener('click', () => void cancelEditor());
   $<HTMLButtonElement>('btnThemeEditorSave')?.addEventListener('click', () => void saveEditor());
@@ -533,5 +549,5 @@ export function initThemeEditor(nextHost: ThemeEditorHost): void {
   dialog?.addEventListener('close', () => {
     if (session) void rollback(session);
   });
-  renderButton(host.getActiveTheme());
+  renderButton(buttonTheme());
 }

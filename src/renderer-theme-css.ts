@@ -85,8 +85,22 @@ export function isThemeCssBusy(): boolean {
 }
 
 /** Warning shown in the theme delete dialog about snippets being removed. */
-export function themeCssDeleteWarning(deleteThemeId: string, activeThemeId: string | null): string {
-  const parts = ['Custom CSS snippets for this theme are deleted too.'];
+export async function themeCssDeleteWarning(
+  deleteThemeId: string,
+  activeThemeId: string | null,
+): Promise<string> {
+  const parts: string[] = [];
+  let hasSnippets = false;
+  if (typeof window.api?.listThemeCss === 'function') {
+    try {
+      const listed = await window.api.listThemeCss(deleteThemeId);
+      hasSnippets = Array.isArray(listed?.snippets) && listed.snippets.length > 0;
+    } catch {
+      // When the list cannot be read, keep the cleanup warning rather than hide it.
+      hasSnippets = true;
+    }
+  }
+  if (hasSnippets) parts.push('Custom CSS snippets for this theme are deleted too.');
   if (deleteThemeId === activeThemeId && isDirty()) {
     parts.push('Your unsaved custom CSS changes are discarded.');
   }
@@ -152,6 +166,16 @@ function writeCustomCssLayer(css: string): void {
 
 function clearCustomCssLayer(): void {
   writeCustomCssLayer('');
+}
+
+/** Raw text in the loose custom CSS layer, for editor preview rollback. */
+export function readCustomCssLayer(): string {
+  return customStyleElement(false)?.textContent ?? '';
+}
+
+/** Put a captured loose custom CSS layer back after a cancelled preview. */
+export function restoreCustomCssLayer(css: string): void {
+  writeCustomCssLayer(css);
 }
 
 /** Apply a saved snippet's CSS after validating it again in the renderer. */

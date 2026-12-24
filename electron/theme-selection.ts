@@ -14,6 +14,7 @@ import {
   type ThemeSummary,
 } from '../src/shared/themes.js';
 import { isUserThemeId } from '../src/shared/theme-format.js';
+import { effectiveThemeTokens } from '../src/shared/theme-effective.js';
 import { themeSwatchesWithCss } from '../src/shared/theme-swatches.js';
 import type { ThemeInfo, ThemeService } from './theme-service.js';
 
@@ -94,7 +95,8 @@ export function activeThemeBackground(
   log?: (message: string) => void,
 ): string {
   const theme = activeThemeInfo(service, themeId, log);
-  return windowBackground(theme.tokens['--bg'], themeBackground(DEFAULT_THEME_ID));
+  const effective = effectiveThemeTokens(theme.tokens, theme.themeCss);
+  return windowBackground(effective['--bg'], themeBackground(DEFAULT_THEME_ID));
 }
 
 /** The small list for Settings → Appearance: built-ins first, then customs. */

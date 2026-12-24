@@ -23,7 +23,11 @@ export const ACCENT_DERIVED_TOKENS = [
 
 export const ACCENT_COPY_NAME_MAX = 60;
 
-export type ThemeAccentErrorCode = 'INVALID_ACCENT' | 'UNREADABLE_ACCENT' | 'NO_ORIGINAL_ACCENT';
+export type ThemeAccentErrorCode =
+  | 'INVALID_ACCENT'
+  | 'UNREADABLE_ACCENT'
+  | 'NO_ORIGINAL_ACCENT'
+  | 'ACCENT_LOCKED_BY_CSS';
 
 export class ThemeAccentError extends Error {
   readonly code: ThemeAccentErrorCode;

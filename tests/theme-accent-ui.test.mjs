@@ -81,6 +81,7 @@ function infoFor() {
     originalAccentHex: original ? hex(original) : null,
     sourceName: source ? source.name : theme.sourceId,
     canReset: Boolean(original) && accent.toLowerCase() !== original.toLowerCase(),
+    accentLocked: theme.accentLocked === true,
   };
 }
 
@@ -382,4 +383,45 @@ test('a failed reset keeps the accent copy and shows the clean error message', a
   assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #00a86b;/);
   assert.equal(dom.get('themeAccentValue').textContent, '#00A86B');
   assert.equal(dom.get('btnThemeAccentReset').disabled, false);
+});
+
+test('accent controls are disabled with an English hint when theme.css locks the accent', async () => {
+  reset();
+  themeData.get('dark').accentLocked = true;
+  await themeUi.initThemeUi();
+  assert.equal(dom.get('themeAccent').disabled, true);
+  assert.equal(dom.get('btnThemeAccentReset').disabled, true);
+  assert.equal(
+    dom.get('themeAccentHint').textContent,
+    'Dark sets its accent in theme.css, so it cannot be changed here.',
+  );
+  pick('#123456');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.deepEqual(calls.setAccent, [], 'a locked accent never calls setAccent');
+  assert.equal(core.state.lib.settings.themeId, 'dark');
+});
+
+test('card clicks are ignored while an accent save is in flight', async () => {
+  reset();
+  const originalSetAccent = window.api.setThemeAccent;
+  try {
+    await themeUi.initThemeUi();
+    let release;
+    window.api.setThemeAccent = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    pick('#123456');
+    await waitFor(() => typeof release === 'function', 'accent request started');
+    assert.equal(dom.get('themeAccent').disabled, true);
+    card('light').click();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.deepEqual(calls.setActive, [], 'card click waits for the accent save');
+    assert.equal(core.state.lib.settings.themeId, 'dark');
+    release(payloadFor('dark'));
+    await waitFor(() => dom.get('themeAccent').disabled === false, 'accent controls enabled again');
+    assert.match(core.toastsEl.textContent, /Accent saved/);
+  } finally {
+    window.api.setThemeAccent = originalSetAccent;
+  }
 });

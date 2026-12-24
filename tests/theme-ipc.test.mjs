@@ -165,7 +165,7 @@ async function writeThemeFile(dir, id, doc) {
   await fsp.writeFile(path.join(dir, `${id}.sbtheme`), JSON.stringify(doc), 'utf8');
 }
 
-async function setup({ themes = [['user-ocean', OCEAN], ['user-sunset', SUNSET]], settings = {} } = {}) {
+async function setup({ themes = [['user-ocean', OCEAN], ['user-sunset', SUNSET]], folders = [], settings = {} } = {}) {
   openDialogResult = { canceled: true, filePaths: [] };
   saveDialogResult = { canceled: true, filePath: '' };
   dialogCalls.length = 0;
@@ -174,6 +174,12 @@ async function setup({ themes = [['user-ocean', OCEAN], ['user-sunset', SUNSET]]
   documents = path.join(root, 'documents');
   await fsp.mkdir(path.join(userData, 'themes'), { recursive: true });
   for (const [id, doc] of themes) await writeThemeFile(path.join(userData, 'themes'), id, doc);
+  for (const [id, folder] of folders) {
+    const themeDir = path.join(userData, 'themes', id);
+    await fsp.mkdir(themeDir, { recursive: true });
+    await fsp.writeFile(path.join(themeDir, 'theme.json'), JSON.stringify(folder.doc), 'utf8');
+    if (folder.css !== undefined) await fsp.writeFile(path.join(themeDir, 'theme.css'), folder.css, 'utf8');
+  }
   const logs = [];
   const service = createThemeService({ userData, log: (line) => logs.push(line) });
   await service.start();
@@ -486,6 +492,7 @@ test('setAccent on Dark creates a saved Dark custom copy and leaves Dark untouch
     originalAccentHex: null,
     sourceName: null,
     canReset: false,
+    accentLocked: false,
   });
 
   const payload = await ipc.invoke('themes:setAccent', '#00A86B');
@@ -915,4 +922,85 @@ test('themes:export avoids Windows reserved device names in the default file nam
   saveDialogResult = { canceled: true, filePath: '' };
   assert.equal(await ipc.invoke('themes:export', 'user-con'), null);
   assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.documents, 'CON-theme.sbtheme'));
+});
+
+test('folder theme.css drives the accent picker and window background and locks accent changes', async () => {
+  const css = ':root {\n  --accent: #ff0055;\n  --bg: #101820;\n}\n';
+  const env = await setup({
+    themes: [],
+    folders: [['user-folder', { doc: themeDoc({ version: 2, name: 'Folder' }), css }]],
+    settings: { themeId: 'user-folder' },
+  });
+  const ipc = attach(env);
+  const info = await ipc.invoke('themes:getAccent');
+  assert.equal(info.themeId, 'user-folder');
+  assert.equal(info.accent, '#ff0055', 'the picker shows the accent theme.css applies');
+  assert.equal(info.accentHex, '#ff0055');
+  assert.equal(info.accentLocked, true);
+  assert.equal(info.canReset, false);
+  const list = await ipc.invoke('themes:list');
+  const card = list.find((theme) => theme.id === 'user-folder');
+  assert.equal(card.swatches['--accent'], '#ff0055');
+  assert.equal(card.swatches['--bg'], '#101820');
+  assert.equal(activeThemeBackground(env.service, 'user-folder'), '#101820', 'window background uses theme.css');
+
+  await assert.rejects(
+    ipc.invoke('themes:setAccent', '#00a86b'),
+    (err) => err.code === 'ACCENT_LOCKED_BY_CSS' && /sets its accent in theme\.css/.test(err.message),
+  );
+  assert.equal(env.library.settings.themeId, 'user-folder', 'selection stays unchanged');
+  assert.deepEqual(ipc.persistCalls, []);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), [...BUILTIN_IDS, 'user-folder']);
+  assert.equal(env.service.getTheme('user-folder').tokens['--accent'], '#d97757', 'theme.json is untouched');
+});
+
+test('folder theme without accent overrides copies theme.css on accent change and reset refuses locked copies', async () => {
+  const css = ':root {\n  --bg: #101820;\n}\n';
+  const env = await setup({
+    themes: [],
+    folders: [['user-folder', { doc: themeDoc({ version: 2, name: 'Folder' }), css }]],
+    settings: { themeId: 'user-folder' },
+  });
+  const ipc = attach(env);
+  const info = await ipc.invoke('themes:getAccent');
+  assert.equal(info.accent, '#d97757');
+  assert.equal(info.accentLocked, false, 'theme.css without accent tokens keeps the picker usable');
+  const copy = await ipc.invoke('themes:setAccent', '#00a86b');
+  assert.equal(copy.id, 'user-folder-custom');
+  assert.match(copy.css, /--accent: #00a86b;/);
+  assert.match(copy.css, /--bg: #101820;/, 'theme.css is carried into the copy');
+  assert.equal(env.service.getTheme('user-folder-custom').formatVersion, 2);
+  assert.equal(env.service.getTheme('user-folder-custom').themeCss, css);
+
+  // A copy whose own CSS now overrides the accent cannot silently reset.
+  const lockedCss = ':root {\n  --accent: #ff0055;\n}\n';
+  const lockedEnv = await setup({
+    themes: [],
+    folders: [
+      [
+        'user-locked-copy',
+        {
+          doc: themeDoc({
+            version: 2,
+            name: 'Locked copy',
+            accentFrom: { themeId: 'dark', accent: '#6f4bf0' },
+            tokens: { '--accent': '#00a86b' },
+          }),
+          css: lockedCss,
+        },
+      ],
+    ],
+    settings: { themeId: 'user-locked-copy' },
+  });
+  const lockedIpc = attach(lockedEnv);
+  const lockedInfo = await lockedIpc.invoke('themes:getAccent');
+  assert.equal(lockedInfo.accent, '#ff0055');
+  assert.equal(lockedInfo.accentLocked, true);
+  assert.equal(lockedInfo.canReset, false);
+  await assert.rejects(
+    lockedIpc.invoke('themes:resetAccent'),
+    (err) => err.code === 'ACCENT_LOCKED_BY_CSS' && /cannot be restored here/.test(err.message),
+  );
+  assert.deepEqual(lockedIpc.persistCalls, []);
+  assert.equal(lockedEnv.service.getTheme('user-locked-copy').tokens['--accent'], '#00a86b', 'stored tokens stay unchanged');
 });

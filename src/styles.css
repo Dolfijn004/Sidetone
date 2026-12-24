@@ -1095,7 +1095,6 @@ button {
 
 .pad.missing {
   border-style: dashed;
-  opacity: 0.72;
 }
 
 .pad.missing .emoji {

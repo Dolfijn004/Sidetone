@@ -74,16 +74,19 @@ function summaryForImport(name) {
   };
 }
 
-function editorInfo() {
+function editorInfo(id = 'dark') {
+  const summary = listResult.find((entry) => entry.id === id);
+  const builtIn = summary?.source !== 'user';
+  const def = THEMES.find((entry) => entry.id === id) ?? DARK;
   return {
-    themeId: 'dark',
-    source: 'built-in',
-    name: 'Dark',
-    description: 'The default dark look.',
-    base: 'dark',
+    themeId: id,
+    source: builtIn ? 'built-in' : 'user',
+    name: summary?.name ?? 'Dark',
+    description: summary?.description ?? 'The default dark look.',
+    base: summary?.base ?? 'dark',
     baseName: 'Dark',
-    copyName: 'Dark custom',
-    values: Object.fromEntries(CORE_COLOR_TOKENS.map((token) => [token, DARK.tokens[token]])),
+    copyName: builtIn ? `${summary?.name ?? 'Dark'} custom` : summary?.name ?? 'Dark',
+    values: Object.fromEntries(CORE_COLOR_TOKENS.map((token) => [token, def.tokens[token]])),
     baseValues: Object.fromEntries(CORE_COLOR_TOKENS.map((token) => [token, DARK.tokens[token]])),
     overrides: {},
   };
@@ -130,7 +133,7 @@ const dom = installAppDom({
     },
     getThemeEditor: async (id) => {
       calls.editor.push(id);
-      return editorInfo();
+      return editorInfo(id);
     },
     saveThemeEditor: async (request) => {
       calls.saveEditor.push(request);
@@ -163,6 +166,7 @@ const dom = installAppDom({
 
 const themeUi = await import('../dist/renderer/renderer-theme.js');
 const core = await import('../dist/renderer/renderer-core.js');
+const manage = await import('../dist/renderer/renderer-theme-manage.js');
 const renderer = await import('../dist/renderer/renderer.js');
 let stopAllCalls = 0;
 core.engine.stopAll = async () => {
@@ -471,6 +475,9 @@ test('the panel returns to another view and falls back to the sidebar when the o
 test('Edit theme in the panel returns focus to the panel card after cancel and save', async () => {
   reset();
   await themeUi.initThemeUi();
+  const select = dom.get('themeManageTarget');
+  select.value = 'dark';
+  select.dispatch('change');
   dom.get('navThemes').click();
   dom.get('btnThemeEdit').click();
   await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens from the panel');
@@ -489,6 +496,61 @@ test('Edit theme in the panel returns focus to the panel card after cancel and s
   assert.ok(cardIn('themeChoices', 'user-dark-custom'));
   assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'user-dark-custom'), 'save focus returns to the new panel card');
   assert.match(core.toastsEl.textContent, /Theme "Dark custom" created\./);
+});
+
+test('Edit theme edits the inactive theme picked in the target picker and Cancel restores the active theme', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  dom.get('navThemes').click();
+  const select = dom.get('themeManageTarget');
+  select.value = 'user-sunset';
+  select.dispatch('change');
+  assert.match(dom.get('btnThemeEdit').title, /Edit "Sunset"/);
+  dom.get('btnThemeEdit').click();
+  await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for the target');
+  assert.equal(calls.editor.at(-1), 'user-sunset');
+  assert.equal(dom.get('themeEditorName').disabled, false);
+  assert.equal(dom.get('themeEditorName').value, 'Sunset');
+  assert.match(dom.get('themeEditorNote').textContent, /Editing "Sunset" in place/);
+  assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset', 'preview shows the target');
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => !dom.get('themeEditorDialog').open, 'editor closed');
+  await waitFor(() => dom.document.activeElement === cardIn('themePanelChoices', 'dark'), 'focus returns to active card');
+  assert.equal(core.state.lib.settings.themeId, 'dark', 'active theme stays selected');
+  assert.equal(dom.document.documentElement.dataset.theme, 'dark', 'active theme layer restored');
+  assert.match(dom.get('btnThemeEdit').title, /Edit "Sunset"/, 'Edit follows the target picker');
+  select.value = 'dark';
+  select.dispatch('change');
+  assert.match(dom.get('btnThemeEdit').title, /Edit "Dark" \(saves a custom copy\)/);
+});
+
+test('the panel stays open while the editor is still opening', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  dom.get('navThemes').click();
+  let release;
+  const original = window.api.getThemeEditor;
+  window.api.getThemeEditor = async (id) => {
+    calls.editor.push(id);
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+    return editorInfo(id);
+  };
+  try {
+    dom.get('btnThemeEdit').click();
+    await waitFor(() => typeof release === 'function', 'editor request started');
+    assert.equal(manage.closeThemesPanel(), false, 'panel cannot close while opening');
+    dom.window.dispatch('keydown', { key: 'Escape' });
+    assert.equal(core.state.view, 'themes', 'Escape keeps the panel open while opening');
+    assert.equal(dom.get('themeEditorDialog').open, false);
+    release();
+    await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens after the request finishes');
+    dom.get('btnThemeEditorCancel').click();
+    await waitFor(() => !dom.get('themeEditorDialog').open, 'editor closed');
+  } finally {
+    window.api.getThemeEditor = original;
+  }
 });
 
 test('deleting the active theme from the panel returns focus to the new active card', async () => {

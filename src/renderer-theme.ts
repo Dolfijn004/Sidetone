@@ -12,6 +12,7 @@ import {
 import { isUserThemeId } from './shared/theme-format.js';
 import {
   errorText,
+  getThemeManagementTarget,
   initThemeManagement,
   isThemeManagementBusy,
   renderThemeManagement,
@@ -28,9 +29,12 @@ import {
   isThemeCssBusy,
   isThemeCssDirty,
   renderThemeCssPanel,
+  readCustomCssLayer,
+  restoreCustomCssLayer,
   syncThemeCssForTheme,
   themeCssDeleteWarning,
 } from './renderer-theme-css.js';
+import { defaultSettings, type Settings } from './types.js';
 
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
 const THEME_CARD_HOST_IDS = ['themeChoices', 'themePanelChoices'] as const;
@@ -44,6 +48,7 @@ let chooseGeneration = 0;
 let accentInfo: ThemeAccentInfo | null = null;
 let accentUiWired = false;
 let accentBusy = false;
+let cardBusy = false;
 
 function builtinSummaries(): ThemeSummary[] {
   return THEMES.map((theme) => themeSummaryFor({ ...theme, source: 'built-in' }));
@@ -223,6 +228,7 @@ function normalizeAccentInfo(raw: unknown): ThemeAccentInfo | null {
     originalAccentHex,
     sourceName: typeof value.sourceName === 'string' && value.sourceName ? value.sourceName : null,
     canReset: value.canReset === true,
+    accentLocked: value.accentLocked === true,
   };
 }
 
@@ -255,15 +261,19 @@ function drawAccentUi(): void {
     return;
   }
   const isCopy = accentInfo.originalAccent !== null;
+  const locked = accentInfo.accentLocked === true;
+  const blocked = accentBusy || cardBusy || locked;
   if (input) {
     const hex = accentInfo.accentHex ?? accentInfo.originalAccentHex ?? '#6f4bf0';
     if (input.value !== hex) input.value = hex;
-    input.disabled = accentBusy;
+    input.disabled = blocked;
   }
   if (valueEl) valueEl.textContent = (accentInfo.accentHex ?? accentInfo.accent).toUpperCase();
-  if (resetBtn) resetBtn.disabled = accentBusy || !accentInfo.canReset;
+  if (resetBtn) resetBtn.disabled = blocked || !accentInfo.canReset;
   if (hintEl) {
-    if (isCopy) {
+    if (locked) {
+      hintEl.textContent = `${accentInfo.themeName} sets its accent in theme.css, so it cannot be changed here.`;
+    } else if (isCopy) {
       const source = accentInfo.sourceName ?? 'its original theme';
       hintEl.textContent = accentInfo.canReset
         ? `Saved in ${accentInfo.themeName}. Based on ${source}; ${source} itself stays unchanged.`
@@ -286,7 +296,7 @@ function applyThemeResult(payload: unknown): void {
 }
 
 async function saveAccent(requested: string): Promise<void> {
-  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
+  if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   if (typeof window.api?.setThemeAccent !== 'function') {
     toast('Could not save accent: accent controls are not available.', true);
     return;
@@ -319,7 +329,7 @@ async function saveAccent(requested: string): Promise<void> {
 }
 
 async function resetAccent(): Promise<void> {
-  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
+  if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   if (typeof window.api?.resetThemeAccent !== 'function') {
     toast('Could not restore original accent: accent controls are not available.', true);
     return;
@@ -363,7 +373,7 @@ function wireAccentUi(): void {
 }
 
 async function chooseTheme(id: string, sourceHost?: HTMLElement): Promise<void> {
-  if (isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
+  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
   if (currentThemeId() === id && currentDomThemeId() === id) {
@@ -379,6 +389,8 @@ async function chooseTheme(id: string, sourceHost?: HTMLElement): Promise<void> 
     return;
   }
   const generation = ++chooseGeneration;
+  cardBusy = true;
+  drawAccentUi();
   try {
     if (typeof window.api.setActiveTheme !== 'function') throw new Error('Theme service unavailable');
     const payload = await window.api.setActiveTheme(id);
@@ -394,14 +406,52 @@ async function chooseTheme(id: string, sourceHost?: HTMLElement): Promise<void> 
     const name = themeSummaries.find((theme) => theme.id === applied)?.name ?? applied;
     toast(`Theme set to ${name}.`);
     await renderThemeChoices(true);
+    if (generation !== chooseGeneration) return;
     await refreshAccentUi();
-    if (generation === chooseGeneration) await syncThemeCssForTheme(applied, { reload: true });
+    if (generation !== chooseGeneration) return;
+    await syncThemeCssForTheme(applied, { reload: true });
+    if (generation !== chooseGeneration) return;
     focusThemeChoice(applied, sourceHost);
   } catch (err) {
     if (generation !== chooseGeneration) return;
     toast(`Could not set theme: ${(err as Error).message}`, true);
     await initThemeUi(true);
+  } finally {
+    if (generation === chooseGeneration) {
+      cardBusy = false;
+      drawAccentUi();
+    }
   }
+}
+
+/**
+ * Apply settings sent by main, such as a tray Reset appearance. When the theme
+ * changes and custom CSS is dirty or busy, ask before touching the CSS layer
+ * and keep the previous theme in main when the user cancels.
+ */
+export async function applyExternalSettings(settings: Partial<Settings>): Promise<boolean> {
+  const next = { ...defaultSettings(), ...settings };
+  const previousThemeId = state.lib.settings.themeId;
+  const themeChanged = next.themeId !== previousThemeId;
+  if (themeChanged && (isThemeCssDirty() || isThemeCssBusy())) {
+    const cssBusy = isThemeCssBusy();
+    const ready = !cssBusy && (await ensureThemeCssReadyForLeave());
+    if (!ready) {
+      state.lib.settings = { ...next, themeId: previousThemeId };
+      if (typeof window.api.setActiveTheme === 'function') {
+        try {
+          await window.api.setActiveTheme(previousThemeId);
+        } catch (err) {
+          toast(`Could not keep the previous theme: ${errorText(err)}`, true);
+        }
+      }
+      await initThemeUi(false);
+      return false;
+    }
+  }
+  state.lib.settings = next;
+  await initThemeUi(false);
+  return true;
 }
 
 /** Draw the theme cards with name, description, swatch strip and selected state. */
@@ -496,6 +546,8 @@ export async function initThemeUi(reload = true): Promise<void> {
     getThemes: () => themeSummaries,
     isThemeActive: (id) => currentThemeId() === id,
     applyPayload: (payload) => applyThemeResult(payload),
+    syncEditButton: (target) => renderThemeEditorButton(target),
+    isEditorBusy: () => isThemeEditorOpen(),
     needsCssBeforeDelete: (theme) =>
       theme.id === currentThemeId() && (isThemeCssDirty() || isThemeCssBusy()),
     beforeDelete: async (theme) => {
@@ -506,7 +558,14 @@ export async function initThemeUi(reload = true): Promise<void> {
       }
       return ensureThemeCssReadyForLeave();
     },
-    deleteCssWarning: (theme) => themeCssDeleteWarning(theme.id, currentThemeId()),
+    deleteCssWarning: (theme) => {
+      if (typeof window.api?.listThemeCss !== 'function') {
+        return theme.id === currentThemeId() && isThemeCssDirty()
+          ? 'Your unsaved custom CSS changes are discarded.'
+          : '';
+      }
+      return themeCssDeleteWarning(theme.id, currentThemeId());
+    },
     refresh: async () => {
       await renderThemeChoices(true);
       await refreshAccentUi();
@@ -515,12 +574,19 @@ export async function initThemeUi(reload = true): Promise<void> {
   });
   initThemeEditor({
     getActiveTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
-    isBusy: () => accentBusy || isThemeCssBusy(),
+    getEditTheme: () => getThemeManagementTarget(),
+    isBusy: () => accentBusy || cardBusy || isThemeCssBusy(),
     captureActiveTheme: () => ({
       id: currentDomThemeId() ?? state.lib.settings.themeId,
       css: document.getElementById(THEME_STYLE_ID)?.textContent ?? '',
+      customCss: readCustomCssLayer(),
     }),
-    applyPreview: (css, id) => writeThemeLayer(css, id),
+    applyPreview: (css, id) => {
+      // The loose custom CSS layer belongs to the active theme; hide it while
+      // previewing another theme so the preview shows the target, not old CSS.
+      if (id !== state.lib.settings.themeId) restoreCustomCssLayer('');
+      writeThemeLayer(css, id);
+    },
     restoreTheme: async (snapshot) => {
       if (snapshot.css) {
         writeThemeLayer(snapshot.css, snapshot.id);
@@ -529,12 +595,15 @@ export async function initThemeUi(reload = true): Promise<void> {
         state.lib.settings.themeId = snapshot.id;
         await applyTheme(snapshot.id);
       }
+      restoreCustomCssLayer(snapshot.customCss ?? '');
       await refreshAccentUi();
     },
     applyPayload: (payload) => applyThemeResult(payload),
     beforeSave: async () => {
       const active = themeSummaries.find((theme) => theme.id === currentThemeId());
-      if (active?.source === 'user') return true;
+      const target = getThemeManagementTarget() ?? active;
+      // Editing the active custom theme in place does not change the theme.
+      if (active?.source === 'user' && target?.id === active.id) return true;
       return ensureThemeCssReadyForLeave();
     },
     refresh: async () => {

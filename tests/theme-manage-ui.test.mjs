@@ -373,6 +373,7 @@ test('deleting an inactive source through the target picker keeps the active acc
   dom.get('btnThemeDelete').click();
   assert.match(dom.get('themeDeleteText').textContent, /"Sunset"/);
   assert.equal(dom.get('themeDeleteWarning').hidden, true, 'the source theme itself is not active');
+  assert.equal(dom.get('themeDeleteCssWarning').hidden, true, 'no CSS warning without snippets');
   dom.get('btnThemeDeleteConfirm').click();
   await waitFor(() => /Theme "Sunset" deleted\./.test(dom.get('themeManageStatus').textContent));
   assert.doesNotMatch(core.toastsEl.textContent, /Switched back to Dark/);
