@@ -79,7 +79,9 @@ Sidetone runs on **Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Fed
 
 All screenshots come from version 1.3.0 of the app. The window looks the same on Windows and Linux.
 
-![The Deck page on an Ajazz AKP03E, with the bar on the side keys](docs/screenshots/deck-ajazz.png)
+The Sounds page is the main page: your pads, collections, favorites and tags. Click a pad to play a sound, or right-click one for its actions.
+
+![The main Sounds page with the sound pads, collections and tags](docs/screenshots/sounds-main.png)
 
 | Deck · key palette with search on an Ajazz AKP03E | Sounds · import from a Spotify link |
 | --- | --- |
@@ -194,6 +196,8 @@ Then set Discord's input to `Monitor of Soundboard`. `docs/linux.md` lists every
 ## 🎛️ Decks
 
 Sidetone drives four deck families from the **Deck** page. A family owns the wire format; a model only adds its USB ids and its geometry, so one family covers many decks.
+
+![The Deck page on an Ajazz AKP03E, with the bar on the side keys](docs/screenshots/deck-ajazz.png)
 
 | Family | Models | USB ids | Picture | Keys |
 | --- | --- | --- | --- | --- |
