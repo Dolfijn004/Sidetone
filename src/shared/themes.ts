@@ -311,6 +311,8 @@ export type ThemeEditorInfo = {
   baseValues: Record<string, string>;
   /** Stored colour overrides used to resolve the live preview. */
   overrides: Record<string, string>;
+  /** Validated theme.css of a version 2 folder theme, so previews keep its overrides. */
+  themeCss?: string;
 };
 
 /** Request from the theme editor dialog to save its core colours and metadata. */
@@ -339,6 +341,8 @@ export type ThemeInfoLike = {
   base: 'dark' | 'light';
   source: ThemeSource;
   tokens: Record<string, string>;
+  /** Validated CSS from a version 2 folder theme's theme.css, when present. */
+  themeCss?: string;
 };
 
 const DARK_THEME: ThemeDefinition = {
@@ -763,8 +767,14 @@ export function themePayload(value: unknown): { id: ThemeId; css: string } {
 }
 
 /** The boot payload and CSS layer for a built-in or resolved custom theme. */
-export function themePayloadFor(theme: Pick<ThemeInfoLike, 'id' | 'base' | 'tokens'>): ThemePayload {
-  return { id: theme.id, css: themeCssFor(theme.base, theme.tokens) };
+export function themePayloadFor(
+  theme: Pick<ThemeInfoLike, 'id' | 'base' | 'tokens'> & { themeCss?: string },
+): ThemePayload {
+  const baseCss = themeCssFor(theme.base, theme.tokens);
+  return {
+    id: theme.id,
+    css: theme.themeCss ? `${baseCss}\n${theme.themeCss}` : baseCss,
+  };
 }
 
 /** The Appearance card data, including the colour swatch strip. */

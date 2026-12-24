@@ -193,9 +193,9 @@ test('import rejects invalid files, bad versions, oversize files and limits in E
   await fsp.writeFile(missingToken, JSON.stringify(partial), 'utf8');
   await assert.rejects(manager.importTheme(missingToken), isManagementError('INVALID_THEME_FILE', /required colour tokens/));
 
-  const version2 = path.join(sources, 'v2.sbtheme');
-  await fsp.writeFile(version2, JSON.stringify(themeDoc({ version: 2 })), 'utf8');
-  await assert.rejects(manager.importTheme(version2), isManagementError('UNSUPPORTED_VERSION', /version 1/));
+  const version3 = path.join(sources, 'v3.sbtheme');
+  await fsp.writeFile(version3, JSON.stringify(themeDoc({ version: 3 })), 'utf8');
+  await assert.rejects(manager.importTheme(version3), isManagementError('UNSUPPORTED_VERSION', /version 1/));
 
   const tooBig = path.join(sources, 'big.sbtheme');
   const base = JSON.stringify(themeDoc());

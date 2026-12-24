@@ -196,8 +196,11 @@ test('invalid imports leave clear errors and write nothing', async () => {
 
     const folder = path.join(sources, 'folder');
     await fsp.mkdir(folder, { recursive: true });
-    await fsp.writeFile(path.join(folder, 'theme.json'), JSON.stringify(themeDoc({ version: 2 })), 'utf8');
-    await assert.rejects(service.importTheme(folder), /version 2/i);
+    await fsp.writeFile(path.join(folder, 'theme.json'), JSON.stringify(themeDoc({ version: 3 })), 'utf8');
+    await assert.rejects(service.importTheme(folder), /version 3 is not supported/i);
+    const emptyFolder = path.join(sources, 'empty-folder');
+    await fsp.mkdir(emptyFolder, { recursive: true });
+    await assert.rejects(service.importTheme(emptyFolder), /theme folder with theme\.json/i);
 
     const tooBig = path.join(sources, 'big.sbtheme');
     await fsp.writeFile(tooBig, paddedThemeText(themeDoc(), 64 * 1024 + 1), 'utf8');
@@ -354,11 +357,11 @@ test('loading recovers a broken theme from its backup and skips files with bad n
     assert.ok(logs.some((line) => line.includes('recovered theme "user-safe" from its backup')));
     assert.ok(logs.some((line) => line.includes('ignored "mine.sbtheme"')));
     assert.ok(logs.some((line) => line.includes('ignored "dark.sbtheme"')), 'built-in ids are reserved');
-    assert.ok(logs.some((line) => line.includes('skipped folder theme "user-future"')));
+    assert.equal(second.getTheme('user-future')?.formatVersion, 2, 'a version 2 folder theme loads');
     assert.ok(logs.some((line) => line.includes('skipped theme "user-bad"')));
     assert.deepEqual(
       second.listThemes().filter((theme) => theme.source === 'user').map((theme) => theme.id),
-      ['user-safe'],
+      ['user-safe', 'user-future'],
     );
     assert.deepEqual(second.listThemes().slice(0, 2).map((theme) => theme.id), ['dark', 'light']);
     assert.equal(second.getTheme('dark').name, 'Dark', 'a file named dark.sbtheme cannot replace the built-in');

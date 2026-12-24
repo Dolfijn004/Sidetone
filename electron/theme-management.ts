@@ -14,13 +14,19 @@ import {
   THEME_EXTENSION,
   THEME_FORMAT,
   THEME_VERSION,
+  THEME_VERSION_V2,
   ThemeFormatError,
   isUserThemeId,
   serializeThemeDocument,
   validateThemeDocument,
+  type ThemeDocument,
   type ThemeDocumentRecord,
-  type ThemeDocumentV1,
 } from '../src/shared/theme-format.js';
+import {
+  MAX_THEME_CSS_BYTES,
+  normalizeThemeCssText,
+  validateThemeCss,
+} from '../src/shared/theme-css.js';
 import {
   CORE_COLOR_TOKENS,
   DEFAULT_THEME_ID,
@@ -130,7 +136,7 @@ export function parseProfileThemes(raw: unknown): ParsedProfileThemes {
       skipped.push({ id: '', name: label, reason: 'not a theme object' });
       continue;
     }
-    const record = entry as { id?: unknown; document?: unknown };
+    const record = entry as { id?: unknown; document?: unknown; css?: unknown };
     if (!isUserThemeId(record.id)) {
       skipped.push({ id: label, name: label, reason: 'invalid theme id' });
       continue;
@@ -141,8 +147,23 @@ export function parseProfileThemes(raw: unknown): ParsedProfileThemes {
     }
     try {
       const document = validateThemeDocument(record.document);
+      let css: string | undefined;
+      if (record.css !== undefined) {
+        if (document.version !== THEME_VERSION_V2) {
+          throw new ThemeFormatError(
+            'INVALID_FIELD',
+            'Theme CSS is only valid for version 2 themes in a profile.',
+          );
+        }
+        if (typeof record.css !== 'string') {
+          throw new ThemeFormatError('INVALID_CSS', 'Theme CSS must be a string.');
+        }
+        validateThemeCss(record.css);
+        const normalized = normalizeThemeCssText(record.css);
+        if (normalized !== '') css = normalized;
+      }
       seen.add(record.id);
-      themes.push({ id: record.id, document });
+      themes.push({ id: record.id, document, ...(css !== undefined ? { css } : {}) });
     } catch (err) {
       skipped.push({
         id: record.id,
@@ -175,7 +196,13 @@ export function profileThemeLimitWarning(entries: ThemeDocumentRecord[]): string
         MAX_THEME_FILE_BYTES,
       )} per theme file. ${refused}`;
     }
-    total += bytes;
+    const cssBytes = typeof entry.css === 'string' ? Buffer.byteLength(entry.css, 'utf8') : 0;
+    if (cssBytes > MAX_THEME_CSS_BYTES) {
+      return `The theme CSS for "${entry.document.name}" in this profile is too large: at most ${limitBytesLabel(
+        MAX_THEME_CSS_BYTES,
+      )} per theme CSS file. ${refused}`;
+    }
+    total += bytes + cssBytes;
     if (total > MAX_TOTAL_THEME_BYTES) {
       return `The themes in this profile are too large together: at most ${limitBytesLabel(
         MAX_TOTAL_THEME_BYTES,
@@ -234,6 +261,15 @@ export async function restoreProfileThemes(
           break;
       }
     }
+    if (err instanceof ThemeFormatError) {
+      if (err.code === 'INVALID_CSS') {
+        throw new ThemeManagementError(
+          'THEME_IO',
+          `The theme CSS in this profile is not valid: ${err.message} Nothing was changed.`,
+        );
+      }
+      throw new ThemeManagementError('THEME_IO', `${err.message} Nothing was changed.`);
+    }
     throw new ThemeManagementError(
       'THEME_IO',
       'The themes in this profile could not be restored. Nothing was changed.',
@@ -242,17 +278,17 @@ export async function restoreProfileThemes(
 }
 
 const importMessages: Record<string, string> = {
-  FILE_TOO_LARGE: `The theme file is too large. At most ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per file.`,
+  FILE_TOO_LARGE: `The theme file is too large. At most ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per theme.json or version 1 file, and ${limitBytesLabel(MAX_THEME_CSS_BYTES)} for theme CSS.`,
   INVALID_JSON: 'The theme file is not valid JSON.',
   UNSUPPORTED_VERSION:
-    'This theme version is not supported. Use a version 1 .sbtheme file.',
+    'This theme version is not supported. Use a version 1 .sbtheme file, a version 2 .sbtheme file, or a version 2 theme folder with theme.json.',
   UNKNOWN_FIELD: 'The theme file contains an unknown field.',
   UNKNOWN_TOKEN: 'The theme file contains an unknown token or a font token.',
   MISSING_TOKEN: 'The theme file is missing required colour tokens.',
   INVALID_COLOR: 'The theme file contains an invalid colour.',
 };
 
-const genericInvalidFile = 'The chosen file is not a valid .sbtheme file (version 1).';
+const genericInvalidFile = 'The chosen file is not a valid .sbtheme file (version 1 or 2) or version 2 theme folder.';
 
 function translateImportError(err: unknown): ThemeManagementError {
   if (err instanceof ThemeManagementError) return err;
@@ -280,13 +316,16 @@ function translateImportError(err: unknown): ThemeManagementError {
       case 'THEME_IO':
         return new ThemeManagementError(
           'THEME_IO',
-          'The theme file could not be read. Choose an existing .sbtheme file.',
+          'The theme file could not be read. Choose an existing .sbtheme file or theme folder.',
         );
       default:
         return new ThemeManagementError('INVALID_THEME_FILE', genericInvalidFile);
     }
   }
   if (err instanceof ThemeFormatError) {
+    if (err.code === 'INVALID_CSS') {
+      return new ThemeManagementError('INVALID_THEME_FILE', `The theme CSS is not valid: ${err.message}`);
+    }
     return new ThemeManagementError(
       err.code === 'FILE_TOO_LARGE'
         ? 'FILE_TOO_LARGE'
@@ -333,10 +372,10 @@ function coreColorValues(tokens: Record<string, string>, baseTokens: Record<stri
   return values;
 }
 
-function storedThemeDocument(theme: UserTheme): ThemeDocumentV1 {
+function storedThemeDocument(theme: UserTheme): ThemeDocument {
   return validateThemeDocument({
     format: THEME_FORMAT,
-    version: THEME_VERSION,
+    version: theme.formatVersion === 2 ? THEME_VERSION_V2 : THEME_VERSION,
     name: theme.name,
     ...(theme.description ? { description: theme.description } : {}),
     base: theme.base,
@@ -403,7 +442,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       if (typeof filePath !== 'string' || !filePath.trim()) {
         throw new ThemeManagementError(
           'INVALID_THEME_FILE',
-          'Choose a .sbtheme file to import.',
+          'Choose a .sbtheme file or theme folder to import.',
         );
       }
       const service = requireService();
@@ -558,6 +597,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       values: coreColorValues(existing.tokens, baseTheme.tokens),
       baseValues,
       overrides: { ...existing.overrides },
+      ...(existing.themeCss ? { themeCss: existing.themeCss } : {}),
     };
   }
 
@@ -619,7 +659,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       const previousThemeId = library.settings.themeId;
       const builtInId = resolveThemeId(input.themeId);
       let stored: UserTheme | null = null;
-      let previousDoc: ThemeDocumentV1 | null = null;
+      let previousDoc: ThemeDocument | null = null;
       let created = false;
       let sourceName = '';
 

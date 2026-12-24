@@ -167,10 +167,12 @@ test('required fields and unknown fields have clear errors', () => {
   assert.equal(errorCode(() => format.validateThemeDocument(validDoc({ version: '1' }))), 'INVALID_FIELD');
   assert.equal(errorCode(() => format.validateThemeDocument(validDoc({ version: 1.5 }))), 'INVALID_FIELD');
   assert.equal(errorCode(() => format.validateThemeDocument(validDoc({ base: 'blue' }))), 'INVALID_FIELD');
-  const v2 = validDoc({ version: 2, extra: 'future field' });
-  const v2Error = errorOf(() => format.validateThemeDocument(v2));
-  assert.equal(v2Error.code, 'UNSUPPORTED_VERSION');
-  assert.match(v2Error.message, /version 2 is not supported/i);
+  const v3 = validDoc({ version: 3 });
+  const v3Error = errorOf(() => format.validateThemeDocument(v3));
+  assert.equal(v3Error.code, 'UNSUPPORTED_VERSION');
+  assert.match(v3Error.message, /version 3 is not supported/i);
+  assert.match(v3Error.message, /versions 1 and 2/i);
+  assert.equal(errorCode(() => format.validateThemeDocument(validDoc({ version: 2, extra: 'future field' }))), 'UNKNOWN_FIELD');
   assert.equal(errorCode(() => format.validateThemeDocument(validDoc({ extra: true }))), 'UNKNOWN_FIELD');
   assert.equal(errorCode(() => format.validateThemeDocument(validDoc({ tokens: [] }))), 'INVALID_FIELD');
   assert.equal(errorCode(() => format.validateThemeDocument(validDoc({ tokens: null }))), 'INVALID_FIELD');

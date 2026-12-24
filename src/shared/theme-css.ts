@@ -7,7 +7,7 @@
  * custom properties inside `:root` blocks and comments are accepted.
  */
 import { COLOR_TOKENS, resolveThemeId } from './themes.js';
-import { MAX_THEME_NAME_LENGTH, isUserThemeId } from './theme-format.js';
+import { isUserThemeId } from './theme-id.js';
 
 export const THEME_CSS_EXTENSION = 'css';
 export const MAX_THEME_CSS_BYTES = 64 * 1024;
@@ -134,7 +134,7 @@ export function validateSnippetName(raw: unknown): string {
   if (!value) {
     throw new ThemeCssError('INVALID_NAME', 'Enter a snippet name.');
   }
-  if (value.length > MAX_THEME_CSS_NAME_LENGTH || value.length > MAX_THEME_NAME_LENGTH) {
+  if (value.length > MAX_THEME_CSS_NAME_LENGTH) {
     throw new ThemeCssError(
       'INVALID_NAME',
       `A snippet name can have at most ${MAX_THEME_CSS_NAME_LENGTH} characters.`,

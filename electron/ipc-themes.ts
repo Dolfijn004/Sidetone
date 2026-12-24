@@ -31,7 +31,7 @@ import {
   normalizeThemeColor,
   type ThemeAccentSource,
   type ThemeBase,
-  type ThemeDocumentV1,
+  type ThemeDocument,
 } from '../src/shared/theme-format.js';
 import {
   ACCENT_DERIVED_TOKENS,
@@ -76,16 +76,17 @@ function buildThemeDoc(input: {
   base: ThemeBase;
   tokens: Record<string, string>;
   accentFrom?: ThemeAccentSource;
-}): ThemeDocumentV1 {
+  version?: 1 | 2;
+}): ThemeDocument {
   return {
     format: THEME_FORMAT,
-    version: THEME_VERSION,
+    version: input.version ?? THEME_VERSION,
     name: input.name,
     ...(input.description ? { description: input.description } : {}),
     base: input.base,
     ...(input.accentFrom ? { accentFrom: input.accentFrom } : {}),
     tokens: input.tokens,
-  };
+  } as ThemeDocument;
 }
 
 function safeExportName(name: string): string {
@@ -240,7 +241,8 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       const sourceThemeId = active.accentFrom?.themeId ?? active.id;
       const previousThemeId = library.settings.themeId;
       let copyId: string;
-      let doc: ThemeDocumentV1;
+      let doc: ThemeDocument;
+      let copyCss: { css: string } | undefined;
 
       if (existingCopy && active.accentFrom) {
         copyId = active.id;
@@ -263,11 +265,13 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
           base: active.base,
           accentFrom: { themeId: active.id, accent: sourceAccent },
           tokens: deriveAccentTokens(colorTokensFrom(active.tokens), accent),
+          version: active.formatVersion === 2 ? 2 : 1,
         });
         copyId = await service.uniqueThemeId(copyName);
+        if (active.themeCss !== undefined) copyCss = { css: active.themeCss };
       }
 
-      const stored = await service.saveTheme(copyId, doc);
+      const stored = await service.saveTheme(copyId, doc, copyCss);
       if (previousThemeId !== copyId) {
         library.settings.themeId = copyId;
         try {

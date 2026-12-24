@@ -60,6 +60,7 @@ let customData = {
   description: CUSTOM.description,
   base: 'dark',
   tokens: { ...CUSTOM_CORE, '--surface-raised': '#222222' },
+  themeCss: '',
 };
 let nextSaveError = null;
 let saveGate = null;
@@ -72,9 +73,10 @@ function coreOf(tokens) {
 function payloadFor(id) {
   if (id === customData.id) {
     const base = getTheme(customData.base);
+    const tokenCss = themeCssFor(customData.base, { ...base.tokens, ...customData.tokens });
     return {
       id: customData.id,
-      css: themeCssFor(customData.base, { ...base.tokens, ...customData.tokens }),
+      css: customData.themeCss ? `${tokenCss}\n${customData.themeCss}` : tokenCss,
     };
   }
   const theme = THEMES.find((entry) => entry.id === id) ?? DARK;
@@ -117,6 +119,7 @@ function editorInfoFor(id) {
       values,
       baseValues: coreOf(baseTheme.tokens),
       overrides: { ...customData.tokens },
+      ...(customData.themeCss ? { themeCss: customData.themeCss } : {}),
     };
   }
   throw new Error('This theme no longer exists.');
@@ -233,6 +236,7 @@ function reset() {
     description: CUSTOM.description,
     base: 'dark',
     tokens: { ...CUSTOM_CORE, '--surface-raised': '#222222' },
+    themeCss: '',
   };
   nextSaveError = null;
   saveGate = null;
@@ -646,6 +650,31 @@ test('the editor cannot open while an accent save is in flight', async () => {
     window.api.setThemeAccent = originalSet;
     await themeUi.initThemeUi();
   }
+});
+
+test('preview keeps a folder theme theme.css over the draft colours and Cancel restores it', async () => {
+  reset();
+  const folderCss = '/* Folder CSS */\n:root {\n  --bg: #222222;\n}\n';
+  customData = { ...customData, themeCss: folderCss };
+  activeId = 'user-sunset';
+  core.state.lib.settings.themeId = 'user-sunset';
+  await themeUi.initThemeUi();
+  await waitFor(() => card('user-sunset')?.classList.contains('active'));
+  await openEditor();
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #222222;/, 'preview starts with theme.css applied');
+  const surface = tokenInputs('--surface');
+  surface.hex.value = '#202020';
+  surface.hex.dispatch('input');
+  const preview = dom.get('sidetone-theme-tokens').textContent;
+  assert.match(preview, /--surface: #202020;/, 'draft colour is previewed');
+  assert.match(preview, /\/\* Folder CSS \*\//, 'theme.css stays after the draft colours');
+  assert.ok(preview.indexOf('--surface: #202020;') < preview.indexOf('/* Folder CSS */'));
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(
+    () => !dom.get('themeEditorDialog').open && dom.document.activeElement === card('user-sunset'),
+    'cancel finish',
+  );
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /\/\* Folder CSS \*\//, 'cancel restores theme.css');
 });
 
 test('the editor button is disabled with an English title when editing is unavailable', async () => {

@@ -19,6 +19,7 @@ import {
   themeContrastWarning,
   type ThemeEditorToken,
 } from './shared/theme-editor.js';
+import { normalizeThemeCssText, validateThemeCss } from './shared/theme-css.js';
 import { errorText, isThemeManagementBusy } from './renderer-theme-manage.js';
 
 export type ThemeEditorSnapshot = {
@@ -132,6 +133,15 @@ function normalizeEditorInfo(raw: unknown): ThemeEditorInfo | null {
       if (typeof colour === 'string') overrides[token] = colour;
     }
   }
+  let themeCss: string | undefined;
+  if (typeof value.themeCss === 'string' && value.themeCss) {
+    try {
+      validateThemeCss(value.themeCss);
+      themeCss = normalizeThemeCssText(value.themeCss);
+    } catch {
+      themeCss = undefined;
+    }
+  }
   return {
     themeId: value.themeId,
     source: value.source,
@@ -149,6 +159,7 @@ function normalizeEditorInfo(raw: unknown): ThemeEditorInfo | null {
     values,
     baseValues,
     overrides,
+    ...(themeCss ? { themeCss } : {}),
   };
 }
 
@@ -167,7 +178,9 @@ function previewTokens(current: EditorSession): Record<string, string> {
 
 function applyPreview(current: EditorSession): void {
   const tokens = previewTokens(current);
-  host?.applyPreview(themeCssFor(current.info.base, tokens), current.info.themeId);
+  const baseCss = themeCssFor(current.info.base, tokens);
+  const css = current.info.themeCss ? `${baseCss}\n${current.info.themeCss}` : baseCss;
+  host?.applyPreview(css, current.info.themeId);
 }
 
 function updateWarning(current: EditorSession): void {

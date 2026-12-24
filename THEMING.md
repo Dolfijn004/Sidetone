@@ -29,7 +29,14 @@ button that opens the panel. Both lists draw the same cards from one state and
 one renderer. Step 11 adds a Custom CSS block to the Themes panel: colour-only
 snippets stored as loose `<name>.css` files in `userData/themes`, tied to one
 theme, with English validation errors, an unsaved-changes prompt and cleanup
-when a snippet or custom theme is deleted. Pad colours come in a later step.
+when a snippet or custom theme is deleted. Step 12 adds theme format version 2:
+version 2 custom themes can be folders `userData/themes/<id>/theme.json` plus an
+optional `theme.css` with the same colour-only rules, while version 1 loose
+`.sbtheme` files stay unchanged. Folder themes load with `.bak` fallback,
+export as portable version 2 `.sbtheme` files with a `css` field and import
+again; profiles and backups carry both folders and loose files. Editor previews
+and payloads include `theme.css` after the theme colours and before loose
+custom CSS snippets. Pad colours come in a later step.
 
 ## Fixed token rule
 
@@ -235,7 +242,10 @@ and `color-scheme` (`dark` or `light`, or the custom theme's `base`). Preload
 reads the active theme from the main process synchronously, and
 `src/theme-boot.js` (a blocking script after `styles.css` in `<head>`) writes
 that layer before the first paint. For a custom theme, main resolves its full
-tokens and sends the same `{ id, css }` payload. The main process also sets the
+tokens and sends the same `{ id, css }` payload. A version 2 folder theme's
+validated `theme.css` is appended after the generated token block; the loose
+custom CSS snippet layer stays after that, and an unknown or missing theme still
+falls back to Default (dark) last. The main process also sets the
 window background to the active theme `--bg`; custom `rgb()`/`rgba()` and
 `#rrggbbaa` values are converted to a plain hex colour for Electron.
 
@@ -523,32 +533,40 @@ the action buttons lets you export or delete another theme without activating
 it; the active theme is only changed by clicking a card, and card selection and
 accent edits are ignored while a management action runs.
 
-- **Import:** the file picker accepts `.sbtheme` files. The service validates
-the version 1 format and limits (64 KB per file, 200 custom themes, 5 MB total
-including `.bak` backups) and stores the canonical JSON through the existing
-queue and atomic temp/sync/rename write under a new `user-...` id. Invalid
-files, unsupported versions, oversize files and limit errors become clear
-English messages and write nothing.
+- **Import:** the file picker accepts version 1 and portable version 2
+`.sbtheme` files, and `ThemeService.importTheme` also accepts a version 2 theme
+folder with `theme.json` (and optional `theme.css`). Version 1 files store as
+loose `<id>.sbtheme` files; version 2 files and folders store as version 2
+folders. The service validates the format and limits (64 KB per theme.json or
+version 1 file, 64 KB for theme.css, 200 custom themes, 5 MB total including
+`.bak` backups) and stores through the existing queue and atomic write under a
+new `user-...` id. Invalid files, invalid CSS (with the English validator
+explanation), unsupported versions, oversize files and limit errors become
+clear English messages and write nothing.
 - **Duplicates:** the management layer asks the service to reject a duplicate
 before it chooses an id. A theme is a duplicate when a custom theme has the
-same name (case-insensitive) or identical base, tokens and optional
-`accentFrom`. Importing a duplicate is refused with a message that names the
+same name (case-insensitive) or identical base, tokens, optional `accentFrom`
+and `theme.css`. Importing a duplicate is refused with a message that names the
 existing theme, says it is a duplicate and states that nothing was imported
-  or overwritten. Built-in themes are not counted as duplicates, so
+or overwritten. Built-in themes are not counted as duplicates, so
 exporting a built-in theme and importing that file again works.
-- **Export:** every built-in theme (Dark, Light and the ten extra themes) and
-every custom theme (including accent copies) exports through the save dialog
-as a canonical version 1 `.sbtheme` file. The target dropdown selects the theme
-to export, so exporting a built-in theme or another custom theme does not
-change the active appearance. Built-ins get
+- **Export:** built-in themes, version 1 custom themes and version 2 folder
+themes export through the save dialog as `.sbtheme` files. Built-ins and
+version 1 custom themes keep the canonical version 1 JSON. A version 2 folder
+theme exports as portable version 2 JSON with an optional top-level `css`
+field, so it imports again as a folder theme with the same `theme.css`. The
+target dropdown selects the theme to export, so exporting a built-in theme or
+another custom theme does not change the active appearance. Built-ins get
 all colour tokens from their built-in definition (fonts are never written);
-custom themes keep their stored tokens and `accentFrom`. The `.sbtheme`
+custom themes keep their stored tokens, `accentFrom` and CSS. The `.sbtheme`
 extension is added when missing, and the file writes atomically. Exported
 files import again.
-- **Delete:** built-in ids cannot be deleted. The UI asks for confirmation in an
-English dialog and names the target theme; the target dropdown can select any
-custom card, including an inactive source theme, without changing the active
-theme. Deleting the active custom theme first saves `settings.themeId = dark`
+- **Delete:** built-in ids cannot be deleted. Deleting a custom theme removes
+its loose `.sbtheme` file or its whole version 2 folder (theme.json, theme.css
+and their `.bak` files), plus its loose custom CSS snippets. The UI asks for
+confirmation in an English dialog and names the target theme; the target
+dropdown can select any custom card, including an inactive source theme,
+without changing the active theme. Deleting the active custom theme first saves `settings.themeId = dark`
 through `persist(false)`, then removes the files and updates the window theme;
 when the save fails the choice is rolled back and the theme stays. Deleting
 another theme leaves the active selection alone, and when the active theme is
@@ -588,8 +606,10 @@ Valid values apply immediately while dragging or typing; invalid values show
 until corrected. Reset returns the token to the value of the base built-in
 (Dark or Light) that the theme derives from, not to the current built-in's
 colour. Preview writes only the renderer token layer (`sidetone-theme-tokens`);
-the saved theme, selection and profile files are untouched until Save, so
-closing the app during a preview discards the draft.
+for a version 2 folder theme the dialog also receives its validated `theme.css`
+and appends it after the draft tokens, so preview and contrast checks match the
+saved look. The saved theme, selection and profile files are untouched until
+Save, so closing the app during a preview discards the draft.
 
 The editor session captures the active `{ id, css }` token layer when it opens
 and cancels from that snapshot without a main round trip. Cancel, Escape and the
@@ -672,7 +692,9 @@ panel controller in `src/renderer-theme-css.ts`.
 - **Applying CSS:** the renderer validates the CSS again and writes it into a
   separate `<style id="sidetone-theme-custom-css">` layer after the token layer
   (`sidetone-theme-tokens`), so it applies on top of the active theme without a
-  restart. Built-in themes can have snippets without changing the theme file or
+  restart. The token layer contains the theme's generated colours followed by
+  that theme's own `theme.css` when it is a version 2 folder theme; a loose
+  custom snippet layer therefore applies after both. Built-in themes can have snippets without changing the theme file or
   its tokens. The layer is cleared when the snippet is deleted or the snippet
   has no usable CSS, and it is replaced when the theme switches or another
   snippet loads. A failed load shows the English error, keeps the working CSS
@@ -708,15 +730,20 @@ dialog is open.
 
 ### Step 7 plan
 
-- `bundleCurrentProfile` snapshots every stored custom theme (id and canonical
-  version 1 document) through `snapshotThemesForProfile` in
-  `electron/theme-management.ts`. Manual profile export and automatic backups
-  use the same bundle, so both carry the same themes, accent copies and
-  `accentFrom` data.
+- `bundleCurrentProfile` snapshots every stored custom theme (id, canonical
+  document, and `css` for a version 2 folder theme) through
+  `snapshotThemesForProfile` in `electron/theme-management.ts`. Manual profile
+export and automatic backups use the same bundle, so both carry the same
+themes, accent copies, folders, loose files and `accentFrom` data.
 - The private profile manifest gets an optional `themes` list of
-  `{ id, document }` entries. Profiles and automatic backups made before this
-  step have no `themes` field. Restoring one leaves the local custom themes in
-  place, so old files keep working and migrate without a rewrite.
+  `{ id, document, css? }` entries. Version 1 entries stay loose files; version 2
+documents restore as folders with `theme.json` and optional `theme.css`.
+  Profiles and automatic backups made before this step have no `themes` field.
+  Restoring one leaves the local custom themes in place, so old files keep
+  working and migrate without a rewrite.
+- `parseProfileThemes` validates the optional `css` with the shared colour-only
+  validator. Invalid CSS or CSS on a version 1 entry skips that entry with an
+  English reason and a log line; the rest of the profile restores.
 - On restore, `parseProfileThemes` validates every theme and skips an invalid,
   duplicate or built-in entry with a log line instead of failing the profile.
   The settings normaliser then checks the restored `themeId` against Dark,
@@ -732,11 +759,12 @@ dialog is open.
   covers are removed. A safety copy written before the restore also stores the
   previous themes in `themes.json`, so restoring that safety copy brings the
   old themes and active selection back.
-- The existing limits stay enforced on restore: at most 64 KB per theme file,
-  200 custom themes and 5 MB total including backups. A profile that exceeds a
-  limit is refused before anything changes, with an English message; the profile
-  file and the current library stay untouched. The theme queue is shared with
-  profile restores, so theme edits cannot interleave with a swap.
+- The existing limits stay enforced on restore: at most 64 KB per theme.json
+  or version 1 file, 64 KB per theme.css, 200 custom themes and 5 MB total
+  including CSS and backups. A profile that exceeds a limit is refused before
+  anything changes, with an English message; the profile file and the current
+  library stay untouched. The theme queue is shared with profile restores, so
+  theme edits cannot interleave with a swap.
 - The automatic backup fingerprint includes the stored themes, so adding,
   deleting or editing a custom theme or accent copy makes the next automatic
   backup notice a change. After restoring an automatic backup, the state file
@@ -767,17 +795,19 @@ A new profile or automatic backup has this optional field in `profile.json`:
 {
   "themes": [
     { "id": "user-sunset", "document": { "format": "sidetone-theme", "version": 1, "name": "Sunset", "base": "dark", "tokens": {} } },
-    { "id": "user-sunset-custom", "document": { "format": "sidetone-theme", "version": 1, "name": "Sunset custom", "base": "dark", "accentFrom": { "themeId": "user-sunset", "accent": "#d97757" }, "tokens": {} } }
+    { "id": "user-folder", "document": { "format": "sidetone-theme", "version": 2, "name": "Folder", "base": "dark", "tokens": {} }, "css": ":root { --accent: #ff0055; }" }
   ]
 }
 ```
 
-`document` is the same validated version 1 document that `.sbtheme` stores;
-`id` keeps the `user-...` id so an active selection and `accentFrom` references
-survive a restore. The profile manifest is still private to one person. Old
-Sidetone versions ignore the unknown `themes` field and extra `themes.json` in
-safety copies, while new versions treat an absent `themes` field as the old
-format (local themes stay in place).
+`document` is the same validated stored document that `.sbtheme` or `theme.json`
+holds; `css` is the validated, normalised text of a version 2 folder theme's
+`theme.css`, omitted when there is none. `id` keeps the `user-...` id so an
+active selection and `accentFrom` references survive a restore. The profile
+manifest is still private to one person. Old Sidetone versions ignore the
+unknown `themes` field and extra `themes.json` in safety copies, while new
+versions treat an absent `themes` field as the old format (local themes stay in
+place).
 
 On restore, the safety copy folder `userData/backups/restore-...` holds
 `library.json`, the moved old sounds and `themes.json` (the previous custom
@@ -861,8 +891,8 @@ Example version 1 file (all 16 required core tokens shown):
 
 The parser rejects a file that is larger than 64 KB, is not valid JSON or is
 not one JSON object. Missing or unknown fields, a wrong format or a future
-version get their own clear message. Version 2 reports that this app version
-supports version 1 only.
+version get their own clear message. Versions 1 and 2 are supported; any other
+version reports that this app supports versions 1 and 2.
 
 Limits for custom themes:
 
@@ -880,43 +910,110 @@ characters). The service derives the id from the theme name and adds `-2`,
 ### Storage and main-process service
 
 The theme service lives in `electron/theme-service.ts` and runs in the main
-process. At startup it creates `userData/themes/` when needed, loads the
-version 1 files in that folder and logs `[theme] service ready: ...`. Its list
-contains the twelve built-in themes and the custom `user-...` themes.
-The Themes panel and the Appearance quick choice read that list through the
-theme IPC route above, and choosing a theme saves it as `settings.themeId`.
+process. At startup it creates `userData/themes/` when needed, loads loose
+version 1 `.sbtheme` files and version 2 folders (`<user-id>/theme.json` with
+optional `theme.css`), and logs `[theme] service ready: ...`. Its list contains
+the twelve built-in themes and the custom `user-...` themes. The Themes panel
+and the Appearance quick choice read that list through the theme IPC route
+above, and choosing a theme saves it as `settings.themeId`.
 
 Saving, importing and deleting run one at a time through an action queue, so
-an import cannot see a half-finished save or delete. A write goes to a unique
-temporary file in the themes folder, is flushed with `sync()` and then renamed
-over the target. Replacing a theme first writes its last valid version to
-`<user-id>.sbtheme.bak`; a new theme has no backup. A failed validation or a
-failed write leaves the old file and the loaded list unchanged, and temporary
-files are removed.
+an import cannot see a half-finished save or delete. Version 1 writes go to a
+unique temporary file in the themes folder, flush with `sync()` and rename over
+the target; replacing a loose theme first writes its last valid version to
+`<user-id>.sbtheme.bak`. Version 2 writes stage `theme.json` and `theme.css` in
+the theme folder, write `theme.json.bak` and `theme.css.bak` for existing
+files, rename the primary files after their backups, and remove CSS only after
+`theme.json` succeeds. A new theme has no backup. A failed validation or a
+failed write leaves the old files and the loaded list unchanged, restores the
+old `theme.json` when a later step fails, and removes temporary files.
 
 On load, a broken or oversized primary file is skipped and the service tries
-its `.bak` file. A valid backup is loaded with `[theme] recovered theme ...
-from its backup`; when both files are broken the theme is skipped with a
-`[theme]` log line and the app continues. Files whose names are not valid
-`user-...` ids, including `dark.sbtheme`, `light.sbtheme` or
+its `.bak` file. For a folder theme, `theme.json` and `theme.css` each fall back
+to their `.bak` file; valid backups log `[theme] recovered theme ... from its
+backup` or `[theme] recovered theme CSS ... from its backup`. Invalid
+`theme.css` logs an English explanation and the theme still loads with the
+colours from `theme.json`; when both JSON files are broken the folder is
+skipped with a `[theme]` log line and the app continues. Files whose names are
+not valid `user-...` ids, including `dark.sbtheme`, `light.sbtheme` or
 `midnight.sbtheme`, are ignored with a log line so they cannot replace a
-built-in theme.
+built-in theme. A loose `.sbtheme` file wins over a folder with the same id and
+logs the ignored folder; loose files must stay version 1.
 
-Import uses a `.sbtheme` source file with the same validation and then stores
-the canonical JSON under the assigned `user-...` id. Folders, other file
-extensions and imports over the file, count or total-size limit are rejected
-with a clear message and write nothing. The default service call keeps the
-unique-id behaviour; the management layer passes `{ rejectDuplicate: true }`
-to refuse duplicates instead of creating a renamed copy, and calls
-`exportTheme(id, targetPath)` inside the same queue for atomic exports.
+Import accepts a version 1 or portable version 2 `.sbtheme` file, and the
+service/manager also accept a version 2 theme folder with `theme.json` (and
+optional `theme.css`). It stores the canonical JSON under the assigned
+`user-...` id and validates the same CSS rules as snippets. Other file
+extensions, invalid folder layouts, invalid CSS and imports over the file,
+count or total-size limit are rejected with a clear English message and write
+nothing. The default service call keeps the unique-id behaviour; the
+management layer passes `{ rejectDuplicate: true }` to refuse duplicates
+instead of creating a renamed copy, and calls `exportTheme(id, targetPath)`
+inside the same queue for atomic exports.
 
-### Future version 2 folder form
+## Theme file format version 2 (folder themes, Step 12)
 
-Version 1 stays supported when version 2 arrives. A version 2 theme can be a
-folder `userData/themes/<user-id>/` with `theme.json` and `theme.css`; its
-`theme.json` keeps the same `format` and uses `"version": 2`. The loader already
-separates single `.sbtheme` files from folders, and the parser checks the
-version before the remaining fields, so adding a version 2 parser does not
-change or migrate existing version 1 files. The current service logs and
-skips a version 2 folder and tells the importer that folder themes need a newer
-Sidetone version.
+A version 2 custom theme is a folder `userData/themes/<user-id>/` with
+`theme.json` and an optional `theme.css`. `theme.json` has the same fields as
+version 1 (`format`, `version`, `name`, `description`, `base`, optional
+`accentFrom`, `tokens`) with `"version": 2`; it never carries a `css` field.
+The 71 colour tokens, required core tokens, colour forms, name/description
+rules and 64 KB document limit are the same as version 1.
+
+Existing loose `.sbtheme` files keep loading, saving, backing up, exporting and
+importing exactly as version 1. Nothing is migrated automatically, newly saved
+version 1 themes stay loose version 1 files, and a downgrade to an older
+Sidetone still reads and writes those v1 files unchanged. Version 2 themes are
+ignored by older versions but do not affect v1 files.
+
+- **`theme.css` rules:** optional file in the same folder. It is validated by
+the shared snippet validator in `src/shared/theme-css.ts` (`validateThemeCss`,
+`normalizeThemeCssText`): only `:root { --token: value; }` blocks with known
+colour tokens and `/* comments */`, at most 64 KB, CRLF normalised to LF. There is
+no second validator implementation. Invalid CSS on load logs an English reason
+and the theme falls back to the colours from `theme.json` (valid
+`theme.css.bak` is used when available); invalid CSS on save or import is
+refused with an English explanation and changes/writes nothing.
+- **Saving:** saving a folder theme's colours, name or accent keeps its
+`theme.css`; an editor v1-shaped document saved to an existing folder stays
+version 2. `saveTheme(id, doc, { css })` or a portable object with `css` sets
+or replaces `theme.css`; `{ css: null }` removes `theme.css` and its backup after
+the JSON write succeeds. A new version 2 document (or new theme with CSS)
+creates a folder; saving a version 1 document creates or keeps a loose v1 file,
+and adding CSS to an existing v1 theme is refused. Saving an existing folder
+writes `theme.json.bak` and, when CSS changes, `theme.css.bak` before replacing
+primary files.
+- **Applying order:** the generated theme token layer runs first, then the
+folder theme's `theme.css`, then the user's loose custom CSS snippet layer
+(`sidetone-theme-custom-css`), with the app accent carried by the theme tokens
+or accent copy and the Default (dark) fallback remaining last. The theme editor
+preview appends `theme.css` after its draft tokens so preview matches the
+saved look.
+- **Limits and safety:** 64 KB per `theme.json` or version 1 file, 64 KB per
+`theme.css`, 200 custom themes and 5 MB total including all `.bak` files (a
+folder's managed size is `theme.json` + `theme.css` + their backups). Duplicate
+detection includes `theme.css` as well as base, tokens and `accentFrom`. Folder
+writes clean up temporary files and restore the old state when a later rename
+fails.
+- **Import and export:** exporting a version 2 folder theme writes a portable
+`.sbtheme` JSON with `"version": 2` and an optional top-level `"css"` field
+(validated with the same shared validator); importing that file creates a
+folder theme again with the same `theme.css`. Exporting a folder theme without
+CSS omits `css`; built-in and loose version 1 themes still export as version 1
+JSON. Folders can be imported through `importTheme(folderPath)`; the file picker
+imports the portable `.sbtheme` export.
+- **Profiles, backups and delete:** `snapshotThemes` stores `{ id, document }`
+for loose v1 themes and `{ id, document, css? }` for version 2 folder themes in
+profiles and automatic backups. `parseProfileThemes` validates `css` with the
+shared validator and skips an invalid entry with an English reason.
+`replaceThemes` stages both loose files and folders, restores both together,
+keeps loose snippets for themes in the profile while pruning removed custom
+themes, and rolls back both forms. Deleting a custom folder theme removes the
+whole folder (JSON, CSS and backups) plus its loose CSS snippets.
+- **Tests:** `tests/theme-v2.test.mjs` covers v2 parsing/portable round trips,
+CSS validation and fallback, folder backups, atomic save failure, limits,
+import/export both forms, deletion with snippets, and mixed folder/loose
+profile restore with rollback; `tests/theme-format.test.mjs`,
+`tests/theme-service.test.mjs`, `tests/theme-management.test.mjs`,
+`tests/theme-editor-ui.test.mjs` and the UI tests cover the v1 and payload
+paths.
