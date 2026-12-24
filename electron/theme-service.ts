@@ -22,6 +22,7 @@ import {
   validateThemeDocument,
   type ThemeAccentSource,
   type ThemeBase,
+  type ThemeDocumentRecord,
   type ThemeDocumentV1,
 } from '../src/shared/theme-format.js';
 import { COLOR_TOKENS, THEMES, type ThemeExportResult } from '../src/shared/themes.js';
@@ -56,6 +57,22 @@ export type ThemeService = {
   importTheme(filePath: string, options?: { rejectDuplicate?: boolean }): Promise<UserTheme>;
   exportTheme(id: string, targetPath: string): Promise<ThemeExportResult>;
   deleteTheme(id: string): Promise<boolean>;
+  /** Snapshot every stored custom theme with its id, for profiles and backups. */
+  snapshotThemes(): Promise<ThemeDocumentRecord[]>;
+  /** Atomically replace all custom themes with a validated profile set. */
+  replaceThemes(entries: ThemeDocumentRecord[]): Promise<ThemeSwapResult>;
+};
+
+export type ThemeSwap = {
+  /** Remove the saved previous theme folder after the profile write succeeded. */
+  commit(): Promise<void>;
+  /** Put the previous themes and files back after a failed profile restore. */
+  rollback(): Promise<void>;
+};
+
+export type ThemeSwapResult = {
+  count: number;
+  swap: ThemeSwap;
 };
 
 export type ThemeServiceOptions = {
@@ -71,15 +88,20 @@ export type ThemeServiceErrorCode =
   | 'INVALID_THEME_ID'
   | 'TOO_MANY_THEMES'
   | 'TOTAL_TOO_LARGE'
+  | 'THEME_TOO_LARGE'
   | 'THEME_IO'
   | 'DUPLICATE_THEME'
   | 'THEME_NOT_FOUND';
 
 export class ThemeServiceError extends Error {
   readonly code: ThemeServiceErrorCode;
-  readonly details?: { existingName?: string };
+  readonly details?: { existingName?: string; themeName?: string };
 
-  constructor(code: ThemeServiceErrorCode, message: string, details?: { existingName?: string }) {
+  constructor(
+    code: ThemeServiceErrorCode,
+    message: string,
+    details?: { existingName?: string; themeName?: string },
+  ) {
     super(message);
     this.name = 'ThemeServiceError';
     this.code = code;
@@ -87,7 +109,7 @@ export class ThemeServiceError extends Error {
   }
 }
 
-type ActionQueue = <T>(task: () => Promise<T> | T) => Promise<T>;
+export type ActionQueue = <T>(task: () => Promise<T> | T) => Promise<T>;
 
 /** Run tasks one after another, also after a failed task. */
 export function createActionQueue(): ActionQueue {
@@ -660,5 +682,154 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     });
   }
 
-  return { start, stop, listThemes, getTheme, saveTheme, uniqueThemeId, importTheme, exportTheme, deleteTheme };
+  function snapshotThemes(): Promise<ThemeDocumentRecord[]> {
+    return enqueue(() =>
+      [...records.values()]
+        .sort((a, b) => a.id.localeCompare(b.id))
+        .map((record) => ({
+          id: record.id,
+          document: JSON.parse(JSON.stringify(record.doc)) as ThemeDocumentV1,
+        })),
+    );
+  }
+
+  function replaceThemes(entries: ThemeDocumentRecord[]): Promise<ThemeSwapResult> {
+    return enqueue(async () => {
+      assertActive();
+      if (!Array.isArray(entries)) {
+        throw new ThemeServiceError('THEME_IO', 'The profile theme list is invalid.');
+      }
+      if (entries.length > maxThemes) {
+        throw new ThemeServiceError(
+          'TOO_MANY_THEMES',
+          `Theme limit reached: Sidetone can store at most ${maxThemes} custom themes.`,
+        );
+      }
+      const prepared: { id: string; data: Buffer; bytes: number; doc: ThemeDocumentV1; tokens: Record<string, string> }[] = [];
+      const seen = new Set<string>();
+      let total = 0;
+      for (const entry of entries) {
+        const id = validateUserId(entry?.id);
+        if (seen.has(id)) {
+          throw new ThemeServiceError('THEME_IO', `Duplicate theme id "${id}" in the profile.`);
+        }
+        seen.add(id);
+        const doc = validateThemeDocument(entry.document);
+        const text = serializeThemeDocument(doc);
+        const data = Buffer.from(text, 'utf8');
+        if (data.byteLength > maxFileBytes) {
+          throw new ThemeServiceError(
+            'THEME_TOO_LARGE',
+            `Theme file "${doc.name}" is too large (${data.byteLength} bytes). The maximum is ${fileLimitLabel(maxFileBytes)}.`,
+            { themeName: doc.name },
+          );
+        }
+        total += data.byteLength;
+        if (total > maxTotalBytes) {
+          throw new ThemeServiceError(
+            'TOTAL_TOO_LARGE',
+            `Theme storage limit reached: stored themes may use at most ${formatBytes(maxTotalBytes)} in total.`,
+          );
+        }
+        prepared.push({ id, data, bytes: data.byteLength, doc, tokens: resolveThemeTokens(doc) });
+      }
+
+      const stage = path.join(userData, `.themes-restore-${randomUUID()}.tmp`);
+      try {
+        await fsp.mkdir(stage, { recursive: true });
+        for (const item of prepared) {
+          await fsp.writeFile(path.join(stage, `${item.id}.${THEME_EXTENSION}`), item.data);
+        }
+      } catch (err) {
+        await fsp.rm(stage, { recursive: true, force: true }).catch(() => undefined);
+        throw new ThemeServiceError('THEME_IO', `Could not stage restored themes: ${errorMessage(err)}`);
+      }
+
+      let oldDir: string | null = null;
+      if (await exists(dir)) {
+        oldDir = path.join(userData, `.themes-before-${randomUUID()}.tmp`);
+        try {
+          await fsp.rename(dir, oldDir);
+        } catch (err) {
+          await fsp.rm(stage, { recursive: true, force: true }).catch(() => undefined);
+          throw new ThemeServiceError('THEME_IO', `Could not replace themes: ${errorMessage(err)}`);
+        }
+      }
+      try {
+        await fsp.rename(stage, dir);
+      } catch (err) {
+        if (oldDir) await fsp.rename(oldDir, dir).catch(() => undefined);
+        await fsp.rm(stage, { recursive: true, force: true }).catch(() => undefined);
+        throw new ThemeServiceError('THEME_IO', `Could not replace themes: ${errorMessage(err)}`);
+      }
+
+      const previousRecords = new Map(records);
+      records.clear();
+      for (const item of prepared) {
+        records.set(item.id, { id: item.id, doc: item.doc, tokens: item.tokens, bytes: item.bytes });
+      }
+      let state: 'active' | 'committed' | 'rolledBack' = 'active';
+      log(`[theme] restored ${prepared.length} custom theme${prepared.length === 1 ? '' : 's'} from profile`);
+      return {
+        count: prepared.length,
+        swap: {
+          commit: async () => {
+            if (state !== 'active') return;
+            state = 'committed';
+            if (oldDir) {
+              await fsp.rm(oldDir, { recursive: true, force: true }).catch((err) => {
+                log(`[theme] could not remove old theme backup ${path.basename(oldDir!)}: ${errorMessage(err)}`);
+              });
+            }
+          },
+          rollback: async () => {
+            if (state !== 'active') return;
+            state = 'rolledBack';
+            await enqueue(async () => {
+              records.clear();
+              for (const [id, record] of previousRecords) records.set(id, record);
+              try {
+                if (oldDir) {
+                  const failed = path.join(userData, `.themes-failed-${randomUUID()}.tmp`);
+                  let movedNew = false;
+                  try {
+                    await fsp.rename(dir, failed);
+                    movedNew = true;
+                  } catch (err) {
+                    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err;
+                  }
+                  try {
+                    await fsp.rename(oldDir, dir);
+                  } catch (err) {
+                    if (movedNew) await fsp.rename(failed, dir).catch(() => undefined);
+                    throw err;
+                  }
+                  if (movedNew) await fsp.rm(failed, { recursive: true, force: true }).catch(() => undefined);
+                } else {
+                  await fsp.rm(dir, { recursive: true, force: true });
+                }
+              } catch (err) {
+                log(`[theme] could not roll back restored themes: ${errorMessage(err)}`);
+                throw new ThemeServiceError('THEME_IO', `Could not roll back themes: ${errorMessage(err)}`);
+              }
+            });
+          },
+        },
+      };
+    });
+  }
+
+  return {
+    start,
+    stop,
+    listThemes,
+    getTheme,
+    saveTheme,
+    uniqueThemeId,
+    importTheme,
+    exportTheme,
+    deleteTheme,
+    snapshotThemes,
+    replaceThemes,
+  };
 }

@@ -499,3 +499,101 @@ test('the action queue runs saves, imports and deletes in order, also after a fa
     fs.rmSync(root, { recursive: true, force: true });
   }
 });
+
+test('snapshotThemes and replaceThemes swap all themes with rollback and enforce limits', async () => {
+  const root = tempRoot();
+  try {
+    const userData = path.join(root, 'userData');
+    const themesDir = path.join(userData, 'themes');
+    const { service } = await withService(root);
+    await service.saveTheme('user-sunset', themeDoc({ name: 'Sunset' }));
+    await service.saveTheme('user-sunset', themeDoc({ name: 'Sunset updated' }));
+    assert.equal(fs.existsSync(path.join(themesDir, 'user-sunset.sbtheme.bak')), true);
+
+    const snapshot = await service.snapshotThemes();
+    assert.deepEqual(snapshot.map((entry) => entry.id), ['user-sunset']);
+    assert.equal(snapshot[0].document.name, 'Sunset updated');
+
+    const next = [
+      {
+        id: 'user-ocean',
+        document: themeDoc({ name: 'Ocean', base: 'light', tokens: { '--accent': '#0077cc' } }),
+      },
+      {
+        id: 'user-ocean-custom',
+        document: themeDoc({
+          name: 'Ocean custom',
+          base: 'light',
+          tokens: { '--accent': '#00a86b' },
+          accentFrom: { themeId: 'user-ocean', accent: '#0077cc' },
+        }),
+      },
+    ];
+    const replaced = await service.replaceThemes(next);
+    assert.equal(replaced.count, 2);
+    assert.equal(service.getTheme('user-sunset'), null);
+    assert.equal(service.getTheme('user-ocean').name, 'Ocean');
+    assert.equal(service.getTheme('user-ocean-custom').accentFrom.themeId, 'user-ocean');
+    assert.equal(fs.existsSync(path.join(themesDir, 'user-ocean.sbtheme')), true);
+    assert.equal(fs.existsSync(path.join(themesDir, 'user-sunset.sbtheme')), false);
+    await replaced.swap.rollback();
+    assert.equal(service.getTheme('user-ocean'), null, 'rollback restores the loaded list');
+    assert.equal(service.getTheme('user-sunset').name, 'Sunset updated');
+    assert.equal(fs.existsSync(path.join(themesDir, 'user-sunset.sbtheme')), true);
+    assert.equal(fs.existsSync(path.join(themesDir, 'user-sunset.sbtheme.bak')), true);
+    assert.equal(fs.existsSync(path.join(themesDir, 'user-ocean.sbtheme')), false);
+
+    const again = await service.replaceThemes(next);
+    await again.swap.commit();
+    assert.equal(fs.readdirSync(userData).some((name) => name.startsWith('.themes-')), false, 'commit cleans old folders');
+    assert.equal(service.getTheme('user-ocean').name, 'Ocean');
+    assert.deepEqual((await service.snapshotThemes()).map((entry) => entry.id), [
+      'user-ocean',
+      'user-ocean-custom',
+    ]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
+  for (const [options, entries, code] of [
+    [{ maxThemes: 1 }, [themeDoc({ name: 'One' }), themeDoc({ name: 'Two' })], 'TOO_MANY_THEMES'],
+    [{ maxTotalBytes: 900 }, [themeDoc({ name: 'One' }), themeDoc({ name: 'Two' })], 'TOTAL_TOO_LARGE'],
+  ]) {
+    const limitRoot = tempRoot();
+    try {
+      const { service } = await withService(limitRoot, options);
+      await service.saveTheme('user-keep', themeDoc({ name: 'Keep' }));
+      const before = fs.readFileSync(path.join(limitRoot, 'userData', 'themes', 'user-keep.sbtheme'), 'utf8');
+      const result = await service
+        .replaceThemes(entries.map((document, index) => ({ id: `user-new-${index}`, document })))
+        .then(
+          () => null,
+          (err) => err,
+        );
+      assert.equal(result.code, code);
+      assert.equal(service.getTheme('user-keep').name, 'Keep');
+      assert.equal(fs.readFileSync(path.join(limitRoot, 'userData', 'themes', 'user-keep.sbtheme'), 'utf8'), before);
+    } finally {
+      fs.rmSync(limitRoot, { recursive: true, force: true });
+    }
+  }
+});
+
+test('replaceThemes rejects an oversized theme without touching the loaded themes', async () => {
+  const root = tempRoot();
+  try {
+    const { service } = await withService(root, { maxFileBytes: 100 });
+    const result = await service
+      .replaceThemes([{ id: 'user-big', document: themeDoc({ name: 'Big' }) }])
+      .then(
+        () => null,
+        (err) => err,
+      );
+    assert.equal(result.code, 'THEME_TOO_LARGE');
+    assert.equal(result.details.themeName, 'Big');
+    assert.deepEqual(service.listThemes().map((theme) => theme.id), ['dark', 'light']);
+    assert.equal(fs.existsSync(path.join(root, 'userData', 'themes', 'user-big.sbtheme')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});

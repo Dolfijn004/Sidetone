@@ -5,6 +5,7 @@ import { normalizeSettings, normalizeSound, type NormalizeSettingsOptions } from
 import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
 import type { Settings, Sound } from '../src/shared/helpers.js';
 import { themeBackground } from '../src/shared/themes.js';
+import type { ThemeService, ActionQueue } from './theme-service.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeckIpc } from './ipc-library-deck.js';
 import { registerDeleteIpc } from './ipc-library-delete.js';
@@ -43,6 +44,10 @@ export type LibraryIpcDeps = {
   isThemeAvailable?(themeId: string): boolean;
   /** Main resolves a custom theme's `--bg`; falls back to the built-in palette. */
   themeBackground?(themeId: string): string;
+  /** Main passes the theme service so profile restores carry custom themes. */
+  getThemeService: () => ThemeService | null;
+  /** Shared queue with theme IPC so restores and theme edits run one at a time. */
+  enqueueTheme: ActionQueue;
 };
 
 export function registerLibraryIpc(deps: LibraryIpcDeps): void {
@@ -154,6 +159,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     storeBuffer,
     isThemeAvailable,
     themeBackground: themeBackgroundFor,
+    getThemeService: deps.getThemeService,
+    enqueueTheme: deps.enqueueTheme,
   });
 
   // The window handler stays in the core, as the plan keeps the window here.

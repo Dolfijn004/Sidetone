@@ -114,3 +114,23 @@ test('old automatic backups rotate out and unrelated files are never removed', (
   assert.equal(plan.remove.includes('notes.txt'), false);
   assert.equal(plan.remove.includes('auto-state.json'), false);
 });
+
+test('the fingerprint follows custom themes as well as the library', () => {
+  const base = library();
+  const theme = {
+    id: 'user-sunset',
+    document: {
+      format: 'sidetone-theme',
+      version: 1,
+      name: 'Sunset',
+      base: 'dark',
+      tokens: { '--accent': '#d97757' },
+    },
+  };
+  assert.equal(stateFingerprint(base, null, []), stateFingerprint(base, null, null));
+  assert.equal(stateFingerprint(base, null, [theme]), stateFingerprint(base, null, [JSON.parse(JSON.stringify(theme))]));
+  assert.notEqual(stateFingerprint(base, null, []), stateFingerprint(base, null, [theme]));
+  const changed = JSON.parse(JSON.stringify(theme));
+  changed.document.tokens['--accent'] = '#00a86b';
+  assert.notEqual(stateFingerprint(base, null, [theme]), stateFingerprint(base, null, [changed]), 'an accent edit triggers a new backup');
+});

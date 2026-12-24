@@ -4,6 +4,8 @@ import { createZip, MAX_PACK_BYTES, readZip, readZipEntryFromFile, type PackSoun
 import { COVER_FILE_RE, parsePackedSound } from './sound-fields.js';
 import { finite, text } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import type { ThemeDocumentRecord } from '../src/shared/theme-format.js';
+import { parseProfileThemes, type ProfileThemeIssue } from './theme-management.js';
 
 /**
  * A full profile is private to one person: sounds plus every setting, hotkey,
@@ -35,6 +37,8 @@ export type ProfileManifest = {
   sounds: ProfileSound[];
   /** The pages and folders of the deck, so a board travels with the profile. */
   deck?: DeckProfile | null;
+  /** Custom themes with their ids; old profiles have no field and keep local themes. */
+  themes?: ThemeDocumentRecord[];
 };
 
 export type ParsedProfile = {
@@ -46,6 +50,12 @@ export type ParsedProfile = {
   missingAudio: string[];
   /** Sound names whose hotkey is duplicated, or is already a global hotkey. */
   hotkeyConflicts: string[];
+  /** True when the profile has a themes field (new profiles), false for old ones. */
+  themesPresent: boolean;
+  /** Valid themed entries carried by the profile. */
+  themes: ThemeDocumentRecord[];
+  /** Invalid theme entries that were skipped instead of failing the profile. */
+  skippedThemes: ProfileThemeIssue[];
 };
 
 type ZipEntry = { name: string; data: Buffer };
@@ -189,6 +199,9 @@ function readManifest(raw: unknown): ProfileManifest {
     tags: libraryTagList(value.tags, sounds),
     sounds,
     deck: normalizeDeckProfile(value.deck),
+    ...(Object.prototype.hasOwnProperty.call(value, 'themes')
+      ? { themes: value.themes as ThemeDocumentRecord[] }
+      : {}),
   };
 }
 
@@ -263,6 +276,7 @@ export function parseProfile(buffer: Buffer): ParsedProfile {
   }
   if (!manifestBytes) throw new Error('That profile has no profile.json.');
   const manifest = readManifestBytes(manifestBytes);
+  const parsedThemes = parseProfileThemes(manifest.themes);
 
   const audio = new Map<string, Buffer>();
   const covers = new Map<string, Buffer>();
@@ -284,5 +298,8 @@ export function parseProfile(buffer: Buffer): ParsedProfile {
     covers,
     missingAudio: manifest.sounds.filter((sound) => !audio.has(sound.file)).map((sound) => sound.name),
     hotkeyConflicts: hotkeyConflicts(manifest.sounds, manifest.settings),
+    themesPresent: parsedThemes.present,
+    themes: parsedThemes.themes,
+    skippedThemes: parsedThemes.skipped,
   };
 }

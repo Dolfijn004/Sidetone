@@ -128,6 +128,12 @@ export type ProfileInfo = {
   collections: string[];
   missingAudio: string[];
   hotkeyConflicts: string[];
+  /** True when the profile contains a themes list; old profiles keep local themes. */
+  themesIncluded: boolean;
+  themeCount: number;
+  skippedThemes: string[];
+  /** Dutch warning when restoring these themes would hit a theme limit. */
+  themeLimitWarning?: string;
   settings: Settings;
   currentSounds: number;
   currentCollections: number;
@@ -141,6 +147,8 @@ export type ProfileRestoreResult = {
   collections: number;
   hotkeysCleared: number;
   backupPath: string;
+  themesRestored: number;
+  themesSkipped: number;
 };
 
 /** One entry in the backups folder: an automatic backup or a safety copy written before a restore. */
@@ -155,6 +163,9 @@ export type BackupInfo = {
   collections: string[];
   bytes: number;
   missingAudio: string[];
+  /** True when the backup carries a custom theme list (automatic or new safety copy). */
+  themesIncluded: boolean;
+  themeCount: number;
 };
 
 export type DeleteResult = { hotkeyFailures: string[]; token: string | null; count: number };

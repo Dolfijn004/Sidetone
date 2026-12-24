@@ -63,7 +63,7 @@ import { isAllowedAppPermission } from './permissions.js';
 import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
 import { resetThemeSetting } from '../src/shared/themes.js';
-import { createThemeService, type ThemeService } from './theme-service.js';
+import { createThemeService, createActionQueue, type ThemeService } from './theme-service.js';
 import { activeThemeBackground } from './theme-selection.js';
 import { registerThemeIpc } from './ipc-themes.js';
 
@@ -737,6 +737,7 @@ function diagnosticsReport(devices: unknown): string {
 }
 
 function registerIpc(): void {
+  const themeQueue = createActionQueue();
   registerLibraryIpc({
     persist,
     applyLoginItem,
@@ -748,6 +749,8 @@ function registerIpc(): void {
     scanSoundsFolder,
     isThemeAvailable: themeIsAvailable,
     themeBackground: themeBackgroundFor,
+    getThemeService: () => themeService,
+    enqueueTheme: themeQueue,
   });
   registerThemeIpc({
     service: themeService,
@@ -759,6 +762,7 @@ function registerIpc(): void {
     },
     log,
     getWin,
+    enqueue: themeQueue,
   });
   registerTtsIpc({ trackChild, persist });
   registerLinkIpc({ trackChild, killTree, persist });
@@ -941,6 +945,7 @@ if (!app.requestSingleInstanceLock()) {
       soundsDir,
       coversDir,
       autoBackupsDir,
+      getThemeService: () => themeService,
       log,
     });
     autoBackups.start();

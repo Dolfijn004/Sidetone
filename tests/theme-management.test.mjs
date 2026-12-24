@@ -11,7 +11,12 @@ import test, { after } from 'node:test';
 
 const require = createRequire(import.meta.url);
 const { createThemeService } = require('../dist/electron/theme-service.js');
-const { createThemeManager, ThemeManagementError } = require('../dist/electron/theme-management.js');
+const {
+  createThemeManager,
+  profileThemeLimitWarning,
+  restoreProfileThemes,
+  ThemeManagementError,
+} = require('../dist/electron/theme-management.js');
 const format = require('../dist/src/shared/theme-format.js');
 
 const roots = [];
@@ -413,4 +418,75 @@ test('a failed selection save keeps an active theme and a failed service delete 
   assert.equal(fs.existsSync(path.join(env2.themesDir, 'user-sunset.sbtheme')), true);
   assert.deepEqual(failedDelete.persistCalls, [false, false]);
   assert.deepEqual(failedDelete.windowThemes, []);
+});
+
+test('restoring profile themes enforces the theme limits with Dutch messages and keeps the current themes', async () => {
+  const cases = [
+    {
+      options: { maxThemes: 1 },
+      files: [['user-keep', themeDoc({ name: 'Keep' })]],
+      entries: [
+        { id: 'user-one', document: themeDoc({ name: 'One' }) },
+        { id: 'user-two', document: themeDoc({ name: 'Two' }) },
+      ],
+      pattern: /te veel eigen thema's.*maximaal 200.*niets gewijzigd/,
+    },
+    {
+      options: { maxTotalBytes: 900 },
+      files: [['user-keep', themeDoc({ name: 'Keep' })]],
+      entries: [
+        { id: 'user-one', document: themeDoc({ name: 'One' }) },
+        { id: 'user-two', document: themeDoc({ name: 'Two' }) },
+      ],
+      pattern: /samen te groot.*maximaal 5 MB.*niets gewijzigd/,
+    },
+    {
+      options: { maxFileBytes: 300 },
+      files: [],
+      entries: [{ id: 'user-big', document: themeDoc({ name: 'Big' }) }],
+      pattern: /thema "Big".*te groot.*Maximaal 64 KB.*niets gewijzigd/,
+    },
+  ];
+  for (const testCase of cases) {
+    const env = await setup({ files: testCase.files, serviceOptions: testCase.options });
+    try {
+      const before = await env.service.snapshotThemes();
+      await assert.rejects(
+        restoreProfileThemes(env.service, testCase.entries),
+        (err) => {
+          assert.ok(err instanceof ThemeManagementError);
+          assert.equal(err.code, 'THEME_LIMIT');
+          assert.match(err.message, testCase.pattern);
+          return true;
+        },
+      );
+      assert.deepEqual(await env.service.snapshotThemes(), before, 'current themes are unchanged');
+      for (const [id] of testCase.files) {
+        assert.equal(fs.existsSync(path.join(env.themesDir, `${id}.sbtheme`)), true);
+      }
+      assert.equal(
+        fs.readdirSync(env.userData).some((name) => name.startsWith('.themes-')),
+        false,
+        'no staging folder is left behind',
+      );
+    } finally {
+      await env.service.stop();
+      fs.rmSync(env.root, { recursive: true, force: true });
+    }
+  }
+});
+
+test('profile preview warns when a profile theme set exceeds a theme limit', () => {
+  assert.equal(profileThemeLimitWarning([]), null);
+  assert.equal(profileThemeLimitWarning([{ id: 'user-one', document: themeDoc({ name: 'One' }) }]), null);
+
+  const many = Array.from({ length: 201 }, (_, index) => ({
+    id: `user-many-${index}`,
+    document: themeDoc({ name: `Many ${index}` }),
+  }));
+  assert.match(
+    profileThemeLimitWarning(many) ?? '',
+    /te veel eigen thema's.*maximaal 200.*geweigerd.*ongewijzigd/,
+  );
+
 });

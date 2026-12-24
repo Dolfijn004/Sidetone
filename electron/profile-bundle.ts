@@ -6,6 +6,8 @@ import { profileSoundFrom } from './ipc-library-shared.js';
 import type { DeckController } from './deck.js';
 import type { Library } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import type { ThemeService } from './theme-service.js';
+import { snapshotThemesForProfile } from './theme-management.js';
 
 export type ProfileBundle = {
   manifest: ProfileManifest;
@@ -18,6 +20,8 @@ export type ProfileBundleContext = CoverIpcContext & {
   getLibrary(): Library;
   getDeck(): DeckController | null;
   soundsDir(): string;
+  /** Main passes the theme service so custom themes travel in profiles and backups. */
+  getThemeService: () => ThemeService | null;
 };
 
 /**
@@ -39,6 +43,7 @@ export async function bundleCurrentProfile(
   // The pages and folders of the deck travel with the profile, so a board
   // comes back on another PC with the same keys, names and folders.
   const deck = ctx.getDeck()?.profile() ?? null;
+  const themes = await snapshotThemesForProfile(ctx.getThemeService());
   let missing = 0;
   for (const sound of snapshot) {
     if (!sound.file) {
@@ -66,6 +71,7 @@ export async function bundleCurrentProfile(
       tags: libraryTagList(library.tags, snapshot),
       sounds,
       deck,
+      themes,
     },
     audio,
     covers,

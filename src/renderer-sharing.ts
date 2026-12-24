@@ -54,6 +54,9 @@ export function renderBackupList(): void {
       const collections = info.collections.length
         ? `${info.collections.length} collection${info.collections.length === 1 ? '' : 's'}`
         : 'no collections';
+      const themes = info.themesIncluded
+        ? ` · ${info.themeCount} eigen thema${info.themeCount === 1 ? '' : "'s"}`
+        : '';
       return h(
         'div',
         { class: 'backupItem' },
@@ -63,7 +66,7 @@ export function renderBackupList(): void {
           h('div', { class: 'linkPreviewTitle', text: `${backupKindLabel(info)} · ${backupDate(info)}` }),
           h('div', {
             class: 'linkPreviewMeta',
-            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${missing}`,
+            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${themes}${missing}`,
           }),
         ),
         h('button', {
@@ -95,15 +98,20 @@ export async function openBackups(): Promise<void> {
 export function confirmBackupRestore(info: BackupInfo): void {
   const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': 'Restore backup' });
   const title = h('h2', { text: 'Restore this backup?' });
+  const themeNote = info.themesIncluded
+    ? ` Bij terugzetten worden je huidige eigen thema's vervangen door de ${info.themeCount} eigen thema${
+        info.themeCount === 1 ? '' : "'s"
+      } uit deze back-up.`
+    : ` Deze back-up bevat geen eigen thema's; je huidige eigen thema's blijven staan.`;
   const body = h('p', {
     text:
-      info.kind === 'auto'
+      (info.kind === 'auto'
         ? `This replaces your current library, collections, settings, hotkeys and Deck pages with the automatic backup from ${backupDate(
             info,
           )}. Cover art comes along. A fresh safety copy is written first.`
         : `This replaces your current library, collections and settings with the safety copy from ${backupDate(
             info,
-          )}. A fresh safety copy is written first.`,
+          )}. A fresh safety copy is written first.`) + themeNote,
   });
   const actions = h('div', { class: 'confirmActions' });
   const cancel = h('button', { class: 'btn ghost', text: 'Cancel' });
@@ -321,6 +329,23 @@ export function renderProfilePanel(): void {
   if (!info.soundCount) {
     addProfileWarning('This profile has no sounds. Restoring it leaves an empty library.');
   }
+  if (info.themesIncluded) {
+    addProfileWarning(
+      `Bij terugzetten worden je huidige eigen thema's vervangen door de ${info.themeCount} eigen thema${
+        info.themeCount === 1 ? '' : "'s"
+      } uit dit profiel.`,
+    );
+  }
+  if (info.skippedThemes.length) {
+    addProfileWarning(
+      `${info.skippedThemes.length} eigen thema${
+        info.skippedThemes.length === 1 ? " kon" : "'s konden"
+      } niet worden gelezen en ${info.skippedThemes.length === 1 ? 'wordt' : 'worden'} overgeslagen. Als het actieve thema ontbreekt, gebruikt Sidetone Dark.`,
+    );
+  }
+  if (info.themeLimitWarning) {
+    addProfileWarning(info.themeLimitWarning, true);
+  }
   if (info.missingAudio.length) {
     addProfileWarning(
       `${info.missingAudio.length} sound${info.missingAudio.length === 1 ? ' has' : 's have'} no audio in the file and will be skipped: ${namesForWarning(
@@ -432,8 +457,10 @@ export async function runProfileRestore(): Promise<void> {
       toast(`The profile was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
     }
   } catch (err) {
-    profileStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
-    toast(`Could not restore that profile: ${cleanIpcError(err)}`, true);
+    const message = cleanIpcError(err);
+    const dutch = /^(Het profiel|De thema's|Het thema "|Themabeheer)/.test(message);
+    profileStatusEl.textContent = dutch ? message : `Could not restore: ${message}`;
+    toast(dutch ? message : `Could not restore that profile: ${message}`, true);
   } finally {
     saveState.savesSuspended = false;
     saveState.profileBusy = false;
@@ -466,8 +493,10 @@ export async function runBackupRestore(info: BackupInfo): Promise<void> {
       toast(`The backup was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
     }
   } catch (err) {
-    backupStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
-    toast(`Could not restore that backup: ${cleanIpcError(err)}`, true);
+    const message = cleanIpcError(err);
+    const dutch = /^(Het profiel|De thema's|Het thema "|Themabeheer)/.test(message);
+    backupStatusEl.textContent = dutch ? message : `Could not restore: ${message}`;
+    toast(dutch ? message : `Could not restore that backup: ${message}`, true);
   } finally {
     saveState.savesSuspended = false;
     saveState.profileBusy = false;

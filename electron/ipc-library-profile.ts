@@ -29,6 +29,14 @@ import { themeBackground } from '../src/shared/themes.js';
 import { adoptCovers, availableCover, type AdoptedCovers, type CoverIpcContext } from './ipc-library-covers.js';
 import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
+import type { ThemeService, ActionQueue } from './theme-service.js';
+import {
+  parseProfileThemes,
+  profileThemeLimitWarning,
+  restoreProfileThemes,
+  snapshotThemesForProfile,
+  type ProfileThemeRestore,
+} from './theme-management.js';
 import {
   autoBackupsDir,
   backupsDir,
@@ -51,6 +59,8 @@ type BackupEntry = {
   collections: string[];
   bytes: number;
   missingAudio: string[];
+  themesIncluded: boolean;
+  themeCount: number;
 };
 
 function backupStamp(): string {
@@ -68,6 +78,10 @@ export type ProfileIpcContext = CoverIpcContext & StoreIpcContext & {
   soundHashes: Map<string, string>;
   isThemeAvailable?(themeId: string): boolean;
   themeBackground?(themeId: string): string;
+  /** Main passes the theme service so profiles and backups carry custom themes. */
+  getThemeService: () => ThemeService | null;
+  /** Shared queue with theme IPC so a restore cannot interleave with theme edits. */
+  enqueueTheme: ActionQueue;
 };
 
 export function registerProfileIpc(ctx: ProfileIpcContext): void {
@@ -109,11 +123,16 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     const stat = await fsp.stat(filePath).catch(() => null);
     if (!stat || stat.size > MAX_PROFILE_BYTES) throw new Error('That profile could not be read.');
     const parsed = parseProfile(await fsp.readFile(filePath));
+    const profileThemeIds = new Set(parsed.themes.map((theme) => theme.id));
+    const inspectThemeOptions: NormalizeSettingsOptions = parsed.themesPresent
+      ? { isThemeAvailable: (themeId) => profileThemeIds.has(themeId) }
+      : themeOptions;
     const settings = normalizeSettings(
       parsed.manifest.settings as Partial<Settings>,
       (message) => ctx.log(message),
-      themeOptions,
+      inspectThemeOptions,
     );
+    const limitWarning = parsed.themesPresent ? profileThemeLimitWarning(parsed.themes) : null;
     return {
       path: filePath,
       name: path.basename(filePath),
@@ -126,11 +145,29 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       collections: parsed.manifest.collections,
       missingAudio: parsed.missingAudio,
       hotkeyConflicts: parsed.hotkeyConflicts,
+      themesIncluded: parsed.themesPresent,
+      themeCount: parsed.themes.length,
+      skippedThemes: parsed.skippedThemes.map((issue) => issue.name || issue.id || 'thema'),
+      ...(limitWarning ? { themeLimitWarning: limitWarning } : {}),
       settings,
       currentSounds: ctx.getLibrary().sounds.length,
       currentCollections: ctx.getLibrary().scenes.length,
     };
   });
+
+  async function readBackupThemes(dir: string) {
+    try {
+      const parsed = parseProfileThemes(
+        JSON.parse(await fsp.readFile(path.join(dir, 'themes.json'), 'utf8')),
+      );
+      return { present: parsed.present, themes: parsed.themes, skipped: parsed.skipped };
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+        ctx.log(`[theme] could not read themes in backup ${path.basename(dir)}: ${(err as Error).message}`);
+      }
+      return { present: false, themes: [], skipped: [] };
+    }
+  }
 
   async function listRestoreBackups(): Promise<BackupEntry[]> {
     const root = backupsDir();
@@ -183,6 +220,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         .map((sound) => sound.name);
       const stat = await fsp.stat(dir).catch(() => null);
       const created = stat?.birthtime && stat.birthtime.getTime() > 0 ? stat.birthtime : stat?.mtime ?? new Date();
+      const backupThemes = await readBackupThemes(dir);
       backups.push({
         path: dir,
         name: entry.name,
@@ -193,6 +231,8 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         collections: [...backupLibrary.scenes],
         bytes,
         missingAudio,
+        themesIncluded: backupThemes.present,
+        themeCount: backupThemes.themes.length,
       });
     }
     backups.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -224,6 +264,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         continue;
       }
       const exported = Date.parse(manifest.exportedAt);
+      const manifestThemes = parseProfileThemes(manifest.themes);
       backups.push({
         path: file,
         name: entry.name,
@@ -234,6 +275,8 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         collections: [...manifest.collections],
         bytes: stat.size,
         missingAudio: [],
+        themesIncluded: manifestThemes.present,
+        themeCount: manifestThemes.themes.length,
       });
     }
     return backups;
@@ -252,12 +295,20 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     if (target !== root && !target.startsWith(`${root}${path.sep}`)) {
       throw new Error('That backup is outside the Sidetone backups folder.');
     }
+    const backupThemesFile = await readBackupThemes(target);
+    const themesPresent = backupThemesFile.present;
+    const backupThemes: ParsedProfile['themes'] = backupThemesFile.themes;
+    const skippedThemes: ParsedProfile['skippedThemes'] = backupThemesFile.skipped;
+    const backupThemeIds = new Set(backupThemes.map((theme) => theme.id));
+    const backupThemeOptions: NormalizeSettingsOptions = themesPresent
+      ? { isThemeAvailable: (themeId) => backupThemeIds.has(themeId) }
+      : themeOptions;
     let backupLibrary: Library;
     try {
       backupLibrary = normalizeLibrary(
         JSON.parse(await fsp.readFile(path.join(target, 'library.json'), 'utf8')),
         (message) => ctx.log(message),
-        themeOptions,
+        backupThemeOptions,
       );
     } catch {
       throw new Error('That backup is damaged and cannot be restored.');
@@ -282,19 +333,42 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       sounds,
     };
     return restoreParsedProfile(
-      { manifest, audio, covers: new Map(), missingAudio: [], hotkeyConflicts: [] },
+      {
+        manifest,
+        audio,
+        covers: new Map(),
+        missingAudio: [],
+        hotkeyConflicts: [],
+        themesPresent,
+        themes: backupThemes,
+        skippedThemes,
+      },
       `backup ${path.basename(target)}`,
     );
   }
 
   async function restoreParsedProfile(parsed: ParsedProfile, source: string) {
+    return ctx.enqueueTheme(() => restoreParsedProfileExclusive(parsed, source));
+  }
+
+  async function restoreParsedProfileExclusive(parsed: ParsedProfile, source: string) {
     const previous = ctx.getLibrary();
     const previousRevision = getLibraryRevision();
     const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));
+    const themeService = ctx.getThemeService();
+    const profileThemeIds = new Set(parsed.themes.map((theme) => theme.id));
+    const restoreThemeOptions: NormalizeSettingsOptions = parsed.themesPresent
+      ? { isThemeAvailable: (themeId) => profileThemeIds.has(themeId) }
+      : themeOptions;
+    for (const issue of parsed.skippedThemes) {
+      ctx.log(
+        `[theme] skipped theme "${issue.name || issue.id || 'themes'}" in ${source}: ${issue.reason}`,
+      );
+    }
     const normalizedSettings = normalizeSettings(
       parsed.manifest.settings as Partial<Settings>,
       (message) => ctx.log(message),
-      themeOptions,
+      restoreThemeOptions,
     );
     const deduped = dedupeGlobalHotkeys(normalizedSettings);
     const settings: Settings = {
@@ -314,6 +388,8 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     try {
       await fsp.mkdir(backupDir, { recursive: true });
       await fsp.writeFile(path.join(backupDir, 'library.json'), JSON.stringify(previous, null, 2), 'utf8');
+      const previousThemes = await snapshotThemesForProfile(themeService);
+      await fsp.writeFile(path.join(backupDir, 'themes.json'), JSON.stringify(previousThemes, null, 2), 'utf8');
     } catch (err) {
       throw new Error(`Could not save a safety backup before restoring: ${(err as Error).message}`);
     }
@@ -323,6 +399,8 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     let skipped = 0;
     const usedHotkeys = new Set(globalHotkeyKeys(settings));
     let adoptedCovers: AdoptedCovers | null = null;
+    let themeRestore: ProfileThemeRestore | null = null;
+    let themesRestored = 0;
     try {
       adoptedCovers = await adoptCovers(ctx, parsed.covers);
       for (const entry of parsed.manifest.sounds) {
@@ -360,6 +438,11 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         );
       }
 
+      if (parsed.themesPresent && (parsed.themes.length > 0 || themeService)) {
+        themeRestore = await restoreProfileThemes(themeService, parsed.themes);
+        themesRestored = themeRestore.count;
+      }
+
       ctx.setLibrary({
         version: 1,
         sounds,
@@ -379,19 +462,59 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
         await fsp.rm(path.join(ctx.soundsDir(), path.basename(file)), { force: true }).catch(() => undefined);
       }
       await adoptedCovers?.rollback();
+      if (themeRestore) {
+        try {
+          await themeRestore.rollback();
+        } catch (rollbackErr) {
+          ctx.log(`[theme] could not roll back restored themes: ${(rollbackErr as Error).message}`);
+        }
+        themeRestore = null;
+      }
       throw err;
     }
 
-    // A restore replaces the library: open delete tokens are final now, and their
-    // files go to the Recycle Bin instead of reappearing in the restored library.
-    await invalidatePendingDeletes();
-    ctx.applyLoginItem();
-    const restoredWin = ctx.getWin();
-    if (restoredWin && typeof restoredWin.setBackgroundColor === 'function') {
-      restoredWin.setBackgroundColor((ctx.themeBackground ?? themeBackground)(settings.themeId));
+    if (themeRestore) {
+      const restored = themeRestore;
+      themeRestore = null;
+      await restored.commit().catch((err) => {
+        ctx.log(`[theme] could not remove the old theme backup: ${(err as Error).message}`);
+      });
     }
-    ctx.updateTrayMenu();
-    if (parsed.manifest.deck) ctx.getDeck()?.setProfile(parsed.manifest.deck);
+
+    // Everything below happens after the library and themes are committed.
+    // A broken window or tray must not make a successful restore look failed.
+    try {
+      // A restore replaces the library: open delete tokens are final now, and their
+      // files go to the Recycle Bin instead of reappearing in the restored library.
+      await invalidatePendingDeletes();
+    } catch (err) {
+      ctx.log(`[profile] could not finalize pending deletes after restore: ${(err as Error).message}`);
+    }
+    try {
+      ctx.applyLoginItem();
+    } catch (err) {
+      ctx.log(`[profile] could not apply login item after restore: ${(err as Error).message}`);
+    }
+    try {
+      const restoredWin = ctx.getWin();
+      if (restoredWin && typeof restoredWin.setBackgroundColor === 'function') {
+        restoredWin.setBackgroundColor((ctx.themeBackground ?? themeBackground)(settings.themeId));
+      }
+    } catch (err) {
+      ctx.log(`[profile] could not update the window theme after restore: ${(err as Error).message}`);
+    }
+    try {
+      ctx.updateTrayMenu();
+    } catch (err) {
+      ctx.log(`[profile] could not update the tray menu after restore: ${(err as Error).message}`);
+    }
+    if (parsed.manifest.deck) {
+      try {
+        ctx.getDeck()?.setProfile(parsed.manifest.deck);
+      } catch (err) {
+        ctx.log(`[profile] could not apply Deck pages after restore: ${(err as Error).message}`);
+      }
+    }
 
     // Files from the replaced library would otherwise be picked up again by the
     // startup folder scan. Put them with the safety copy instead of deleting them.
@@ -410,7 +533,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
     }
 
     ctx.log(
-      `[restore] restored ${ctx.getLibrary().sounds.length} sounds, ${ctx.getLibrary().scenes.length} collections and all settings from ${source} (${skipped} skipped, ${hotkeysCleared} hotkeys cleared, ${movedOld} old files backed up)`,
+      `[restore] restored ${ctx.getLibrary().sounds.length} sounds, ${ctx.getLibrary().scenes.length} collections, ${themesRestored} custom themes and all settings from ${source} (${skipped} skipped, ${hotkeysCleared} hotkeys cleared, ${movedOld} old files backed up)`,
     );
     return {
       library: ctx.getLibrary(),
@@ -420,6 +543,8 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       collections: ctx.getLibrary().scenes.length,
       hotkeysCleared,
       backupPath: backupDir,
+      themesRestored,
+      themesSkipped: parsed.skippedThemes.length,
     };
   }
 

@@ -328,3 +328,98 @@ test('a profile without a board, or with a broken one, still loads', () => {
   );
   assert.equal(broken.manifest.deck, null, 'a board that cannot be read is left out, not fatal');
 });
+
+const THEME_CORE = {
+  '--bg': '#101418',
+  '--sidebar': '#151a20',
+  '--surface': '#1b222a',
+  '--surface-2': '#242c36',
+  '--surface-3': '#303a47',
+  '--text': '#eef2f7',
+  '--muted': '#9aa7b8',
+  '--line': '#3a4655',
+  '--accent': '#d97757',
+  '--accent-soft': '#35201a',
+  '--accent-text': '#ffb199',
+  '--danger': '#ff6b81',
+  '--danger-soft': '#331820',
+  '--ok': '#4fd1a5',
+  '--ok-soft': '#122b24',
+  '--warn': '#ffc453',
+};
+
+function profileThemeDoc(overrides = {}) {
+  return {
+    format: 'sidetone-theme',
+    version: 1,
+    name: 'Sunset',
+    description: 'Warm dark colours.',
+    base: 'dark',
+    ...overrides,
+    tokens: { ...THEME_CORE, ...(overrides.tokens ?? {}) },
+  };
+}
+
+test('profiles carry custom themes with their ids and old profiles keep working', () => {
+  const sunset = profileThemeDoc();
+  const copy = profileThemeDoc({
+    name: 'Sunset custom',
+    description: 'Custom accent copy of Sunset.',
+    tokens: { '--accent': '#00a86b' },
+    accentFrom: { themeId: 'user-sunset', accent: '#d97757' },
+  });
+  const parsed = parseProfile(
+    createProfile(
+      profileManifest({
+        themes: [
+          { id: 'user-sunset', document: sunset },
+          { id: 'user-sunset-custom', document: copy },
+        ],
+      }),
+      new Map(),
+    ),
+  );
+  assert.equal(parsed.themesPresent, true);
+  assert.deepEqual(parsed.themes.map((theme) => theme.id), ['user-sunset', 'user-sunset-custom']);
+  assert.equal(parsed.themes[0].document.name, 'Sunset');
+  assert.deepEqual(parsed.themes[1].document.accentFrom, {
+    themeId: 'user-sunset',
+    accent: '#d97757',
+  });
+  assert.equal(parsed.themes[1].document.tokens['--accent'], '#00a86b');
+  assert.deepEqual(parsed.skippedThemes, []);
+
+  const old = parseProfile(createProfile(profileManifest(), new Map()));
+  assert.equal(old.themesPresent, false, 'an old profile has no themes field');
+  assert.deepEqual(old.themes, []);
+  assert.deepEqual(old.skippedThemes, []);
+});
+
+test('broken or duplicate profile theme entries are skipped instead of failing the profile', () => {
+  const valid = profileThemeDoc({ name: 'Valid theme' });
+  const parsed = parseProfile(
+    createProfile(
+      profileManifest({
+        themes: [
+          { id: 'dark', document: profileThemeDoc({ name: 'Built-in id' }) },
+          { id: 'user-bad-doc', document: { format: 'sidetone-theme', version: 1 } },
+          { id: 'user-valid', document: valid },
+          { id: 'user-valid', document: profileThemeDoc({ name: 'Duplicate id' }) },
+          { id: 7, document: valid },
+          'not an object',
+        ],
+        sounds: [profileSound()],
+      }),
+      new Map([['airhorn.wav', Buffer.from('audio')]]),
+    ),
+  );
+  assert.equal(parsed.manifest.sounds.length, 1, 'the rest of the profile still loads');
+  assert.equal(parsed.themesPresent, true);
+  assert.deepEqual(parsed.themes.map((theme) => theme.id), ['user-valid']);
+  assert.equal(parsed.themes[0].document.name, 'Valid theme');
+  assert.equal(parsed.skippedThemes.length, 5);
+  const malformed = parseProfile(createProfile(profileManifest({ themes: null }), new Map()));
+  assert.equal(malformed.themesPresent, true);
+  assert.deepEqual(malformed.themes, []);
+  assert.equal(malformed.skippedThemes.length, 1, 'a malformed themes list is skipped, not fatal');
+});

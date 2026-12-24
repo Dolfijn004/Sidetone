@@ -39,6 +39,12 @@ export type ThemeDocumentV1 = {
   tokens: Record<string, string>;
 };
 
+/** A stored theme with its id, as carried by a private profile or backup. */
+export type ThemeDocumentRecord = {
+  id: string;
+  document: ThemeDocumentV1;
+};
+
 export type ThemeFormatErrorCode =
   | 'FILE_TOO_LARGE'
   | 'INVALID_JSON'

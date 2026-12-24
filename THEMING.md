@@ -13,8 +13,11 @@ that lists, reads, chooses and falls back for custom themes. Step 5 adds the
 accent picker in Settings → Appearance: choosing an accent edits a saved copy
 of the active theme and derives matching readable accent tokens. Step 6 adds
 importing, exporting and deleting custom themes in Settings → Appearance, with
-the rules in a separate management layer and a scrollable theme list. Editing
-theme colours in the UI and pad colours come in later steps.
+the rules in a separate management layer and a scrollable theme list. Step 7
+carries custom themes, accent copies and the active theme in private profiles
+and automatic backups, restores them with rollback, and keeps old profiles and
+backups working. Editing theme colours in the UI and pad colours come in later
+steps.
 
 ## Fixed token rule
 
@@ -431,8 +434,87 @@ folder entry before the primary `.sbtheme` file, so a failed cleanup leaves a
 loadable theme. The export default file name also avoids Windows reserved
 device names such as `CON`.
 - **Messages:** the new Appearance controls, confirmation dialog, status line
-and error messages are Dutch; existing Appearance labels from earlier steps
-stay as they were.
+  and error messages are Dutch; existing Appearance labels from earlier steps
+  stay as they were.
+
+## Themes in profiles and automatic backups
+
+### Step 7 plan
+
+- `bundleCurrentProfile` snapshots every stored custom theme (id and canonical
+  version 1 document) through `snapshotThemesForProfile` in
+  `electron/theme-management.ts`. Manual profile export and automatic backups
+  use the same bundle, so both carry the same themes, accent copies and
+  `accentFrom` data.
+- The private profile manifest gets an optional `themes` list of
+  `{ id, document }` entries. Profiles and automatic backups made before this
+  step have no `themes` field. Restoring one leaves the local custom themes in
+  place, so old files keep working and migrate without a rewrite.
+- On restore, `parseProfileThemes` validates every theme and skips an invalid,
+  duplicate or built-in entry with a log line instead of failing the profile.
+  The settings normaliser then checks the restored `themeId` against Dark,
+  Light and the valid themes in the profile. A missing or invalid active theme
+  falls back to Dark.
+- `ThemeService.replaceThemes` stages the whole profile theme set in a
+  temporary folder, swaps it with the live `userData/themes` folder, and returns
+  a commit/rollback handle. The profile restore swaps themes and writes the
+  library atomically: if the library write fails, the old theme folder and
+  loaded list come back, the old library stays in place, and staged sounds and
+  covers are removed. A safety copy written before the restore also stores the
+  previous themes in `themes.json`, so restoring that safety copy brings the
+  old themes and active selection back.
+- The existing limits stay enforced on restore: at most 64 KB per theme file,
+  200 custom themes and 5 MB total including backups. A profile that exceeds a
+  limit is refused before anything changes, with a Dutch message; the profile
+  file and the current library stay untouched. The theme queue is shared with
+  profile restores, so theme edits cannot interleave with a swap.
+- The automatic backup fingerprint includes the stored themes, so adding,
+  deleting or editing a custom theme or accent copy makes the next automatic
+  backup notice a change. After restoring an automatic backup, the state file
+  remembers the restored theme fingerprint too, so the same backup is not
+  copied again.
+- The profile preview shows Dutch warnings when a profile includes themes,
+  contains theme entries that will be skipped, or would hit a theme limit; the
+  latter also names the profile as refused before anything changes. The Backups
+  drawer shows the custom-theme count and the restore confirmation says in Dutch
+  whether the backup replaces the current themes or keeps them. Theme-limit
+  restore errors are shown as the Dutch message without an English prefix.
+- After the library and themes are committed, the remaining restore side
+  effects (pending deletes, login item, window theme colour, tray menu and Deck
+  pages) are best effort and logged, so a destroyed window cannot turn a
+  completed restore into an error. Main passes `getThemeService` and the shared
+  theme queue as required dependencies to the library, profile and automatic
+  backup contexts, so a missing wire fails the build instead of silently
+  writing profiles without themes.
+- The rest of the restore flow keeps its existing thin IPC and renderer layer.
+
+### Profile format details
+
+A new profile or automatic backup has this optional field in `profile.json`:
+
+```json
+{
+  "themes": [
+    { "id": "user-sunset", "document": { "format": "sidetone-theme", "version": 1, "name": "Sunset", "base": "dark", "tokens": {} } },
+    { "id": "user-sunset-custom", "document": { "format": "sidetone-theme", "version": 1, "name": "Sunset custom", "base": "dark", "accentFrom": { "themeId": "user-sunset", "accent": "#d97757" }, "tokens": {} } }
+  ]
+}
+```
+
+`document` is the same validated version 1 document that `.sbtheme` stores;
+`id` keeps the `user-...` id so an active selection and `accentFrom` references
+survive a restore. The profile manifest is still private to one person. Old
+Sidetone versions ignore the unknown `themes` field and extra `themes.json` in
+safety copies, while new versions treat an absent `themes` field as the old
+format (local themes stay in place).
+
+On restore, the safety copy folder `userData/backups/restore-...` holds
+`library.json`, the moved old sounds and `themes.json` (the previous custom
+theme list). Old safety copies without `themes.json` still restore their
+library and leave the current themes alone. The Backups drawer reads the same
+optional list to show how many custom themes an automatic backup or safety copy
+will bring back.
+
 
 ## Theme file format version 1 (`.sbtheme`)
 

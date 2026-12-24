@@ -7,7 +7,17 @@
  * selection, accent edits and management actions in one order.
  */
 import type { Library } from '../src/shared/helpers.js';
-import { THEME_EXTENSION, ThemeFormatError, isUserThemeId } from '../src/shared/theme-format.js';
+import {
+  MAX_THEME_FILE_BYTES,
+  MAX_THEMES,
+  MAX_TOTAL_THEME_BYTES,
+  THEME_EXTENSION,
+  ThemeFormatError,
+  isUserThemeId,
+  serializeThemeDocument,
+  validateThemeDocument,
+  type ThemeDocumentRecord,
+} from '../src/shared/theme-format.js';
 import {
   DEFAULT_THEME_ID,
   type ThemeDeleteResult,
@@ -16,7 +26,7 @@ import {
   type ThemeSummary,
 } from '../src/shared/themes.js';
 import { activeThemePayload, listThemeSummaries } from './theme-selection.js';
-import { ThemeServiceError, type ThemeService } from './theme-service.js';
+import { ThemeServiceError, type ActionQueue, type ThemeService } from './theme-service.js';
 
 export type ThemeManagementErrorCode =
   | 'SERVICE_UNAVAILABLE'
@@ -28,6 +38,7 @@ export type ThemeManagementErrorCode =
   | 'UNSUPPORTED_VERSION'
   | 'INVALID_THEME_FILE'
   | 'THEME_IO'
+  | 'THEME_LIMIT'
   | 'PERSIST_FAILED';
 
 export class ThemeManagementError extends Error {
@@ -39,8 +50,6 @@ export class ThemeManagementError extends Error {
     this.code = code;
   }
 }
-
-type ActionQueue = <T>(task: () => Promise<T> | T) => Promise<T>;
 
 export type ThemeManagerDeps = {
   service: ThemeService | null;
@@ -59,8 +68,159 @@ export type ThemeManager = {
   deleteTheme(id: unknown): Promise<ThemeDeleteResult>;
 };
 
+/** One invalid theme entry in a profile or backup, skipped on restore. */
+export type ProfileThemeIssue = {
+  id: string;
+  name: string;
+  reason: string;
+};
+
+export type ParsedProfileThemes = {
+  /** False for a profile made before themes travelled with profiles. */
+  present: boolean;
+  themes: ThemeDocumentRecord[];
+  skipped: ProfileThemeIssue[];
+};
+
+export type ProfileThemeRestore = {
+  count: number;
+  commit(): Promise<void>;
+  rollback(): Promise<void>;
+};
+
+/** Validate the optional themes list in a profile without failing the profile. */
+export function parseProfileThemes(raw: unknown): ParsedProfileThemes {
+  if (raw === undefined) return { present: false, themes: [], skipped: [] };
+  if (!Array.isArray(raw)) {
+    return {
+      present: true,
+      themes: [],
+      skipped: [{ id: '', name: 'themes', reason: 'de themalijst is geen lijst' }],
+    };
+  }
+  const themes: ThemeDocumentRecord[] = [];
+  const skipped: ProfileThemeIssue[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    const id = entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
+    const label = typeof id === 'string' && id ? id : '';
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
+      skipped.push({ id: '', name: label, reason: 'geen thema-object' });
+      continue;
+    }
+    const record = entry as { id?: unknown; document?: unknown };
+    if (!isUserThemeId(record.id)) {
+      skipped.push({ id: label, name: label, reason: 'ongeldige thema-id' });
+      continue;
+    }
+    if (seen.has(record.id)) {
+      skipped.push({ id: record.id, name: record.id, reason: 'dubbele thema-id' });
+      continue;
+    }
+    try {
+      const document = validateThemeDocument(record.document);
+      seen.add(record.id);
+      themes.push({ id: record.id, document });
+    } catch (err) {
+      skipped.push({
+        id: record.id,
+        name: (record.document as { name?: unknown } | undefined)?.name
+          ? String((record.document as { name?: unknown }).name)
+          : record.id,
+        reason: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+  return { present: true, themes, skipped };
+}
+
+function limitBytesLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024) return `${Number.isInteger(bytes / (1024 * 1024)) ? bytes / (1024 * 1024) : (bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${Math.round(bytes / 1024)} KB`;
+}
+
+/** Warn in the profile preview when restoring its themes would hit a limit. */
+export function profileThemeLimitWarning(entries: ThemeDocumentRecord[]): string | null {
+  const refused = 'Bij terugzetten wordt het profiel geweigerd en blijft je huidige bibliotheek ongewijzigd.';
+  if (entries.length > MAX_THEMES) {
+    return `Dit profiel bevat te veel eigen thema's: maximaal ${MAX_THEMES} eigen thema's kunnen worden teruggezet. ${refused}`;
+  }
+  let total = 0;
+  for (const entry of entries) {
+    const bytes = Buffer.byteLength(serializeThemeDocument(entry.document), 'utf8');
+    if (bytes > MAX_THEME_FILE_BYTES) {
+      return `Het thema "${entry.document.name}" in dit profiel is te groot: maximaal ${limitBytesLabel(
+        MAX_THEME_FILE_BYTES,
+      )} per themabestand. ${refused}`;
+    }
+    total += bytes;
+    if (total > MAX_TOTAL_THEME_BYTES) {
+      return `De thema's in dit profiel zijn samen te groot: maximaal ${limitBytesLabel(
+        MAX_TOTAL_THEME_BYTES,
+      )} inclusief back-ups. ${refused}`;
+    }
+  }
+  return null;
+}
+
+/** Snapshot stored themes for a profile or automatic backup. */
+export async function snapshotThemesForProfile(service: ThemeService | null): Promise<ThemeDocumentRecord[]> {
+  if (!service) return [];
+  return service.snapshotThemes();
+}
+
+/** Replace all custom themes with the profile set, with Dutch limit messages. */
+export async function restoreProfileThemes(
+  service: ThemeService | null,
+  entries: ThemeDocumentRecord[],
+): Promise<ProfileThemeRestore> {
+  if (!service) {
+    throw new ThemeManagementError(
+      'SERVICE_UNAVAILABLE',
+      'Themabeheer is nu niet beschikbaar. Er is niets gewijzigd.',
+    );
+  }
+  try {
+    const result = await service.replaceThemes(entries);
+    return { count: result.count, commit: result.swap.commit, rollback: result.swap.rollback };
+  } catch (err) {
+    if (err instanceof ThemeServiceError) {
+      switch (err.code) {
+        case 'SERVICE_STOPPED':
+          throw new ThemeManagementError(
+            'SERVICE_UNAVAILABLE',
+            'Themabeheer is nu niet beschikbaar. Er is niets gewijzigd.',
+          );
+        case 'TOO_MANY_THEMES':
+          throw new ThemeManagementError(
+            'THEME_LIMIT',
+            `Het profiel bevat te veel eigen thema's: maximaal ${MAX_THEMES} eigen thema's kunnen worden teruggezet. Er is niets gewijzigd.`,
+          );
+        case 'TOTAL_TOO_LARGE':
+          throw new ThemeManagementError(
+            'THEME_LIMIT',
+            `De thema's in dit profiel zijn samen te groot: maximaal ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} inclusief back-ups. Er is niets gewijzigd.`,
+          );
+        case 'THEME_TOO_LARGE': {
+          const name = err.details?.themeName ?? 'een thema';
+          throw new ThemeManagementError(
+            'THEME_LIMIT',
+            `Het thema "${name}" in dit profiel is te groot. Maximaal ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per themabestand. Er is niets gewijzigd.`,
+          );
+        }
+        default:
+          break;
+      }
+    }
+    throw new ThemeManagementError(
+      'THEME_IO',
+      "De thema's uit dit profiel konden niet worden teruggezet. Er is niets gewijzigd.",
+    );
+  }
+}
+
 const importMessages: Record<string, string> = {
-  FILE_TOO_LARGE: 'Het themabestand is te groot. Maximaal 64 KB per bestand.',
+  FILE_TOO_LARGE: `Het themabestand is te groot. Maximaal ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per bestand.`,
   INVALID_JSON: 'Het themabestand is geen geldige JSON.',
   UNSUPPORTED_VERSION:
     'Deze themaversie wordt niet ondersteund. Gebruik een versie 1 .sbtheme-bestand.',
@@ -88,12 +248,12 @@ function translateImportError(err: unknown): ThemeManagementError {
       case 'TOO_MANY_THEMES':
         return new ThemeManagementError(
           'THEME_IO',
-          "De themalimiet is bereikt: je kunt maximaal 200 eigen thema's bewaren.",
+          `De themalimiet is bereikt: je kunt maximaal ${MAX_THEMES} eigen thema's bewaren.`,
         );
       case 'TOTAL_TOO_LARGE':
         return new ThemeManagementError(
           'THEME_IO',
-          "De thema-opslag is vol: eigen thema's mogen samen maximaal 5 MB gebruiken, inclusief back-ups.",
+          `De thema-opslag is vol: eigen thema's mogen samen maximaal ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} gebruiken, inclusief back-ups.`,
         );
       case 'THEME_IO':
         return new ThemeManagementError(

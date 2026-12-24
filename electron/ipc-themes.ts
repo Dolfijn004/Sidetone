@@ -40,7 +40,7 @@ import {
   resolveThemeInfo,
 } from './theme-selection.js';
 import { createThemeManager } from './theme-management.js';
-import { createActionQueue, type ThemeService } from './theme-service.js';
+import { createActionQueue, type ActionQueue, type ThemeService } from './theme-service.js';
 
 export type ThemeIpcDeps = {
   service: ThemeService | null;
@@ -50,6 +50,8 @@ export type ThemeIpcDeps = {
   log(message: string): void;
   /** The window that owns the theme import and export dialogs. */
   getWin: () => BrowserWindow | null;
+  /** Shared queue with profile restores, so theme edits and restores cannot interleave. */
+  enqueue?: ActionQueue;
 };
 
 function canonicalAccent(value: string | undefined): string {
@@ -91,7 +93,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   // Theme selection, accent edits and management share one queue so a card
   // click cannot overwrite the selection while an accent copy is saved or a
   // theme is deleted.
-  const themeQueue = createActionQueue();
+  const themeQueue = deps.enqueue ?? createActionQueue();
   const manager = createThemeManager({
     service: deps.service,
     getLibrary: deps.getLibrary,
