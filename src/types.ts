@@ -1,5 +1,13 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
 import type {
+  ThemeCssDeleteRequest,
+  ThemeCssDeleteResult,
+  ThemeCssList,
+  ThemeCssRenameRequest,
+  ThemeCssSaveRequest,
+  ThemeCssSnippet,
+} from './shared/theme-css.js';
+import type {
   ThemeAccentInfo,
   ThemeDeleteResult,
   ThemeEditorInfo,
@@ -367,6 +375,16 @@ export interface Api {
   getThemeEditor(themeId: string): Promise<ThemeEditorInfo>;
   /** Saves editor changes through the theme service and makes the result active. */
   saveThemeEditor(request: ThemeEditorSaveRequest): Promise<ThemeEditorSaveResult>;
+  /** Custom CSS snippets for one theme (built-in or custom). */
+  listThemeCss(themeId: string): Promise<ThemeCssList>;
+  /** Loads and validates one snippet; invalid CSS is rejected with an English error. */
+  loadThemeCss(themeId: string, file: string): Promise<ThemeCssSnippet>;
+  /** Saves an existing snippet in place, or creates a new named snippet when file is omitted. */
+  saveThemeCss(request: ThemeCssSaveRequest): Promise<ThemeCssSnippet>;
+  /** Renames a snippet and updates its metadata and file name. */
+  renameThemeCss(request: ThemeCssRenameRequest): Promise<ThemeCssSnippet>;
+  /** Deletes one loose .css snippet file. */
+  deleteThemeCss(request: ThemeCssDeleteRequest): Promise<ThemeCssDeleteResult>;
   /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;

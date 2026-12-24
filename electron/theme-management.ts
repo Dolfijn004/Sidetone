@@ -77,6 +77,8 @@ export type ThemeManagerDeps = {
   log(message: string): void;
   /** Shared queue with theme selection and accent edits, when available. */
   enqueue?: ActionQueue;
+  /** Remove loose .css snippets that belong to a deleted custom theme. */
+  deleteThemeCss?: (themeId: string) => Promise<unknown>;
 };
 
 export type ThemeManager = {
@@ -495,6 +497,13 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
         throw new ThemeManagementError('THEME_NOT_FOUND', 'This theme no longer exists.');
       }
       if (fellBack) deps.setWindowTheme(DEFAULT_THEME_ID);
+      if (deps.deleteThemeCss) {
+        try {
+          await deps.deleteThemeCss(id);
+        } catch (err) {
+          deps.log(`[theme] could not remove custom CSS snippets for ${id}: ${err instanceof Error ? err.message : String(err)}`);
+        }
+      }
       const activeId = library.settings.themeId;
       const active = activeThemePayload(service, activeId, deps.log);
       deps.log(`[theme] removed custom theme "${existing.name}" (${id})`);

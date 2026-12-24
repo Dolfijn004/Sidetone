@@ -26,6 +26,7 @@ import {
   type ThemeDocumentV1,
 } from '../src/shared/theme-format.js';
 import { COLOR_TOKENS, THEMES, resolveThemeId, type ThemeExportResult } from '../src/shared/themes.js';
+import { parseThemeCssFile } from '../src/shared/theme-css.js';
 
 export type ThemeInfo = {
   id: string;
@@ -673,6 +674,32 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           }
         }
       }
+      // Loose custom CSS files are linked to the theme id in their metadata
+      // header. Remove them with the theme so no snippet is left behind for a
+      // later theme that happens to get the same id.
+      try {
+        const entries = await fsp.readdir(dir, { withFileTypes: true });
+        let removedCss = 0;
+        for (const entry of entries) {
+          if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.css')) continue;
+          const target = path.join(dir, entry.name);
+          try {
+            const parsed = parseThemeCssFile(await fsp.readFile(target, 'utf8'));
+            if (parsed?.themeId !== cleanId) continue;
+            await fsp.rm(target, { force: true });
+            removedCss += 1;
+          } catch (err) {
+            log(`[theme] could not remove custom CSS "${entry.name}" for ${cleanId}: ${errorMessage(err)}`);
+          }
+        }
+        if (removedCss > 0) {
+          log(`[theme] removed ${removedCss} custom CSS snippet${removedCss === 1 ? '' : 's'} for ${cleanId}`);
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+          log(`[theme] could not clean custom CSS for ${cleanId}: ${errorMessage(err)}`);
+        }
+      }
       records.delete(cleanId);
       if (existing || removed) {
         log(`[theme] deleted ${cleanId}`);
@@ -739,6 +766,26 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         await fsp.mkdir(stage, { recursive: true });
         for (const item of prepared) {
           await fsp.writeFile(path.join(stage, `${item.id}.${THEME_EXTENSION}`), item.data);
+        }
+        // Custom CSS snippets are separate .css files tied to theme ids. Keep
+        // snippets for built-in themes and for custom themes in the restored
+        // profile; drop snippets of custom themes the profile removes.
+        if (await exists(dir)) {
+          const entries = await fsp.readdir(dir, { withFileTypes: true });
+          for (const entry of entries) {
+            if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.css')) continue;
+            const source = path.join(dir, entry.name);
+            const parsed = parseThemeCssFile(await fsp.readFile(source, 'utf8'));
+            if (
+              parsed &&
+              resolveThemeId(parsed.themeId) === null &&
+              !seen.has(parsed.themeId)
+            ) {
+              log(`[theme] removed custom CSS "${entry.name}" for theme not in profile (${parsed.themeId})`);
+              continue;
+            }
+            await fsp.copyFile(source, path.join(stage, entry.name));
+          }
         }
       } catch (err) {
         await fsp.rm(stage, { recursive: true, force: true }).catch(() => undefined);

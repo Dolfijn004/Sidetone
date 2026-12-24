@@ -6,6 +6,7 @@ import { cleanIpcError, formatBytes } from './renderer-link.js';
 import { effectiveSettings, refreshControls, refreshDevices, resetRoutingTransient } from './renderer-routing.js';
 import { setSelecting } from './renderer-selection.js';
 import { initThemeUi } from './renderer-theme.js';
+import { ensureThemeCssReadyForLeave, isThemeCssBusy } from './renderer-theme-css.js';
 import type { BackupInfo, LibraryImportTarget, ProfileRestoreResult, Settings } from './types.js';
 
 // ---------------------------------------------------------- library sharing
@@ -459,6 +460,14 @@ export async function runProfileRestore(): Promise<void> {
   profileStatusEl.textContent = 'Restoring…';
   try {
     await settleSaves();
+    if (isThemeCssBusy()) {
+      profileStatusEl.textContent = 'Wait for the custom CSS action to finish, then restore again.';
+      return;
+    }
+    if (!(await ensureThemeCssReadyForLeave())) {
+      profileStatusEl.textContent = 'Restore cancelled.';
+      return;
+    }
     saveState.savesSuspended = true;
     await engine.stopAll();
     const result = await window.api.restoreProfile(info.path);
@@ -493,6 +502,14 @@ export async function runBackupRestore(info: BackupInfo): Promise<void> {
   });
   try {
     await settleSaves();
+    if (isThemeCssBusy()) {
+      backupStatusEl.textContent = 'Wait for the custom CSS action to finish, then restore again.';
+      return;
+    }
+    if (!(await ensureThemeCssReadyForLeave())) {
+      backupStatusEl.textContent = 'Restore cancelled.';
+      return;
+    }
     saveState.savesSuspended = true;
     await engine.stopAll();
     const result = await window.api.restoreBackup(info.path);

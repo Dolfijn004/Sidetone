@@ -456,7 +456,7 @@
           <header class="pageHead">
             <div class="pageHeadCopy">
               <h2 id="themesPanelTitle">Themes</h2>
-              <p>Choose, edit, import, export and delete themes.</p>
+              <p>Choose, edit, import, export and delete themes, and add colour-only custom CSS.</p>
             </div>
             <div class="pageActions">
               <button id="btnThemesPanelClose" class="iconBtn themePanelClose" type="button" title="Close themes" aria-label="Close themes">✕</button>
@@ -480,6 +480,31 @@
                   <button id="btnThemeDelete" class="btn danger small" type="button" title="Choose a theme first." disabled>🗑 Delete theme</button>
                 </div>
                 <span id="themeManageStatus" class="hint" aria-live="polite"></span>
+              </div>
+            </section>
+            <section class="card themePanelCss" aria-labelledby="themeCssTitle">
+              <div class="cardHead">
+                <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3 id="themeCssTitle">Custom CSS</h3></div>
+                <span id="themeCssFor" class="hint themeCssFor"></span>
+              </div>
+              <div class="themeCss">
+                <div class="themeCssPickerRow">
+                  <label class="accentLabel" for="themeCssSnippet">Snippet</label>
+                  <select id="themeCssSnippet" class="edSelect themeCssSnippet" aria-label="Custom CSS snippet"></select>
+                </div>
+                <label class="srOnly" for="themeCssText">Custom CSS</label>
+                <textarea id="themeCssText" class="themeCssText" rows="3" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint"></textarea>
+                <div class="themeCssActions">
+                  <button id="btnThemeCssSave" class="btn primary small" type="button">Save</button>
+                  <button id="btnThemeCssSaveAs" class="btn ghost small" type="button">Save as</button>
+                  <button id="btnThemeCssRename" class="btn ghost small" type="button" disabled>Rename</button>
+                  <button id="btnThemeCssDelete" class="btn danger small" type="button" disabled>Delete</button>
+                </div>
+                <div class="themeCssFoot">
+                  <span id="themeCssHint" class="hint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Up to 64 KB per snippet.</span>
+                  <span id="themeCssDirty" class="hint themeCssDirty" hidden></span>
+                </div>
+                <span id="themeCssStatus" class="hint themeCssStatus" role="status" aria-live="polite"></span>
               </div>
             </section>
           </div>
@@ -777,10 +802,42 @@
       </div>
     </dialog>
 
+    <dialog id="themeCssUnsavedDialog" class="themeDeleteDialog themeCssUnsavedDialog" aria-labelledby="themeCssUnsavedTitle">
+      <h2 id="themeCssUnsavedTitle">Unsaved custom CSS</h2>
+      <p id="themeCssUnsavedText"></p>
+      <div class="themeDeleteActions themeCssUnsavedActions">
+        <button id="btnThemeCssUnsavedCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="btnThemeCssUnsavedDiscard" class="btn danger" type="button">Discard</button>
+        <button id="btnThemeCssUnsavedSave" class="btn primary" type="button">Save</button>
+      </div>
+    </dialog>
+
+    <dialog id="themeCssNameDialog" class="themeDeleteDialog themeCssNameDialog" aria-labelledby="themeCssNameTitle">
+      <h2 id="themeCssNameTitle">Save snippet</h2>
+      <p id="themeCssNameText"></p>
+      <label class="accentLabel" for="themeCssNameInput">Snippet name</label>
+      <input id="themeCssNameInput" class="edInput" type="text" maxlength="60" autocomplete="off" spellcheck="false" />
+      <p id="themeCssNameError" class="themeDeleteWarning" role="alert" hidden></p>
+      <div class="themeDeleteActions">
+        <button id="btnThemeCssNameCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="btnThemeCssNameConfirm" class="btn primary" type="button">Save snippet</button>
+      </div>
+    </dialog>
+
+    <dialog id="themeCssDeleteDialog" class="themeDeleteDialog themeCssDeleteDialog" aria-labelledby="themeCssDeleteTitle">
+      <h2 id="themeCssDeleteTitle">Delete snippet?</h2>
+      <p id="themeCssDeleteText"></p>
+      <div class="themeDeleteActions">
+        <button id="btnThemeCssDeleteCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="btnThemeCssDeleteConfirm" class="btn danger" type="button">Delete snippet</button>
+      </div>
+    </dialog>
+
     <dialog id="themeDeleteDialog" class="themeDeleteDialog" aria-labelledby="themeDeleteTitle">
       <h2 id="themeDeleteTitle">Delete theme?</h2>
       <p id="themeDeleteText"></p>
       <p id="themeDeleteWarning" class="themeDeleteWarning" hidden></p>
+      <p id="themeDeleteCssWarning" class="themeDeleteWarning" hidden></p>
       <div class="themeDeleteActions">
         <button id="btnThemeDeleteCancel" class="btn ghost" type="button">Cancel</button>
         <button id="btnThemeDeleteConfirm" class="btn danger" type="button">Delete theme</button>

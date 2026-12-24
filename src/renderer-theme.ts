@@ -22,6 +22,15 @@ import {
   isThemeEditorOpen,
   renderThemeEditorButton,
 } from './renderer-theme-editor.js';
+import {
+  ensureThemeCssReadyForLeave,
+  initThemeCss,
+  isThemeCssBusy,
+  isThemeCssDirty,
+  renderThemeCssPanel,
+  syncThemeCssForTheme,
+  themeCssDeleteWarning,
+} from './renderer-theme-css.js';
 
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
 const THEME_CARD_HOST_IDS = ['themeChoices', 'themePanelChoices'] as const;
@@ -276,9 +285,17 @@ function applyThemeResult(payload: unknown): void {
 }
 
 async function saveAccent(requested: string): Promise<void> {
-  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen()) return;
+  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   if (typeof window.api?.setThemeAccent !== 'function') {
     toast('Could not save accent: accent controls are not available.', true);
+    return;
+  }
+  if (isThemeCssDirty() && !(await ensureThemeCssReadyForLeave())) {
+    drawAccentUi();
+    return;
+  }
+  if (isThemeCssBusy()) {
+    drawAccentUi();
     return;
   }
   accentBusy = true;
@@ -288,6 +305,7 @@ async function saveAccent(requested: string): Promise<void> {
     applyThemeResult(payload);
     await renderThemeChoices(true);
     const info = await refreshAccentUi();
+    await syncThemeCssForTheme();
     toast(`Accent saved in ${info?.themeName ?? 'the theme copy'}.`);
   } catch (err) {
     accentBusy = false;
@@ -300,7 +318,7 @@ async function saveAccent(requested: string): Promise<void> {
 }
 
 async function resetAccent(): Promise<void> {
-  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen()) return;
+  if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   if (typeof window.api?.resetThemeAccent !== 'function') {
     toast('Could not restore original accent: accent controls are not available.', true);
     return;
@@ -344,11 +362,19 @@ function wireAccentUi(): void {
 }
 
 async function chooseTheme(id: string, sourceHost?: HTMLElement): Promise<void> {
-  if (isThemeManagementBusy() || isThemeEditorOpen()) return;
+  if (isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
   if (currentThemeId() === id && currentDomThemeId() === id) {
     focusThemeChoice(id, sourceHost);
+    return;
+  }
+  if (isThemeCssDirty() && !(await ensureThemeCssReadyForLeave())) {
+    focusThemeChoice(currentThemeId(), sourceHost);
+    return;
+  }
+  if (isThemeCssBusy()) {
+    focusThemeChoice(currentThemeId(), sourceHost);
     return;
   }
   const generation = ++chooseGeneration;
@@ -368,6 +394,7 @@ async function chooseTheme(id: string, sourceHost?: HTMLElement): Promise<void> 
     toast(`Theme set to ${name}.`);
     await renderThemeChoices(true);
     await refreshAccentUi();
+    if (generation === chooseGeneration) await syncThemeCssForTheme(applied, { reload: true });
     focusThemeChoice(applied, sourceHost);
   } catch (err) {
     if (generation !== chooseGeneration) return;
@@ -457,20 +484,37 @@ export async function initThemeUi(reload = true): Promise<void> {
     revealActiveThemeCard();
     const selected = themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null;
     renderThemeManagement(selected);
+    renderThemeCssPanel();
   };
+  initThemeCss({
+    getActiveTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
+    hasTheme: (id) => themeSummaries.some((theme) => theme.id === id),
+  });
   initThemeManagement({
     getSelectedTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
     getThemes: () => themeSummaries,
     isThemeActive: (id) => currentThemeId() === id,
     applyPayload: (payload) => applyThemeResult(payload),
+    needsCssBeforeDelete: (theme) =>
+      theme.id === currentThemeId() && (isThemeCssDirty() || isThemeCssBusy()),
+    beforeDelete: async (theme) => {
+      if (theme.id !== currentThemeId()) return true;
+      if (isThemeCssBusy()) {
+        toast('Wait for the custom CSS action to finish, then delete the theme.', true);
+        return false;
+      }
+      return ensureThemeCssReadyForLeave();
+    },
+    deleteCssWarning: (theme) => themeCssDeleteWarning(theme.id, currentThemeId()),
     refresh: async () => {
       await renderThemeChoices(true);
       await refreshAccentUi();
+      await syncThemeCssForTheme();
     },
   });
   initThemeEditor({
     getActiveTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
-    isBusy: () => accentBusy,
+    isBusy: () => accentBusy || isThemeCssBusy(),
     captureActiveTheme: () => ({
       id: currentDomThemeId() ?? state.lib.settings.themeId,
       css: document.getElementById(THEME_STYLE_ID)?.textContent ?? '',
@@ -487,13 +531,20 @@ export async function initThemeUi(reload = true): Promise<void> {
       await refreshAccentUi();
     },
     applyPayload: (payload) => applyThemeResult(payload),
+    beforeSave: async () => {
+      const active = themeSummaries.find((theme) => theme.id === currentThemeId());
+      if (active?.source === 'user') return true;
+      return ensureThemeCssReadyForLeave();
+    },
     refresh: async () => {
       await renderThemeChoices(true);
       await refreshAccentUi();
+      await syncThemeCssForTheme();
     },
     focusThemeList: (id) => focusThemeChoice(id),
   });
   await applyTheme(state.lib.settings.themeId);
   await renderThemeChoices(reload);
   await refreshAccentUi();
+  await syncThemeCssForTheme(undefined, { reload });
 }

@@ -18,6 +18,12 @@ export type ThemeManageHost = {
   applyPayload(payload: unknown): void;
   /** Reload cards and accent controls after a change in main. */
   refresh(): Promise<void>;
+  /** True when deleting this theme must first ask about active custom CSS. */
+  needsCssBeforeDelete?(theme: ThemeSummary): boolean;
+  /** Optional guard that lets custom CSS save or discard before deleting a theme. */
+  beforeDelete?(theme: ThemeSummary): Promise<boolean>;
+  /** Optional extra warning for the delete dialog, such as custom CSS cleanup. */
+  deleteCssWarning?(theme: ThemeSummary): string | null;
 };
 
 let host: ThemeManageHost | null = null;
@@ -77,7 +83,18 @@ export function closeThemesPanel(): boolean {
   if (state.view !== 'themes') return false;
   const editorDialog = $<HTMLDialogElement>('themeEditorDialog');
   const deleteDialog = $<HTMLDialogElement>('themeDeleteDialog');
-  if (editorDialog?.open || deleteDialog?.open) return false;
+  const cssUnsavedDialog = $<HTMLDialogElement>('themeCssUnsavedDialog');
+  const cssNameDialog = $<HTMLDialogElement>('themeCssNameDialog');
+  const cssDeleteDialog = $<HTMLDialogElement>('themeCssDeleteDialog');
+  if (
+    editorDialog?.open ||
+    deleteDialog?.open ||
+    cssUnsavedDialog?.open ||
+    cssNameDialog?.open ||
+    cssDeleteDialog?.open
+  ) {
+    return false;
+  }
   const targetView = panelReturnView;
   const targetFocus = panelReturnFocus;
   setView(targetView);
@@ -215,6 +232,12 @@ function openDeleteDialog(theme: ThemeSummary): void {
       ? 'This theme is currently active. After deleting it, Sidetone switches back to Dark.'
       : '';
   }
+  const cssWarning = $<HTMLElement>('themeDeleteCssWarning');
+  if (cssWarning) {
+    const note = host?.deleteCssWarning?.(theme) ?? '';
+    cssWarning.hidden = !note;
+    cssWarning.textContent = note;
+  }
   renderThemeManagement();
   dialog.showModal();
   $<HTMLButtonElement>('btnThemeDeleteCancel')?.focus();
@@ -290,7 +313,19 @@ export function requestDeleteTheme(theme: ThemeSummary | null): void {
     toast('Built-in themes cannot be deleted.', true);
     return;
   }
-  openDeleteDialog(theme);
+  const beforeDelete = host?.beforeDelete;
+  if (!beforeDelete || host?.needsCssBeforeDelete?.(theme) !== true) {
+    openDeleteDialog(theme);
+    return;
+  }
+  void beforeDelete(theme)
+    .then((allowed) => {
+      if (!allowed) return;
+      const current = host?.getThemes().find((entry) => entry.id === theme.id);
+      if (!current) return;
+      openDeleteDialog(current);
+    })
+    .catch(() => undefined);
 }
 
 async function confirmDelete(): Promise<void> {

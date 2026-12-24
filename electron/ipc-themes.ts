@@ -8,6 +8,14 @@ import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import * as path from 'node:path';
 import type { Library } from '../src/shared/helpers.js';
 import { THEME_EXTENSION } from '../src/shared/theme-format.js';
+import type {
+  ThemeCssDeleteRequest,
+  ThemeCssDeleteResult,
+  ThemeCssList,
+  ThemeCssRenameRequest,
+  ThemeCssSaveRequest,
+  ThemeCssSnippet,
+} from '../src/shared/theme-css.js';
 import {
   themePayloadFor,
   type ThemeAccentInfo,
@@ -40,6 +48,7 @@ import {
   resolveThemeInfo,
 } from './theme-selection.js';
 import { createThemeManager } from './theme-management.js';
+import { createThemeCssStore } from './theme-css.js';
 import { createActionQueue, type ActionQueue, type ThemeService } from './theme-service.js';
 
 export type ThemeIpcDeps = {
@@ -52,6 +61,8 @@ export type ThemeIpcDeps = {
   getWin: () => BrowserWindow | null;
   /** Shared queue with profile restores, so theme edits and restores cannot interleave. */
   enqueue?: ActionQueue;
+  /** Folder that holds themes and loose custom CSS snippets. */
+  userData?: string;
 };
 
 function canonicalAccent(value: string | undefined): string {
@@ -94,6 +105,10 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   // click cannot overwrite the selection while an accent copy is saved or a
   // theme is deleted.
   const themeQueue = deps.enqueue ?? createActionQueue();
+  const cssStore = createThemeCssStore({
+    userData: deps.userData ?? app.getPath('userData'),
+    log: deps.log,
+  });
   const manager = createThemeManager({
     service: deps.service,
     getLibrary: deps.getLibrary,
@@ -101,6 +116,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     setWindowTheme: deps.setWindowTheme,
     log: deps.log,
     enqueue: themeQueue,
+    deleteThemeCss: (themeId) => cssStore.deleteForTheme(themeId),
   });
   const currentPayload = (): ThemePayload =>
     activeThemePayload(deps.service, deps.getLibrary().settings.themeId, deps.log);
@@ -170,6 +186,26 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   );
   ipcMain.handle('themes:saveEditor', (_event, requested: unknown) =>
     manager.saveThemeEditor(requested),
+  );
+
+  ipcMain.handle('themes:cssList', (_event, themeId: unknown): Promise<ThemeCssList> =>
+    themeQueue(() => cssStore.list(themeId)),
+  );
+  ipcMain.handle(
+    'themes:cssLoad',
+    (_event, themeId: unknown, file: unknown): Promise<ThemeCssSnippet> =>
+      themeQueue(() => cssStore.load(themeId, file)),
+  );
+  ipcMain.handle('themes:cssSave', (_event, request: unknown): Promise<ThemeCssSnippet> =>
+    themeQueue(() => cssStore.save(request as ThemeCssSaveRequest)),
+  );
+  ipcMain.handle('themes:cssRename', (_event, request: unknown): Promise<ThemeCssSnippet> =>
+    themeQueue(() => cssStore.rename(request as ThemeCssRenameRequest)),
+  );
+  ipcMain.handle(
+    'themes:cssDelete',
+    (_event, request: unknown): Promise<ThemeCssDeleteResult> =>
+      themeQueue(() => cssStore.remove(request as ThemeCssDeleteRequest)),
   );
 
   ipcMain.handle('themes:setActive', (_event, requested: unknown): Promise<ThemePayload> =>

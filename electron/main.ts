@@ -763,6 +763,7 @@ function registerIpc(): void {
     log,
     getWin,
     enqueue: themeQueue,
+    userData: app.getPath('userData'),
   });
   registerTtsIpc({ trackChild, persist });
   registerLinkIpc({ trackChild, killTree, persist });

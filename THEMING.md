@@ -26,7 +26,10 @@ rollback on cancel. Step 10 moves full theme management into a dedicated
 list, target picker, import, export, delete and `Edit theme` with the editor.
 Settings → Appearance keeps a compact quick theme choice and a `Manage themes`
 button that opens the panel. Both lists draw the same cards from one state and
-one renderer. Pad colours come in a later step.
+one renderer. Step 11 adds a Custom CSS block to the Themes panel: colour-only
+snippets stored as loose `<name>.css` files in `userData/themes`, tied to one
+theme, with English validation errors, an unsaved-changes prompt and cleanup
+when a snippet or custom theme is deleted. Pad colours come in a later step.
 
 ## Fixed token rule
 
@@ -393,6 +396,11 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
 | `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, the 16 opaque core `values`, the dark/light `baseValues` and raw stored `overrides`. |
 | `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. |
+| `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names and the active file. |
+| `themes:cssLoad` | `loadThemeCss(themeId, file)` | Reads, validates and returns one snippet (`{ file, name, themeId, css }`). Invalid CSS is rejected with an English message. |
+| `themes:cssSave` | `saveThemeCss(request)` | Validates and atomically writes an existing snippet (keeping its stored name) or a new `<name>.css` snippet; returns `{ file, name, themeId, css }`. |
+| `themes:cssRename` | `renameThemeCss(request)` | Changes a snippet's display name, writes the new `<slug>.css` file and removes the old one. |
+| `themes:cssDelete` | `deleteThemeCss(request)` | Removes one snippet file and returns `{ deletedFile, activeFile }`. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
 
 The theme service starts before `loadLibrary()`, so loaded custom ids stay valid
@@ -549,8 +557,13 @@ file. Its `accentFrom` still points at the removed source, so the existing
 reset route restores the stored original accent on the copy. A non-active
 custom delete does not touch `settings`. The service removes the backup and
 folder entry before the primary `.sbtheme` file, so a failed cleanup leaves a
-loadable theme. The export default file name also avoids Windows reserved
-device names such as `CON`.
+loadable theme. Deleting a custom theme also removes its loose custom CSS
+snippets, both in `ThemeService.deleteTheme` and through the optional
+`deleteThemeCss` callback in the manager; snippets of built-in and other themes
+stay. The delete dialog warns that the theme's custom CSS snippets are deleted
+too, and deleting the active theme while its snippet has unsaved edits first
+asks Save / Discard / Cancel. The export default file name also avoids Windows
+reserved device names such as `CON`.
 - **Messages:** the Themes panel controls, Appearance quick choice, confirmation
   dialog, status line and error messages are English; existing labels from
   earlier steps stay as they were.
@@ -623,6 +636,74 @@ save rules in `electron/theme-management.ts`, and the dialog logic in
 `tests/theme-editor-management.test.mjs`, `tests/theme-editor-ui.test.mjs` and
 `tests/theme-ipc.test.mjs` cover the editor.
 
+## Custom CSS (Step 11)
+
+The Themes panel has a **Custom CSS** card below the management card. It shows
+the target theme (`For Dark`), a snippet dropdown, a textarea, the buttons
+`Save`, `Save as`, `Rename` and `Delete`, a hint, an `Unsaved changes.` marker
+and a status line. All controls and messages are English. The shared rules live
+in `src/shared/theme-css.ts`, the main-process file store in
+`electron/theme-css.ts`, the IPC handlers in `electron/ipc-themes.ts` and the
+panel controller in `src/renderer-theme-css.ts`.
+
+- **Files and names:** each snippet is one loose `<name>.css` file directly in
+  `userData/themes`, next to the `.sbtheme` files and never inside them. The
+  first line is a metadata comment
+  `/* sidetone-snippet {"name":"Neon","theme":"dark"} */`; the display name
+  and theme link stay in that header, so editing the CSS or renaming the file
+  in Explorer keeps the snippet name. A file renamed outside Sidetone is also
+  found again on the next Save while the app stays open. Snippet names are
+  plain single-line text of at most 60 characters; file names use a safe
+  lowercase slug (Windows reserved device names get a `-css` suffix), and only
+  bare `.css` names inside the themes folder are accepted. At most 20 snippets
+  per theme, and at most 64 KB of CSS per snippet, are allowed. Writes go to a
+  temporary file, flush with `sync()` and rename over the target. A failed
+  validation or write leaves the existing file untouched.
+- **Colour-only CSS:** the validator accepts only `:root { --token: value; }`
+  blocks and `/* ... */` comments. Tokens must be one of the 71 Sidetone colour
+  tokens. Values must be a hex colour, a CSS colour function (`rgb()`, `hsl()`,
+  `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, `color-mix()`,
+  `light-dark()`), a named colour, or `var()` that references another colour
+  token with an optional colour fallback. Other selectors, at-rules (`@import`),
+  `url()`, `content`, `expression()`, `!important`, quotes, backslashes, extra
+  properties, `//` comments and blocks are rejected with an English
+  explanation, both when saving and when loading from disk. Line endings are
+  normalized to LF so a CRLF file does not appear dirty after loading.
+- **Applying CSS:** the renderer validates the CSS again and writes it into a
+  separate `<style id="sidetone-theme-custom-css">` layer after the token layer
+  (`sidetone-theme-tokens`), so it applies on top of the active theme without a
+  restart. Built-in themes can have snippets without changing the theme file or
+  its tokens. The layer is cleared when the snippet is deleted or the snippet
+  has no usable CSS, and it is replaced when the theme switches or another
+  snippet loads. A failed load shows the English error, keeps the working CSS
+  and textarea draft, disables editing for the broken snippet and still allows
+  `Delete`.
+- **Unsaved safety:** the textarea is dirty when its text differs from the
+  saved snippet (or from empty for a new draft). Loading another snippet,
+  switching themes, saving an accent that creates a theme copy, saving a
+  built-in theme edit and restoring a profile or backup first ask
+  `Save` / `Discard` / `Cancel` when custom CSS is dirty. Save runs the normal
+  Save flow (including the name dialog for a new draft); a validation error
+  keeps the draft and the existing snippet. While a CSS save, load, rename or
+  delete is in flight, theme cards, accent controls, the editor and other CSS
+  controls wait, and each operation checks that the active theme is still the
+  same before it applies CSS or updates the panel. Rename keeps unsaved
+  textarea edits and only changes the name, file and saved baseline. Delete
+  asks for confirmation first, removes the file and loads the next sorted
+  snippet or clears the layer. The panel stays open with Escape while any CSS
+dialog is open.
+- **Profile restores:** `replaceThemes` copies snippets whose theme is built-in
+  or present in the restored profile and drops snippets of custom themes the
+  profile removes. Before a profile or backup restore starts, the renderer asks
+  the same Save / Discard / Cancel question when custom CSS is dirty.
+- **Tests:** `tests/theme-css.test.mjs`, `tests/theme-css-ui.test.mjs` and
+  `tests/theme-css-ipc.test.mjs` cover validation, metadata and file names,
+  externally renamed files, CRLF loading, limits, invalid save/load keeping the
+  existing snippet, unsaved Save/Discard/Cancel flows, busy-state theme
+  guards, deleting the active theme with unsaved CSS, applying/removing the CSS
+  layer on theme switches, deleting snippets and themes, and profile restore
+  preservation and pruning.
+
 ## Themes in profiles and automatic backups
 
 ### Step 7 plan
@@ -642,7 +723,9 @@ save rules in `electron/theme-management.ts`, and the dialog logic in
   Light and the valid themes in the profile. A missing or invalid active theme
   falls back to Dark.
 - `ThemeService.replaceThemes` stages the whole profile theme set in a
-  temporary folder, swaps it with the live `userData/themes` folder, and returns
+  temporary folder, keeps loose `.css` snippets for built-in themes and for
+  custom themes in the restored profile (snippets of removed custom themes are
+  pruned), swaps it with the live `userData/themes` folder, and returns
   a commit/rollback handle. The profile restore swaps themes and writes the
   library atomically: if the library write fails, the old theme folder and
   loaded list come back, the old library stays in place, and staged sounds and

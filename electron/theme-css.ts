@@ -1,0 +1,594 @@
+/**
+ * File store for colour-only custom CSS snippets in userData/themes/.
+ *
+ * Snippets are loose `<name>.css` files next to the `.sbtheme` files. Each
+ * file keeps its display name and theme link in a comment header, so editing
+ * the CSS or renaming the file later never changes the snippet name. The
+ * renderer only sees validated CSS and bare file names.
+ */
+import { randomUUID } from 'node:crypto';
+import * as fsp from 'node:fs/promises';
+import * as path from 'node:path';
+import {
+  MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPETS,
+  THEME_CSS_EXTENSION,
+  ThemeCssError,
+  isSnippetFileName,
+  normalizeThemeCssText,
+  parseThemeCssFile,
+  serializeThemeCssFile,
+  themeCssFileStem,
+  validateSnippetName,
+  validateThemeCss,
+  type ThemeCssDeleteResult,
+  type ThemeCssList,
+  type ThemeCssSnippet,
+  type ThemeCssSnippetSummary,
+} from '../src/shared/theme-css.js';
+import { resolveThemeId } from '../src/shared/themes.js';
+import { isUserThemeId } from '../src/shared/theme-format.js';
+import { createActionQueue } from './theme-service.js';
+
+export type ThemeCssStoreOptions = {
+  userData: string;
+  log?: (message: string) => void;
+  maxSnippets?: number;
+  maxBytes?: number;
+};
+
+export type ThemeCssStore = {
+  list(themeId: unknown): Promise<ThemeCssList>;
+  load(themeId: unknown, file: unknown): Promise<ThemeCssSnippet>;
+  save(request: unknown): Promise<ThemeCssSnippet>;
+  rename(request: unknown): Promise<ThemeCssSnippet>;
+  remove(request: unknown): Promise<ThemeCssDeleteResult>;
+  deleteForTheme(themeId: string): Promise<number>;
+};
+
+const META_READ_LIMIT = 4096;
+const MAX_STORED_OVERHEAD = 1024;
+
+function errorMessage(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
+}
+
+function cleanThemeId(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw) {
+    throw new ThemeCssError('INVALID_THEME_ID', 'This is not a valid theme.');
+  }
+  const builtIn = resolveThemeId(raw);
+  if (builtIn) return builtIn;
+  if (isUserThemeId(raw)) return raw;
+  throw new ThemeCssError('INVALID_THEME_ID', 'This is not a valid theme.');
+}
+
+function cleanFile(raw: unknown): string {
+  if (!isSnippetFileName(raw)) {
+    throw new ThemeCssError('INVALID_FILE', 'This is not a valid custom CSS file name.');
+  }
+  return raw;
+}
+
+/** Create a snippet store for one userData folder. */
+export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStore {
+  const userData = path.resolve(options.userData);
+  const dir = path.join(userData, 'themes');
+  const log = options.log ?? (() => undefined);
+  const maxSnippets = options.maxSnippets ?? MAX_THEME_CSS_SNIPPETS;
+  const maxBytes = options.maxBytes ?? MAX_THEME_CSS_BYTES;
+  const enqueue = createActionQueue();
+  /** Last known metadata per file, used if a file loses its header after an external edit. */
+  const known = new Map<string, { name: string; themeId: string }>();
+  /** Last loaded or saved snippet per theme, kept in memory for this process. */
+  const active = new Map<string, string>();
+
+  const exists = (target: string): Promise<boolean> =>
+    fsp.access(target).then(
+      () => true,
+      () => false,
+    );
+
+  const snippetPath = (file: string): string => {
+    const clean = cleanFile(file);
+    const resolved = path.resolve(dir, clean);
+    if (path.dirname(resolved) !== dir) {
+      throw new ThemeCssError('INVALID_FILE', 'This is not a valid custom CSS file name.');
+    }
+    return resolved;
+  };
+
+  async function readFirstChunk(filePath: string, size: number): Promise<string> {
+    const length = Math.min(size, META_READ_LIMIT);
+    if (length <= 0) return '';
+    const handle = await fsp.open(filePath, 'r');
+    try {
+      const buffer = Buffer.alloc(length);
+      const { bytesRead } = await handle.read(buffer, 0, length, 0);
+      return buffer.subarray(0, bytesRead).toString('utf8');
+    } finally {
+      await handle.close();
+    }
+  }
+
+  async function stageAndReplace(target: string, data: Buffer): Promise<void> {
+    const temp = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+      const handle = await fsp.open(temp, 'w');
+      try {
+        await handle.writeFile(data);
+        await handle.sync();
+      } finally {
+        await handle.close();
+      }
+      await fsp.rename(temp, target);
+    } catch (err) {
+      await fsp.rm(temp, { force: true }).catch(() => undefined);
+      throw err;
+    }
+  }
+
+  function remember(file: string, name: string, themeId: string): void {
+    known.set(file, { name, themeId });
+  }
+
+  type RawSnippet = { file: string; name: string; themeId: string; css: string };
+
+  async function readMeta(themeId: string, file: string): Promise<{ name: string; themeId: string; css: string | null }> {
+    const target = snippetPath(file);
+    let stat;
+    try {
+      stat = await fsp.stat(target);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new ThemeCssError('SNIPPET_NOT_FOUND', 'This custom CSS snippet no longer exists. Nothing was changed.');
+      }
+      throw new ThemeCssError('THEME_CSS_IO', `Could not read custom CSS snippet "${file}": ${errorMessage(err)}`);
+    }
+    if (!stat.isFile()) {
+      throw new ThemeCssError('INVALID_FILE', 'The custom CSS snippet path is not a file.');
+    }
+    const knownMeta = known.get(file);
+    const tooLarge = stat.size > maxBytes + MAX_STORED_OVERHEAD;
+    // Only read the header chunk when the file is huge; load() reports the size error later.
+    const text = tooLarge
+      ? await readFirstChunk(target, stat.size).catch(() => '')
+      : await fsp
+          .readFile(target, 'utf8')
+          .catch((err) => {
+            throw new ThemeCssError('THEME_CSS_IO', `Could not read custom CSS snippet "${file}": ${errorMessage(err)}`);
+          });
+    const parsed = parseThemeCssFile(text);
+    if (parsed) {
+      if (parsed.themeId !== themeId) {
+        // Keep the known metadata so another theme can still find its own file.
+        remember(file, parsed.name, parsed.themeId);
+        throw new ThemeCssError('INVALID_FILE', 'This custom CSS snippet belongs to another theme.');
+      }
+      remember(file, parsed.name, parsed.themeId);
+      return {
+        name: parsed.name,
+        themeId: parsed.themeId,
+        css: tooLarge ? null : parsed.css,
+      };
+    }
+    if (knownMeta) {
+      if (knownMeta.themeId !== themeId) {
+        throw new ThemeCssError('INVALID_FILE', 'This custom CSS snippet belongs to another theme.');
+      }
+      return {
+        name: knownMeta.name,
+        themeId: knownMeta.themeId,
+        css: tooLarge ? null : text,
+      };
+    }
+    throw new ThemeCssError(
+      'INVALID_FILE',
+      `The file "${file}" has no Sidetone custom CSS metadata and is not linked to a theme.`,
+    );
+  }
+
+  async function readSnippet(themeId: string, file: string): Promise<RawSnippet> {
+    const target = snippetPath(file);
+    let stat;
+    try {
+      stat = await fsp.stat(target);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        throw new ThemeCssError('SNIPPET_NOT_FOUND', 'This custom CSS snippet no longer exists. Nothing was changed.');
+      }
+      throw new ThemeCssError('THEME_CSS_IO', `Could not read custom CSS snippet "${file}": ${errorMessage(err)}`);
+    }
+    if (!stat.isFile()) {
+      throw new ThemeCssError('INVALID_FILE', 'The custom CSS snippet path is not a file.');
+    }
+    if (stat.size > maxBytes + MAX_STORED_OVERHEAD) {
+      throw new ThemeCssError(
+        'CSS_TOO_LARGE',
+        `Custom CSS snippet "${file}" is too large (${stat.size} bytes). The maximum is 64 KB per snippet.`,
+      );
+    }
+    let data: Buffer;
+    try {
+      data = await fsp.readFile(target);
+    } catch (err) {
+      throw new ThemeCssError('THEME_CSS_IO', `Could not read custom CSS snippet "${file}": ${errorMessage(err)}`);
+    }
+    if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
+      throw new ThemeCssError(
+        'CSS_TOO_LARGE',
+        `Custom CSS snippet "${file}" is too large (${data.byteLength} bytes). The maximum is 64 KB per snippet.`,
+      );
+    }
+    const text = data.toString('utf8');
+    const parsed = parseThemeCssFile(text);
+    const knownMeta = known.get(file);
+    let name: string;
+    let css: string;
+    if (parsed) {
+      remember(file, parsed.name, parsed.themeId);
+      if (parsed.themeId !== themeId) {
+        throw new ThemeCssError('INVALID_FILE', 'This custom CSS snippet belongs to another theme.');
+      }
+      name = parsed.name;
+      css = parsed.css;
+    } else if (knownMeta) {
+      if (knownMeta.themeId !== themeId) {
+        throw new ThemeCssError('INVALID_FILE', 'This custom CSS snippet belongs to another theme.');
+      }
+      name = knownMeta.name;
+      css = text;
+    } else {
+      throw new ThemeCssError(
+        'INVALID_FILE',
+        `The file "${file}" has no Sidetone custom CSS metadata and is not linked to a theme.`,
+      );
+    }
+    css = normalizeThemeCssText(css);
+    try {
+      validateThemeCss(css);
+    } catch (err) {
+      if (err instanceof ThemeCssError) {
+        throw new ThemeCssError(err.code, `Custom CSS snippet "${name}" cannot be loaded: ${err.message}`);
+      }
+      throw err;
+    }
+    return { file, name, themeId, css };
+  }
+
+  async function listSummaries(themeId: string): Promise<ThemeCssSnippetSummary[]> {
+    let entries;
+    try {
+      entries = await fsp.readdir(dir, { withFileTypes: true });
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw new ThemeCssError('THEME_CSS_IO', `Could not read the themes folder: ${errorMessage(err)}`);
+    }
+    const snippets: ThemeCssSnippetSummary[] = [];
+    for (const entry of entries) {
+      if (!entry.isFile() || !isSnippetFileName(entry.name)) continue;
+      const filePath = path.join(dir, entry.name);
+      let stat;
+      try {
+        stat = await fsp.stat(filePath);
+      } catch {
+        continue;
+      }
+      let parsed: ReturnType<typeof parseThemeCssFile> = null;
+      try {
+        const text = await readFirstChunk(filePath, stat.size);
+        parsed = parseThemeCssFile(text);
+      } catch {
+        parsed = null;
+      }
+      if (parsed) {
+        remember(entry.name, parsed.name, parsed.themeId);
+        if (parsed.themeId === themeId) {
+          snippets.push({ file: entry.name, name: parsed.name, themeId });
+        }
+        continue;
+      }
+      const knownMeta = known.get(entry.name);
+      if (knownMeta && knownMeta.themeId === themeId) {
+        snippets.push({ file: entry.name, name: knownMeta.name, themeId });
+      }
+    }
+    return snippets.sort(
+      (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.file.localeCompare(b.file),
+    );
+  }
+
+  function activeFrom(themeId: string, snippets: ThemeCssSnippetSummary[]): string | null {
+    const current = active.get(themeId);
+    if (current && snippets.some((snippet) => snippet.file === current)) return current;
+    return snippets[0]?.file ?? null;
+  }
+
+  /**
+   * A file renamed in Explorer keeps its metadata name. When a caller still
+   * holds the old file name, find the uniquely matching renamed snippet so a
+   * save, rename or delete continues to work without a theme reload.
+   */
+  async function resolveMovedFile(themeId: string, file: string): Promise<string> {
+    if (await exists(snippetPath(file))) return file;
+    const oldMeta = known.get(file);
+    if (!oldMeta || oldMeta.themeId !== themeId) return file;
+    const snippets = await listSummaries(themeId);
+    const wanted = oldMeta.name.trim().toLowerCase();
+    const matches = snippets.filter((snippet) => snippet.name.trim().toLowerCase() === wanted);
+    if (matches.length !== 1) return file;
+    const moved = matches[0];
+    known.delete(file);
+    remember(moved.file, moved.name, themeId);
+    if (active.get(themeId) === file) active.set(themeId, moved.file);
+    log(`[theme] custom CSS file "${file}" was moved outside Sidetone to "${moved.file}"`);
+    return moved.file;
+  }
+
+  async function uniqueTargetFile(name: string, currentFile?: string): Promise<string> {
+    const stem = themeCssFileStem(name);
+    let suffix = 1;
+    for (;;) {
+      const suffixText = suffix === 1 ? '' : `-${suffix}`;
+      const room = 100 - suffixText.length;
+      const candidate = `${stem.slice(0, room)}${suffixText}.${THEME_CSS_EXTENSION}`;
+      if (currentFile && candidate.toLowerCase() === currentFile.toLowerCase()) return currentFile;
+      if (candidate.toLowerCase() === currentFile?.toLowerCase()) return currentFile;
+      if (!(await exists(path.join(dir, candidate)))) return candidate;
+      suffix += 1;
+    }
+  }
+
+  function validateRequestObject(request: unknown): Record<string, unknown> {
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new ThemeCssError('INVALID_FILE', 'The custom CSS request is not valid. Nothing was changed.');
+    }
+    return request as Record<string, unknown>;
+  }
+
+  function list(themeIdRaw: unknown): Promise<ThemeCssList> {
+    return enqueue(async () => {
+      const themeId = cleanThemeId(themeIdRaw);
+      const snippets = await listSummaries(themeId);
+      return { themeId, snippets, activeFile: activeFrom(themeId, snippets) };
+    });
+  }
+
+  function load(themeIdRaw: unknown, fileRaw: unknown): Promise<ThemeCssSnippet> {
+    return enqueue(async () => {
+      const themeId = cleanThemeId(themeIdRaw);
+      const file = cleanFile(fileRaw);
+      const snippet = await readSnippet(themeId, file);
+      active.set(themeId, file);
+      log(`[theme] loaded custom CSS "${snippet.name}" for ${themeId} (${file})`);
+      return { file: snippet.file, name: snippet.name, themeId, css: snippet.css };
+    });
+  }
+
+  function save(requestRaw: unknown): Promise<ThemeCssSnippet> {
+    return enqueue(async () => {
+      const request = validateRequestObject(requestRaw);
+      const themeId = cleanThemeId(request.themeId);
+      let requestedFile =
+        request.file === undefined || request.file === null || request.file === ''
+          ? null
+          : cleanFile(request.file);
+
+      if (requestedFile) {
+        // Editing an existing snippet keeps its stored display name, even when
+        // the file name was changed outside Sidetone.
+        const cssInput = normalizeThemeCssText(validateThemeCss(request.css));
+        requestedFile = await resolveMovedFile(themeId, requestedFile);
+        const existing = await readMeta(themeId, requestedFile);
+        const data = Buffer.from(serializeThemeCssFile(existing.name, themeId, cssInput), 'utf8');
+        if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
+          throw new ThemeCssError(
+            'CSS_TOO_LARGE',
+            `Custom CSS is too large (${Buffer.byteLength(cssInput, 'utf8')} bytes). The maximum is 64 KB per snippet. The existing snippet was left unchanged.`,
+          );
+        }
+        const target = snippetPath(requestedFile);
+        try {
+          await fsp.mkdir(dir, { recursive: true });
+          await stageAndReplace(target, data);
+        } catch (err) {
+          throw new ThemeCssError(
+            'THEME_CSS_IO',
+            `Could not save custom CSS snippet "${existing.name}": ${errorMessage(err)}. The existing snippet was left unchanged.`,
+          );
+        }
+        remember(requestedFile, existing.name, themeId);
+        active.set(themeId, requestedFile);
+        log(`[theme] saved custom CSS "${existing.name}" for ${themeId} (${requestedFile})`);
+        return { file: requestedFile, name: existing.name, themeId, css: cssInput };
+      }
+
+      const name = validateSnippetName(request.name);
+      const cssInput = normalizeThemeCssText(validateThemeCss(request.css));
+      const existingSnippets = await listSummaries(themeId);
+      if (existingSnippets.some((snippet) => snippet.name.trim().toLowerCase() === name.toLowerCase())) {
+        throw new ThemeCssError(
+          'DUPLICATE_NAME',
+          `A custom CSS snippet named "${name}" already exists for this theme. Choose another name. Nothing was changed.`,
+        );
+      }
+      if (existingSnippets.length >= maxSnippets) {
+        throw new ThemeCssError(
+          'SNIPPET_LIMIT',
+          `Custom CSS snippet limit reached: a theme can have at most ${maxSnippets} snippets. Nothing was changed.`,
+        );
+      }
+      let file: string;
+      try {
+        await fsp.mkdir(dir, { recursive: true });
+        file = await uniqueTargetFile(name);
+      } catch (err) {
+        throw new ThemeCssError('THEME_CSS_IO', `Could not prepare the themes folder: ${errorMessage(err)}. Nothing was changed.`);
+      }
+      const data = Buffer.from(serializeThemeCssFile(name, themeId, cssInput), 'utf8');
+      if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
+        throw new ThemeCssError(
+          'CSS_TOO_LARGE',
+          `Custom CSS is too large (${Buffer.byteLength(cssInput, 'utf8')} bytes). The maximum is 64 KB per snippet. Nothing was changed.`,
+        );
+      }
+      try {
+        await stageAndReplace(snippetPath(file), data);
+      } catch (err) {
+        throw new ThemeCssError(
+          'THEME_CSS_IO',
+          `Could not save custom CSS snippet "${name}": ${errorMessage(err)}. Nothing was changed.`,
+        );
+      }
+      remember(file, name, themeId);
+      active.set(themeId, file);
+      log(`[theme] saved custom CSS "${name}" for ${themeId} (${file})`);
+      return { file, name, themeId, css: cssInput };
+    });
+  }
+
+  function rename(requestRaw: unknown): Promise<ThemeCssSnippet> {
+    return enqueue(async () => {
+      const request = validateRequestObject(requestRaw);
+      const themeId = cleanThemeId(request.themeId);
+      let oldFile = cleanFile(request.file);
+      const nextName = validateSnippetName(request.name);
+      oldFile = await resolveMovedFile(themeId, oldFile);
+      const existing = await readSnippet(themeId, oldFile);
+      const snippets = await listSummaries(themeId);
+      const wanted = nextName.toLowerCase();
+      if (
+        snippets.some(
+          (snippet) => snippet.file !== oldFile && snippet.name.trim().toLowerCase() === wanted,
+        )
+      ) {
+        throw new ThemeCssError(
+          'DUPLICATE_NAME',
+          `A custom CSS snippet named "${nextName}" already exists for this theme. Choose another name. Nothing was changed.`,
+        );
+      }
+      let targetFile: string;
+      try {
+        await fsp.mkdir(dir, { recursive: true });
+        targetFile = await uniqueTargetFile(nextName, oldFile);
+      } catch (err) {
+        throw new ThemeCssError('THEME_CSS_IO', `Could not prepare the themes folder: ${errorMessage(err)}. The existing snippet was left unchanged.`);
+      }
+      const data = Buffer.from(serializeThemeCssFile(nextName, themeId, existing.css), 'utf8');
+      if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
+        throw new ThemeCssError(
+          'CSS_TOO_LARGE',
+          `Custom CSS is too large (${Buffer.byteLength(existing.css, 'utf8')} bytes). The maximum is 64 KB per snippet. The existing snippet was left unchanged.`,
+        );
+      }
+      if (targetFile.toLowerCase() === oldFile.toLowerCase()) {
+        // Same slug: only the metadata name changes; keep the actual file name.
+        const sameFile = targetFile === oldFile ? oldFile : oldFile;
+        try {
+          await stageAndReplace(snippetPath(sameFile), data);
+        } catch (err) {
+          throw new ThemeCssError(
+            'THEME_CSS_IO',
+            `Could not rename custom CSS snippet "${existing.name}": ${errorMessage(err)}. The existing snippet was left unchanged.`,
+          );
+        }
+        remember(sameFile, nextName, themeId);
+        if (active.get(themeId) === oldFile) active.set(themeId, sameFile);
+        log(`[theme] renamed custom CSS "${existing.name}" to "${nextName}" for ${themeId} (${sameFile})`);
+        return { file: sameFile, name: nextName, themeId, css: existing.css };
+      }
+      if (await exists(snippetPath(targetFile))) {
+        throw new ThemeCssError(
+          'DUPLICATE_NAME',
+          `A custom CSS file named "${targetFile}" already exists. Choose another name. Nothing was changed.`,
+        );
+      }
+      try {
+        await stageAndReplace(snippetPath(targetFile), data);
+      } catch (err) {
+        throw new ThemeCssError(
+          'THEME_CSS_IO',
+          `Could not rename custom CSS snippet "${existing.name}": ${errorMessage(err)}. The existing snippet was left unchanged.`,
+        );
+      }
+      try {
+        await fsp.rm(snippetPath(oldFile), { force: false });
+      } catch (err) {
+        await fsp.rm(snippetPath(targetFile), { force: true }).catch(() => undefined);
+        throw new ThemeCssError(
+          'THEME_CSS_IO',
+          `Could not rename custom CSS snippet "${existing.name}": ${errorMessage(err)}. The existing snippet was left unchanged.`,
+        );
+      }
+      known.delete(oldFile);
+      remember(targetFile, nextName, themeId);
+      if (active.get(themeId) === oldFile) active.set(themeId, targetFile);
+      log(`[theme] renamed custom CSS "${existing.name}" to "${nextName}" for ${themeId} (${oldFile} -> ${targetFile})`);
+      return { file: targetFile, name: nextName, themeId, css: existing.css };
+    });
+  }
+
+  function remove(requestRaw: unknown): Promise<ThemeCssDeleteResult> {
+    return enqueue(async () => {
+      const request = validateRequestObject(requestRaw);
+      const themeId = cleanThemeId(request.themeId);
+      let file = cleanFile(request.file);
+      file = await resolveMovedFile(themeId, file);
+      const target = snippetPath(file);
+      const meta = await readMeta(themeId, file);
+      try {
+        await fsp.rm(target, { force: false });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          known.delete(file);
+          throw new ThemeCssError('SNIPPET_NOT_FOUND', 'This custom CSS snippet no longer exists.');
+        }
+        throw new ThemeCssError(
+          'THEME_CSS_IO',
+          `Could not delete custom CSS snippet "${meta.name}": ${errorMessage(err)}`,
+        );
+      }
+      known.delete(file);
+      if (active.get(themeId) === file) active.delete(themeId);
+      const remaining = await listSummaries(themeId);
+      const activeFile = activeFrom(themeId, remaining);
+      if (activeFile) active.set(themeId, activeFile);
+      log(`[theme] deleted custom CSS "${meta.name}" for ${themeId} (${file})`);
+      return { deletedFile: file, activeFile };
+    });
+  }
+
+  function deleteForTheme(themeIdRaw: string): Promise<number> {
+    return enqueue(async () => {
+      let themeId: string;
+      try {
+        themeId = cleanThemeId(themeIdRaw);
+      } catch {
+        return 0;
+      }
+      const snippets = await listSummaries(themeId).catch((err) => {
+        log(`[theme] could not list custom CSS for ${themeId}: ${errorMessage(err)}`);
+        return [] as ThemeCssSnippetSummary[];
+      });
+      let removed = 0;
+      for (const snippet of snippets) {
+        try {
+          await fsp.rm(snippetPath(snippet.file), { force: false });
+          known.delete(snippet.file);
+          removed += 1;
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+            known.delete(snippet.file);
+            continue;
+          }
+          log(`[theme] could not remove custom CSS "${snippet.file}" for ${themeId}: ${errorMessage(err)}`);
+        }
+      }
+      active.delete(themeId);
+      if (removed > 0) log(`[theme] removed ${removed} custom CSS snippet${removed === 1 ? '' : 's'} for ${themeId}`);
+      return removed;
+    });
+  }
+
+  return { list, load, save, rename, remove, deleteForTheme };
+}

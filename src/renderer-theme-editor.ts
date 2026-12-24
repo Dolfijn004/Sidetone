@@ -38,6 +38,8 @@ export type ThemeEditorHost = {
   restoreTheme(snapshot: ThemeEditorSnapshot): Promise<void> | void;
   /** Apply the saved theme payload returned by main. */
   applyPayload(payload: unknown): void;
+  /** Optional guard that lets custom CSS save or discard before a theme changes. */
+  beforeSave?(): Promise<boolean>;
   /** Reload cards and accent controls after saving. */
   refresh(): Promise<void>;
   /** Move keyboard focus back to the theme card list. */
@@ -412,6 +414,10 @@ async function saveEditor(): Promise<void> {
   if (!apiReady()) {
     setStatus('Theme editing is not available right now.', true);
     return;
+  }
+  if (host?.beforeSave) {
+    const allowed = await host.beforeSave();
+    if (!allowed) return;
   }
   saving = true;
   setStatus('');
