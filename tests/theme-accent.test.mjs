@@ -137,6 +137,45 @@ test('derived accent tokens keep text, focus and deck contrast readable for any 
   }
 });
 
+test('accent copies from every built-in theme stay readable', () => {
+  const accents = ['#00a86b', '#ffee00', '#000000', '#ffffff', '#777777', '#d97757', '#1d63b8'];
+  for (const theme of themes.THEMES) {
+    const baseTokens = accent.colorTokensFrom(theme.tokens);
+    for (const chosen of [theme.tokens['--accent'], ...accents]) {
+      const tokens = accent.deriveAccentTokens(baseTokens, chosen);
+      assert.equal(tokens['--accent'], chosen, `${theme.id} keeps the chosen accent`);
+      for (const bgToken of ['--bg', '--sidebar', '--surface', '--surface-2', '--surface-3', '--accent-soft']) {
+        const ratio = contrast(tokens['--accent-text'], tokens[bgToken]);
+        assert.ok(ratio >= 4.5, `${theme.id} ${chosen}: --accent-text on ${bgToken} is ${ratio.toFixed(2)}:1`);
+      }
+      for (const bgToken of ['--surface', '--surface-2', '--surface-3']) {
+        const ratio = contrast(tokens['--accent-text-bright'], tokens[bgToken]);
+        assert.ok(ratio >= 4.5, `${theme.id} ${chosen}: --accent-text-bright on ${bgToken} is ${ratio.toFixed(2)}:1`);
+      }
+      assert.ok(
+        contrast(tokens['--on-accent'], tokens['--accent']) >= 4.5,
+        `${theme.id} ${chosen}: --on-accent on --accent is readable`,
+      );
+      assert.ok(
+        contrast(tokens['--on-accent'], tokens['--accent-hover']) >= 4.5,
+        `${theme.id} ${chosen}: --on-accent on --accent-hover is readable`,
+      );
+      assert.ok(
+        contrast(tokens['--on-accent'], tokens['--deck-nav']) >= 4.5,
+        `${theme.id} ${chosen}: --on-accent on --deck-nav is readable`,
+      );
+      for (const bgToken of ['--bg', '--sidebar', '--surface', '--surface-2', '--surface-3']) {
+        const ratio = contrast(tokens['--focus-ring'], tokens[bgToken]);
+        assert.ok(ratio >= 3, `${theme.id} ${chosen}: --focus-ring on ${bgToken} is ${ratio.toFixed(2)}:1`);
+      }
+      assert.ok(
+        contrast(tokens['--deck-focus'], tokens['--deck-panel']) >= 3,
+        `${theme.id} ${chosen}: --deck-focus on --deck-panel is readable`,
+      );
+    }
+  }
+});
+
 test('rounded derived tokens keep contrast readable across a coarse RGB grid', () => {
   const values = [0, 32, 64, 96, 128, 160, 192, 224, 255];
   const accents = ['#bb88aa', '#9988ff', '#ff0000', '#dd00aa'];
@@ -229,6 +268,10 @@ test('accentFrom is an optional validated provenance field that round-trips in t
     validDoc({ accentFrom: { themeId: 'dark', accent: '#A1B2C3' } }),
   );
   assert.deepEqual(builtin.accentFrom, { themeId: 'dark', accent: '#a1b2c3' });
+  const extraBuiltin = format.validateThemeDocument(
+    validDoc({ accentFrom: { themeId: 'midnight', accent: '#112233' } }),
+  );
+  assert.deepEqual(extraBuiltin.accentFrom, { themeId: 'midnight', accent: '#112233' });
 
   const badId = errorOf(() =>
     format.validateThemeDocument(validDoc({ accentFrom: { themeId: 'Sunset', accent: '#112233' } })),

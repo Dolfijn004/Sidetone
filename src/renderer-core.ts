@@ -60,6 +60,8 @@ export const viewHooks = {
   extensions: null as (() => void) | null,
   /** Shows the panel page for an extension id, or hides all panel pages for null. */
   extensionPanel: null as ((id: string | null) => void) | null,
+  /** Scrolls the active theme card into view when Settings opens. */
+  settings: null as (() => void) | null,
 };
 
 /** The deck card in Settings; null until the window is ready to draw it. */
@@ -457,7 +459,10 @@ export function setView(view: ViewName): void {
   viewHooks.extensionPanel?.(panelId);
   if (view === 'routing') updateRouteSummary();
   if (view === 'extensions') viewHooks.extensions?.();
-  if (view === 'settings') settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
+  if (view === 'settings') {
+    settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
+    viewHooks.settings?.();
+  }
 }
 
 export function openAddDialog(): void {

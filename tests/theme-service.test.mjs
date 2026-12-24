@@ -76,8 +76,9 @@ test('the service starts, lists built-in themes with fixed ids and stops cleanly
     const logs = [];
     const service = createThemeService({ userData: path.join(root, 'userData'), log: (line) => logs.push(line) });
     const before = service.listThemes();
-    assert.deepEqual(before.map((theme) => theme.id), ['dark', 'light']);
-    assert.deepEqual(before.map((theme) => theme.source), ['built-in', 'built-in']);
+    const builtinIds = themes.THEMES.map((theme) => theme.id);
+    assert.deepEqual(before.map((theme) => theme.id), builtinIds);
+    assert.deepEqual(before.map((theme) => theme.source), builtinIds.map(() => 'built-in'));
     assert.equal(service.getTheme('dark').tokens['--bg'], '#0b0d12');
     assert.equal(service.getTheme('light').tokens['--bg'], '#f3f5fa');
     assert.equal(service.getTheme('missing'), null);
@@ -255,7 +256,7 @@ test('saving replaces atomically, keeps a backup, rejects invalid updates and pr
     assert.equal(JSON.parse(await fsp.readFile(backup, 'utf8')).description, 'Original.');
     assert.equal(fs.readdirSync(themesDir).some((name) => name.endsWith('.tmp')), false);
 
-    for (const badId of ['dark', 'light']) {
+    for (const badId of themes.THEMES.map((theme) => theme.id)) {
       await assert.rejects(
         service.saveTheme(badId, themeDoc()),
         (err) => err instanceof ThemeServiceError && err.code === 'INVALID_THEME_ID',
@@ -591,7 +592,7 @@ test('replaceThemes rejects an oversized theme without touching the loaded theme
       );
     assert.equal(result.code, 'THEME_TOO_LARGE');
     assert.equal(result.details.themeName, 'Big');
-    assert.deepEqual(service.listThemes().map((theme) => theme.id), ['dark', 'light']);
+    assert.deepEqual(service.listThemes().map((theme) => theme.id), themes.THEMES.map((theme) => theme.id));
     assert.equal(fs.existsSync(path.join(root, 'userData', 'themes', 'user-big.sbtheme')), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });

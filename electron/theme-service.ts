@@ -25,7 +25,7 @@ import {
   type ThemeDocumentRecord,
   type ThemeDocumentV1,
 } from '../src/shared/theme-format.js';
-import { COLOR_TOKENS, THEMES, type ThemeExportResult } from '../src/shared/themes.js';
+import { COLOR_TOKENS, THEMES, resolveThemeId, type ThemeExportResult } from '../src/shared/themes.js';
 
 export type ThemeInfo = {
   id: string;
@@ -217,7 +217,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
   }
 
   function validateUserId(id: unknown): string {
-    if (id === 'dark' || id === 'light') {
+    if (resolveThemeId(id) !== null) {
       throw new ThemeServiceError('INVALID_THEME_ID', `Theme id "${id}" is reserved for a built-in theme.`);
     }
     if (!isUserThemeId(id)) {

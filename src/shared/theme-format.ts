@@ -5,7 +5,7 @@
  * theme.json and theme.css. Parsing checks the version first, so existing v1
  * files keep working when a v2 parser is added.
  */
-import { COLOR_TOKENS, CORE_COLOR_TOKENS, FONT_TOKENS, getTheme } from './themes.js';
+import { COLOR_TOKENS, CORE_COLOR_TOKENS, FONT_TOKENS, getTheme, resolveThemeId } from './themes.js';
 
 export const THEME_FORMAT = 'sidetone-theme';
 export const THEME_VERSION = 1;
@@ -199,14 +199,13 @@ export function validateThemeDocument(input: unknown): ThemeDocumentV1 {
     if (
       typeof sourceId !== 'string' ||
       !(
-        sourceId === 'dark' ||
-        sourceId === 'light' ||
+        resolveThemeId(sourceId) !== null ||
         (sourceId.length <= MAX_THEME_ID_LENGTH && USER_THEME_ID_RE.test(sourceId))
       )
     ) {
       throw new ThemeFormatError(
         'INVALID_FIELD',
-        'Theme "accentFrom.themeId" must be dark, light or a user-... theme id.',
+        'Theme "accentFrom.themeId" must be a built-in theme id or a user-... theme id.',
       );
     }
     if (typeof sourceAccent !== 'string') {

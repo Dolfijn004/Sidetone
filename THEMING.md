@@ -16,8 +16,10 @@ importing, exporting and deleting custom themes in Settings → Appearance, with
 the rules in a separate management layer and a scrollable theme list. Step 7
 carries custom themes, accent copies and the active theme in private profiles
 and automatic backups, restores them with rollback, and keeps old profiles and
-backups working. Editing theme colours in the UI and pad colours come in later
-steps.
+backups working. Step 8 adds ten extra built-in themes next to Dark and Light
+(twelve in total), all read-only but selectable and exportable from one
+extensible list in `src/shared/themes.ts`. Editing theme colours in the UI and
+pad colours come in later steps.
 
 ## Fixed token rule
 
@@ -162,11 +164,60 @@ the app (16 core and 19 deck), 36 semantic colour tokens added in Step 1/2 and
 
 ## Built-in themes
 
-Settings → Appearance offers one fixed theme: Dark (Default) or Light. The choice
-is stored as `settings.themeId` and never follows the operating system theme.
-Built-in ids `dark` and `light` are reserved; custom user themes start with
-`user-` and appear after the built-in cards when they exist. With no custom
-themes, Appearance shows only Dark and Light, with no empty section.
+Settings → Appearance offers twelve fixed built-in themes: Dark (Default),
+Light and ten extra themes. The choice is stored as `settings.themeId` and
+never follows the operating system theme. Every built-in id below is reserved;
+custom user themes start with `user-` and appear after the built-in cards when
+they exist. With no custom themes, Appearance shows the twelve built-in cards
+and no empty section.
+
+| Id | Name | Base | Description |
+| --- | --- | --- | --- |
+| `dark` | Dark | dark | The default dark look. |
+| `light` | Light | light | Light surfaces with dark text. |
+| `midnight` | Midnight | dark | Rustig donkerblauw voor laat werken. |
+| `graphite` | Graphite | dark | Neutraal donkergrijs zonder opvallende kleuren. |
+| `forest` | Forest | dark | Rustig diepgroen met zachte groene accenten. |
+| `amber` | Amber | dark | Warm donkerbruin met amberkleurige accenten. |
+| `ember` | Ember | dark | Warm donkerrood met een ingetogen gloed. |
+| `lagoon` | Lagoon | dark | Kleurrijk donker turquoise met heldere accenten. |
+| `aurora` | Aurora | dark | Kleurrijk paars met groene en violette accenten. |
+| `rosewood` | Rosewood | dark | Warm donkerroze met zachte rooskleurige accenten. |
+| `paper` | Paper | light | Licht warm papier met donkere tekst en bruine accenten. |
+| `sky` | Sky | light | Licht koel blauw met heldere blauwe accenten. |
+
+All twelve use the same `.sbtheme` version 1 shape and the same 74 tokens as
+Dark and Light. They are read-only: they can be chosen, used as the source of
+an accent copy and exported as `.sbtheme`, but they cannot be deleted.
+`electron/theme-service.ts` and `electron/theme-management.ts` protect every
+built-in id through `resolveThemeId`, and `src/shared/theme-format.ts` accepts
+any built-in id in `accentFrom.themeId`.
+
+### Adding a built-in theme
+
+The built-in set lives in one place: `src/shared/themes.ts`. Dark and Light
+keep their explicit definitions; the other ten come from
+`EXTRA_THEME_SPECS`, a list of core palettes, and `buildExtraTheme` derives the
+remaining semantic, deck and accent tokens from each core palette so every
+theme has the full token set. The UI, IPC and theme service read `THEMES` and
+`resolveThemeId`, so no UI code needs a new case for another built-in theme.
+
+1. Add the new id to the `ThemeId` union at the top of `src/shared/themes.ts`.
+2. Add one object to `EXTRA_THEME_SPECS` with a unique `id`, a clear `name`, a
+   short Dutch `description`, `base: 'dark'` or `'light'`, and a complete 16
+   token `core` palette (`--bg` through `--warn`).
+3. Run `npm run typecheck && npm test`. `tests/themes.test.mjs` checks the full
+   token set, unique ids and names, text contrast (4.5:1), border/focus
+   contrast (3:1) and light `--line` contrast (3:1);
+   `tests/theme-accent.test.mjs` also derives accent copies for every built-in
+   theme. Do not add a palette that fails these checks.
+4. View the new theme in the dev app at Settings → Appearance, at normal size
+   and at 125% scaling, before committing.
+
+Those two edits (the `ThemeId` union and one `EXTRA_THEME_SPECS` entry) are
+the only code changes needed for a regular core palette; the UI, IPC, theme
+service, export and delete protection all derive from `THEMES` and
+`resolveThemeId`.
 
 The active theme is written to a generated `<style id="sidetone-theme-tokens">`
 layer on `:root`. The generated layer sets the same tokens as the Default block
@@ -277,16 +328,20 @@ unchanged.
 
 ### Contrast
 
-`tests/themes.test.mjs` checks both built-in themes: normal text is at least
-4.5:1 against its surface, and the focus ring and deck focus outline are at
-least 3:1 against the surfaces where the plan requires them. Light `--line` is
-also at least 3:1 against the main surfaces. The fixed deck drawing in
-`src/deck.ts` stays unchanged.
+`tests/themes.test.mjs` checks every built-in theme (Dark, Light and the ten
+extra themes): normal text is at least 4.5:1 against its surface, and the focus
+ring and deck focus outline are at least 3:1 against the surfaces where the
+plan requires them. Every light-base theme's `--line` is also at least 3:1
+against the main surfaces. The fixed deck drawing in `src/deck.ts` stays
+unchanged. `--on-accent` is checked against `--accent` for every built-in
+theme, and for Light and the ten extra themes also against `--accent-hover`
+and `--deck-nav`. Dark's existing hover token from before Step 8 is unchanged
+and is not part of that extra check.
 
 `tests/theme-accent.test.mjs` checks the same text and focus contrast rules on
-derived accent copies for both bases and a range of normal, very light and very
-dark accents. The accent picker never writes a loose colour into CSS: it
-updates tokens only.
+derived accent copies for every built-in theme and a range of normal, very
+light and very dark accents. The accent picker never writes a loose colour into
+CSS: it updates tokens only.
 
 ### Reset routes
 
@@ -325,7 +380,7 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
 | `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
 | `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with Dutch messages. |
-| `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for Dark, Light or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
+| `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for any built-in theme or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
 | `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
 
@@ -344,13 +399,14 @@ custom theme colours in the UI and pad colours are later steps.
 ## Accent picker and accent copies
 
 An accent belongs to a theme, so the accent picker in Settings → Appearance
-never edits Dark, Light or an imported custom theme in place. Choosing an
+never edits a built-in theme or an imported custom theme in place. Choosing an
 accent while an original theme is active creates a copy with a `user-...` id,
-the original's tokens and a unique name such as `Dark custom` (or
-`Dark custom 2` when that name is already used). The copy stores
+the original's tokens and a unique name such as `Midnight custom` (or
+`Midnight custom 2` when that name is already used). The copy stores
 `accentFrom: { themeId, accent }` so it knows its source theme and the original
 accent. Choosing another accent while the copy is active updates that same
-copy. Dark, Light and the original custom theme keep their tokens and files.
+copy. Every built-in theme and the original custom theme keep their tokens and
+files.
 
 `electron/ipc-themes.ts` handles `themes:setAccent` and `themes:resetAccent`
 through one action queue. `src/shared/theme-accent.ts` derives all accent
@@ -390,10 +446,12 @@ behaviour. `electron/ipc-themes.ts` binds the pickers, the save dialog and one
 shared action queue with theme selection and accent edits;
 `src/renderer-theme-manage.ts` is only the thin Settings → Appearance layer
 with Dutch messages, and `src/renderer-theme.ts` calls it after drawing the
-cards. The Appearance theme list has a fixed height and scrolls when custom
-themes make it longer; after drawing, the active card is brought into view with
-`scrollIntoView({ block: 'nearest' })` so a long list does not hide the chosen
-theme. A target dropdown above the action buttons lets you export or delete
+cards. The Appearance theme list has a fixed height and scrolls when the twelve
+built-in cards and custom themes make it longer; after drawing, the active card
+is brought into view with `scrollIntoView({ block: 'nearest' })` so a long list
+does not hide the chosen theme. Opening Settings again also calls
+`revealActiveThemeCard` through `viewHooks.settings`, so the active card stays
+visible at a small window and at 125% scaling. A target dropdown above the action buttons lets you export or delete
 another theme without activating it; the active theme is only changed by
 clicking a card, and card selection and accent edits are ignored while a
 management action runs.
@@ -409,12 +467,13 @@ before it chooses an id. A theme is a duplicate when a custom theme has the
 same name (case-insensitive) or identical base, tokens and optional
 `accentFrom`. Importing a duplicate is refused with a message that names the
 existing theme, says it is a duplicate and states that nothing was imported
-or overwritten. Built-in `Dark` and `Light` are not counted as duplicates, so
+  or overwritten. Built-in themes are not counted as duplicates, so
 exporting a built-in theme and importing that file again works.
-- **Export:** Dark, Light and custom themes (including accent copies) export
-through the save dialog as canonical version 1 `.sbtheme` files. The target
-dropdown selects the theme to export, so exporting Dark or another custom
-theme does not change the active appearance. Built-ins get
+- **Export:** every built-in theme (Dark, Light and the ten extra themes) and
+every custom theme (including accent copies) exports through the save dialog
+as a canonical version 1 `.sbtheme` file. The target dropdown selects the theme
+to export, so exporting a built-in theme or another custom theme does not
+change the active appearance. Built-ins get
 all colour tokens from their built-in definition (fonts are never written);
 custom themes keep their stored tokens and `accentFrom`. The `.sbtheme`
 extension is added when missing, and the file writes atomically. Exported
@@ -521,8 +580,8 @@ will bring back.
 A version 1 theme is one UTF-8 JSON file with the `.sbtheme` extension and a
 size of at most 64 KB (65,536 bytes). It does not contain an id: the theme
 service assigns a `user-...` id from the theme name when it imports the file.
-A shared file therefore never claims a built-in id (`dark` or `light`) or
-collides with an id that already exists in another library.
+A shared file therefore never claims a built-in id (such as `dark`, `light` or
+`midnight`) or collides with an id that already exists in another library.
 
 | Field | Required | Value |
 | --- | --- | --- |
@@ -531,10 +590,10 @@ collides with an id that already exists in another library.
 | `name` | Yes | Plain single-line text, 1 to 60 characters after trimming. |
 | `description` | No | Plain single-line text, at most 200 characters. |
 | `base` | Yes | `dark` or `light`; supplies inherited tokens and `color-scheme`. |
-| `accentFrom` | No | Present on an accent copy: `{ "themeId": "dark" | "light" | "user-...", "accent": "<colour>" }`. Absent on imported or hand-made themes; only the accent picker writes it. |
+| `accentFrom` | No | Present on an accent copy: `{ "themeId": "<built-in id>" | "user-...", "accent": "<colour>" }`. Absent on imported or hand-made themes; only the accent picker writes it. |
 | `tokens` | Yes | An object with colour token names and colour values. |
 
-`accentFrom` is validated like the other fields: `themeId` must be `dark`, `light` or a valid `user-...` id, and `accent` must be a valid colour. Files without the field load and behave exactly as before. It records which theme the accent copy came from so the reset button can restore the original accent, even after a restart or when the source custom theme was deleted.
+`accentFrom` is validated like the other fields: `themeId` must be a built-in id (one of the twelve ids in the table above) or a valid `user-...` id, and `accent` must be a valid colour. Files without the field load and behave exactly as before. It records which theme the accent copy came from so the reset button can restore the original accent, even after a restart or when the source custom theme was deleted.
 
 `tokens` may contain only the 71 Sidetone colour tokens from the tables above:
 the 16 core tokens, the 19 `deck-*` tokens and the 36 semantic colour tokens.
@@ -599,19 +658,21 @@ Limits for custom themes:
 - At most 200 custom themes.
 - At most 5 MB in total for the stored theme files, including each `.bak` backup.
 
-Built-in themes keep the fixed ids `dark` and `light`. Custom themes use ids
-that start with `user-`, followed by lowercase letters, digits and single
-hyphens (at most 64 characters). The service derives the id from the theme
-name and adds `-2`, `-3`, and so on when the id is already in use.
+Built-in themes keep their fixed ids from the table above (`dark`, `light`,
+`midnight`, `graphite`, `forest`, `amber`, `ember`, `lagoon`, `aurora`,
+`rosewood`, `paper` and `sky`). Custom themes use ids that start with `user-`,
+followed by lowercase letters, digits and single hyphens (at most 64
+characters). The service derives the id from the theme name and adds `-2`,
+`-3`, and so on when the id is already in use.
 
 ### Storage and main-process service
 
 The theme service lives in `electron/theme-service.ts` and runs in the main
 process. At startup it creates `userData/themes/` when needed, loads the
 version 1 files in that folder and logs `[theme] service ready: ...`. Its list
-contains the built-in themes (`dark`, `light`) and the custom `user-...` themes.
+contains the twelve built-in themes and the custom `user-...` themes.
 Settings → Appearance reads that list through the theme IPC route above, and
-choosing a custom theme saves it as `settings.themeId`.
+choosing a theme saves it as `settings.themeId`.
 
 Saving, importing and deleting run one at a time through an action queue, so
 an import cannot see a half-finished save or delete. A write goes to a unique
@@ -625,8 +686,9 @@ On load, a broken or oversized primary file is skipped and the service tries
 its `.bak` file. A valid backup is loaded with `[theme] recovered theme ...
 from its backup`; when both files are broken the theme is skipped with a
 `[theme]` log line and the app continues. Files whose names are not valid
-`user-...` ids, including `dark.sbtheme` and `light.sbtheme`, are ignored with
-a log line so they cannot replace a built-in theme.
+`user-...` ids, including `dark.sbtheme`, `light.sbtheme` or
+`midnight.sbtheme`, are ignored with a log line so they cannot replace a
+built-in theme.
 
 Import uses a `.sbtheme` source file with the same validation and then stores
 the canonical JSON under the assigned `user-...` id. Folders, other file

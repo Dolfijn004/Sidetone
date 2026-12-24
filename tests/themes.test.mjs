@@ -16,7 +16,7 @@ const rootTokens = new Map(
   [...rootMatch[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)].map((match) => [match[1], match[2].trim()]),
 );
 
-test('both built-in themes carry every Default token, and Dark matches :root exactly', () => {
+test('Dark and Light carry every Default token, and main and page builds agree on every built-in', () => {
   const dark = mainThemes.themeTokens('dark');
   const light = mainThemes.themeTokens('light');
   assert.deepEqual(Object.keys(dark).sort(), [...rootTokens.keys()].sort(), 'Dark has every :root token');
@@ -32,14 +32,46 @@ test('both built-in themes carry every Default token, and Dark matches :root exa
   for (const token of Object.keys(mainThemes.FONT_TOKENS)) {
     assert.equal(light[token], dark[token], `Light keeps font token ${token}`);
   }
-  assert.deepEqual(pageThemes.themeTokens('dark'), dark, 'main and page builds agree on Dark');
-  assert.deepEqual(pageThemes.themeTokens('light'), light, 'main and page builds agree on Light');
+  for (const theme of mainThemes.THEMES) {
+    assert.deepEqual(
+      pageThemes.themeTokens(theme.id),
+      mainThemes.themeTokens(theme.id),
+      `main and page builds agree on ${theme.id}`,
+    );
+  }
+});
+
+test('every built-in theme has a unique id, name, Dutch description and the full token set', () => {
+  const ids = mainThemes.THEMES.map((theme) => theme.id);
+  const names = mainThemes.THEMES.map((theme) => theme.name);
+  assert.ok(mainThemes.THEMES.length >= 12, 'Dark, Light and at least ten extra built-in themes');
+  assert.equal(new Set(ids).size, ids.length, 'built-in ids are unique');
+  assert.equal(new Set(names).size, names.length, 'built-in names are unique');
+  assert.deepEqual(ids.slice(0, 2), ['dark', 'light']);
+  assert.ok(ids.includes('paper') && ids.includes('sky'), 'at least two extra light themes');
+  const expectedKeys = Object.keys(mainThemes.themeTokens('dark')).sort();
+  for (const theme of mainThemes.THEMES) {
+    assert.ok(theme.name && theme.name.length <= 60, `${theme.id} has a name`);
+    assert.ok(theme.description && theme.description.length <= 200, `${theme.id} has a description`);
+    assert.match(theme.description, /[a-z]/, `${theme.id} description is readable text`);
+    if (theme.id !== 'dark' && theme.id !== 'light') {
+      assert.match(theme.description, /\b(een|het|de|met|voor|zonder|en|van|op|in)\b/i, `${theme.id} has a Dutch description`);
+    }
+    assert.ok(theme.base === 'dark' || theme.base === 'light');
+    assert.deepEqual(Object.keys(theme.tokens).sort(), expectedKeys, `${theme.id} has every Default token`);
+    for (const token of Object.keys(mainThemes.FONT_TOKENS)) {
+      assert.equal(theme.tokens[token], mainThemes.themeTokens('dark')[token], `${theme.id} keeps font ${token}`);
+    }
+  }
 });
 
 test('built-in ids resolve and unknown ids fall back to Default', () => {
   assert.equal(mainThemes.DEFAULT_THEME_ID, 'dark');
-  assert.equal(mainThemes.resolveThemeId('dark'), 'dark');
-  assert.equal(mainThemes.resolveThemeId('light'), 'light');
+  for (const theme of mainThemes.THEMES) {
+    assert.equal(mainThemes.resolveThemeId(theme.id), theme.id);
+    assert.equal(mainThemes.getTheme(theme.id).id, theme.id);
+    assert.equal(mainThemes.themePayload(theme.id).id, theme.id);
+  }
   for (const bad of ['blue', 'user-future', '', null, undefined, 7, {}]) {
     assert.equal(mainThemes.resolveThemeId(bad), null);
   }
@@ -69,14 +101,11 @@ test('the blocking boot script loads after styles.css and before the page body',
 });
 
 test('generated theme CSS sets all tokens and the right color-scheme', () => {
-  for (const [id, scheme] of [
-    ['dark', 'dark'],
-    ['light', 'light'],
-  ]) {
-    const generated = mainThemes.themeCss(id);
-    assert.match(generated, new RegExp(`color-scheme:\\s*${scheme};`));
+  for (const theme of mainThemes.THEMES) {
+    const generated = mainThemes.themeCss(theme.id);
+    assert.match(generated, new RegExp(`color-scheme:\\s*${theme.base};`));
     for (const token of rootTokens.keys()) {
-      assert.ok(generated.includes(`${token}:`), `${id} CSS sets ${token}`);
+      assert.ok(generated.includes(`${token}:`), `${theme.id} CSS sets ${token}`);
     }
   }
 });
@@ -164,7 +193,7 @@ const TEXT_PAIRS = [
   ['--deck-focus', '--deck-panel'],
 ];
 
-test('text contrast is at least 4.5:1 for Dark and Light', () => {
+test('text contrast is at least 4.5:1 for every built-in theme', () => {
   for (const theme of mainThemes.THEMES) {
     for (const [fgToken, bgToken] of TEXT_PAIRS) {
       const ratio = contrast(theme.tokens[fgToken], theme.tokens[bgToken]);
@@ -185,7 +214,20 @@ const BORDER_PAIRS = [
   ['--deck-focus', '--deck-panel'],
 ];
 
-test('border and focus contrast is at least 3:1 for Dark and Light', () => {
+test('text on accent surfaces is at least 4.5:1 for Light and every extra built-in', () => {
+  // Dark keeps its existing hover token from before Step 8; all new themes must pass.
+  for (const theme of mainThemes.THEMES.filter((entry) => entry.id !== 'dark')) {
+    for (const bgToken of ['--accent', '--accent-hover', '--deck-nav']) {
+      const ratio = contrast(theme.tokens['--on-accent'], theme.tokens[bgToken]);
+      assert.ok(
+        ratio >= 4.5,
+        `${theme.id}: --on-accent on ${bgToken} is ${ratio.toFixed(2)}:1, expected at least 4.5:1`,
+      );
+    }
+  }
+});
+
+test('border and focus contrast is at least 3:1 for every built-in theme', () => {
   for (const theme of mainThemes.THEMES) {
     for (const [borderToken, bgToken] of BORDER_PAIRS) {
       const ratio = contrast(theme.tokens[borderToken], theme.tokens[bgToken]);
@@ -197,10 +239,11 @@ test('border and focus contrast is at least 3:1 for Dark and Light', () => {
   }
 });
 
-test('the Light card border also reaches 3:1 on the main surfaces', () => {
-  const light = mainThemes.themeTokens('light');
-  for (const bgToken of ['--bg', '--sidebar', '--surface', '--surface-2', '--surface-3']) {
-    const ratio = contrast(light['--line'], light[bgToken]);
-    assert.ok(ratio >= 3, `light: --line on ${bgToken} is ${ratio.toFixed(2)}:1, expected at least 3:1`);
+test('every light card border also reaches 3:1 on the main surfaces', () => {
+  for (const theme of mainThemes.THEMES.filter((entry) => entry.base === 'light')) {
+    for (const bgToken of ['--bg', '--sidebar', '--surface', '--surface-2', '--surface-3']) {
+      const ratio = contrast(theme.tokens['--line'], theme.tokens[bgToken]);
+      assert.ok(ratio >= 3, `${theme.id}: --line on ${bgToken} is ${ratio.toFixed(2)}:1, expected at least 3:1`);
+    }
   }
 });

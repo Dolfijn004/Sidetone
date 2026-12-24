@@ -20,6 +20,7 @@ import {
 } from '../src/shared/theme-format.js';
 import {
   DEFAULT_THEME_ID,
+  resolveThemeId,
   type ThemeDeleteResult,
   type ThemeExportResult,
   type ThemeImportResult,
@@ -364,7 +365,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
 
   function deleteTheme(id: unknown): Promise<ThemeDeleteResult> {
     return run(async () => {
-      if (id === 'dark' || id === 'light') {
+      if (resolveThemeId(id) !== null) {
         throw new ThemeManagementError(
           'BUILT_IN_PROTECTED',
           "Ingebouwde thema's kunnen niet worden verwijderd.",

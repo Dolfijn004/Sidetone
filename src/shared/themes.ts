@@ -6,7 +6,19 @@
  * <style id="sidetone-theme-tokens"> layer, so component CSS only reads tokens.
  */
 
-export type ThemeId = 'dark' | 'light';
+export type ThemeId =
+  | 'dark'
+  | 'light'
+  | 'midnight'
+  | 'graphite'
+  | 'forest'
+  | 'amber'
+  | 'ember'
+  | 'lagoon'
+  | 'aurora'
+  | 'rosewood'
+  | 'paper'
+  | 'sky';
 
 export const DEFAULT_THEME_ID: ThemeId = 'dark';
 
@@ -310,15 +322,371 @@ const LIGHT_THEME: ThemeDefinition = {
   tokens: { ...LIGHT_CORE, ...LIGHT_DECK, ...FONT_TOKENS, ...LIGHT_SEMANTIC },
 };
 
-export const THEMES: readonly ThemeDefinition[] = [DARK_THEME, LIGHT_THEME];
+type ExtraThemeId = Exclude<ThemeId, 'dark' | 'light'>;
+
+type CoreColorToken = (typeof CORE_COLOR_TOKENS)[number];
+
+type BuiltInThemeSpec = {
+  id: ExtraThemeId;
+  name: string;
+  description: string;
+  base: 'dark' | 'light';
+  /** Complete core palette; shared semantic and deck tokens are derived below. */
+  core: Record<CoreColorToken, string>;
+};
+
+/**
+ * Extra built-in themes. Add a new theme here with a core palette; the shared
+ * semantic, deck and accent tokens are derived from it, so every theme keeps
+ * the same full token set as Dark and Light.
+ */
+const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
+  {
+    id: 'midnight',
+    name: 'Midnight',
+    description: 'Rustig donkerblauw voor laat werken.',
+    base: 'dark',
+    core: {
+      '--bg': '#0b1020',
+      '--sidebar': '#0e1528',
+      '--surface': '#131c33',
+      '--surface-2': '#1a2542',
+      '--surface-3': '#233254',
+      '--text': '#e8eefc',
+      '--muted': '#9aa9c8',
+      '--line': '#2a3a5c',
+      '--accent': '#3d6fe0',
+      '--accent-soft': '#162447',
+      '--accent-text': '#9dbcff',
+      '--danger': '#ff7b8f',
+      '--danger-soft': '#351924',
+      '--ok': '#4fd8a8',
+      '--ok-soft': '#0f2a28',
+      '--warn': '#ffd166',
+    },
+  },
+  {
+    id: 'graphite',
+    name: 'Graphite',
+    description: 'Neutraal donkergrijs zonder opvallende kleuren.',
+    base: 'dark',
+    core: {
+      '--bg': '#101113',
+      '--sidebar': '#15171a',
+      '--surface': '#1c1f24',
+      '--surface-2': '#24282e',
+      '--surface-3': '#30353d',
+      '--text': '#eceef2',
+      '--muted': '#a1a8b3',
+      '--line': '#333a44',
+      '--accent': '#2e6fd0',
+      '--accent-soft': '#1d2a42',
+      '--accent-text': '#a8c3ff',
+      '--danger': '#ff7e8c',
+      '--danger-soft': '#341a20',
+      '--ok': '#4bd6a3',
+      '--ok-soft': '#142a24',
+      '--warn': '#ffd166',
+    },
+  },
+  {
+    id: 'forest',
+    name: 'Forest',
+    description: 'Rustig diepgroen met zachte groene accenten.',
+    base: 'dark',
+    core: {
+      '--bg': '#0a120e',
+      '--sidebar': '#0d1712',
+      '--surface': '#122019',
+      '--surface-2': '#182a21',
+      '--surface-3': '#21392d',
+      '--text': '#e6f2ea',
+      '--muted': '#99b3a3',
+      '--line': '#274034',
+      '--accent': '#2e9e6b',
+      '--accent-soft': '#123023',
+      '--accent-text': '#8bdcb4',
+      '--danger': '#ff7f86',
+      '--danger-soft': '#321b1c',
+      '--ok': '#57d89b',
+      '--ok-soft': '#102a1f',
+      '--warn': '#f4d06f',
+    },
+  },
+  {
+    id: 'amber',
+    name: 'Amber',
+    description: 'Warm donkerbruin met amberkleurige accenten.',
+    base: 'dark',
+    core: {
+      '--bg': '#171008',
+      '--sidebar': '#1e150b',
+      '--surface': '#271c10',
+      '--surface-2': '#332517',
+      '--surface-3': '#443220',
+      '--text': '#f7ebd9',
+      '--muted': '#c4ad90',
+      '--line': '#513c25',
+      '--accent': '#b35c1e',
+      '--accent-soft': '#3a2412',
+      '--accent-text': '#ffc58f',
+      '--danger': '#ff7a7a',
+      '--danger-soft': '#3a1c17',
+      '--ok': '#8fd18a',
+      '--ok-soft': '#1b2f18',
+      '--warn': '#ffd166',
+    },
+  },
+  {
+    id: 'ember',
+    name: 'Ember',
+    description: 'Warm donkerrood met een ingetogen gloed.',
+    base: 'dark',
+    core: {
+      '--bg': '#160c10',
+      '--sidebar': '#1d1016',
+      '--surface': '#27151d',
+      '--surface-2': '#331b25',
+      '--surface-3': '#442532',
+      '--text': '#f8e8ec',
+      '--muted': '#c9a6b0',
+      '--line': '#57313f',
+      '--accent': '#c4405a',
+      '--accent-soft': '#3d1b27',
+      '--accent-text': '#ffb1be',
+      '--danger': '#ff6f7f',
+      '--danger-soft': '#3d171d',
+      '--ok': '#75d6a4',
+      '--ok-soft': '#163023',
+      '--warn': '#ffd27a',
+    },
+  },
+  {
+    id: 'lagoon',
+    name: 'Lagoon',
+    description: 'Kleurrijk donker turquoise met heldere accenten.',
+    base: 'dark',
+    core: {
+      '--bg': '#071417',
+      '--sidebar': '#0a1b1f',
+      '--surface': '#0e252a',
+      '--surface-2': '#143238',
+      '--surface-3': '#1c454d',
+      '--text': '#e4f6f7',
+      '--muted': '#8fb8bd',
+      '--line': '#23515a',
+      '--accent': '#0891a8',
+      '--accent-soft': '#0d3038',
+      '--accent-text': '#7de4f2',
+      '--danger': '#ff7f8f',
+      '--danger-soft': '#321d22',
+      '--ok': '#5ad9b0',
+      '--ok-soft': '#0e2d29',
+      '--warn': '#f7d06f',
+    },
+  },
+  {
+    id: 'aurora',
+    name: 'Aurora',
+    description: 'Kleurrijk paars met groene en violette accenten.',
+    base: 'dark',
+    core: {
+      '--bg': '#0e0b1a',
+      '--sidebar': '#131024',
+      '--surface': '#1a1630',
+      '--surface-2': '#231d40',
+      '--surface-3': '#302856',
+      '--text': '#eeeafc',
+      '--muted': '#b1a8cf',
+      '--line': '#40366b',
+      '--accent': '#7b5cff',
+      '--accent-soft': '#2a2352',
+      '--accent-text': '#c3b5ff',
+      '--danger': '#ff7f9a',
+      '--danger-soft': '#361c2b',
+      '--ok': '#52e0b3',
+      '--ok-soft': '#112e29',
+      '--warn': '#ffd06b',
+    },
+  },
+  {
+    id: 'rosewood',
+    name: 'Rosewood',
+    description: 'Warm donkerroze met zachte rooskleurige accenten.',
+    base: 'dark',
+    core: {
+      '--bg': '#160d13',
+      '--sidebar': '#1d1119',
+      '--surface': '#281722',
+      '--surface-2': '#351f2d',
+      '--surface-3': '#472b3d',
+      '--text': '#f8eaf0',
+      '--muted': '#cba7b7',
+      '--line': '#5b394c',
+      '--accent': '#b4537c',
+      '--accent-soft': '#3c1d2e',
+      '--accent-text': '#ffb3d0',
+      '--danger': '#ff7587',
+      '--danger-soft': '#3b1a22',
+      '--ok': '#7bd4a9',
+      '--ok-soft': '#163025',
+      '--warn': '#f5cf73',
+    },
+  },
+  {
+    id: 'paper',
+    name: 'Paper',
+    description: 'Licht warm papier met donkere tekst en bruine accenten.',
+    base: 'light',
+    core: {
+      '--bg': '#f6f1e7',
+      '--sidebar': '#efe7d9',
+      '--surface': '#fffdf8',
+      '--surface-2': '#f5efe3',
+      '--surface-3': '#e7dece',
+      '--text': '#231c14',
+      '--muted': '#6b5d4d',
+      '--line': '#7d6e5c',
+      '--accent': '#9a4b1f',
+      '--accent-soft': '#f3e1d2',
+      '--accent-text': '#7f3a15',
+      '--danger': '#a52a2a',
+      '--danger-soft': '#f9e4e1',
+      '--ok': '#256b45',
+      '--ok-soft': '#e1f0e5',
+      '--warn': '#7a4a00',
+    },
+  },
+  {
+    id: 'sky',
+    name: 'Sky',
+    description: 'Licht koel blauw met heldere blauwe accenten.',
+    base: 'light',
+    core: {
+      '--bg': '#eef4fa',
+      '--sidebar': '#e4edf7',
+      '--surface': '#ffffff',
+      '--surface-2': '#edf3fa',
+      '--surface-3': '#d8e4f2',
+      '--text': '#142033',
+      '--muted': '#4f6077',
+      '--line': '#687c96',
+      '--accent': '#1d63b8',
+      '--accent-soft': '#dfeafb',
+      '--accent-text': '#16539f',
+      '--danger': '#ad2437',
+      '--danger-soft': '#fbe7ea',
+      '--ok': '#0e6b4e',
+      '--ok-soft': '#dff2ea',
+      '--warn': '#7a4a00',
+    },
+  },
+];
+
+function hexChannels(hex: string): [number, number, number] {
+  const value = Number.parseInt(hex.slice(1), 16);
+  return [(value >> 16) & 255, (value >> 8) & 255, value & 255];
+}
+
+function mixHex(from: string, to: string, amount: number): string {
+  const a = hexChannels(from);
+  const b = hexChannels(to);
+  return `#${a
+    .map((channel, index) =>
+      Math.round(channel + (b[index] - channel) * amount)
+        .toString(16)
+        .padStart(2, '0'),
+    )
+    .join('')}`;
+}
+
+function accentLuminance(hex: string): number {
+  const channels = hexChannels(hex).map((channel) => {
+    const value = channel / 255;
+    return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function buildExtraTheme(spec: BuiltInThemeSpec): ThemeDefinition {
+  const shared = spec.base === 'dark' ? DARK_CORE : LIGHT_CORE;
+  const deck = spec.base === 'dark' ? DARK_DECK : LIGHT_DECK;
+  const semantic = spec.base === 'dark' ? DARK_SEMANTIC : LIGHT_SEMANTIC;
+  const core = spec.core;
+  const accent = core['--accent'];
+  const onAccent = accentLuminance(accent) > 0.179 ? '#000000' : '#ffffff';
+  // Hover moves away from the text colour so button text stays readable on hover.
+  const hoverTarget = onAccent === '#ffffff' ? '#000000' : '#ffffff';
+  const accentHover = mixHex(accent, hoverTarget, onAccent === '#ffffff' ? 0.14 : 0.18);
+  const accentRgb = hexChannels(accent).join(', ');
+  const color = (token: CoreColorToken): string => core[token];
+  const tokens: Record<string, string> = {
+    ...shared,
+    ...deck,
+    ...semantic,
+    ...core,
+    ...FONT_TOKENS,
+    '--on-accent': onAccent,
+    '--accent-hover': accentHover,
+    '--accent-text-bright': color('--accent-text'),
+    '--focus-ring': color('--accent-text'),
+    '--text-dim': mixHex(color('--muted'), color('--text'), 0.15),
+    '--text-faint': mixHex(color('--muted'), color('--text'), 0.1),
+    '--icon-hover': spec.base === 'dark' ? '#ffffff' : color('--text'),
+    '--surface-raised': spec.base === 'dark' ? color('--surface-2') : color('--surface'),
+    '--surface-hover': color('--surface-3'),
+    '--surface-emoji': color('--surface-2'),
+    '--surface-keycap': color('--sidebar'),
+    '--surface-pad-end': color('--surface'),
+    '--surface-meter': color('--bg'),
+    '--surface-window': color('--bg'),
+    '--scrollbar-thumb': color('--line'),
+    '--scrollbar-thumb-hover': spec.base === 'dark' ? color('--surface-3') : color('--muted'),
+    '--cover-fade': color('--bg'),
+    '--cover-art-bg': spec.base === 'dark' ? color('--bg') : color('--surface'),
+    '--drop-backdrop': spec.base === 'dark' ? color('--bg') : color('--sidebar'),
+    '--dialog-backdrop': spec.base === 'dark' ? color('--bg') : color('--text'),
+    '--ambient-glow': `rgba(${accentRgb}, ${spec.base === 'dark' ? 0.22 : 0.12})`,
+    '--deck-mat': color('--bg'),
+    '--deck-board': color('--bg'),
+    '--deck-board-top': color('--sidebar'),
+    '--deck-key': color('--sidebar'),
+    '--deck-key-top': color('--surface'),
+    '--deck-panel': color('--sidebar'),
+    '--deck-panel-edge': color('--line'),
+    '--deck-nav': accent,
+    '--deck-play': color('--ok'),
+    '--deck-ink': color('--text'),
+    '--deck-ink-soft': color('--text'),
+    '--deck-hint': color('--muted'),
+    '--deck-focus': color('--accent-text'),
+    '--deck-danger': color('--danger'),
+    '--deck-menu-hover': `rgba(${accentRgb}, 0.18)`,
+  };
+  return {
+    id: spec.id,
+    name: spec.name,
+    description: spec.description,
+    base: spec.base,
+    tokens,
+  };
+}
+
+export const THEMES: readonly ThemeDefinition[] = [
+  DARK_THEME,
+  LIGHT_THEME,
+  ...EXTRA_THEME_SPECS.map(buildExtraTheme),
+];
 
 /** Every colour token a theme file may set; font tokens are inherited from the base. */
 export const COLOR_TOKENS: readonly string[] = Object.keys(DARK_THEME.tokens).filter(
   (token) => !(token in FONT_TOKENS),
 );
 
+const BUILTIN_THEME_IDS: ReadonlySet<string> = new Set(THEMES.map((theme) => theme.id));
+
 function isThemeId(value: unknown): value is ThemeId {
-  return value === 'dark' || value === 'light';
+  return typeof value === 'string' && BUILTIN_THEME_IDS.has(value);
 }
 
 export function resolveThemeId(value: unknown): ThemeId | null {
@@ -333,7 +701,7 @@ export function resetThemeSetting(settings: { themeId: string }): boolean {
 }
 
 export function getTheme(value: unknown): ThemeDefinition {
-  return value === 'light' ? LIGHT_THEME : DARK_THEME;
+  return THEMES.find((theme) => theme.id === value) ?? DARK_THEME;
 }
 
 export function themeTokens(value: unknown): Record<string, string> {

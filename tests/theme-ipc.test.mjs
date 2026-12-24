@@ -8,6 +8,8 @@ import { createRequire } from 'node:module';
 import test, { after } from 'node:test';
 
 const require = createRequire(import.meta.url);
+const { THEMES } = require('../dist/src/shared/themes.js');
+const BUILTIN_IDS = THEMES.map((theme) => theme.id);
 
 const CORE = {
   '--bg': '#101418',
@@ -219,18 +221,18 @@ function attach({ service, library, logs }, { persistError = null } = {}) {
   };
 }
 
-test('themes:list returns Dark, Light and the loaded custom themes with card data', async () => {
+test('themes:list returns the built-ins and the loaded custom themes with card data', async () => {
   const { invoke } = attach(await setup());
   const list = await invoke('themes:list');
   assert.deepEqual(
     list.map((theme) => theme.id),
-    ['dark', 'light', 'user-ocean', 'user-sunset'],
+    [...BUILTIN_IDS, 'user-ocean', 'user-sunset'],
   );
   assert.deepEqual(
     list.map((theme) => theme.source),
-    ['built-in', 'built-in', 'user', 'user'],
+    [...BUILTIN_IDS.map(() => 'built-in'), 'user', 'user'],
   );
-  const ocean = list[2];
+  const ocean = list.find((theme) => theme.id === 'user-ocean');
   assert.equal(ocean.name, 'Ocean Breeze');
   assert.equal(ocean.description, 'Cool light colours.');
   assert.equal(ocean.base, 'light');
@@ -243,18 +245,27 @@ test('themes:list returns Dark, Light and the loaded custom themes with card dat
     '--text': '#142033',
   });
   assert.equal(ocean.tokens, undefined, 'the card list stays small and has no full token set');
-  const sunset = list[3];
+  const sunset = list.find((theme) => theme.id === 'user-sunset');
   assert.equal(sunset.name, 'Sunset');
   assert.equal(sunset.description, 'Warm dark colours.');
   assert.equal(sunset.swatches['--bg'], 'rgb(16, 20, 24)');
-  assert.equal(list[0].name, 'Dark');
-  assert.equal(list[1].name, 'Light');
+  const dark = list.find((theme) => theme.id === 'dark');
+  const light = list.find((theme) => theme.id === 'light');
+  assert.equal(dark.name, 'Dark');
+  assert.equal(light.name, 'Light');
+  for (const id of ['midnight', 'amber', 'paper', 'sky']) {
+    const extra = list.find((theme) => theme.id === id);
+    assert.ok(extra, `${id} is a built-in card`);
+    assert.equal(extra.source, 'built-in');
+    assert.equal(typeof extra.description, 'string');
+    assert.ok(extra.description.length > 0);
+  }
 });
 
-test('themes:list has only Dark and Light when there are no custom themes', async () => {
+test('themes:list has all built-in cards when there are no custom themes', async () => {
   const { invoke } = attach(await setup({ themes: [] }));
   const list = await invoke('themes:list');
-  assert.deepEqual(list.map((theme) => theme.id), ['dark', 'light']);
+  assert.deepEqual(list.map((theme) => theme.id), BUILTIN_IDS);
 });
 
 test('getActive and theme:initial use the custom theme payload; setActive saves and applies it', async () => {
@@ -463,7 +474,7 @@ test('setAccent on Dark creates a saved Dark custom copy and leaves Dark untouch
   assert.equal(ipc.initial().id, 'user-dark-custom');
   assert.equal((await ipc.invoke('themes:getActive')).id, 'user-dark-custom');
   const list = await ipc.invoke('themes:list');
-  assert.deepEqual(list.map((theme) => theme.id), ['dark', 'light', 'user-dark-custom']);
+  assert.deepEqual(list.map((theme) => theme.id), [...BUILTIN_IDS, 'user-dark-custom']);
 });
 
 test('changing the accent again edits the same copy; Light and a custom theme get their own copies', async () => {
@@ -553,7 +564,7 @@ test('an accent copy keeps its accent and provenance after the theme service res
     assert.equal(info.canReset, true);
     assert.deepEqual(
       (await nextIpc.invoke('themes:list')).map((theme) => theme.id),
-      ['dark', 'light', 'user-dark-custom'],
+      [...BUILTIN_IDS, 'user-dark-custom'],
     );
   } finally {
     await restarted.stop();
@@ -613,7 +624,7 @@ test('invalid, transparent or unreadable accents reject with clear messages and 
   await assert.rejects(ipc.invoke('themes:setAccent', 7), /Choose an accent colour such as #6f4bf0\./);
   assert.equal(env.library.settings.themeId, 'dark');
   assert.deepEqual(ipc.persistCalls, []);
-  assert.deepEqual(env.service.listThemes().map((theme) => theme.id), ['dark', 'light']);
+  assert.deepEqual(env.service.listThemes().map((theme) => theme.id), BUILTIN_IDS);
   assert.deepEqual(fs.readdirSync(path.join(env.userData, 'themes')), []);
 
   const broken = themeDoc({
@@ -656,7 +667,7 @@ test('setAccent rolls the selection back and removes a new copy when the library
   assert.equal(env.library.settings.themeId, 'dark');
   assert.deepEqual(ipc.persistCalls, [false]);
   assert.deepEqual(ipc.windowThemes, [], 'the window keeps the old theme');
-  assert.deepEqual(env.service.listThemes().map((theme) => theme.id), ['dark', 'light']);
+  assert.deepEqual(env.service.listThemes().map((theme) => theme.id), BUILTIN_IDS);
   assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-dark-custom.sbtheme')), false);
   const info = await ipc.invoke('themes:getAccent');
   assert.equal(info.themeId, 'dark');
@@ -717,7 +728,7 @@ test('themes:import picks a file, imports it and rejects a duplicate without ove
   await fsp.writeFile(bad, '{ nope', 'utf8');
   openDialogResult = { canceled: false, filePaths: [bad] };
   await assert.rejects(ipc.invoke('themes:import'), /geen geldige JSON/);
-  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), ['dark', 'light', 'user-sunset']);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), [...BUILTIN_IDS, 'user-sunset']);
 });
 
 test('themes:export opens a save dialog and writes built-ins and custom themes as .sbtheme', async () => {
@@ -769,7 +780,7 @@ test('themes:delete protects built-ins, falls back to Dark from an active theme 
   });
   const ipc = attach(env);
 
-  for (const id of ['dark', 'light']) {
+  for (const id of BUILTIN_IDS) {
     await assert.rejects(
       ipc.invoke('themes:delete', id),
       (err) => /Ingebouwde thema's kunnen niet worden verwijderd/.test(err.message),
@@ -794,7 +805,7 @@ test('themes:delete protects built-ins, falls back to Dark from an active theme 
   assert.deepEqual(ipc.persistCalls, [false]);
   assert.deepEqual(ipc.windowThemes, ['dark']);
   assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-ocean.sbtheme')), false);
-  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), ['dark', 'light']);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), BUILTIN_IDS);
   assert.equal(ipc.initial().id, 'dark');
 
   await assert.rejects(ipc.invoke('themes:delete', 'user-ocean'), /Dit thema bestaat niet meer/);
@@ -844,7 +855,7 @@ test('themes:delete keeps the active theme and selection when the library save f
   assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-sunset.sbtheme')), true);
   assert.deepEqual(ipc.persistCalls, [false]);
   assert.deepEqual(ipc.windowThemes, []);
-  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), ['dark', 'light', 'user-sunset']);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), [...BUILTIN_IDS, 'user-sunset']);
 });
 
 test('themes:export avoids Windows reserved device names in the default file name', async () => {

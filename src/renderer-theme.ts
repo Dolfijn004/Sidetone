@@ -1,4 +1,4 @@
-import { $, h, state, toast } from './renderer-core.js';
+import { $, h, state, toast, viewHooks } from './renderer-core.js';
 import {
   DEFAULT_THEME_ID,
   THEMES,
@@ -161,6 +161,14 @@ function focusThemeChoice(id: string): void {
     .getElementById('themeChoices')
     ?.querySelector<HTMLButtonElement>(`.themeChoice[data-theme-id="${id}"]`)
     ?.focus();
+}
+
+/** Keep the selected card inside the fixed-height scrollable theme list. */
+export function revealActiveThemeCard(): void {
+  const activeCard = $<HTMLElement>('themeChoices')?.querySelector<HTMLButtonElement>('.themeChoice.active');
+  if (activeCard && typeof activeCard.scrollIntoView === 'function') {
+    activeCard.scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function normalizeAccentInfo(raw: unknown): ThemeAccentInfo | null {
@@ -406,16 +414,14 @@ function drawThemeChoices(): void {
       );
     }),
   );
-  const activeCard = host.querySelector<HTMLButtonElement>('.themeChoice.active');
-  if (activeCard && typeof activeCard.scrollIntoView === 'function') {
-    activeCard.scrollIntoView({ block: 'nearest' });
-  }
+  revealActiveThemeCard();
   renderThemeManagement(themeSummaries.find((theme) => theme.id === current) ?? null);
 }
 
 /** Boot, Settings changes and profile restores all refresh the active theme. */
 export async function initThemeUi(reload = true): Promise<void> {
   wireAccentUi();
+  viewHooks.settings = revealActiveThemeCard;
   initThemeManagement({
     getSelectedTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
     getThemes: () => themeSummaries,

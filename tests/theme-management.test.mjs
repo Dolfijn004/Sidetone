@@ -18,6 +18,8 @@ const {
   ThemeManagementError,
 } = require('../dist/electron/theme-management.js');
 const format = require('../dist/src/shared/theme-format.js');
+const { THEMES } = require('../dist/src/shared/themes.js');
+const BUILTIN_IDS = THEMES.map((theme) => theme.id);
 
 const roots = [];
 after(() => {
@@ -116,7 +118,7 @@ test('import stores a valid file and rejects duplicate names or content with a D
   const { manager } = createManager(env);
   assert.deepEqual(
     manager.listThemes().map((theme) => theme.id),
-    ['dark', 'light'],
+    BUILTIN_IDS,
   );
 
   const sources = path.join(env.root, 'sources');
@@ -132,7 +134,7 @@ test('import stores a valid file and rejects duplicate names or content with a D
   assert.equal(fs.existsSync(path.join(env.themesDir, 'user-sunset.sbtheme')), true);
   assert.deepEqual(
     manager.listThemes().map((theme) => theme.id),
-    ['dark', 'light', 'user-sunset'],
+    [...BUILTIN_IDS, 'user-sunset'],
   );
   const originalText = await fsp.readFile(path.join(env.themesDir, 'user-sunset.sbtheme'), 'utf8');
 
@@ -299,6 +301,24 @@ test('export writes canonical .sbtheme files for built-ins and custom themes tha
   assert.equal(reimportedLight.id, 'user-light');
   assert.equal(freshService.getTheme('user-light').tokens['--bg'], '#f3f5fa');
 
+  const extraBuiltins = THEMES.filter((theme) => theme.id !== 'dark' && theme.id !== 'light');
+  assert.ok(extraBuiltins.length >= 10, 'at least ten extra built-in themes are exported');
+  for (const theme of extraBuiltins) {
+    const result = await manager.exportTheme(theme.id, path.join(out, `builtin-${theme.id}.sbtheme`));
+    assert.equal(result.id, theme.id);
+    assert.equal(result.name, theme.name);
+    const parsed = format.parseThemeText(await fsp.readFile(result.path, 'utf8'));
+    assert.equal(parsed.name, theme.name);
+    assert.equal(parsed.description, theme.description);
+    assert.equal(parsed.base, theme.base);
+    assert.equal(parsed.tokens['--bg'], theme.tokens['--bg']);
+    assert.equal(parsed.tokens['--accent'], theme.tokens['--accent']);
+    assert.equal(parsed.tokens['--deck-board'], theme.tokens['--deck-board']);
+  }
+  const reimportedMidnight = await freshManager.importTheme(path.join(out, 'builtin-midnight.sbtheme'));
+  assert.equal(reimportedMidnight.id, 'user-midnight');
+  assert.equal(freshService.getTheme('user-midnight').tokens['--bg'], '#0b1020');
+
   const customResult = await manager.exportTheme('user-sunset-custom', path.join(out, 'custom.sbtheme'));
   const customParsed = format.parseThemeText(await fsp.readFile(customResult.path, 'utf8'));
   assert.equal(customParsed.name, 'Sunset custom');
@@ -331,7 +351,7 @@ test('delete protects built-ins, removes custom themes and falls back to Dark wh
   });
   const { manager, persistCalls, windowThemes } = createManager(env);
 
-  for (const id of ['dark', 'light']) {
+  for (const id of BUILTIN_IDS) {
     await assert.rejects(manager.deleteTheme(id), isManagementError('BUILT_IN_PROTECTED', /Ingebouwde thema's kunnen niet worden verwijderd/));
   }
   await assert.rejects(manager.deleteTheme('../ocean'), isManagementError('INVALID_THEME_ID', /geen eigen thema/));
@@ -360,7 +380,7 @@ test('delete protects built-ins, removes custom themes and falls back to Dark wh
   assert.ok(env.logs.some((line) => line.includes('removed custom theme "Ocean"')));
   assert.deepEqual(
     manager.listThemes().map((theme) => theme.id),
-    ['dark', 'light'],
+    BUILTIN_IDS,
   );
 });
 
