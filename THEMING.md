@@ -9,9 +9,11 @@ Default theme. Step 2 adds the built-in Light theme, the Appearance choice in
 Settings, and the reset routes before custom themes. Step 3 adds the version 1
 `.sbtheme` theme file format and the main-process theme service. Step 4 adds
 custom theme cards in Settings → Appearance and the small IPC/preload surface
-that lists, reads, chooses and falls back for custom themes. The accent picker,
-importing/exporting/editing/deleting custom themes in the UI and pad colours
-come in later steps.
+that lists, reads, chooses and falls back for custom themes. Step 5 adds the
+accent picker in Settings → Appearance: choosing an accent edits a saved copy
+of the active theme and derives matching readable accent tokens. Importing,
+exporting, editing/deleting custom themes in the UI and pad colours come in
+later steps.
 
 ## Fixed token rule
 
@@ -277,6 +279,11 @@ least 3:1 against the surfaces where the plan requires them. Light `--line` is
 also at least 3:1 against the main surfaces. The fixed deck drawing in
 `src/deck.ts` stays unchanged.
 
+`tests/theme-accent.test.mjs` checks the same text and focus contrast rules on
+derived accent copies for both bases and a range of normal, very light and very
+dark accents. The accent picker never writes a loose colour into CSS: it
+updates tokens only.
+
 ### Reset routes
 
 Two routes return the appearance to Default (Dark) without opening Settings:
@@ -310,6 +317,9 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:list` | `listThemes()` | Built-in and custom cards with `id`, `name`, `description`, `base`, `source` and `swatches`; no full token set. |
 | `themes:getActive` | `getActiveTheme()` | The resolved `{ id, css }` for the active selection, including fallback. |
 | `themes:setActive` | `setActiveTheme(themeId)` | Validates the id, saves `settings.themeId` through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
+| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName` and `canReset`. |
+| `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
+| `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
 
 The theme service starts before `loadLibrary()`, so loaded custom ids stay valid
@@ -322,6 +332,46 @@ reading the active theme and when choosing it. `themes:setActive` saves before
 it updates the window and rolls the in-memory choice back when the write fails.
 The app keeps starting and the renderer shows Dark as the selected card. Import,
 export, editing and deleting custom themes in the UI are later steps.
+
+## Accent picker and accent copies
+
+An accent belongs to a theme, so the accent picker in Settings → Appearance
+never edits Dark, Light or an imported custom theme in place. Choosing an
+accent while an original theme is active creates a copy with a `user-...` id,
+the original's tokens and a unique name such as `Dark custom` (or
+`Dark custom 2` when that name is already used). The copy stores
+`accentFrom: { themeId, accent }` so it knows its source theme and the original
+accent. Choosing another accent while the copy is active updates that same
+copy. Dark, Light and the original custom theme keep their tokens and files.
+
+`electron/ipc-themes.ts` handles `themes:setAccent` and `themes:resetAccent`
+through one action queue. `src/shared/theme-accent.ts` derives all accent
+tokens from the chosen colour and the copy's surfaces:
+
+- `--accent` is the chosen opaque `#rrggbb` colour.
+- `--on-accent` becomes white or black automatically, whichever contrasts more
+  with the accent (at least 4.5:1 on the accent and its hover colour).
+- `--accent-soft`, `--accent-text`, `--accent-text-bright` and `--accent-hover`
+  are derived so text stays at least 4.5:1 on `--bg`, `--sidebar`, `--surface`,
+  `--surface-2`, `--surface-3` and the soft accent background.
+- `--focus-ring`, `--deck-focus`, `--deck-nav` and `--deck-menu-hover` follow
+  the accent; the focus rings stay at least 3:1 on the surfaces where the plan
+  requires it, and deck navigation text stays readable with `--on-accent`.
+
+A translucent or invalid accent is rejected with a clear message, and a theme
+whose surfaces cannot carry readable accent text is rejected before anything
+is written. If saving the new theme selection fails, the previous selection
+stays active and a newly created copy is removed. The reset button writes the
+source theme's own accent tokens back into the copy; if the source custom theme
+was deleted, the stored `accentFrom.accent` is derived again on the copy's own
+tokens. The copy remains selected and named; choosing the original card returns
+to the original theme.
+
+The native colour picker commits on `change` (when the picker closes), so it
+does not write while a colour is still being dragged. Pads keep their per-sound
+inline `--accent` colour from Step 1 as a fixed piece; the theme accent drives
+the app chrome, buttons, focus rings, active selections, drop highlight and the
+on-screen deck navigation and focus tokens.
 
 ## Theme file format version 1 (`.sbtheme`)
 
@@ -338,7 +388,10 @@ collides with an id that already exists in another library.
 | `name` | Yes | Plain single-line text, 1 to 60 characters after trimming. |
 | `description` | No | Plain single-line text, at most 200 characters. |
 | `base` | Yes | `dark` or `light`; supplies inherited tokens and `color-scheme`. |
+| `accentFrom` | No | Present on an accent copy: `{ "themeId": "dark" | "light" | "user-...", "accent": "<colour>" }`. Absent on imported or hand-made themes; only the accent picker writes it. |
 | `tokens` | Yes | An object with colour token names and colour values. |
+
+`accentFrom` is validated like the other fields: `themeId` must be `dark`, `light` or a valid `user-...` id, and `accent` must be a valid colour. Files without the field load and behave exactly as before. It records which theme the accent copy came from so the reset button can restore the original accent, even after a restart or when the source custom theme was deleted.
 
 `tokens` may contain only the 71 Sidetone colour tokens from the tables above:
 the 16 core tokens, the 19 `deck-*` tokens and the 36 semantic colour tokens.

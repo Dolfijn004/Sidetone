@@ -321,6 +321,15 @@
                   </div>
                   <div id="themeChoices" class="themeChoices" role="radiogroup" aria-label="Theme"></div>
                   <span class="hint">Choose one theme for the whole app. It does not follow the system theme.</span>
+                  <div class="accentPicker">
+                    <div class="accentRow">
+                      <label class="accentLabel" for="themeAccent">Accent colour</label>
+                      <input id="themeAccent" class="accentInput" type="color" value="#6f4bf0" aria-describedby="themeAccentHint" />
+                      <span id="themeAccentValue" class="accentValue" aria-live="polite">#6F4BF0</span>
+                      <button id="btnThemeAccentReset" class="btn ghost small accentReset" type="button" disabled>Use original accent</button>
+                    </div>
+                    <span id="themeAccentHint" class="hint">Changing the accent saves a copy of the active theme; the original theme stays unchanged.</span>
+                  </div>
                 </section>
 
                 <section class="card">

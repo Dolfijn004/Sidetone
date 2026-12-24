@@ -1382,6 +1382,63 @@ button {
   line-height: 1.35;
 }
 
+.accentPicker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.accentRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.accentLabel {
+  color: var(--muted);
+  font-size: 10.5px;
+  letter-spacing: 0.055em;
+  text-transform: uppercase;
+}
+
+.accentInput {
+  width: 40px;
+  height: 28px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface-2);
+  cursor: pointer;
+}
+
+.accentInput::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.accentInput::-webkit-color-swatch {
+  border: 0;
+  border-radius: 5px;
+}
+
+.accentInput:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.accentValue {
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.accentReset {
+  margin-left: auto;
+}
+
 .successIcon {
   color: var(--ok);
 }

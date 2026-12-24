@@ -1,5 +1,5 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
-import type { ThemePayload, ThemeSummary } from './shared/themes.js';
+import type { ThemeAccentInfo, ThemePayload, ThemeSummary } from './shared/themes.js';
 import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
@@ -330,6 +330,12 @@ export interface Api {
   getActiveTheme(): Promise<ThemePayload>;
   /** Saves and applies a theme; returns the resolved theme payload. */
   setActiveTheme(themeId: string): Promise<ThemePayload>;
+  /** Accent picker state for the active theme, including a saved copy's original accent. */
+  getThemeAccent(): Promise<ThemeAccentInfo>;
+  /** Applies an accent to the active copy, or creates a copy of the active theme first. */
+  setThemeAccent(accent: string): Promise<ThemePayload>;
+  /** Restores the accent of the theme the active accent copy came from. */
+  resetThemeAccent(): Promise<ThemePayload>;
   /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;

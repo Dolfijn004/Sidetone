@@ -20,12 +20,21 @@ export const USER_THEME_ID_RE = /^user-[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 export type ThemeBase = 'dark' | 'light';
 
+export type ThemeAccentSource = {
+  /** The built-in or custom theme this accent copy comes from. */
+  themeId: string;
+  /** The original accent at copy time, used when the source theme is gone. */
+  accent: string;
+};
+
 export type ThemeDocumentV1 = {
   format: typeof THEME_FORMAT;
   version: typeof THEME_VERSION;
   name: string;
   description?: string;
   base: ThemeBase;
+  /** Present on an accent copy; absent on imported or hand-made themes. */
+  accentFrom?: ThemeAccentSource;
   /** Only the colour tokens present in the file; missing optional tokens inherit from base. */
   tokens: Record<string, string>;
 };
@@ -52,7 +61,7 @@ export class ThemeFormatError extends Error {
 }
 
 const ALLOWED_COLOR_TOKENS = new Set(COLOR_TOKENS);
-const ALLOWED_TOP_FIELDS = new Set(['format', 'version', 'name', 'description', 'base', 'tokens']);
+const ALLOWED_TOP_FIELDS = new Set(['format', 'version', 'name', 'description', 'base', 'accentFrom', 'tokens']);
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const RGB_COLOR_RE = /^rgb\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*\)$/;
 const RGBA_COLOR_RE =
@@ -153,7 +162,7 @@ export function validateThemeDocument(input: unknown): ThemeDocumentV1 {
     if (!ALLOWED_TOP_FIELDS.has(key)) {
       throw new ThemeFormatError(
         'UNKNOWN_FIELD',
-        `Unknown theme field "${key}". Allowed fields are format, version, name, description, base and tokens.`,
+        `Unknown theme field "${key}". Allowed fields are format, version, name, description, base, accentFrom and tokens.`,
       );
     }
   }
@@ -169,6 +178,43 @@ export function validateThemeDocument(input: unknown): ThemeDocumentV1 {
     MAX_THEME_DESCRIPTION_LENGTH,
     false,
   );
+  let accentFrom: ThemeAccentSource | undefined;
+  if (input.accentFrom !== undefined) {
+    if (!isPlainObject(input.accentFrom)) {
+      throw new ThemeFormatError('INVALID_FIELD', 'Theme "accentFrom" must be an object with themeId and accent.');
+    }
+    for (const key of Object.keys(input.accentFrom)) {
+      if (key !== 'themeId' && key !== 'accent') {
+        throw new ThemeFormatError('UNKNOWN_FIELD', `Unknown theme field "accentFrom.${key}".`);
+      }
+    }
+    const sourceId = input.accentFrom.themeId;
+    const sourceAccent = input.accentFrom.accent;
+    if (
+      typeof sourceId !== 'string' ||
+      !(
+        sourceId === 'dark' ||
+        sourceId === 'light' ||
+        (sourceId.length <= MAX_THEME_ID_LENGTH && USER_THEME_ID_RE.test(sourceId))
+      )
+    ) {
+      throw new ThemeFormatError(
+        'INVALID_FIELD',
+        'Theme "accentFrom.themeId" must be dark, light or a user-... theme id.',
+      );
+    }
+    if (typeof sourceAccent !== 'string') {
+      throw new ThemeFormatError('INVALID_COLOR', 'Theme "accentFrom.accent" must be a colour string.');
+    }
+    const normalizedAccent = normalizeThemeColor(sourceAccent);
+    if (!normalizedAccent) {
+      throw new ThemeFormatError(
+        'INVALID_COLOR',
+        `Theme "accentFrom.accent" has an invalid colour value ${JSON.stringify(sourceAccent)}. Use ${COLOR_FORMS}.`,
+      );
+    }
+    accentFrom = { themeId: sourceId, accent: normalizedAccent };
+  }
   if (!isPlainObject(input.tokens)) {
     throw new ThemeFormatError('INVALID_FIELD', 'Theme file is missing the colour object "tokens".');
   }
@@ -215,6 +261,7 @@ export function validateThemeDocument(input: unknown): ThemeDocumentV1 {
     name,
     ...(description ? { description } : {}),
     base,
+    ...(accentFrom ? { accentFrom } : {}),
     tokens,
   };
 }

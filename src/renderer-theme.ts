@@ -6,17 +6,22 @@ import {
   resolveThemeId,
   themeCss,
   themeSummaryFor,
+  type ThemeAccentInfo,
   type ThemeSummary,
 } from './shared/themes.js';
 import { isUserThemeId } from './shared/theme-format.js';
 
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
+const ACCENT_HEX_RE = /^#[0-9a-f]{6}$/i;
 
 let themeSummaries: ThemeSummary[] = builtinSummaries();
 let listLoaded = false;
 let listGeneration = 0;
 let applyGeneration = 0;
 let chooseGeneration = 0;
+let accentInfo: ThemeAccentInfo | null = null;
+let accentUiWired = false;
+let accentBusy = false;
 
 function builtinSummaries(): ThemeSummary[] {
   return THEMES.map((theme) => themeSummaryFor({ ...theme, source: 'built-in' }));
@@ -152,6 +157,157 @@ function focusThemeChoice(id: string): void {
     ?.focus();
 }
 
+function errorText(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err);
+  return message.replace(/^Error invoking remote method '[^']+':\s*(?:Error:\s*)?/, '');
+}
+
+function normalizeAccentInfo(raw: unknown): ThemeAccentInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const value = raw as Partial<ThemeAccentInfo>;
+  if (typeof value.themeId !== 'string' || !isThemeSelectionId(value.themeId)) return null;
+  if (typeof value.accent !== 'string') return null;
+  const accentHex = typeof value.accentHex === 'string' && ACCENT_HEX_RE.test(value.accentHex)
+    ? value.accentHex.toLowerCase()
+    : null;
+  const originalAccent = typeof value.originalAccent === 'string' ? value.originalAccent : null;
+  const originalAccentHex =
+    typeof value.originalAccentHex === 'string' && ACCENT_HEX_RE.test(value.originalAccentHex)
+      ? value.originalAccentHex.toLowerCase()
+      : null;
+  return {
+    themeId: value.themeId,
+    themeName: typeof value.themeName === 'string' && value.themeName ? value.themeName : value.themeId,
+    accent: value.accent,
+    accentHex,
+    originalAccent,
+    originalAccentHex,
+    sourceName: typeof value.sourceName === 'string' && value.sourceName ? value.sourceName : null,
+    canReset: value.canReset === true,
+  };
+}
+
+async function refreshAccentUi(): Promise<ThemeAccentInfo | null> {
+  if (typeof window.api?.getThemeAccent !== 'function') return null;
+  try {
+    accentInfo = normalizeAccentInfo(await window.api.getThemeAccent());
+  } catch {
+    accentInfo = null;
+  }
+  drawAccentUi();
+  return accentInfo;
+}
+
+function drawAccentUi(): void {
+  const input = $<HTMLInputElement>('themeAccent');
+  const valueEl = $<HTMLElement>('themeAccentValue');
+  const resetBtn = $<HTMLButtonElement>('btnThemeAccentReset');
+  const hintEl = $<HTMLElement>('themeAccentHint');
+  if (!input && !valueEl && !resetBtn && !hintEl) return;
+  if (!accentInfo) {
+    if (input) input.disabled = true;
+    if (resetBtn) resetBtn.disabled = true;
+    if (hintEl) hintEl.textContent = 'Accent controls are not available right now.';
+    return;
+  }
+  const isCopy = accentInfo.originalAccent !== null;
+  if (input) {
+    const hex = accentInfo.accentHex ?? accentInfo.originalAccentHex ?? '#6f4bf0';
+    if (input.value !== hex) input.value = hex;
+    input.disabled = accentBusy;
+  }
+  if (valueEl) valueEl.textContent = (accentInfo.accentHex ?? accentInfo.accent).toUpperCase();
+  if (resetBtn) resetBtn.disabled = accentBusy || !accentInfo.canReset;
+  if (hintEl) {
+    if (isCopy) {
+      const source = accentInfo.sourceName ?? 'its original theme';
+      hintEl.textContent = accentInfo.canReset
+        ? `Saved in ${accentInfo.themeName}. Based on ${source}; ${source} itself stays unchanged.`
+        : `${accentInfo.themeName} uses the original accent of ${source}.`;
+    } else {
+      hintEl.textContent = `Changing the accent saves a copy of ${accentInfo.themeName}; ${accentInfo.themeName} itself stays unchanged.`;
+    }
+  }
+}
+
+function applyThemeResult(payload: unknown): void {
+  const applied = writeThemePayload(payload);
+  if (!applied) {
+    writeThemeLayer(themeCss(DEFAULT_THEME_ID), DEFAULT_THEME_ID);
+    state.lib.settings.themeId = DEFAULT_THEME_ID;
+    return;
+  }
+  state.lib.settings.themeId = applied;
+}
+
+async function saveAccent(requested: string): Promise<void> {
+  if (accentBusy) return;
+  if (typeof window.api?.setThemeAccent !== 'function') {
+    toast('Could not save accent: accent controls are not available.', true);
+    return;
+  }
+  accentBusy = true;
+  drawAccentUi();
+  try {
+    const payload = await window.api.setThemeAccent(requested);
+    applyThemeResult(payload);
+    await renderThemeChoices(true);
+    const info = await refreshAccentUi();
+    toast(`Accent saved in ${info?.themeName ?? 'the theme copy'}.`);
+  } catch (err) {
+    accentBusy = false;
+    toast(`Could not save accent: ${errorText(err)}`, true);
+    await initThemeUi(true);
+    return;
+  }
+  accentBusy = false;
+  drawAccentUi();
+}
+
+async function resetAccent(): Promise<void> {
+  if (accentBusy) return;
+  if (typeof window.api?.resetThemeAccent !== 'function') {
+    toast('Could not restore original accent: accent controls are not available.', true);
+    return;
+  }
+  accentBusy = true;
+  drawAccentUi();
+  try {
+    const payload = await window.api.resetThemeAccent();
+    applyThemeResult(payload);
+    await renderThemeChoices(true);
+    const info = await refreshAccentUi();
+    const source = info?.sourceName ? ` from ${info.sourceName}` : '';
+    toast(`Original accent restored${source}.`);
+  } catch (err) {
+    accentBusy = false;
+    toast(`Could not restore original accent: ${errorText(err)}`, true);
+    await initThemeUi(true);
+    return;
+  }
+  accentBusy = false;
+  drawAccentUi();
+}
+
+function wireAccentUi(): void {
+  if (accentUiWired) return;
+  accentUiWired = true;
+  const input = $<HTMLInputElement>('themeAccent');
+  const resetBtn = $<HTMLButtonElement>('btnThemeAccentReset');
+  input?.addEventListener('change', () => {
+    const value = input.value.trim();
+    if (!ACCENT_HEX_RE.test(value)) {
+      toast('Could not save accent: accent must be a #rrggbb colour.', true);
+      drawAccentUi();
+      return;
+    }
+    void saveAccent(value);
+  });
+  resetBtn?.addEventListener('click', () => {
+    void resetAccent();
+  });
+}
+
 async function chooseTheme(id: string): Promise<void> {
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
@@ -175,6 +331,7 @@ async function chooseTheme(id: string): Promise<void> {
     const name = themeSummaries.find((theme) => theme.id === applied)?.name ?? applied;
     toast(`Theme set to ${name}.`);
     await renderThemeChoices(true);
+    await refreshAccentUi();
     focusThemeChoice(applied);
   } catch (err) {
     if (generation !== chooseGeneration) return;
@@ -251,6 +408,8 @@ function drawThemeChoices(): void {
 
 /** Boot, Settings changes and profile restores all refresh the active theme. */
 export async function initThemeUi(reload = true): Promise<void> {
+  wireAccentUi();
   await applyTheme(state.lib.settings.themeId);
   await renderThemeChoices(reload);
+  await refreshAccentUi();
 }

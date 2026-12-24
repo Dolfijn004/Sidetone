@@ -249,6 +249,18 @@ export type ThemePayload = {
   css: string;
 };
 
+/** Accent picker state for the active theme in Settings → Appearance. */
+export type ThemeAccentInfo = {
+  themeId: string;
+  themeName: string;
+  accent: string;
+  accentHex: string | null;
+  originalAccent: string | null;
+  originalAccentHex: string | null;
+  sourceName: string | null;
+  canReset: boolean;
+};
+
 export type ThemeInfoLike = {
   id: string;
   name: string;

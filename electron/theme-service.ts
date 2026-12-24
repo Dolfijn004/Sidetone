@@ -18,6 +18,7 @@ import {
   resolveThemeTokens,
   serializeThemeDocument,
   validateThemeDocument,
+  type ThemeAccentSource,
   type ThemeBase,
   type ThemeDocumentV1,
 } from '../src/shared/theme-format.js';
@@ -30,6 +31,8 @@ export type ThemeInfo = {
   base: ThemeBase;
   source: 'built-in' | 'user';
   formatVersion?: 1;
+  /** Present when this custom theme is an accent copy of another theme. */
+  accentFrom?: ThemeAccentSource;
   /** Full resolved token set, including inherited optional tokens and fonts. */
   tokens: Record<string, string>;
 };
@@ -47,6 +50,7 @@ export type ThemeService = {
   listThemes(): ThemeInfo[];
   getTheme(id: string): ThemeInfo | null;
   saveTheme(id: string, input: unknown): Promise<UserTheme>;
+  uniqueThemeId(name: string): Promise<string>;
   importTheme(filePath: string): Promise<UserTheme>;
   deleteTheme(id: string): Promise<boolean>;
 };
@@ -145,6 +149,7 @@ function toUserTheme(record: StoredTheme): UserTheme {
     base: record.doc.base,
     source: 'user',
     formatVersion: 1,
+    ...(record.doc.accentFrom ? { accentFrom: { ...record.doc.accentFrom } } : {}),
     tokens: { ...record.tokens },
     overrides: { ...record.doc.tokens },
   };
@@ -492,6 +497,14 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     });
   }
 
+  /** A free `user-...` id for a new theme with this name. */
+  function uniqueThemeId(name: string): Promise<string> {
+    return enqueue(async () => {
+      assertActive();
+      return uniqueUserId(typeof name === 'string' ? name : '');
+    });
+  }
+
   function importTheme(filePath: string): Promise<UserTheme> {
     return enqueue(async () => {
       assertActive();
@@ -557,5 +570,5 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     });
   }
 
-  return { start, stop, listThemes, getTheme, saveTheme, importTheme, deleteTheme };
+  return { start, stop, listThemes, getTheme, saveTheme, uniqueThemeId, importTheme, deleteTheme };
 }

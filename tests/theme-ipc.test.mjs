@@ -130,6 +130,7 @@ const { registerThemeIpc } = require('../dist/electron/ipc-themes.js');
 const { isThemeAvailable, activeThemeBackground } = require('../dist/electron/theme-selection.js');
 const { normalizeLibrary } = require('../dist/electron/library-state.js');
 const { defaultSettings } = require('../dist/src/shared/helpers.js');
+const { ACCENT_DERIVED_TOKENS } = require('../dist/src/shared/theme-accent.js');
 const { getLibrary, loadLibrary, logPath, setLibrary } = require('../dist/electron/ipc-library-store.js');
 require('../dist/electron/preload.js');
 
@@ -369,12 +370,277 @@ test('preload exposes the small theme API on the expected IPC channels', async (
   assert.equal(typeof exposed.api.listThemes, 'function');
   assert.equal(typeof exposed.api.getActiveTheme, 'function');
   assert.equal(typeof exposed.api.setActiveTheme, 'function');
+  assert.equal(typeof exposed.api.getThemeAccent, 'function');
+  assert.equal(typeof exposed.api.setThemeAccent, 'function');
+  assert.equal(typeof exposed.api.resetThemeAccent, 'function');
   assert.deepEqual(exposed.api.initialTheme, { id: 'dark', css: ':root {}' });
   await exposed.api.listThemes();
   await exposed.api.getActiveTheme();
   await exposed.api.setActiveTheme('user-ocean');
+  await exposed.api.getThemeAccent();
+  await exposed.api.setThemeAccent('#00a86b');
+  await exposed.api.resetThemeAccent();
   assert.deepEqual(
-    invoked.slice(-3),
-    [['themes:list'], ['themes:getActive'], ['themes:setActive', 'user-ocean']],
+    invoked.slice(-6),
+    [
+      ['themes:list'],
+      ['themes:getActive'],
+      ['themes:setActive', 'user-ocean'],
+      ['themes:getAccent'],
+      ['themes:setAccent', '#00a86b'],
+      ['themes:resetAccent'],
+    ],
   );
+});
+
+test('setAccent on Dark creates a saved Dark custom copy and leaves Dark untouched', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  const before = await ipc.invoke('themes:getAccent');
+  assert.deepEqual(before, {
+    themeId: 'dark',
+    themeName: 'Dark',
+    accent: '#6f4bf0',
+    accentHex: '#6f4bf0',
+    originalAccent: null,
+    originalAccentHex: null,
+    sourceName: null,
+    canReset: false,
+  });
+
+  const payload = await ipc.invoke('themes:setAccent', '#00A86B');
+  assert.equal(payload.id, 'user-dark-custom');
+  assert.match(payload.css, /--accent: #00a86b;/);
+  assert.match(payload.css, /color-scheme: dark;/);
+  assert.match(payload.css, /--on-accent: #000000;/, 'light accent gets dark text on accent');
+  assert.match(payload.css, /--focus-ring: #/, 'focus ring is derived from the accent');
+  assert.equal(env.library.settings.themeId, 'user-dark-custom');
+  assert.deepEqual(ipc.persistCalls, [false]);
+  assert.deepEqual(ipc.windowThemes, ['user-dark-custom']);
+  assert.equal(env.service.getTheme('dark').tokens['--accent'], '#6f4bf0', 'Dark itself stays untouched');
+
+  const copy = env.service.getTheme('user-dark-custom');
+  assert.equal(copy.name, 'Dark custom');
+  assert.equal(copy.description, 'Custom accent copy of Dark.');
+  assert.equal(copy.base, 'dark');
+  assert.deepEqual(copy.accentFrom, { themeId: 'dark', accent: '#6f4bf0' });
+  assert.equal(copy.tokens['--accent'], '#00a86b');
+  assert.notEqual(copy.tokens['--accent-text'], env.service.getTheme('dark').tokens['--accent-text']);
+  const file = path.join(env.userData, 'themes', 'user-dark-custom.sbtheme');
+  assert.equal(fs.existsSync(file), true);
+  const stored = JSON.parse(await fsp.readFile(file, 'utf8'));
+  assert.equal(stored.name, 'Dark custom');
+  assert.deepEqual(stored.accentFrom, { themeId: 'dark', accent: '#6f4bf0' });
+  assert.equal(stored.tokens['--accent'], '#00a86b');
+  assert.equal(stored.tokens['--font-ui'], undefined, 'theme files store colours only');
+  assert.ok(env.logs.some((line) => line.includes('created user-dark-custom from dark with accent #00a86b')));
+
+  const after = await ipc.invoke('themes:getAccent');
+  assert.equal(after.themeId, 'user-dark-custom');
+  assert.equal(after.themeName, 'Dark custom');
+  assert.equal(after.accent, '#00a86b');
+  assert.equal(after.originalAccent, '#6f4bf0');
+  assert.equal(after.sourceName, 'Dark');
+  assert.equal(after.canReset, true);
+  assert.equal(ipc.initial().id, 'user-dark-custom');
+  assert.equal((await ipc.invoke('themes:getActive')).id, 'user-dark-custom');
+  const list = await ipc.invoke('themes:list');
+  assert.deepEqual(list.map((theme) => theme.id), ['dark', 'light', 'user-dark-custom']);
+});
+
+test('changing the accent again edits the same copy; Light and a custom theme get their own copies', async () => {
+  const darkEnv = await setup({ themes: [] });
+  const darkIpc = attach(darkEnv);
+  await darkIpc.invoke('themes:setAccent', '#00a86b');
+  const second = await darkIpc.invoke('themes:setAccent', '#ff8800');
+  assert.equal(second.id, 'user-dark-custom');
+  assert.match(second.css, /--accent: #ff8800;/);
+  assert.equal(
+    darkEnv.service.listThemes().filter((theme) => theme.source === 'user').length,
+    1,
+    'the same copy is updated, not duplicated',
+  );
+  assert.equal(darkEnv.service.getTheme('user-dark-custom').name, 'Dark custom');
+  assert.deepEqual(darkEnv.service.getTheme('user-dark-custom').accentFrom, {
+    themeId: 'dark',
+    accent: '#6f4bf0',
+  });
+  assert.equal(darkIpc.persistCalls.length, 1, 'only the first choice creates and saves a new selection');
+  assert.ok(darkEnv.logs.some((line) => line.includes('accent #ff8800 saved in user-dark-custom')));
+
+  // Choosing Dark again and picking another accent makes a second, clearly named copy.
+  await darkIpc.invoke('themes:setActive', 'dark');
+  const extra = await darkIpc.invoke('themes:setAccent', '#1122cc');
+  assert.equal(extra.id, 'user-dark-custom-2');
+  assert.equal(darkEnv.service.getTheme('user-dark-custom-2').name, 'Dark custom 2');
+  assert.equal(darkEnv.service.getTheme('dark').tokens['--accent'], '#6f4bf0');
+
+  const lightEnv = await setup({ themes: [], settings: { themeId: 'light' } });
+  const lightIpc = attach(lightEnv);
+  const light = await lightIpc.invoke('themes:setAccent', '#ff3366');
+  assert.equal(light.id, 'user-light-custom');
+  assert.match(light.css, /--accent: #ff3366;/);
+  assert.match(light.css, /color-scheme: light;/);
+  assert.equal(lightEnv.service.getTheme('user-light-custom').name, 'Light custom');
+  assert.deepEqual(lightEnv.service.getTheme('user-light-custom').accentFrom, {
+    themeId: 'light',
+    accent: '#5b3bd6',
+  });
+  assert.equal(lightEnv.service.getTheme('light').tokens['--accent'], '#5b3bd6', 'Light stays untouched');
+  const lightInfo = await lightIpc.invoke('themes:getAccent');
+  assert.equal(lightInfo.originalAccent, '#5b3bd6');
+  assert.equal(lightInfo.sourceName, 'Light');
+
+  const customEnv = await setup({ themes: [['user-sunset', SUNSET]], settings: { themeId: 'user-sunset' } });
+  const customIpc = attach(customEnv);
+  const customBefore = { ...customEnv.service.getTheme('user-sunset').tokens };
+  const custom = await customIpc.invoke('themes:setAccent', '#22aa88');
+  assert.equal(custom.id, 'user-sunset-custom');
+  assert.match(custom.css, /--accent: #22aa88;/);
+  assert.equal(customEnv.service.getTheme('user-sunset-custom').name, 'Sunset custom');
+  assert.deepEqual(customEnv.service.getTheme('user-sunset-custom').accentFrom, {
+    themeId: 'user-sunset',
+    accent: '#d97757',
+  });
+  assert.deepEqual(customEnv.service.getTheme('user-sunset').tokens, customBefore, 'the custom original stays untouched');
+  assert.equal(customEnv.service.getTheme('user-sunset').tokens['--accent'], '#d97757', 'the custom original keeps its accent');
+  const customInfo = await customIpc.invoke('themes:getAccent');
+  assert.equal(customInfo.originalAccent, '#d97757');
+  assert.equal(customInfo.sourceName, 'Sunset');
+  assert.equal(customInfo.canReset, true);
+});
+
+test('an accent copy keeps its accent and provenance after the theme service restarts', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  await ipc.invoke('themes:setAccent', '#00a86b');
+  await env.service.stop();
+
+  const logs = [];
+  const restarted = createThemeService({ userData: env.userData, log: (line) => logs.push(line) });
+  await restarted.start();
+  try {
+    const copy = restarted.getTheme('user-dark-custom');
+    assert.ok(copy, 'the copy survives a restart');
+    assert.equal(copy.name, 'Dark custom');
+    assert.equal(copy.tokens['--accent'], '#00a86b');
+    assert.deepEqual(copy.accentFrom, { themeId: 'dark', accent: '#6f4bf0' });
+    const nextIpc = attach({ ...env, service: restarted, logs });
+    const payload = await nextIpc.invoke('themes:getActive');
+    assert.equal(payload.id, 'user-dark-custom');
+    assert.match(payload.css, /--accent: #00a86b;/);
+    const info = await nextIpc.invoke('themes:getAccent');
+    assert.equal(info.originalAccent, '#6f4bf0');
+    assert.equal(info.sourceName, 'Dark');
+    assert.equal(info.canReset, true);
+    assert.deepEqual(
+      (await nextIpc.invoke('themes:list')).map((theme) => theme.id),
+      ['dark', 'light', 'user-dark-custom'],
+    );
+  } finally {
+    await restarted.stop();
+  }
+});
+
+test('resetAccent restores the original accent of the source theme and its derived tokens', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  await ipc.invoke('themes:setAccent', '#00a86b');
+  const reset = await ipc.invoke('themes:resetAccent');
+  assert.equal(reset.id, 'user-dark-custom');
+  assert.match(reset.css, /--accent: #6f4bf0;/);
+  const copy = env.service.getTheme('user-dark-custom');
+  const dark = env.service.getTheme('dark');
+  for (const token of ACCENT_DERIVED_TOKENS) {
+    assert.equal(copy.tokens[token], dark.tokens[token], `${token} matches the original Dark accent`);
+  }
+  assert.equal(env.library.settings.themeId, 'user-dark-custom', 'the copy stays selected');
+  assert.equal(env.service.getTheme('user-dark-custom').name, 'Dark custom');
+  const info = await ipc.invoke('themes:getAccent');
+  assert.equal(info.accent, '#6f4bf0');
+  assert.equal(info.originalAccent, '#6f4bf0');
+  assert.equal(info.canReset, false);
+  assert.ok(env.logs.some((line) => line.includes('restored the original accent in user-dark-custom')));
+
+  // Reset restores a custom theme's own accent values, not the Dark defaults.
+  const customEnv = await setup({ themes: [['user-sunset', SUNSET]], settings: { themeId: 'user-sunset' } });
+  const customIpc = attach(customEnv);
+  const sourceBefore = { ...customEnv.service.getTheme('user-sunset').tokens };
+  await customIpc.invoke('themes:setAccent', '#22aa88');
+  const customReset = await customIpc.invoke('themes:resetAccent');
+  assert.equal(customReset.id, 'user-sunset-custom');
+  const restored = customEnv.service.getTheme('user-sunset-custom');
+  for (const token of ACCENT_DERIVED_TOKENS) {
+    assert.equal(restored.tokens[token], sourceBefore[token], `${token} matches the original Sunset accent`);
+  }
+
+  // If the custom source theme is gone, the stored original accent still works.
+  await customIpc.invoke('themes:setAccent', '#22aa88');
+  await customEnv.service.deleteTheme('user-sunset');
+  const fallbackReset = await customIpc.invoke('themes:resetAccent');
+  assert.equal(fallbackReset.id, 'user-sunset-custom');
+  assert.match(fallbackReset.css, /--accent: #d97757;/);
+  const fallbackInfo = await customIpc.invoke('themes:getAccent');
+  assert.equal(fallbackInfo.originalAccent, '#d97757');
+  assert.equal(fallbackInfo.canReset, false);
+
+  await assert.rejects(ipc.invoke('themes:setActive', 'dark').then(() => ipc.invoke('themes:resetAccent')), /not a custom accent copy/i);
+});
+
+test('invalid, transparent or unreadable accents reject with clear messages and write nothing', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  await assert.rejects(ipc.invoke('themes:setAccent', 'red'), /Accent must be a colour such as #6f4bf0\./);
+  await assert.rejects(ipc.invoke('themes:setAccent', 'rgba(0, 0, 0, 0.5)'), /fully opaque/i);
+  await assert.rejects(ipc.invoke('themes:setAccent', 7), /Choose an accent colour such as #6f4bf0\./);
+  assert.equal(env.library.settings.themeId, 'dark');
+  assert.deepEqual(ipc.persistCalls, []);
+  assert.deepEqual(env.service.listThemes().map((theme) => theme.id), ['dark', 'light']);
+  assert.deepEqual(fs.readdirSync(path.join(env.userData, 'themes')), []);
+
+  const broken = themeDoc({
+    name: 'Broken surfaces',
+    tokens: { '--bg': '#ffffff', '--surface': '#000000', '--surface-2': '#ffffff', '--surface-3': '#ffffff' },
+  });
+  const brokenEnv = await setup({ themes: [['user-broken', broken]], settings: { themeId: 'user-broken' } });
+  const brokenIpc = attach(brokenEnv);
+  await assert.rejects(brokenIpc.invoke('themes:setAccent', '#00a86b'), /cannot carry readable text|cannot stay readable/i);
+  assert.equal(brokenEnv.service.getTheme('user-broken-custom'), null);
+  assert.equal(brokenEnv.library.settings.themeId, 'user-broken');
+  assert.deepEqual(brokenIpc.persistCalls, []);
+});
+
+test('theme selection and accent edits share one queue so a card click cannot win the race', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  const [accent] = await Promise.all([
+    ipc.invoke('themes:setAccent', '#00a86b'),
+    ipc.invoke('themes:setActive', 'light'),
+  ]);
+  assert.equal(accent.id, 'user-dark-custom');
+  assert.equal(env.library.settings.themeId, 'light', 'the later card click stays selected');
+  assert.equal(ipc.windowThemes.at(-1), 'light');
+  assert.equal(env.service.getTheme('user-dark-custom').tokens['--accent'], '#00a86b');
+
+  const [selectedDark, extraCopy] = await Promise.all([
+    ipc.invoke('themes:setActive', 'dark'),
+    ipc.invoke('themes:setAccent', '#1122cc'),
+  ]);
+  assert.equal(selectedDark.id, 'dark');
+  assert.equal(extraCopy.id, 'user-dark-custom-2', 'the accent edit runs after the card click on Dark');
+  assert.equal(env.library.settings.themeId, 'user-dark-custom-2');
+});
+
+test('setAccent rolls the selection back and removes a new copy when the library write fails', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env, { persistError: new Error('disk full') });
+  await assert.rejects(ipc.invoke('themes:setAccent', '#00a86b'), /disk full/);
+  assert.equal(env.library.settings.themeId, 'dark');
+  assert.deepEqual(ipc.persistCalls, [false]);
+  assert.deepEqual(ipc.windowThemes, [], 'the window keeps the old theme');
+  assert.deepEqual(env.service.listThemes().map((theme) => theme.id), ['dark', 'light']);
+  assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-dark-custom.sbtheme')), false);
+  const info = await ipc.invoke('themes:getAccent');
+  assert.equal(info.themeId, 'dark');
+  assert.equal(info.originalAccent, null);
 });
