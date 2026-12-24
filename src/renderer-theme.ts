@@ -46,6 +46,8 @@ let listGeneration = 0;
 let applyGeneration = 0;
 let chooseGeneration = 0;
 let accentInfo: ThemeAccentInfo | null = null;
+let accentPreviewActive = false;
+let accentRefreshGeneration = 0;
 let accentUiWired = false;
 let accentBusy = false;
 let cardBusy = false;
@@ -233,11 +235,16 @@ function normalizeAccentInfo(raw: unknown): ThemeAccentInfo | null {
   };
 }
 
-async function refreshAccentUi(): Promise<ThemeAccentInfo | null> {
+async function refreshAccentUi(previewCss?: string): Promise<ThemeAccentInfo | null> {
   if (typeof window.api?.getThemeAccent !== 'function') return null;
+  const generation = ++accentRefreshGeneration;
+  accentPreviewActive = typeof previewCss === 'string';
   try {
-    accentInfo = normalizeAccentInfo(await window.api.getThemeAccent());
+    const raw = await window.api.getThemeAccent(previewCss);
+    if (generation !== accentRefreshGeneration) return accentInfo;
+    accentInfo = normalizeAccentInfo(raw);
   } catch {
+    if (generation !== accentRefreshGeneration) return accentInfo;
     accentInfo = null;
   }
   drawAccentUi();
@@ -263,7 +270,7 @@ function drawAccentUi(): void {
   }
   const isCopy = accentInfo.originalAccent !== null;
   const locked = accentInfo.accentLocked === true;
-  const blocked = accentBusy || cardBusy || locked;
+  const blocked = accentBusy || cardBusy || locked || accentPreviewActive;
   if (input) {
     const hex = accentInfo.accentHex ?? accentInfo.originalAccentHex ?? '#6f4bf0';
     if (input.value !== hex) input.value = hex;
@@ -277,6 +284,8 @@ function drawAccentUi(): void {
         accentInfo.accentLockSource === 'snippet'
           ? `${accentInfo.themeName} sets its accent in a custom CSS snippet, so it cannot be changed here.`
           : `${accentInfo.themeName} sets its accent in theme.css, so it cannot be changed here.`;
+    } else if (accentPreviewActive) {
+      hintEl.textContent = 'Save or undo your custom CSS preview before changing the accent.';
     } else if (isCopy) {
       const source = accentInfo.sourceName ?? 'its original theme';
       hintEl.textContent = accentInfo.canReset
@@ -544,7 +553,7 @@ export async function initThemeUi(reload = true): Promise<void> {
   initThemeCss({
     getActiveTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
     hasTheme: (id) => themeSummaries.some((theme) => theme.id === id),
-    accentChanged: () => refreshAccentUi(),
+    accentChanged: (previewCss?: string) => refreshAccentUi(previewCss),
   });
   initThemeManagement({
     getSelectedTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,

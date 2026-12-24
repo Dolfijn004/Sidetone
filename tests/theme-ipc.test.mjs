@@ -1057,4 +1057,15 @@ test('a custom CSS snippet drives the accent picker and locks accent changes whi
       err.code === 'ACCENT_LOCKED_BY_CSS' &&
       /sets its accent in a custom CSS snippet/.test(err.message),
   );
+
+  const preview = await ipc.invoke('themes:getAccent', ':root { --accent: #112233; }');
+  assert.equal(preview.accent, '#112233', 'a valid live preview accent reaches the picker');
+  assert.equal(preview.accentLocked, true);
+  assert.equal(preview.accentLockSource, 'snippet');
+  const previewFree = await ipc.invoke('themes:getAccent', ':root { --bg: #101820; }');
+  assert.equal(previewFree.accent, '#00a86b', 'preview CSS without an accent falls back to the theme token');
+  assert.equal(previewFree.accentLocked, false, 'preview CSS without an accent unlocks the picker');
+  const savedAgain = await ipc.invoke('themes:getAccent');
+  assert.equal(savedAgain.accent, '#e0a84f', 'without a preview the saved snippet still drives the picker');
+  assert.equal(savedAgain.accentLocked, true);
 });

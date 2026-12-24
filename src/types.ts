@@ -369,7 +369,7 @@ export interface Api {
   /** Saves and applies a theme; returns the resolved theme payload. */
   setActiveTheme(themeId: string): Promise<ThemePayload>;
   /** Accent picker state for the active theme, including a saved copy's original accent. */
-  getThemeAccent(): Promise<ThemeAccentInfo>;
+  getThemeAccent(previewCss?: string): Promise<ThemeAccentInfo>;
   /** Applies an accent to the active copy, or creates a copy of the active theme first. */
   setThemeAccent(accent: string): Promise<ThemePayload>;
   /** Restores the accent of the theme the active accent copy came from. */

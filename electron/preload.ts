@@ -11,7 +11,10 @@ const api = {
   listThemes: () => ipcRenderer.invoke('themes:list'),
   getActiveTheme: () => ipcRenderer.invoke('themes:getActive'),
   setActiveTheme: (themeId: string) => ipcRenderer.invoke('themes:setActive', themeId),
-  getThemeAccent: () => ipcRenderer.invoke('themes:getAccent'),
+  getThemeAccent: (previewCss?: string) =>
+    typeof previewCss === 'string'
+      ? ipcRenderer.invoke('themes:getAccent', previewCss)
+      : ipcRenderer.invoke('themes:getAccent'),
   setThemeAccent: (accent: string) => ipcRenderer.invoke('themes:setAccent', accent),
   resetThemeAccent: () => ipcRenderer.invoke('themes:resetAccent'),
   importTheme: () => ipcRenderer.invoke('themes:import'),

@@ -482,31 +482,37 @@
                 <span id="themeManageStatus" class="hint" aria-live="polite"></span>
               </div>
             </section>
-            <section class="card themePanelCss" aria-labelledby="themeCssTitle">
+            <section id="themePanelCss" class="card themePanelCss" aria-labelledby="themeCssTitle">
               <div class="cardHead">
                 <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3 id="themeCssTitle">Custom CSS</h3></div>
                 <span id="themeCssFor" class="hint themeCssFor"></span>
               </div>
               <div class="themeCss">
-                <div class="themeCssPickerRow">
-                  <label class="accentLabel" for="themeCssSnippet">Snippet</label>
-                  <select id="themeCssSnippet" class="edSelect themeCssSnippet" aria-label="Custom CSS snippet"></select>
-                  <label class="check themeCssEnable" for="themeCssEnabled">
-                    <input type="checkbox" id="themeCssEnabled" checked />
-                    <span>Snippet on</span>
-                  </label>
-                </div>
+                <label class="check themeCssEnable" for="themeCssEnabled">
+                  <input type="checkbox" id="themeCssEnabled" checked />
+                  <span>Use my CSS</span>
+                </label>
                 <label class="srOnly" for="themeCssText">Custom CSS</label>
-                <textarea id="themeCssText" class="themeCssText" rows="3" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint"></textarea>
+                <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
                 <div class="themeCssActions">
-                  <button id="btnThemeCssSave" class="btn primary small" type="button">Save</button>
-                  <button id="btnThemeCssSaveAs" class="btn ghost small" type="button">Save as</button>
-                  <button id="btnThemeCssRename" class="btn ghost small" type="button" disabled>Rename</button>
-                  <button id="btnThemeCssDelete" class="btn danger small" type="button" disabled>Delete</button>
+                  <button id="btnThemeCssSave" class="btn primary small" type="button" title="Save and apply (Ctrl+S)">Save and apply</button>
+                  <button id="btnThemeCssUndo" class="btn ghost small" type="button" disabled>Undo changes</button>
+                  <button id="btnThemeCssExample" class="btn ghost small" type="button">Insert example</button>
                 </div>
                 <div class="themeCssFoot">
                   <span id="themeCssHint" class="hint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Up to 64 KB per snippet.</span>
                   <span id="themeCssDirty" class="hint themeCssDirty" hidden></span>
+                </div>
+                <div class="themeCssSnippetRow">
+                  <label class="accentLabel" for="themeCssSnippetName">Snippet name</label>
+                  <input id="themeCssSnippetName" class="edInput themeCssSnippetName" type="text" maxlength="60" placeholder="My custom CSS" autocomplete="off" spellcheck="false" />
+                  <button id="btnThemeCssSaveAs" class="btn ghost small" type="button">Save snippet</button>
+                </div>
+                <div class="themeCssPickerRow">
+                  <label class="accentLabel" for="themeCssSnippet">Saved snippets</label>
+                  <select id="themeCssSnippet" class="edSelect themeCssSnippet" aria-label="Saved custom CSS snippets"></select>
+                  <button id="btnThemeCssRename" class="btn ghost small" type="button" disabled>Rename</button>
+                  <button id="btnThemeCssDelete" class="btn danger small" type="button" disabled>Delete</button>
                 </div>
                 <span id="themeCssStatus" class="hint themeCssStatus" role="status" aria-live="polite"></span>
               </div>
@@ -817,14 +823,14 @@
     </dialog>
 
     <dialog id="themeCssNameDialog" class="themeDeleteDialog themeCssNameDialog" aria-labelledby="themeCssNameTitle">
-      <h2 id="themeCssNameTitle">Save snippet</h2>
+      <h2 id="themeCssNameTitle">Rename snippet</h2>
       <p id="themeCssNameText"></p>
       <label class="accentLabel" for="themeCssNameInput">Snippet name</label>
       <input id="themeCssNameInput" class="edInput" type="text" maxlength="60" autocomplete="off" spellcheck="false" />
       <p id="themeCssNameError" class="themeDeleteWarning" role="alert" hidden></p>
       <div class="themeDeleteActions">
         <button id="btnThemeCssNameCancel" class="btn ghost" type="button">Cancel</button>
-        <button id="btnThemeCssNameConfirm" class="btn primary" type="button">Save snippet</button>
+        <button id="btnThemeCssNameConfirm" class="btn primary" type="button">Rename</button>
       </div>
     </dialog>
 

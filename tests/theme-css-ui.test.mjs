@@ -218,7 +218,7 @@ test('save validates CSS, keeps the existing snippet on errors, and saves copies
   dom.get('btnThemeCssSave').click();
   await waitFor(() => appliedCss() === cssNew && dom.get('themeCssDirty').hidden, 'save applies new CSS');
   assert.equal((await store.load('dark', 'neon.css')).css, cssNew);
-  assert.equal(dom.get('themeCssStatus').textContent, 'Saved custom CSS "Neon".');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on. Saved custom CSS "Neon".');
   const raw = await fsp.readFile(path.join(root, 'themes', 'neon.css'), 'utf8');
   assert.match(raw, /"name":"Neon"/);
 
@@ -233,17 +233,14 @@ test('save validates CSS, keeps the existing snippet on errors, and saves copies
 
   const cssAs = ':root { --ok: #00ff00; }';
   setTextarea(cssAs);
+  dom.get('themeCssSnippetName').value = 'Mint';
   dom.get('btnThemeCssSaveAs').click();
-  await waitFor(() => dom.get('themeCssNameDialog').open, 'Save as dialog opens');
-  assert.equal(dom.get('themeCssNameTitle').textContent, 'Save snippet as');
-  assert.equal(dom.get('themeCssNameInput').value, 'Neon copy');
-  dom.get('themeCssNameInput').value = 'Mint';
-  dom.get('btnThemeCssNameConfirm').click();
   await waitFor(
-    () => !dom.get('themeCssNameDialog').open && appliedCss() === cssAs && (dom.get('themeCssSnippet').value === 'mint.css'),
-    'Save as creates and applies Mint',
+    () => appliedCss() === cssAs && (dom.get('themeCssSnippet').value === 'mint.css'),
+    'Save snippet creates and applies Mint',
   );
   assert.equal((await store.load('dark', 'mint.css')).name, 'Mint');
+  assert.equal(dom.get('themeCssSnippetName').value, 'Mint copy');
   assert.equal(dom.get('themeCssDirty').hidden, true);
   assert.deepEqual(
     [...dom.get('themeCssSnippet').children].map((option) => option.textContent),
@@ -252,11 +249,8 @@ test('save validates CSS, keeps the existing snippet on errors, and saves copies
   assert.equal(dom.get('btnThemeCssSaveAs').disabled, false);
 
   setTextarea(':root { --warn: #123456; }');
+  dom.get('themeCssSnippetName').value = 'neon';
   dom.get('btnThemeCssSaveAs').click();
-  await waitFor(() => dom.get('themeCssNameDialog').open, 'duplicate Save as dialog opens');
-  dom.get('themeCssNameInput').value = 'neon';
-  dom.get('btnThemeCssNameConfirm').click();
-  await waitFor(() => !dom.get('themeCssNameDialog').open, 'duplicate dialog closes');
   await waitFor(() => /already exists/i.test(dom.get('themeCssStatus').textContent), 'duplicate error');
   assert.match(dom.get('themeCssStatus').textContent, /Could not save custom CSS/);
   assert.equal((await store.list('dark')).snippets.length, 2);
@@ -281,6 +275,7 @@ test('save validates CSS, keeps the existing snippet on errors, and saves copies
   assert.equal((await store.load('dark', 'mint-glow.css')).name, 'Mint Glow');
   assert.equal((await store.load('dark', 'mint-glow.css')).css, cssAs, 'Rename leaves saved CSS');
   assert.equal(dom.get('themeCssText').value, draft, 'Rename keeps unsaved textarea edits');
+  assert.equal(dom.get('themeCssSnippetName').value, 'Mint Glow copy');
   assert.equal(dom.get('themeCssDirty').hidden, false);
   assert.equal(appliedCss(), cssAs);
 
@@ -335,7 +330,7 @@ test('unsaved CSS asks Save, Discard or Cancel before loading another snippet or
   await waitFor(() => !dom.get('themeCssUnsavedDialog').open, 'Cancel closes prompt');
   assert.equal(activeId, 'dark');
   assert.equal(dom.get('themeCssText').value, draft);
-  assert.equal(appliedCss(), CSS_A);
+  await waitFor(() => appliedCss() === draft, 'Cancel keeps the live preview');
   assert.equal(dom.get('themeCssDirty').hidden, false);
 
   themeCard('themeChoices', 'light').click();
@@ -366,7 +361,7 @@ test('unsaved CSS asks Save, Discard or Cancel before loading another snippet or
   await waitFor(() => !dom.get('themeCssUnsavedDialog').open, 'picker Cancel closes');
   assert.equal(select.value, 'neon.css');
   assert.equal(dom.get('themeCssText').value, pickerDraft);
-  assert.equal(appliedCss(), CSS_SAVE);
+  await waitFor(() => appliedCss() === pickerDraft, 'picker Cancel keeps the live preview');
 
   select.value = 'second.css';
   select.dispatch('change');
@@ -377,17 +372,15 @@ test('unsaved CSS asks Save, Discard or Cancel before loading another snippet or
   assert.equal(dom.get('themeCssDirty').hidden, true);
 });
 
-test('Save on a new unsaved snippet asks for a name before switching themes', async () => {
+test('Save on a new unsaved snippet uses the snippet name field before switching themes', async () => {
   await reset();
   const freshCss = ':root { --accent: #445566; }';
   setTextarea(freshCss);
   assert.equal(dom.get('themeCssDirty').hidden, false);
   themeCard('themeChoices', 'light').click();
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'new draft prompt');
+  dom.get('themeCssSnippetName').value = 'Fresh';
   dom.get('btnThemeCssUnsavedSave').click();
-  await waitFor(() => dom.get('themeCssNameDialog').open, 'name dialog for new draft');
-  dom.get('themeCssNameInput').value = 'Fresh';
-  dom.get('btnThemeCssNameConfirm').click();
   await waitFor(
     () => activeId === 'light' && (dom.get('themeCssSnippet').value === '') && dom.get('themeCssText').value === '',
     'theme switches after saving new snippet',
@@ -503,7 +496,7 @@ test('a CRLF snippet loads clean and a file renamed outside Sidetone saves under
     () => appliedCss() === nextCss && dom.get('themeCssSnippet').value === 'hand-moved.css' && dom.get('themeCssDirty').hidden,
     'save after external rename',
   );
-  assert.equal(dom.get('themeCssStatus').textContent, 'Saved custom CSS "Neon".');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on. Saved custom CSS "Neon".');
   const saved = await store.load('dark', 'hand-moved.css');
   assert.equal(saved.name, 'Neon');
   assert.equal(saved.css, nextCss);
@@ -562,7 +555,7 @@ test('deleting the active theme with unsaved CSS asks first and warns about snip
   assert.equal(dom.get('themeDeleteDialog').open, false, 'cancelled delete stays closed');
   assert.equal(activeId, 'user-sunset');
   assert.equal(dom.get('themeCssText').value, draft);
-  assert.equal(appliedCss(), CSS_A);
+  await waitFor(() => appliedCss() === draft, 'cancelled delete keeps the live preview');
 
   manage.requestDeleteTheme(SUNSET);
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt again');
@@ -597,7 +590,7 @@ test('a main-process appearance reset asks before leaving dirty CSS and restores
   assert.equal(activeId, 'user-sunset', 'main selection restored');
   assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset');
   assert.equal(dom.get('themeCssText').value, draft, 'draft is kept');
-  assert.equal(appliedCss(), CSS_A, 'old snippet layer stays');
+  await waitFor(() => appliedCss() === draft, 'live preview stays after cancel');
   assert.equal(dom.get('themeCssDirty').hidden, false);
 
   activeId = 'dark';
@@ -639,7 +632,7 @@ test('Escape keeps the Themes panel open while a Custom CSS dialog is open', asy
   assert.notEqual(core.state.view, 'themes');
 });
 
-test('the on/off toggle clears the CSS layer, keeps the text, and survives save, rename and Save as', async () => {
+test('the on/off toggle clears the CSS layer, keeps the text, and survives save, rename and Save snippet', async () => {
   await reset({
     seed: async (s) => {
       await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
@@ -652,7 +645,7 @@ test('the on/off toggle clears the CSS layer, keeps the text, and survives save,
   box.checked = false;
   box.dispatch('change');
   await waitFor(
-    () => appliedCss() === '' && dom.get('themeCssStatus').textContent === 'Custom CSS "Neon" is off.',
+    () => appliedCss() === '' && dom.get('themeCssStatus').textContent === 'Your CSS is switched off.',
     'snippet turns off',
   );
   assert.equal(dom.get('themeCssText').value, CSS_A, 'text stays in the editor');
@@ -664,7 +657,7 @@ test('the on/off toggle clears the CSS layer, keeps the text, and survives save,
   await waitFor(
     () =>
       dom.get('themeCssDirty').hidden &&
-      dom.get('themeCssStatus').textContent === 'Saved custom CSS "Neon" (off).',
+      dom.get('themeCssStatus').textContent === 'Your CSS is switched off. Saved custom CSS "Neon" (off).',
     'off snippet saves',
   );
   assert.equal(appliedCss(), '', 'saving an off snippet keeps the layer off');
@@ -685,13 +678,10 @@ test('the on/off toggle clears the CSS layer, keeps the text, and survives save,
   assert.equal(dom.get('themeCssEnabled').checked, false);
   assert.match(await fsp.readFile(path.join(root, 'themes', 'glow.css'), 'utf8'), /"enabled":false/);
 
+  dom.get('themeCssSnippetName').value = 'Glow Copy Two';
   dom.get('btnThemeCssSaveAs').click();
-  await waitFor(() => dom.get('themeCssNameDialog').open, 'Save as dialog opens');
-  assert.equal(dom.get('themeCssNameInput').value, 'Glow copy');
-  dom.get('themeCssNameInput').value = 'Glow Copy Two';
-  dom.get('btnThemeCssNameConfirm').click();
   await waitFor(
-    () => !dom.get('themeCssNameDialog').open && dom.get('themeCssSnippet').value === 'glow-copy-two.css',
+    () => dom.get('themeCssSnippet').value === 'glow-copy-two.css',
     'off copy saved',
   );
   assert.equal(appliedCss(), '');
@@ -704,16 +694,17 @@ test('the on/off toggle clears the CSS layer, keeps the text, and survives save,
     () =>
       dom.get('themeCssSnippet').value === 'glow.css' &&
       dom.get('themeCssText').value === CSS_SAVE &&
-      dom.get('themeCssStatus').textContent === 'Custom CSS "Glow" is off.',
+      dom.get('themeCssStatus').textContent === 'Your CSS is switched off.',
     'off snippet loads',
   );
   assert.equal(appliedCss(), '', 'loading an off snippet clears the layer');
-  assert.equal(dom.get('themeCssStatus').textContent, 'Custom CSS "Glow" is off.');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is switched off.');
+  assert.equal(dom.get('themeCssSnippetName').value, 'Glow copy');
   const boxNow = dom.get('themeCssEnabled');
   boxNow.checked = true;
   boxNow.dispatch('change');
   await waitFor(
-    () => appliedCss() === CSS_SAVE && dom.get('themeCssStatus').textContent === 'Custom CSS "Glow" is on.',
+    () => appliedCss() === CSS_SAVE && dom.get('themeCssStatus').textContent === 'Your CSS is on.',
     'snippet turns on',
   );
   assert.equal((await store.load('dark', 'glow.css')).enabled, true);
@@ -784,4 +775,352 @@ test('toggling a snippet refreshes the accent picker and its snippet lock', asyn
     if (hadAccent) window.api.getThemeAccent = originalAccent;
     else delete window.api.getThemeAccent;
   }
+});
+
+test('live preview applies valid CSS after a short pause and keeps the last working CSS on errors', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  let saves = 0;
+  apiHooks.save = async (request) => {
+    saves += 1;
+    return store.save(request);
+  };
+  const draft = ':root {\n  --accent: #aabbcc;\n}';
+  setTextarea(draft);
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+  assert.equal(dom.get('themeCssDirty').textContent, 'Unsaved changes.');
+  assert.equal(appliedCss(), CSS_A, 'preview waits briefly before applying');
+  await waitFor(() => appliedCss() === draft, 'valid draft previews');
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
+  assert.equal(saves, 0, 'preview does not write to disk');
+  assert.equal((await store.load('dark', 'neon.css')).css, CSS_A, 'saved snippet is unchanged');
+
+  const invalid = 'body { display: none; }';
+  setTextarea(invalid);
+  await waitFor(
+    () => /Could not apply custom CSS/.test(dom.get('themeCssStatus').textContent),
+    'preview error shown',
+  );
+  assert.match(dom.get('themeCssStatus').textContent, /:root/);
+  assert.equal(dom.get('themeCssStatus').classList.contains('bad'), true);
+  assert.equal(appliedCss(), draft, 'last working preview stays on screen');
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+  assert.equal(saves, 0);
+
+  const fixed = ':root {\n  --accent: #123456;\n}';
+  setTextarea(fixed);
+  await waitFor(
+    () => appliedCss() === fixed && !dom.get('themeCssStatus').classList.contains('bad'),
+    'fixed draft previews again',
+  );
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+  assert.equal(saves, 0);
+  assert.equal((await store.load('dark', 'neon.css')).css, CSS_A);
+
+  dom.get('btnThemeCssSave').click();
+  await waitFor(
+    () =>
+      dom.get('themeCssDirty').hidden &&
+      dom.get('themeCssStatus').textContent === 'Your CSS is on. Saved custom CSS "Neon".',
+    'Save and apply writes the preview',
+  );
+  assert.equal(saves, 1);
+  assert.equal((await store.load('dark', 'neon.css')).css, fixed);
+
+  const shortcutCss = ':root { --accent: #654321; }';
+  setTextarea(shortcutCss);
+  const shortcut = dom.get('themeCssText').dispatch('keydown', { key: 's', ctrlKey: true });
+  assert.equal(shortcut.defaultPrevented, true, 'Ctrl+S is handled by the editor');
+  await waitFor(
+    () =>
+      dom.get('themeCssDirty').hidden &&
+      dom.get('themeCssStatus').textContent === 'Your CSS is on. Saved custom CSS "Neon".',
+    'Ctrl+S saves and applies',
+  );
+  assert.equal(saves, 2);
+  assert.equal((await store.load('dark', 'neon.css')).css, shortcutCss);
+
+  const nameShortcutCss = ':root { --accent: #112233; }';
+  setTextarea(nameShortcutCss);
+  const fromNameField = dom.get('themeCssSnippetName').dispatch('keydown', { key: 's', ctrlKey: true });
+  assert.equal(fromNameField.defaultPrevented, true, 'Ctrl+S works from the snippet name field');
+  await waitFor(
+    () => dom.get('themeCssDirty').hidden && dom.get('themeCssStatus').textContent === 'Your CSS is on. Saved custom CSS "Neon".',
+    'Ctrl+S from the name field saves and applies',
+  );
+  assert.equal(saves, 3);
+  assert.equal((await store.load('dark', 'neon.css')).css, nameShortcutCss);
+
+  const cardShortcutCss = ':root { --accent: #223344; }';
+  setTextarea(cardShortcutCss);
+  const fromCard = dom.get('themePanelCss').dispatch('keydown', { key: 's', ctrlKey: true });
+  assert.equal(fromCard.defaultPrevented, true, 'Ctrl+S works anywhere in the card');
+  await waitFor(
+    () => dom.get('themeCssDirty').hidden && dom.get('themeCssStatus').textContent === 'Your CSS is on. Saved custom CSS "Neon".',
+    'Ctrl+S from the card saves and applies',
+  );
+  assert.equal(saves, 4);
+  assert.equal((await store.load('dark', 'neon.css')).css, cardShortcutCss);
+});
+
+test('a failed save keeps the error visible and resumes a valid live preview', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  let fail = true;
+  apiHooks.save = async (request) => {
+    if (fail) {
+      fail = false;
+      throw new Error('disk full');
+    }
+    return store.save(request);
+  };
+  const draft = ':root { --accent: #aabbcc; }';
+  setTextarea(draft);
+  dom.get('btnThemeCssSave').click();
+  await waitFor(
+    () => /Could not save custom CSS: disk full/.test(dom.get('themeCssStatus').textContent),
+    'save error shown',
+  );
+  assert.equal(dom.get('themeCssStatus').classList.contains('bad'), true);
+  await waitFor(() => appliedCss() === draft, 'preview resumes after failed save');
+  assert.match(
+    dom.get('themeCssStatus').textContent,
+    /Could not save custom CSS: disk full/,
+    'resumed preview keeps the save error visible',
+  );
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+  assert.equal((await store.load('dark', 'neon.css')).css, CSS_A);
+});
+
+test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  const area = dom.get('themeCssText');
+  area.value = 'ab';
+  area.selectionStart = 1;
+  area.selectionEnd = 1;
+  let event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, 'a  b');
+  assert.equal(area.selectionStart, 3);
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+
+  area.value = 'abcdef';
+  area.selectionStart = 1;
+  area.selectionEnd = 4;
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, 'a  ef', 'Tab replaces the selection with two spaces');
+  assert.equal(area.selectionStart, 3);
+
+  area.value = '    --accent: #ffffff;';
+  area.selectionStart = 4;
+  area.selectionEnd = 4;
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  --accent: #ffffff;', 'Shift+Tab removes two leading spaces');
+  assert.equal(area.selectionStart, 2);
+
+  const beforeEnter = '  --accent: #ffffff;';
+  area.value = beforeEnter;
+  area.selectionStart = beforeEnter.length;
+  area.selectionEnd = beforeEnter.length;
+  event = area.dispatch('keydown', { key: 'Enter' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, `${beforeEnter}\n  `, 'Enter keeps the indentation of the line above');
+  assert.equal(area.selectionStart, area.value.length);
+
+  area.focus();
+  assert.equal(dom.document.activeElement, area);
+  event = area.dispatch('keydown', { key: 'Escape' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(event.stopped, true);
+  assert.notEqual(dom.document.activeElement, area, 'Escape leaves the editor field');
+  dom.get('btnThemeCssUndo').click();
+  assert.equal(area.value, CSS_A);
+  assert.equal(appliedCss(), CSS_A);
+});
+
+test('Use my CSS, Undo changes, Insert example and Save snippet work with the status line', async () => {
+  const html = await fsp.readFile(new URL('../src/index.html', import.meta.url), 'utf8');
+  assert.match(html, /for="themeCssEnabled"[\s\S]*?<span>Use my CSS<\/span>/);
+  assert.match(html, /id="btnThemeCssSave"[^>]*>Save and apply</);
+  assert.match(html, /id="btnThemeCssUndo"[^>]*>Undo changes</);
+  assert.match(html, /id="btnThemeCssExample"[^>]*>Insert example</);
+  assert.match(html, /id="themeCssSnippetName"/);
+  assert.match(html, /id="btnThemeCssSaveAs"[^>]*>Save snippet</);
+  assert.match(html, /id="themeCssStatus"/);
+  assert.doesNotMatch(html, /Snippet on/);
+
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  assert.equal(dom.get('themeCssEnabled').checked, true);
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
+  const draft = ':root { --accent: #aabbcc; }';
+  setTextarea(draft);
+  await waitFor(() => appliedCss() === draft, 'valid draft previews');
+  dom.get('btnThemeCssUndo').click();
+  assert.equal(dom.get('themeCssText').value, CSS_A);
+  assert.equal(appliedCss(), CSS_A);
+  assert.equal(dom.get('themeCssDirty').hidden, true);
+  assert.equal(dom.get('btnThemeCssUndo').disabled, true);
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
+
+  themeCard('themeChoices', 'user-sunset').click();
+  await waitFor(() => activeId === 'user-sunset' && dom.get('themeCssText').value === '', 'Sunset draft');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  const box = dom.get('themeCssEnabled');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
+  box.checked = false;
+  box.dispatch('change');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is switched off.');
+  assert.equal(appliedCss(), '');
+  box.checked = true;
+  box.dispatch('change');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
+
+  const area = dom.get('themeCssText');
+  area.selectionStart = 0;
+  area.selectionEnd = 0;
+  dom.get('btnThemeCssExample').click();
+  assert.match(area.value, /:root \{[\s\S]*--accent: #e0a84f;/);
+  assert.equal(dom.get('themeCssDirty').hidden, false);
+  await waitFor(
+    () => appliedCss() === area.value && area.value.includes('--accent: #e0a84f'),
+    'example previews',
+  );
+  assert.match(dom.get('themeCssText').value, /--accent: #e0a84f/, 'example text stays before saving');
+  dom.get('themeCssSnippetName').value = 'Warm';
+  dom.get('btnThemeCssSaveAs').click();
+  await waitFor(
+    () => dom.get('themeCssSnippet').value === 'warm.css' && dom.get('themeCssDirty').hidden,
+    'Save snippet creates Warm from the name field',
+  );
+  const saved = await store.load('user-sunset', 'warm.css');
+  assert.equal(saved.name, 'Warm');
+  assert.match(saved.css, /--accent: #e0a84f/);
+  assert.equal(dom.get('themeCssSnippetName').value, 'Warm copy');
+});
+
+test('live preview updates the accent picker and lock until Undo changes restores the saved CSS', async () => {
+  const hadAccent = Object.prototype.hasOwnProperty.call(window.api, 'getThemeAccent');
+  const originalAccent = window.api.getThemeAccent;
+  window.api.getThemeAccent = async (previewCss) => {
+    let css = '';
+    if (typeof previewCss === 'string') {
+      css = previewCss;
+    } else {
+      const listed = await store.list(activeId);
+      if (listed.activeFile) {
+        const snippet = await store.load(activeId, listed.activeFile);
+        if (snippet.enabled) css = snippet.css;
+      }
+    }
+    const match = /--accent:\s*(#[0-9a-f]{6})/i.exec(css);
+    const accent = match ? match[1] : DARK.tokens['--accent'];
+    const locked = Boolean(match);
+    return {
+      themeId: activeId,
+      themeName: activeId === 'user-sunset' ? 'Sunset' : 'Dark',
+      accent,
+      accentHex: accent,
+      originalAccent: null,
+      originalAccentHex: null,
+      sourceName: null,
+      canReset: false,
+      accentLocked: locked,
+      ...(locked ? { accentLockSource: 'snippet' } : {}),
+    };
+  };
+  try {
+    await reset({
+      seed: async (s) => {
+        await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+      },
+    });
+    await waitFor(
+      () => dom.get('themeAccent').value === '#ff0000' && dom.get('themeAccent').disabled === true,
+      'saved snippet accent loads',
+    );
+    const draft = ':root { --accent: #aabbcc; }';
+    setTextarea(draft);
+    await waitFor(
+      () =>
+        appliedCss() === draft &&
+        dom.get('themeAccent').value === '#aabbcc' &&
+        dom.get('themeAccent').disabled === true,
+      'preview accent reaches the picker',
+    );
+    assert.equal(
+      dom.get('themeAccentHint').textContent,
+      'Dark sets its accent in a custom CSS snippet, so it cannot be changed here.',
+    );
+
+    const noAccent = ':root { --bg: #101820; }';
+    setTextarea(noAccent);
+    await waitFor(
+      () =>
+        appliedCss() === noAccent &&
+        dom.get('themeAccent').value === DARK.tokens['--accent'] &&
+        dom.get('themeAccent').disabled === true,
+      'preview without an accent blocks accent changes until saved or undone',
+    );
+    assert.equal(
+      dom.get('themeAccentHint').textContent,
+      'Save or undo your custom CSS preview before changing the accent.',
+    );
+    dom.get('btnThemeCssUndo').click();
+    await waitFor(
+      () =>
+        appliedCss() === CSS_A &&
+        dom.get('themeAccent').value === '#ff0000' &&
+        dom.get('themeAccent').disabled === true,
+      'Undo restores the saved accent lock',
+    );
+    assert.equal(
+      dom.get('themeAccentHint').textContent,
+      'Dark sets its accent in a custom CSS snippet, so it cannot be changed here.',
+    );
+  } finally {
+    if (hadAccent) window.api.getThemeAccent = originalAccent;
+    else delete window.api.getThemeAccent;
+  }
+});
+
+test('cancelling Rename or Delete keeps a pending live preview', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  const draft = ':root { --accent: #aabbcc; }';
+  setTextarea(draft);
+  dom.get('btnThemeCssRename').click();
+  await waitFor(() => dom.get('themeCssNameDialog').open, 'rename dialog opens');
+  dom.get('btnThemeCssNameCancel').click();
+  await waitFor(() => !dom.get('themeCssNameDialog').open, 'rename dialog closes');
+  await waitFor(() => appliedCss() === draft, 'preview still applies after cancelling rename');
+
+  const secondDraft = ':root { --accent: #112233; }';
+  setTextarea(secondDraft);
+  dom.get('btnThemeCssDelete').click();
+  await waitFor(() => dom.get('themeCssDeleteDialog').open, 'delete dialog opens');
+  dom.get('btnThemeCssDeleteCancel').click();
+  await waitFor(() => !dom.get('themeCssDeleteDialog').open, 'delete dialog closes');
+  await waitFor(() => appliedCss() === secondDraft, 'preview still applies after cancelling delete');
+  dom.get('btnThemeCssUndo').click();
+  assert.equal(appliedCss(), CSS_A);
 });

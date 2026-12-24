@@ -8,14 +8,15 @@ import { app, dialog, ipcMain, type BrowserWindow } from 'electron';
 import * as path from 'node:path';
 import type { Library } from '../src/shared/helpers.js';
 import { THEME_EXTENSION } from '../src/shared/theme-format.js';
-import type {
-  ThemeCssDeleteRequest,
-  ThemeCssDeleteResult,
-  ThemeCssEnabledRequest,
-  ThemeCssList,
-  ThemeCssRenameRequest,
-  ThemeCssSaveRequest,
-  ThemeCssSnippet,
+import {
+  MAX_THEME_CSS_BYTES,
+  type ThemeCssDeleteRequest,
+  type ThemeCssDeleteResult,
+  type ThemeCssEnabledRequest,
+  type ThemeCssList,
+  type ThemeCssRenameRequest,
+  type ThemeCssSaveRequest,
+  type ThemeCssSnippet,
 } from '../src/shared/theme-css.js';
 import {
   themePayloadFor,
@@ -154,10 +155,11 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     }
   }
 
-  const currentAccentInfo = async (): Promise<ThemeAccentInfo> => {
+  const currentAccentInfo = async (previewCss?: string): Promise<ThemeAccentInfo> => {
     const library = deps.getLibrary();
     const active = activeThemeInfo(deps.service, library.settings.themeId, deps.log);
-    const snippetCss = await activeSnippetCss(active.id);
+    const savedSnippetCss = await activeSnippetCss(active.id);
+    const snippetCss = previewCss === undefined ? savedSnippetCss : previewCss;
     const effective = effectiveThemeTokens(active.tokens, active.themeCss, snippetCss ?? undefined);
     const accent = canonicalAccent(effective['--accent']);
     const source = active.accentFrom ?? null;
@@ -181,7 +183,11 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
 
   ipcMain.handle('themes:list', (): ThemeSummary[] => manager.listThemes());
   ipcMain.handle('themes:getActive', (): ThemePayload => currentPayload());
-  ipcMain.handle('themes:getAccent', (): Promise<ThemeAccentInfo> => currentAccentInfo());
+  ipcMain.handle('themes:getAccent', (_event, previewCss?: unknown): Promise<ThemeAccentInfo> => {
+    const preview =
+      typeof previewCss === 'string' && previewCss.length <= MAX_THEME_CSS_BYTES ? previewCss : undefined;
+    return currentAccentInfo(preview);
+  });
   // Preload asks synchronously before the page first draws, so a custom theme
   // (or Light) applies through the same token layer without a dark flash.
   ipcMain.on('theme:initial', (event) => {

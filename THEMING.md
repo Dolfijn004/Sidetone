@@ -699,13 +699,19 @@ save rules in `electron/theme-management.ts`, and the dialog logic in
 ## Custom CSS (Step 11)
 
 The Themes panel has a **Custom CSS** card below the management card. It shows
-the target theme (`For Dark`), a snippet dropdown, a `Snippet on` checkbox, a
-textarea, the buttons `Save`, `Save as`, `Rename` and `Delete`, a hint, an
-`Unsaved changes.` marker and a status line. All controls and messages are
-English. The shared rules live in `src/shared/theme-css.ts`, the main-process
-file store in `electron/theme-css.ts`, the IPC handlers in
-`electron/ipc-themes.ts` and the panel controller in
-`src/renderer-theme-css.ts`.
+the target theme (`For Dark`), a `Use my CSS` checkbox at the top, a large
+full-width textarea with its own scrollbar and a capped height, the action row
+`Save and apply` (also Ctrl+S anywhere in the card or editor), `Undo changes`
+and `Insert example`, a snippet name field (prefilled with `<name> copy` when a
+snippet is selected) with `Save snippet`, a `Saved snippets` dropdown with
+`Rename` and `Delete`, a hint, an `Unsaved changes.` marker and a status line
+that always starts with the on/off state (`Your CSS is on.` or `Your CSS is
+switched off.`) before any save or error message. The card uses
+the same Sidetone cards, colours and theme tokens; rows wrap on narrow windows
+and work with the Light theme. All controls and messages are English. The
+shared rules live in `src/shared/theme-css.ts`, the main-process file store in
+`electron/theme-css.ts`, the IPC handlers in `electron/ipc-themes.ts` and the
+panel controller in `src/renderer-theme-css.ts`.
 
 - **Files and names:** each snippet is one loose `<name>.css` file directly in
   `userData/themes`, next to the `.sbtheme` files and never inside them. The
@@ -732,16 +738,18 @@ found again on the next Save while the app stays open. Snippet names are
   properties, `//` comments and blocks are rejected with an English
   explanation, both when saving and when loading from disk. Line endings are
   normalized to LF so a CRLF file does not appear dirty after loading.
-- **On/off toggle:** the `Snippet on` checkbox turns the selected snippet off
-  or on through `themes:cssSetEnabled`. Turning off keeps the file and all CSS
-  text, clears the `<style id="sidetone-theme-custom-css">` layer while it is
-  off and shows `Custom CSS "Neon" is off.` in the status line; turning on
-  applies the saved CSS again and shows `Custom CSS "Neon" is on.`. Saving an
-  off snippet (and Save as or Rename on one) keeps it off; an off snippet never
-  silently turns on or loses its text. Loading an off snippet shows its text,
-  leaves the layer empty and shows the off status. The checkbox is disabled
-  when there is no snippet, the snippet failed to load or another action is in
-  flight.
+- **On/off toggle:** the `Use my CSS` checkbox is the single on/off control
+  and uses the same `enabled` state as the per-snippet toggle through
+  `themes:cssSetEnabled`; there is no second stored flag. Turning off keeps the
+  file and all CSS text, clears the `<style id="sidetone-theme-custom-css">`
+  layer while it is off and shows `Your CSS is switched off.` in the status
+  line; turning on applies the CSS again and shows `Your CSS is on.`. For a
+  new draft the checkbox sets the state used when the snippet is first saved
+  and does not write to disk by itself. Saving an off snippet (and Save
+  snippet or Rename on one) keeps it off; an off snippet never silently turns
+  on or loses its text. Loading an off snippet shows its text, leaves the
+  layer empty and shows the off status. The checkbox is disabled when the
+  snippet failed to load or another action is in flight.
 - **Applying CSS:** the renderer validates the CSS again and writes an enabled
   snippet into a separate `<style id="sidetone-theme-custom-css">` layer after
   the token layer (`sidetone-theme-tokens`), so it applies on top of the active
@@ -756,12 +764,33 @@ found again on the next Save while the app stays open. Snippet names are
   keeps the working CSS and textarea draft, disables editing for the broken
   snippet and still allows `Delete`. The accent picker refreshes after every
   layer change so it shows the snippet's real accent and lock state.
+- **Live preview:** while typing in the textarea, the renderer waits 180 ms
+  and then validates and applies the draft locally to the custom CSS layer
+  when the syntax is valid. Preview never writes to disk: only
+  `Save and apply` (or Ctrl+S) or `Save snippet` stores the CSS in the snippet
+  file. `Unsaved changes.` stays visible while the draft differs from the saved
+  snippet, and the status line returns to the on/off state after a valid
+  preview. The accent picker and its snippet lock follow the preview CSS while
+  it is shown, and accent changes stay disabled until the preview is saved or
+  undone; after `Undo changes` or a save the picker returns to the saved
+  snippet state. When the draft is invalid, the last working layer stays on screen and
+  an English `Could not apply custom CSS: ...` error appears below the editor.
+  Preview pauses are cancelled when saving, undoing, loading a snippet,
+  switching themes or leaving the panel; cancelling a Rename or Delete dialog
+  leaves a pending preview in place. `Undo changes` restores the saved text and
+  layer, and `Insert example` inserts a valid example block at the cursor.
+- **Keyboard in the editor:** Tab inserts two spaces at the cursor or replaces
+  the selection. Shift+Tab removes up to two leading spaces from the selected
+  line or lines. Enter inserts a newline and keeps the leading indentation of
+  the line above. Escape leaves the textarea (`blur`) and keeps the Themes panel
+  open; Ctrl+S (or Cmd+S) runs `Save and apply` from the editor, the snippet
+  name field or anywhere in the card.
 - **Unsaved safety:** the textarea is dirty when its text differs from the
   saved snippet (or from empty for a new draft). Loading another snippet,
   switching themes, saving an accent that creates a theme copy, saving a
   built-in theme edit and restoring a profile or backup first ask
   `Save` / `Discard` / `Cancel` when custom CSS is dirty. Save runs the normal
-  Save flow (including the name dialog for a new draft); a validation error
+  Save flow (using the snippet name field for a new draft); a validation error
   keeps the draft and the existing snippet. While a CSS save, load, rename or
   delete is in flight, theme cards, accent controls, the editor and other CSS
   controls wait, and each operation checks that the active theme is still the
@@ -794,9 +823,12 @@ found again on the next Save while the app stays open. Snippet names are
   externally renamed files, CRLF loading, limits, invalid save/load keeping the
   existing snippet, unsaved Save/Discard/Cancel flows, busy-state theme
   guards, deleting the active theme with unsaved CSS, applying/removing the CSS
-  layer on theme switches, deleting snippets and themes, and profile restore
-  preservation and pruning. The toggle, accent lock, profile/backup snippet
-  round trip and safety copy are covered there and in `tests/theme-ipc.test.mjs`,
+  layer on theme switches, deleting snippets and themes, live preview with a
+  short pause and error rollback, Tab/Shift+Tab/Enter/Escape and Ctrl+S, the
+  `Use my CSS` checkbox and status line, `Undo changes`, `Insert example`,
+  saving with the snippet name field, and profile restore preservation and
+  pruning. The toggle, accent lock, profile/backup snippet round trip and
+  safety copy are covered there and in `tests/theme-ipc.test.mjs`,
   `tests/theme-accent-ui.test.mjs`, `tests/profile-pack.test.mjs`,
   `tests/auto-backup.test.mjs` and `tests/library-ipc.test.mjs`.
 
