@@ -332,13 +332,13 @@
                   </div>
                   <div class="themeManage">
                     <div class="themeManageTargetRow">
-                      <label class="accentLabel" for="themeManageTarget">Thema voor exporteren of verwijderen</label>
-                      <select id="themeManageTarget" class="edSelect themeManageTarget" aria-label="Thema voor exporteren of verwijderen"></select>
+                      <label class="accentLabel" for="themeManageTarget">Theme to export or delete</label>
+                      <select id="themeManageTarget" class="edSelect themeManageTarget" aria-label="Theme to export or delete"></select>
                     </div>
                     <div id="themeManageRow" class="themeManageRow">
-                      <button id="btnThemeImport" class="btn ghost small" type="button" title="Importeer een .sbtheme-bestand">📥 Thema importeren</button>
-                      <button id="btnThemeExport" class="btn ghost small" type="button" title="Kies eerst een thema." disabled>📤 Thema exporteren</button>
-                      <button id="btnThemeDelete" class="btn danger small" type="button" title="Kies eerst een thema." disabled>🗑 Thema verwijderen</button>
+                      <button id="btnThemeImport" class="btn ghost small" type="button" title="Import a .sbtheme file">📥 Import theme</button>
+                      <button id="btnThemeExport" class="btn ghost small" type="button" title="Choose a theme first." disabled>📤 Export theme</button>
+                      <button id="btnThemeDelete" class="btn danger small" type="button" title="Choose a theme first." disabled>🗑 Delete theme</button>
                     </div>
                     <span id="themeManageStatus" class="hint" aria-live="polite"></span>
                   </div>
@@ -750,12 +750,12 @@
     </dialog>
 
     <dialog id="themeDeleteDialog" class="themeDeleteDialog" aria-labelledby="themeDeleteTitle">
-      <h2 id="themeDeleteTitle">Thema verwijderen?</h2>
+      <h2 id="themeDeleteTitle">Delete theme?</h2>
       <p id="themeDeleteText"></p>
       <p id="themeDeleteWarning" class="themeDeleteWarning" hidden></p>
       <div class="themeDeleteActions">
-        <button id="btnThemeDeleteCancel" class="btn ghost" type="button">Annuleren</button>
-        <button id="btnThemeDeleteConfirm" class="btn danger" type="button">Thema verwijderen</button>
+        <button id="btnThemeDeleteCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="btnThemeDeleteConfirm" class="btn danger" type="button">Delete theme</button>
       </div>
     </dialog>
 

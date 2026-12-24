@@ -36,6 +36,32 @@ export function backupKindLabel(info: BackupInfo): string {
   return info.kind === 'auto' ? 'Automatic backup' : 'Safety copy';
 }
 
+type ThemeCountInfo = { themesIncluded: boolean; themeCount: number };
+
+function customThemeCount(count: number): string {
+  return `${count} custom theme${count === 1 ? '' : 's'}`;
+}
+
+/** Meta label for a backup's custom themes; empty for old backups without a themes list. */
+export function backupThemeCountLabel(info: ThemeCountInfo): string {
+  if (!info.themesIncluded) return '';
+  return info.themeCount > 0 ? ` · ${customThemeCount(info.themeCount)}` : ' · no custom themes';
+}
+
+/** Theme note in the backup restore confirmation. */
+export function backupThemeRestoreNote(info: ThemeCountInfo): string {
+  if (!info.themesIncluded) return ' This backup contains no custom themes; your current custom themes stay in place.';
+  if (info.themeCount === 0) return ' Restoring removes your current custom themes; this backup contains none.';
+  return ` Restoring replaces your current custom themes with the ${customThemeCount(info.themeCount)} from this backup.`;
+}
+
+/** Theme warning in the profile preview. */
+export function profileThemeRestoreWarning(info: ThemeCountInfo): string {
+  if (!info.themesIncluded) return '';
+  if (info.themeCount === 0) return 'Restoring removes your current custom themes; this profile contains none.';
+  return `Restoring replaces your current custom themes with the ${customThemeCount(info.themeCount)} from this profile.`;
+}
+
 export function renderBackupList(): void {
   if (!state.backups.length) {
     backupListEl.replaceChildren(
@@ -54,9 +80,7 @@ export function renderBackupList(): void {
       const collections = info.collections.length
         ? `${info.collections.length} collection${info.collections.length === 1 ? '' : 's'}`
         : 'no collections';
-      const themes = info.themesIncluded
-        ? ` · ${info.themeCount} eigen thema${info.themeCount === 1 ? '' : "'s"}`
-        : '';
+      const themes = backupThemeCountLabel(info);
       return h(
         'div',
         { class: 'backupItem' },
@@ -98,11 +122,7 @@ export async function openBackups(): Promise<void> {
 export function confirmBackupRestore(info: BackupInfo): void {
   const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': 'Restore backup' });
   const title = h('h2', { text: 'Restore this backup?' });
-  const themeNote = info.themesIncluded
-    ? ` Bij terugzetten worden je huidige eigen thema's vervangen door de ${info.themeCount} eigen thema${
-        info.themeCount === 1 ? '' : "'s"
-      } uit deze back-up.`
-    : ` Deze back-up bevat geen eigen thema's; je huidige eigen thema's blijven staan.`;
+  const themeNote = backupThemeRestoreNote(info);
   const body = h('p', {
     text:
       (info.kind === 'auto'
@@ -330,17 +350,13 @@ export function renderProfilePanel(): void {
     addProfileWarning('This profile has no sounds. Restoring it leaves an empty library.');
   }
   if (info.themesIncluded) {
-    addProfileWarning(
-      `Bij terugzetten worden je huidige eigen thema's vervangen door de ${info.themeCount} eigen thema${
-        info.themeCount === 1 ? '' : "'s"
-      } uit dit profiel.`,
-    );
+    addProfileWarning(profileThemeRestoreWarning(info));
   }
   if (info.skippedThemes.length) {
     addProfileWarning(
-      `${info.skippedThemes.length} eigen thema${
-        info.skippedThemes.length === 1 ? " kon" : "'s konden"
-      } niet worden gelezen en ${info.skippedThemes.length === 1 ? 'wordt' : 'worden'} overgeslagen. Als het actieve thema ontbreekt, gebruikt Sidetone Dark.`,
+      `${info.skippedThemes.length} custom theme${
+        info.skippedThemes.length === 1 ? ' could' : 's could'
+      } not be read and will be skipped. If the active theme is missing, Sidetone uses Dark.`,
     );
   }
   if (info.themeLimitWarning) {
@@ -458,9 +474,8 @@ export async function runProfileRestore(): Promise<void> {
     }
   } catch (err) {
     const message = cleanIpcError(err);
-    const dutch = /^(Het profiel|De thema's|Het thema "|Themabeheer)/.test(message);
-    profileStatusEl.textContent = dutch ? message : `Could not restore: ${message}`;
-    toast(dutch ? message : `Could not restore that profile: ${message}`, true);
+    profileStatusEl.textContent = `Could not restore: ${message}`;
+    toast(`Could not restore that profile: ${message}`, true);
   } finally {
     saveState.savesSuspended = false;
     saveState.profileBusy = false;
@@ -494,9 +509,8 @@ export async function runBackupRestore(info: BackupInfo): Promise<void> {
     }
   } catch (err) {
     const message = cleanIpcError(err);
-    const dutch = /^(Het profiel|De thema's|Het thema "|Themabeheer)/.test(message);
-    backupStatusEl.textContent = dutch ? message : `Could not restore: ${message}`;
-    toast(dutch ? message : `Could not restore that backup: ${message}`, true);
+    backupStatusEl.textContent = `Could not restore: ${message}`;
+    toast(`Could not restore that backup: ${message}`, true);
   } finally {
     saveState.savesSuspended = false;
     saveState.profileBusy = false;

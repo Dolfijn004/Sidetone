@@ -1,5 +1,5 @@
 // Theme management layer: list, import, export and delete rules independent
-// of the Settings UI. Dutch user messages, duplicate rejection, limits,
+// of the Settings UI. English user messages, duplicate rejection, limits,
 // built-in protection and fallback to Dark when an active theme is removed.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -113,7 +113,7 @@ function isManagementError(code, pattern) {
   };
 }
 
-test('import stores a valid file and rejects duplicate names or content with a Dutch message', async () => {
+test('import stores a valid file and rejects duplicate names or content with an English message', async () => {
   const env = await setup({ files: [] });
   const { manager } = createManager(env);
   assert.deepEqual(
@@ -140,7 +140,7 @@ test('import stores a valid file and rejects duplicate names or content with a D
 
   await assert.rejects(
     manager.importTheme(source),
-    isManagementError('DUPLICATE_THEME', /duplicaat: er bestaat al een thema met de naam "Sunset".*niets geïmporteerd.*niet overschreven/),
+    isManagementError('DUPLICATE_THEME', /duplicate: a theme named "Sunset".*Nothing was imported.*was not overwritten/),
   );
   assert.equal(await fsp.readFile(path.join(env.themesDir, 'user-sunset.sbtheme'), 'utf8'), originalText);
   assert.equal(
@@ -169,7 +169,7 @@ test('import stores a valid file and rejects duplicate names or content with a D
   assert.equal((await manager.importTheme(fresh)).id, 'user-ocean');
 });
 
-test('import rejects invalid files, bad versions, oversize files and limits in Dutch', async () => {
+test('import rejects invalid files, bad versions, oversize files and limits in English', async () => {
   const env = await setup({ files: [] });
   const { manager } = createManager(env);
   const sources = path.join(env.root, 'sources');
@@ -177,25 +177,25 @@ test('import rejects invalid files, bad versions, oversize files and limits in D
 
   const broken = path.join(sources, 'broken.sbtheme');
   await fsp.writeFile(broken, '{ nope', 'utf8');
-  await assert.rejects(manager.importTheme(broken), isManagementError('INVALID_THEME_FILE', /geen geldige JSON/));
+  await assert.rejects(manager.importTheme(broken), isManagementError('INVALID_THEME_FILE', /not valid JSON/));
 
   const wrongExt = path.join(sources, 'theme.json');
   await fsp.writeFile(wrongExt, JSON.stringify(themeDoc()), 'utf8');
-  await assert.rejects(manager.importTheme(wrongExt), isManagementError('INVALID_THEME_FILE', /geen geldig \.sbtheme-bestand/));
+  await assert.rejects(manager.importTheme(wrongExt), isManagementError('INVALID_THEME_FILE', /not a valid \.sbtheme file/));
 
   const badColor = path.join(sources, 'bad-color.sbtheme');
   await fsp.writeFile(badColor, JSON.stringify(themeDoc({ tokens: { '--bg': 'red' } })), 'utf8');
-  await assert.rejects(manager.importTheme(badColor), isManagementError('INVALID_THEME_FILE', /ongeldige kleur/));
+  await assert.rejects(manager.importTheme(badColor), isManagementError('INVALID_THEME_FILE', /invalid colour/));
 
   const missingToken = path.join(sources, 'missing.sbtheme');
   const partial = themeDoc();
   delete partial.tokens['--bg'];
   await fsp.writeFile(missingToken, JSON.stringify(partial), 'utf8');
-  await assert.rejects(manager.importTheme(missingToken), isManagementError('INVALID_THEME_FILE', /verplichte kleur-tokens/));
+  await assert.rejects(manager.importTheme(missingToken), isManagementError('INVALID_THEME_FILE', /required colour tokens/));
 
   const version2 = path.join(sources, 'v2.sbtheme');
   await fsp.writeFile(version2, JSON.stringify(themeDoc({ version: 2 })), 'utf8');
-  await assert.rejects(manager.importTheme(version2), isManagementError('UNSUPPORTED_VERSION', /versie 1/));
+  await assert.rejects(manager.importTheme(version2), isManagementError('UNSUPPORTED_VERSION', /version 1/));
 
   const tooBig = path.join(sources, 'big.sbtheme');
   const base = JSON.stringify(themeDoc());
@@ -203,8 +203,8 @@ test('import rejects invalid files, bad versions, oversize files and limits in D
   await assert.rejects(manager.importTheme(tooBig), isManagementError('FILE_TOO_LARGE', /64 KB/));
 
   const absent = path.join(sources, 'absent.sbtheme');
-  await assert.rejects(manager.importTheme(absent), isManagementError('THEME_IO', /kon niet worden gelezen/));
-  await assert.rejects(manager.importTheme(''), isManagementError('INVALID_THEME_FILE', /Kies een \.sbtheme-bestand/));
+  await assert.rejects(manager.importTheme(absent), isManagementError('THEME_IO', /could not be read/));
+  await assert.rejects(manager.importTheme(''), isManagementError('INVALID_THEME_FILE', /Choose a \.sbtheme file/));
 
   assert.deepEqual(
     fs.readdirSync(env.themesDir).filter((name) => name.endsWith('.sbtheme')),
@@ -219,20 +219,20 @@ test('import rejects invalid files, bad versions, oversize files and limits in D
   await fsp.writeFile(first, JSON.stringify(themeDoc({ name: 'One' })), 'utf8');
   await fsp.writeFile(second, JSON.stringify(themeDoc({ name: 'Two', tokens: { '--accent': '#00a86b' } })), 'utf8');
   await countManager.importTheme(first);
-  await assert.rejects(countManager.importTheme(second), isManagementError('THEME_IO', /themalimiet.*200/));
+  await assert.rejects(countManager.importTheme(second), isManagementError('THEME_IO', /Theme limit reached.*200/));
 
   const sizeEnv = await setup({ files: [], serviceOptions: { maxTotalBytes: 50 } });
   const sizeManager = createManager(sizeEnv).manager;
   await assert.rejects(
     sizeManager.importTheme(first),
-    isManagementError('THEME_IO', /thema-opslag is vol.*5 MB/),
+    isManagementError('THEME_IO', /Theme storage is full.*5 MB/),
   );
 
   const stopped = await setup({ files: [] });
   await stopped.service.stop();
   await assert.rejects(
     createManager(stopped).manager.importTheme(first),
-    isManagementError('SERVICE_UNAVAILABLE', /niet beschikbaar/),
+    isManagementError('SERVICE_UNAVAILABLE', /not available/),
   );
 });
 
@@ -331,13 +331,13 @@ test('export writes canonical .sbtheme files for built-ins and custom themes tha
     accent: '#d97757',
   });
 
-  await assert.rejects(manager.exportTheme('user-missing', path.join(out, 'x.sbtheme')), isManagementError('THEME_NOT_FOUND', /bestaat niet meer/));
-  await assert.rejects(manager.exportTheme('..\\evil', path.join(out, 'x.sbtheme')), isManagementError('INVALID_THEME_ID', /geen geldig thema/));
-  await assert.rejects(manager.exportTheme('dark', ''), isManagementError('THEME_IO', /waar je het themabestand/));
+  await assert.rejects(manager.exportTheme('user-missing', path.join(out, 'x.sbtheme')), isManagementError('THEME_NOT_FOUND', /no longer exists/));
+  await assert.rejects(manager.exportTheme('..\\evil', path.join(out, 'x.sbtheme')), isManagementError('INVALID_THEME_ID', /not a valid theme/));
+  await assert.rejects(manager.exportTheme('dark', ''), isManagementError('THEME_IO', /where to save the theme file/));
 
   const blocked = path.join(out, 'blocked.sbtheme');
   await fsp.mkdir(blocked, { recursive: true });
-  await assert.rejects(manager.exportTheme('dark', blocked), isManagementError('THEME_IO', /kon niet worden opgeslagen/));
+  await assert.rejects(manager.exportTheme('dark', blocked), isManagementError('THEME_IO', /could not be saved/));
   await freshService.stop();
 });
 
@@ -352,9 +352,9 @@ test('delete protects built-ins, removes custom themes and falls back to Dark wh
   const { manager, persistCalls, windowThemes } = createManager(env);
 
   for (const id of BUILTIN_IDS) {
-    await assert.rejects(manager.deleteTheme(id), isManagementError('BUILT_IN_PROTECTED', /Ingebouwde thema's kunnen niet worden verwijderd/));
+    await assert.rejects(manager.deleteTheme(id), isManagementError('BUILT_IN_PROTECTED', /Built-in themes cannot be deleted/));
   }
-  await assert.rejects(manager.deleteTheme('../ocean'), isManagementError('INVALID_THEME_ID', /geen eigen thema/));
+  await assert.rejects(manager.deleteTheme('../ocean'), isManagementError('INVALID_THEME_ID', /not a custom theme/));
   assert.equal(fs.existsSync(path.join(env.themesDir, 'user-ocean.sbtheme')), true);
 
   const inactive = await manager.deleteTheme('user-sunset');
@@ -367,7 +367,7 @@ test('delete protects built-ins, removes custom themes and falls back to Dark wh
   assert.deepEqual(persistCalls, []);
   assert.deepEqual(windowThemes, []);
 
-  await assert.rejects(manager.deleteTheme('user-sunset'), isManagementError('THEME_NOT_FOUND', /bestaat niet meer/));
+  await assert.rejects(manager.deleteTheme('user-sunset'), isManagementError('THEME_NOT_FOUND', /no longer exists/));
 
   const active = await manager.deleteTheme('user-ocean');
   assert.equal(active.fellBack, true);
@@ -419,7 +419,7 @@ test('deleting the source of an active accent copy keeps the active copy and its
 test('a failed selection save keeps an active theme and a failed service delete rolls the choice back', async () => {
   const env = await setup({ files: [['user-sunset', themeDoc()]], settings: { themeId: 'user-sunset' } });
   const persistFailure = createManager(env, { persistError: new Error('disk full') });
-  await assert.rejects(persistFailure.manager.deleteTheme('user-sunset'), isManagementError('PERSIST_FAILED', /themakeuze kon niet worden bewaard/));
+  await assert.rejects(persistFailure.manager.deleteTheme('user-sunset'), isManagementError('PERSIST_FAILED', /theme selection could not be saved/));
   assert.equal(env.library.settings.themeId, 'user-sunset');
   assert.equal(fs.existsSync(path.join(env.themesDir, 'user-sunset.sbtheme')), true);
   assert.deepEqual(persistFailure.persistCalls, [false]);
@@ -433,14 +433,14 @@ test('a failed selection save keeps an active theme and a failed service delete 
     },
   };
   const failedDelete = createManager(env2, { service: failingService });
-  await assert.rejects(failedDelete.manager.deleteTheme('user-sunset'), isManagementError('THEME_IO', /kon niet worden verwijderd/));
+  await assert.rejects(failedDelete.manager.deleteTheme('user-sunset'), isManagementError('THEME_IO', /could not be deleted/));
   assert.equal(env2.library.settings.themeId, 'user-sunset', 'selection is restored after rollback');
   assert.equal(fs.existsSync(path.join(env2.themesDir, 'user-sunset.sbtheme')), true);
   assert.deepEqual(failedDelete.persistCalls, [false, false]);
   assert.deepEqual(failedDelete.windowThemes, []);
 });
 
-test('restoring profile themes enforces the theme limits with Dutch messages and keeps the current themes', async () => {
+test('restoring profile themes enforces the theme limits with English messages and keeps the current themes', async () => {
   const cases = [
     {
       options: { maxThemes: 1 },
@@ -449,7 +449,7 @@ test('restoring profile themes enforces the theme limits with Dutch messages and
         { id: 'user-one', document: themeDoc({ name: 'One' }) },
         { id: 'user-two', document: themeDoc({ name: 'Two' }) },
       ],
-      pattern: /te veel eigen thema's.*maximaal 200.*niets gewijzigd/,
+      pattern: /too many custom themes.*at most 200.*Nothing was changed/,
     },
     {
       options: { maxTotalBytes: 900 },
@@ -458,13 +458,13 @@ test('restoring profile themes enforces the theme limits with Dutch messages and
         { id: 'user-one', document: themeDoc({ name: 'One' }) },
         { id: 'user-two', document: themeDoc({ name: 'Two' }) },
       ],
-      pattern: /samen te groot.*maximaal 5 MB.*niets gewijzigd/,
+      pattern: /too large together.*at most 5 MB.*Nothing was changed/,
     },
     {
       options: { maxFileBytes: 300 },
       files: [],
       entries: [{ id: 'user-big', document: themeDoc({ name: 'Big' }) }],
-      pattern: /thema "Big".*te groot.*Maximaal 64 KB.*niets gewijzigd/,
+      pattern: /theme "Big".*too large.*At most 64 KB.*Nothing was changed/,
     },
   ];
   for (const testCase of cases) {
@@ -506,7 +506,7 @@ test('profile preview warns when a profile theme set exceeds a theme limit', () 
   }));
   assert.match(
     profileThemeLimitWarning(many) ?? '',
-    /te veel eigen thema's.*maximaal 200.*geweigerd.*ongewijzigd/,
+    /too many custom themes.*at most 200.*refused.*unchanged/,
   );
 
 });

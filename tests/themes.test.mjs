@@ -41,7 +41,7 @@ test('Dark and Light carry every Default token, and main and page builds agree o
   }
 });
 
-test('every built-in theme has a unique id, name, Dutch description and the full token set', () => {
+test('every built-in theme has a unique id, name, English description and the full token set', () => {
   const ids = mainThemes.THEMES.map((theme) => theme.id);
   const names = mainThemes.THEMES.map((theme) => theme.name);
   assert.ok(mainThemes.THEMES.length >= 12, 'Dark, Light and at least ten extra built-in themes');
@@ -49,13 +49,29 @@ test('every built-in theme has a unique id, name, Dutch description and the full
   assert.equal(new Set(names).size, names.length, 'built-in names are unique');
   assert.deepEqual(ids.slice(0, 2), ['dark', 'light']);
   assert.ok(ids.includes('paper') && ids.includes('sky'), 'at least two extra light themes');
+  const englishDescriptions = {
+    dark: 'The default dark look.',
+    light: 'Light surfaces with dark text.',
+    midnight: 'Calm dark blue for late-night work.',
+    graphite: 'Neutral dark grey without distracting colours.',
+    forest: 'Calm deep green with soft green accents.',
+    amber: 'Warm dark brown with amber accents.',
+    ember: 'Warm dark red with a subdued glow.',
+    lagoon: 'Colourful dark turquoise with bright accents.',
+    aurora: 'Colourful purple with green and violet accents.',
+    rosewood: 'Warm dark plum with soft rose accents.',
+    paper: 'Light warm paper with dark text and brown accents.',
+    sky: 'Light cool blue with bright blue accents.',
+  };
+  const dutchWords = /\b(een|het|de|met|voor|zonder|en|van|op|kleur|kleuren|donker|licht|rustig|accenten|tekst|papier|koel|donkerblauw|donkergrijs|diepgroen|donkerbruin|donkerrood|donkerroze|paars|roze|bruine|blauwe|groene|zachte|heldere)\b/i;
   const expectedKeys = Object.keys(mainThemes.themeTokens('dark')).sort();
   for (const theme of mainThemes.THEMES) {
     assert.ok(theme.name && theme.name.length <= 60, `${theme.id} has a name`);
     assert.ok(theme.description && theme.description.length <= 200, `${theme.id} has a description`);
-    assert.match(theme.description, /[a-z]/, `${theme.id} description is readable text`);
-    if (theme.id !== 'dark' && theme.id !== 'light') {
-      assert.match(theme.description, /\b(een|het|de|met|voor|zonder|en|van|op|in)\b/i, `${theme.id} has a Dutch description`);
+    assert.match(theme.description, /^[A-Z][A-Za-z0-9 ,.'-]*\.$/, `${theme.id} has a short English description`);
+    assert.doesNotMatch(theme.description, dutchWords, `${theme.id} description is English`);
+    if (theme.id in englishDescriptions) {
+      assert.equal(theme.description, englishDescriptions[theme.id], `${theme.id} has its English description`);
     }
     assert.ok(theme.base === 'dark' || theme.base === 'light');
     assert.deepEqual(Object.keys(theme.tokens).sort(), expectedKeys, `${theme.id} has every Default token`);

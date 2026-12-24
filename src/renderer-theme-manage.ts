@@ -1,8 +1,8 @@
 /**
  * Thin Settings → Appearance controls for importing, exporting and deleting
  * themes. The rules live in electron/theme-management.ts; this module only
- * binds buttons, the target picker and the confirmation dialog to Dutch status
- * messages so a separate themes panel can replace the UI later.
+ * binds buttons, the target picker and the confirmation dialog to English
+ * status messages so a separate themes panel can replace the UI later.
  */
 import { $, toast } from './renderer-core.js';
 import type { ThemeSummary } from './shared/themes.js';
@@ -107,27 +107,27 @@ export function renderThemeManagement(selected: ThemeSummary | null = selectedTh
   if (importBtn) {
     importBtn.disabled = busy || !available;
     importBtn.title = available
-      ? 'Importeer een .sbtheme-bestand'
-      : 'Themabeheer is nu niet beschikbaar.';
+      ? 'Import a .sbtheme file'
+      : 'Theme management is not available right now.';
   }
   if (exportBtn) {
     exportBtn.disabled = busy || !available || !target;
     exportBtn.title = !available
-      ? 'Themabeheer is nu niet beschikbaar.'
+      ? 'Theme management is not available right now.'
       : target
-        ? `Exporteer "${target.name}" als .sbtheme-bestand`
-        : 'Kies eerst een thema.';
+        ? `Export "${target.name}" as a .sbtheme file`
+        : 'Choose a theme first.';
   }
   if (deleteBtn) {
     const isCustom = target?.source === 'user';
     deleteBtn.disabled = busy || !available || !target || !isCustom;
     deleteBtn.title = !available
-      ? 'Themabeheer is nu niet beschikbaar.'
+      ? 'Theme management is not available right now.'
       : !target
-        ? 'Kies eerst een thema.'
+        ? 'Choose a theme first.'
         : isCustom
-          ? `Verwijder "${target.name}"`
-          : "Ingebouwde thema's kunnen niet worden verwijderd.";
+          ? `Delete "${target.name}"`
+          : 'Built-in themes cannot be deleted.';
   }
   if (confirmBtn) confirmBtn.disabled = busy;
   const statusEl = $<HTMLElement>('themeManageStatus');
@@ -146,14 +146,14 @@ function openDeleteDialog(theme: ThemeSummary): void {
   pendingDelete = theme;
   const text = $<HTMLElement>('themeDeleteText');
   if (text) {
-    text.textContent = `Weet je zeker dat je "${theme.name}" wilt verwijderen? Dit kan niet ongedaan worden gemaakt.`;
+    text.textContent = `Are you sure you want to delete "${theme.name}"? This cannot be undone.`;
   }
   const warning = $<HTMLElement>('themeDeleteWarning');
   if (warning) {
     const active = host?.isThemeActive(theme.id) === true;
     warning.hidden = !active;
     warning.textContent = active
-      ? 'Dit thema is nu actief. Na het verwijderen schakelt Sidetone terug naar Dark.'
+      ? 'This theme is currently active. After deleting it, Sidetone switches back to Dark.'
       : '';
   }
   renderThemeManagement();
@@ -168,7 +168,7 @@ async function runAction<T>(
 ): Promise<void> {
   if (busy || !host) return;
   if (!apiReady()) {
-    toast('Themabeheer is nu niet beschikbaar.', true);
+    toast('Theme management is not available right now.', true);
     return;
   }
   busy = true;
@@ -180,7 +180,7 @@ async function runAction<T>(
     setStatus(message);
     toast(message);
   } catch (err) {
-    const message = `Kon thema niet ${verb}: ${errorText(err)}`;
+    const message = `Could not ${verb} theme: ${errorText(err)}`;
     setStatus(message);
     toast(message, true);
   } finally {
@@ -192,13 +192,13 @@ async function runAction<T>(
 async function importTheme(): Promise<void> {
   const owner = host;
   await runAction(
-    'importeren',
+    'import',
     async () => {
       const result = await window.api.importTheme();
       if (result) await owner?.refresh();
       return result;
     },
-    (result) => `Thema "${result.name}" geïmporteerd.`,
+    (result) => `Theme "${result.name}" imported.`,
   );
 }
 
@@ -206,9 +206,9 @@ async function importTheme(): Promise<void> {
 export async function exportThemeFor(theme: ThemeSummary | null): Promise<void> {
   if (!theme) return;
   await runAction(
-    'exporteren',
+    'export',
     () => window.api.exportTheme(theme.id),
-    (result) => `Thema "${result.name}" geëxporteerd naar ${result.path}.`,
+    (result) => `Theme "${result.name}" exported to ${result.path}.`,
   );
 }
 
@@ -216,7 +216,7 @@ export async function exportThemeFor(theme: ThemeSummary | null): Promise<void> 
 export function requestDeleteTheme(theme: ThemeSummary | null): void {
   if (!theme) return;
   if (theme.source !== 'user') {
-    toast("Ingebouwde thema's kunnen niet worden verwijderd.", true);
+    toast('Built-in themes cannot be deleted.', true);
     return;
   }
   openDeleteDialog(theme);
@@ -227,7 +227,7 @@ async function confirmDelete(): Promise<void> {
   closeDeleteDialog();
   if (!target) return;
   await runAction(
-    'verwijderen',
+    'delete',
     async () => {
       const result = await window.api.deleteTheme(target.id);
       host?.applyPayload(result.active);
@@ -236,8 +236,8 @@ async function confirmDelete(): Promise<void> {
     },
     (result) =>
       result.fellBack
-        ? `Thema "${result.deletedName}" verwijderd. Terug naar Dark.`
-        : `Thema "${result.deletedName}" verwijderd.`,
+        ? `Theme "${result.deletedName}" deleted. Switched back to Dark.`
+        : `Theme "${result.deletedName}" deleted.`,
   );
 }
 

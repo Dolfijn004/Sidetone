@@ -175,16 +175,16 @@ and no empty section.
 | --- | --- | --- | --- |
 | `dark` | Dark | dark | The default dark look. |
 | `light` | Light | light | Light surfaces with dark text. |
-| `midnight` | Midnight | dark | Rustig donkerblauw voor laat werken. |
-| `graphite` | Graphite | dark | Neutraal donkergrijs zonder opvallende kleuren. |
-| `forest` | Forest | dark | Rustig diepgroen met zachte groene accenten. |
-| `amber` | Amber | dark | Warm donkerbruin met amberkleurige accenten. |
-| `ember` | Ember | dark | Warm donkerrood met een ingetogen gloed. |
-| `lagoon` | Lagoon | dark | Kleurrijk donker turquoise met heldere accenten. |
-| `aurora` | Aurora | dark | Kleurrijk paars met groene en violette accenten. |
-| `rosewood` | Rosewood | dark | Warm donkerroze met zachte rooskleurige accenten. |
-| `paper` | Paper | light | Licht warm papier met donkere tekst en bruine accenten. |
-| `sky` | Sky | light | Licht koel blauw met heldere blauwe accenten. |
+| `midnight` | Midnight | dark | Calm dark blue for late-night work. |
+| `graphite` | Graphite | dark | Neutral dark grey without distracting colours. |
+| `forest` | Forest | dark | Calm deep green with soft green accents. |
+| `amber` | Amber | dark | Warm dark brown with amber accents. |
+| `ember` | Ember | dark | Warm dark red with a subdued glow. |
+| `lagoon` | Lagoon | dark | Colourful dark turquoise with bright accents. |
+| `aurora` | Aurora | dark | Colourful purple with green and violet accents. |
+| `rosewood` | Rosewood | dark | Warm dark plum with soft rose accents. |
+| `paper` | Paper | light | Light warm paper with dark text and brown accents. |
+| `sky` | Sky | light | Light cool blue with bright blue accents. |
 
 All twelve use the same `.sbtheme` version 1 shape and the same 74 tokens as
 Dark and Light. They are read-only: they can be chosen, used as the source of
@@ -204,7 +204,7 @@ theme has the full token set. The UI, IPC and theme service read `THEMES` and
 
 1. Add the new id to the `ThemeId` union at the top of `src/shared/themes.ts`.
 2. Add one object to `EXTRA_THEME_SPECS` with a unique `id`, a clear `name`, a
-   short Dutch `description`, `base: 'dark'` or `'light'`, and a complete 16
+   short English `description`, `base: 'dark'` or `'light'`, and a complete 16
    token `core` palette (`--bg` through `--warn`).
 3. Run `npm run typecheck && npm test`. `tests/themes.test.mjs` checks the full
    token set, unique ids and names, text contrast (4.5:1), border/focus
@@ -379,7 +379,7 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName` and `canReset`. |
 | `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
 | `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
-| `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with Dutch messages. |
+| `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with clear English messages. |
 | `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for any built-in theme or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
 | `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
@@ -445,7 +445,7 @@ dedicated themes panel can move the controls later without changing the
 behaviour. `electron/ipc-themes.ts` binds the pickers, the save dialog and one
 shared action queue with theme selection and accent edits;
 `src/renderer-theme-manage.ts` is only the thin Settings → Appearance layer
-with Dutch messages, and `src/renderer-theme.ts` calls it after drawing the
+with English messages, and `src/renderer-theme.ts` calls it after drawing the
 cards. The Appearance theme list has a fixed height and scrolls when the twelve
 built-in cards and custom themes make it longer; after drawing, the active card
 is brought into view with `scrollIntoView({ block: 'nearest' })` so a long list
@@ -461,7 +461,7 @@ the version 1 format and limits (64 KB per file, 200 custom themes, 5 MB total
 including `.bak` backups) and stores the canonical JSON through the existing
 queue and atomic temp/sync/rename write under a new `user-...` id. Invalid
 files, unsupported versions, oversize files and limit errors become clear
-Dutch messages and write nothing.
+English messages and write nothing.
 - **Duplicates:** the management layer asks the service to reject a duplicate
 before it chooses an id. A theme is a duplicate when a custom theme has the
 same name (case-insensitive) or identical base, tokens and optional
@@ -478,8 +478,8 @@ all colour tokens from their built-in definition (fonts are never written);
 custom themes keep their stored tokens and `accentFrom`. The `.sbtheme`
 extension is added when missing, and the file writes atomically. Exported
 files import again.
-- **Delete:** built-in ids cannot be deleted. The UI asks for confirmation in a
-Dutch dialog and names the target theme; the target dropdown can select any
+- **Delete:** built-in ids cannot be deleted. The UI asks for confirmation in an
+English dialog and names the target theme; the target dropdown can select any
 custom card, including an inactive source theme, without changing the active
 theme. Deleting the active custom theme first saves `settings.themeId = dark`
 through `persist(false)`, then removes the files and updates the window theme;
@@ -493,7 +493,7 @@ folder entry before the primary `.sbtheme` file, so a failed cleanup leaves a
 loadable theme. The export default file name also avoids Windows reserved
 device names such as `CON`.
 - **Messages:** the new Appearance controls, confirmation dialog, status line
-  and error messages are Dutch; existing Appearance labels from earlier steps
+  and error messages are English; existing Appearance labels from earlier steps
   stay as they were.
 
 ## Themes in profiles and automatic backups
@@ -524,7 +524,7 @@ device names such as `CON`.
   old themes and active selection back.
 - The existing limits stay enforced on restore: at most 64 KB per theme file,
   200 custom themes and 5 MB total including backups. A profile that exceeds a
-  limit is refused before anything changes, with a Dutch message; the profile
+  limit is refused before anything changes, with an English message; the profile
   file and the current library stay untouched. The theme queue is shared with
   profile restores, so theme edits cannot interleave with a swap.
 - The automatic backup fingerprint includes the stored themes, so adding,
@@ -532,12 +532,14 @@ device names such as `CON`.
   backup notice a change. After restoring an automatic backup, the state file
   remembers the restored theme fingerprint too, so the same backup is not
   copied again.
-- The profile preview shows Dutch warnings when a profile includes themes,
+- The profile preview shows English warnings when a profile includes themes,
   contains theme entries that will be skipped, or would hit a theme limit; the
   latter also names the profile as refused before anything changes. The Backups
-  drawer shows the custom-theme count and the restore confirmation says in Dutch
-  whether the backup replaces the current themes or keeps them. Theme-limit
-  restore errors are shown as the Dutch message without an English prefix.
+  drawer shows the custom-theme count (or `no custom themes` for an empty
+  list), and the restore confirmation says whether the backup replaces the
+  current themes with its own list, removes them for an empty list, or keeps
+  them for old backups without a themes list. Theme-limit restore
+  errors follow the same `Could not restore: ...` message as other restore errors.
 - After the library and themes are committed, the remaining restore side
   effects (pending deletes, login item, window theme colour, tray menu and Deck
   pages) are best effort and logged, so a destroyed window cannot turn a

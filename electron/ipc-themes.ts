@@ -84,9 +84,9 @@ function safeExportName(name: string): string {
     .trim()
     .slice(0, 60)
     .replace(/[. ]+$/g, '');
-  if (!clean) return 'thema';
+  if (!clean) return 'theme';
   // Windows reserves these device names even when they have an extension.
-  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(clean) ? `${clean}-thema` : clean;
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(clean) ? `${clean}-theme` : clean;
 }
 
 export function registerThemeIpc(deps: ThemeIpcDeps): void {
@@ -135,11 +135,11 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
 
   ipcMain.handle('themes:import', async (): Promise<ThemeImportResult | null> => {
     const win = deps.getWin();
-    if (!win) throw new Error('Themabeheer is nu niet beschikbaar.');
+    if (!win) throw new Error('Theme management is not available right now.');
     const picked = await dialog.showOpenDialog(win, {
-      title: 'Thema importeren',
-      buttonLabel: 'Importeren',
-      filters: [{ name: 'Sidetone-thema', extensions: [THEME_EXTENSION] }],
+      title: 'Import theme',
+      buttonLabel: 'Import',
+      filters: [{ name: 'Sidetone theme', extensions: [THEME_EXTENSION] }],
       properties: ['openFile'],
     });
     if (picked.canceled || !picked.filePaths[0]) return null;
@@ -148,14 +148,14 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
 
   ipcMain.handle('themes:export', async (_event, requested: unknown): Promise<ThemeExportResult | null> => {
     const win = deps.getWin();
-    if (!win) throw new Error('Themabeheer is nu niet beschikbaar.');
+    if (!win) throw new Error('Theme management is not available right now.');
     const theme = resolveThemeInfo(deps.service, requested);
-    if (!theme) throw new Error('Dit thema bestaat niet meer.');
+    if (!theme) throw new Error('This theme no longer exists.');
     const picked = await dialog.showSaveDialog(win, {
-      title: 'Thema exporteren',
-      buttonLabel: 'Exporteren',
+      title: 'Export theme',
+      buttonLabel: 'Export',
       defaultPath: path.join(app.getPath('documents'), `${safeExportName(theme.name)}.${THEME_EXTENSION}`),
-      filters: [{ name: 'Sidetone-thema', extensions: [THEME_EXTENSION] }],
+      filters: [{ name: 'Sidetone theme', extensions: [THEME_EXTENSION] }],
     });
     if (picked.canceled || !picked.filePath) return null;
     return manager.exportTheme(theme.id, picked.filePath);

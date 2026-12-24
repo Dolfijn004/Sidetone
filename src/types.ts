@@ -132,7 +132,7 @@ export type ProfileInfo = {
   themesIncluded: boolean;
   themeCount: number;
   skippedThemes: string[];
-  /** Dutch warning when restoring these themes would hit a theme limit. */
+  /** English warning when restoring these themes would hit a theme limit. */
   themeLimitWarning?: string;
   settings: Settings;
   currentSounds: number;

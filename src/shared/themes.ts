@@ -344,7 +344,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'midnight',
     name: 'Midnight',
-    description: 'Rustig donkerblauw voor laat werken.',
+    description: 'Calm dark blue for late-night work.',
     base: 'dark',
     core: {
       '--bg': '#0b1020',
@@ -368,7 +368,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'graphite',
     name: 'Graphite',
-    description: 'Neutraal donkergrijs zonder opvallende kleuren.',
+    description: 'Neutral dark grey without distracting colours.',
     base: 'dark',
     core: {
       '--bg': '#101113',
@@ -392,7 +392,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'forest',
     name: 'Forest',
-    description: 'Rustig diepgroen met zachte groene accenten.',
+    description: 'Calm deep green with soft green accents.',
     base: 'dark',
     core: {
       '--bg': '#0a120e',
@@ -416,7 +416,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'amber',
     name: 'Amber',
-    description: 'Warm donkerbruin met amberkleurige accenten.',
+    description: 'Warm dark brown with amber accents.',
     base: 'dark',
     core: {
       '--bg': '#171008',
@@ -440,7 +440,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'ember',
     name: 'Ember',
-    description: 'Warm donkerrood met een ingetogen gloed.',
+    description: 'Warm dark red with a subdued glow.',
     base: 'dark',
     core: {
       '--bg': '#160c10',
@@ -464,7 +464,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'lagoon',
     name: 'Lagoon',
-    description: 'Kleurrijk donker turquoise met heldere accenten.',
+    description: 'Colourful dark turquoise with bright accents.',
     base: 'dark',
     core: {
       '--bg': '#071417',
@@ -488,7 +488,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'aurora',
     name: 'Aurora',
-    description: 'Kleurrijk paars met groene en violette accenten.',
+    description: 'Colourful purple with green and violet accents.',
     base: 'dark',
     core: {
       '--bg': '#0e0b1a',
@@ -512,7 +512,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'rosewood',
     name: 'Rosewood',
-    description: 'Warm donkerroze met zachte rooskleurige accenten.',
+    description: 'Warm dark plum with soft rose accents.',
     base: 'dark',
     core: {
       '--bg': '#160d13',
@@ -536,7 +536,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'paper',
     name: 'Paper',
-    description: 'Licht warm papier met donkere tekst en bruine accenten.',
+    description: 'Light warm paper with dark text and brown accents.',
     base: 'light',
     core: {
       '--bg': '#f6f1e7',
@@ -560,7 +560,7 @@ const EXTRA_THEME_SPECS: readonly BuiltInThemeSpec[] = [
   {
     id: 'sky',
     name: 'Sky',
-    description: 'Licht koel blauw met heldere blauwe accenten.',
+    description: 'Light cool blue with bright blue accents.',
     base: 'light',
     core: {
       '--bg': '#eef4fa',

@@ -1269,7 +1269,7 @@ test('a failed profile restore rolls restored themes back and a theme limit leav
     const beforeProfile = await fsp.readFile(profilePath);
     await assert.rejects(
       invoke('profile:restore', { path: profilePath }),
-      /te veel eigen thema's.*maximaal 200.*niets gewijzigd/,
+      /too many custom themes.*at most 200.*Nothing was changed/,
     );
     assert.equal(getLibrary().sounds[0].name, 'Keep', 'the current library is intact');
     assert.equal(service.getTheme('user-old').name, 'Old theme');

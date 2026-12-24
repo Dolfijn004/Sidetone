@@ -147,7 +147,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       hotkeyConflicts: parsed.hotkeyConflicts,
       themesIncluded: parsed.themesPresent,
       themeCount: parsed.themes.length,
-      skippedThemes: parsed.skippedThemes.map((issue) => issue.name || issue.id || 'thema'),
+      skippedThemes: parsed.skippedThemes.map((issue) => issue.name || issue.id || 'theme'),
       ...(limitWarning ? { themeLimitWarning: limitWarning } : {}),
       settings,
       currentSounds: ctx.getLibrary().sounds.length,

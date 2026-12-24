@@ -700,8 +700,8 @@ test('themes:import picks a file, imports it and rejects a duplicate without ove
   assert.equal(await ipc.invoke('themes:import'), null, 'a cancelled picker imports nothing');
   assert.equal(dialogCalls.length, 1);
   assert.equal(dialogCalls[0].win, fakeWindow);
-  assert.equal(dialogCalls[0].options.title, 'Thema importeren');
-  assert.deepEqual(dialogCalls[0].options.filters, [{ name: 'Sidetone-thema', extensions: ['sbtheme'] }]);
+  assert.equal(dialogCalls[0].options.title, 'Import theme');
+  assert.deepEqual(dialogCalls[0].options.filters, [{ name: 'Sidetone theme', extensions: ['sbtheme'] }]);
   assert.deepEqual(dialogCalls[0].options.properties, ['openFile']);
 
   openDialogResult = { canceled: false, filePaths: [source] };
@@ -719,7 +719,7 @@ test('themes:import picks a file, imports it and rejects a duplicate without ove
 
   await assert.rejects(
     ipc.invoke('themes:import'),
-    (err) => /duplicaat: er bestaat al een thema met de naam "Sunset"/.test(err.message) && /niet overschreven/.test(err.message),
+    (err) => /duplicate: a theme named "Sunset"/.test(err.message) && /was not overwritten/.test(err.message),
   );
   assert.equal(await fsp.readFile(storedFile, 'utf8'), original, 'the existing theme file is untouched');
   assert.equal(fs.readdirSync(path.join(env.userData, 'themes')).filter((name) => name.endsWith('.sbtheme')).length, 1);
@@ -727,7 +727,7 @@ test('themes:import picks a file, imports it and rejects a duplicate without ove
   const bad = path.join(sources, 'bad.sbtheme');
   await fsp.writeFile(bad, '{ nope', 'utf8');
   openDialogResult = { canceled: false, filePaths: [bad] };
-  await assert.rejects(ipc.invoke('themes:import'), /geen geldige JSON/);
+  await assert.rejects(ipc.invoke('themes:import'), /not valid JSON/);
   assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), [...BUILTIN_IDS, 'user-sunset']);
 });
 
@@ -740,9 +740,9 @@ test('themes:export opens a save dialog and writes built-ins and custom themes a
   assert.equal(await ipc.invoke('themes:export', 'dark'), null, 'a cancelled save dialog exports nothing');
   assert.equal(dialogCalls.length, 1);
   assert.equal(dialogCalls[0].win, fakeWindow);
-  assert.equal(dialogCalls[0].options.title, 'Thema exporteren');
+  assert.equal(dialogCalls[0].options.title, 'Export theme');
   assert.equal(dialogCalls[0].options.defaultPath, path.join(env.documents, 'Dark.sbtheme'));
-  assert.deepEqual(dialogCalls[0].options.filters, [{ name: 'Sidetone-thema', extensions: ['sbtheme'] }]);
+  assert.deepEqual(dialogCalls[0].options.filters, [{ name: 'Sidetone theme', extensions: ['sbtheme'] }]);
 
   const darkTarget = path.join(exportsDir, 'dark-copy');
   saveDialogResult = { canceled: false, filePath: darkTarget };
@@ -769,7 +769,7 @@ test('themes:export opens a save dialog and writes built-ins and custom themes a
   assert.ok(env.logs.some((line) => line.includes('exported "Ocean Breeze" (user-ocean)')));
 
   saveDialogResult = { canceled: false, filePath: path.join(exportsDir, 'never.sbtheme') };
-  await assert.rejects(ipc.invoke('themes:export', 'user-gone'), /Dit thema bestaat niet meer/);
+  await assert.rejects(ipc.invoke('themes:export', 'user-gone'), /This theme no longer exists/);
   assert.equal(fs.existsSync(path.join(exportsDir, 'never.sbtheme')), false);
 });
 
@@ -783,7 +783,7 @@ test('themes:delete protects built-ins, falls back to Dark from an active theme 
   for (const id of BUILTIN_IDS) {
     await assert.rejects(
       ipc.invoke('themes:delete', id),
-      (err) => /Ingebouwde thema's kunnen niet worden verwijderd/.test(err.message),
+      (err) => /Built-in themes cannot be deleted/.test(err.message),
     );
   }
   assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-ocean.sbtheme')), true);
@@ -808,7 +808,7 @@ test('themes:delete protects built-ins, falls back to Dark from an active theme 
   assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), BUILTIN_IDS);
   assert.equal(ipc.initial().id, 'dark');
 
-  await assert.rejects(ipc.invoke('themes:delete', 'user-ocean'), /Dit thema bestaat niet meer/);
+  await assert.rejects(ipc.invoke('themes:delete', 'user-ocean'), /This theme no longer exists/);
 });
 
 test('deleting the source of an active accent copy keeps the copy and reset still works', async () => {
@@ -850,7 +850,7 @@ test('deleting the source of an active accent copy keeps the copy and reset stil
 test('themes:delete keeps the active theme and selection when the library save fails', async () => {
   const env = await setup({ themes: [['user-sunset', SUNSET]], settings: { themeId: 'user-sunset' } });
   const ipc = attach(env, { persistError: new Error('disk full') });
-  await assert.rejects(ipc.invoke('themes:delete', 'user-sunset'), /themakeuze kon niet worden bewaard/);
+  await assert.rejects(ipc.invoke('themes:delete', 'user-sunset'), /theme selection could not be saved/);
   assert.equal(env.library.settings.themeId, 'user-sunset');
   assert.equal(fs.existsSync(path.join(env.userData, 'themes', 'user-sunset.sbtheme')), true);
   assert.deepEqual(ipc.persistCalls, [false]);
@@ -863,5 +863,5 @@ test('themes:export avoids Windows reserved device names in the default file nam
   const ipc = attach(env);
   saveDialogResult = { canceled: true, filePath: '' };
   assert.equal(await ipc.invoke('themes:export', 'user-con'), null);
-  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.documents, 'CON-thema.sbtheme'));
+  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.documents, 'CON-theme.sbtheme'));
 });

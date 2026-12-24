@@ -1,5 +1,5 @@
 // Appearance theme management controls: import, export and delete through the
-// thin UI layer, with Dutch success/error text and delete confirmation.
+// thin UI layer, with English success/error text and delete confirmation.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
@@ -106,7 +106,7 @@ const dom = installAppDom({
       calls.delete.push(id);
       if (nextDeleteError) throw nextDeleteError;
       const theme = listResult.find((entry) => entry.id === id);
-      if (!theme) throw new Error('Dit thema bestaat niet meer.');
+      if (!theme) throw new Error('This theme no longer exists.');
       listResult = listResult.filter((entry) => entry.id !== id);
       const fellBack = activeId === id;
       if (fellBack) activeId = 'dark';
@@ -172,23 +172,23 @@ test('management buttons follow the selected card and disable delete for built-i
   assert.equal(dom.get('btnThemeImport').disabled, false);
   assert.equal(dom.get('btnThemeExport').disabled, false);
   assert.equal(dom.get('btnThemeDelete').disabled, true, 'Dark cannot be deleted');
-  assert.match(dom.get('btnThemeDelete').title, /Ingebouwde thema's kunnen niet worden verwijderd/);
+  assert.match(dom.get('btnThemeDelete').title, /Built-in themes cannot be deleted/);
   assert.match(dom.get('btnThemeExport').title, /Dark/);
 
   card('user-sunset').click();
   await waitFor(() => core.state.lib.settings.themeId === 'user-sunset' && card('user-sunset').classList.contains('active'));
   assert.equal(dom.get('btnThemeDelete').disabled, false);
-  assert.match(dom.get('btnThemeDelete').title, /Verwijder "Sunset"/);
-  assert.match(dom.get('btnThemeExport').title, /Exporteer "Sunset"/);
+  assert.match(dom.get('btnThemeDelete').title, /Delete "Sunset"/);
+  assert.match(dom.get('btnThemeExport').title, /Export "Sunset"/);
 });
 
-test('importing shows a Dutch success message, skips silently on cancel and shows duplicate errors', async () => {
+test('importing shows an English success message, skips silently on cancel and shows duplicate errors', async () => {
   reset({ themes: [...BUILTINS] });
   await themeUi.initThemeUi();
   nextImport = 'Ocean Breeze';
   dom.get('btnThemeImport').click();
-  await waitFor(() => /Thema "Ocean Breeze" geïmporteerd\./.test(dom.get('themeManageStatus').textContent));
-  assert.match(core.toastsEl.textContent, /Thema "Ocean Breeze" geïmporteerd\./);
+  await waitFor(() => /Theme "Ocean Breeze" imported\./.test(dom.get('themeManageStatus').textContent));
+  assert.match(core.toastsEl.textContent, /Theme "Ocean Breeze" imported\./);
   assert.equal(calls.import, 1);
   assert.ok(card('user-ocean-breeze'), 'the refreshed list shows the imported theme');
   assert.equal(calls.list, 2, 'the list reloads after importing');
@@ -199,15 +199,15 @@ test('importing shows a Dutch success message, skips silently on cancel and show
   await waitFor(() => calls.import === 2);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(core.toastsEl.textContent, '', 'cancelling the picker shows no toast');
-  assert.equal(dom.get('themeManageStatus').textContent, 'Thema "Ocean Breeze" geïmporteerd.');
+  assert.equal(dom.get('themeManageStatus').textContent, 'Theme "Ocean Breeze" imported.');
 
   const before = [...listResult];
   nextImportError = new Error(
-    "Error invoking remote method 'themes:import': ThemeManagementError: Dit thema is een duplicaat: er bestaat al een thema met de naam \"Ocean Breeze\". Er is niets geïmporteerd en het bestaande thema is niet overschreven.",
+    "Error invoking remote method 'themes:import': ThemeManagementError: This theme is a duplicate: a theme named \"Ocean Breeze\". Nothing was imported and the existing theme was not overwritten.",
   );
   dom.get('btnThemeImport').click();
-  await waitFor(() => /Kon thema niet importeren: Dit thema is een duplicaat: er bestaat al een thema met de naam "Ocean Breeze"\./.test(core.toastsEl.textContent));
-  assert.match(dom.get('themeManageStatus').textContent, /Kon thema niet importeren:.*niet overschreven/);
+  await waitFor(() => /Could not import theme: This theme is a duplicate: a theme named "Ocean Breeze"\./.test(core.toastsEl.textContent));
+  assert.match(dom.get('themeManageStatus').textContent, /Could not import theme:.*was not overwritten/);
   assert.deepEqual(listResult.map((theme) => theme.id), before.map((theme) => theme.id));
   assert.equal(calls.list, 2, 'a failed import does not refresh the list');
 });
@@ -217,16 +217,16 @@ test('exporting works for built-ins and custom cards, and cancel and errors are 
   nextExport = { path: 'C:\\exports\\Dark.sbtheme', id: 'dark', name: 'Dark' };
   await themeUi.initThemeUi();
   dom.get('btnThemeExport').click();
-  await waitFor(() => /Thema "Dark" geëxporteerd naar C:\\exports\\Dark\.sbtheme\./.test(dom.get('themeManageStatus').textContent));
+  await waitFor(() => /Theme "Dark" exported to C:\\exports\\Dark\.sbtheme\./.test(dom.get('themeManageStatus').textContent));
   assert.deepEqual(calls.export, ['dark']);
-  assert.match(core.toastsEl.textContent, /Thema "Dark" geëxporteerd/);
+  assert.match(core.toastsEl.textContent, /Theme "Dark" exported/);
 
   card('user-sunset').click();
   await waitFor(() => core.state.lib.settings.themeId === 'user-sunset');
   core.toastsEl.replaceChildren();
   nextExport = { path: 'C:\\exports\\Sunset.sbtheme', id: 'user-sunset', name: 'Sunset' };
   dom.get('btnThemeExport').click();
-  await waitFor(() => /Thema "Sunset" geëxporteerd naar C:\\exports\\Sunset\.sbtheme\./.test(core.toastsEl.textContent));
+  await waitFor(() => /Theme "Sunset" exported to C:\\exports\\Sunset\.sbtheme\./.test(core.toastsEl.textContent));
   assert.deepEqual(calls.export, ['dark', 'user-sunset']);
 
   core.toastsEl.replaceChildren();
@@ -237,11 +237,11 @@ test('exporting works for built-ins and custom cards, and cancel and errors are 
   assert.equal(core.toastsEl.textContent, '', 'cancelling the save dialog shows no toast');
 
   nextExportError = new Error(
-    "Error invoking remote method 'themes:export': Error: Het themabestand kon niet worden opgeslagen. Kies een andere locatie.",
+    "Error invoking remote method 'themes:export': Error: The theme file could not be saved. Choose another location.",
   );
   dom.get('btnThemeExport').click();
-  await waitFor(() => /Kon thema niet exporteren: Het themabestand kon niet worden opgeslagen\./.test(core.toastsEl.textContent));
-  assert.match(dom.get('themeManageStatus').textContent, /Kon thema niet exporteren:.*andere locatie/);
+  await waitFor(() => /Could not export theme: The theme file could not be saved\./.test(core.toastsEl.textContent));
+  assert.match(dom.get('themeManageStatus').textContent, /Could not export theme:.*another location/);
 });
 
 test('deleting a custom theme asks for confirmation, cancel keeps it and confirm removes it', async () => {
@@ -254,7 +254,7 @@ test('deleting a custom theme asks for confirmation, cancel keeps it and confirm
   const dialog = dom.get('themeDeleteDialog');
   assert.equal(dialog.open, true);
   assert.match(dom.get('themeDeleteText').textContent, /"Sunset"/);
-  assert.match(dom.get('themeDeleteText').textContent, /niet ongedaan/);
+  assert.match(dom.get('themeDeleteText').textContent, /cannot be undone/);
   assert.equal(dom.get('themeDeleteWarning').hidden, false, 'the selected card is the active theme');
   assert.equal(calls.delete.length, 0);
 
@@ -265,13 +265,13 @@ test('deleting a custom theme asks for confirmation, cancel keeps it and confirm
 
   dom.get('btnThemeDelete').click();
   dom.get('btnThemeDeleteConfirm').click();
-  await waitFor(() => /Thema "Sunset" verwijderd\. Terug naar Dark\./.test(core.toastsEl.textContent));
+  await waitFor(() => /Theme "Sunset" deleted\. Switched back to Dark\./.test(core.toastsEl.textContent));
   assert.deepEqual(calls.delete, ['user-sunset']);
   assert.equal(dialog.open, false);
   assert.equal(card('user-sunset'), null);
   assert.equal(core.state.lib.settings.themeId, 'dark');
   assert.equal(dom.document.documentElement.dataset.theme, 'dark');
-  assert.equal(dom.get('themeManageStatus').textContent, 'Thema "Sunset" verwijderd. Terug naar Dark.');
+  assert.equal(dom.get('themeManageStatus').textContent, 'Theme "Sunset" deleted. Switched back to Dark.');
 });
 
 test('deleting the active theme warns, confirms and falls back to Dark', async () => {
@@ -280,15 +280,15 @@ test('deleting the active theme warns, confirms and falls back to Dark', async (
   dom.get('btnThemeDelete').click();
   assert.equal(dom.get('themeDeleteDialog').open, true);
   assert.equal(dom.get('themeDeleteWarning').hidden, false);
-  assert.match(dom.get('themeDeleteWarning').textContent, /nu actief.*terug naar Dark/);
+  assert.match(dom.get('themeDeleteWarning').textContent, /currently active.*switches back to Dark/);
 
   dom.get('btnThemeDeleteConfirm').click();
-  await waitFor(() => /Thema "Sunset" verwijderd\. Terug naar Dark\./.test(core.toastsEl.textContent));
+  await waitFor(() => /Theme "Sunset" deleted\. Switched back to Dark\./.test(core.toastsEl.textContent));
   assert.equal(core.state.lib.settings.themeId, 'dark');
   assert.equal(dom.document.documentElement.dataset.theme, 'dark');
   assert.equal(card('user-sunset'), null);
   assert.equal(card('dark').classList.contains('active'), true);
-  assert.equal(dom.get('themeManageStatus').textContent, 'Thema "Sunset" verwijderd. Terug naar Dark.');
+  assert.equal(dom.get('themeManageStatus').textContent, 'Theme "Sunset" deleted. Switched back to Dark.');
   assert.equal(dom.get('btnThemeDelete').disabled, true, 'Dark is selected again');
 });
 
@@ -307,7 +307,7 @@ test('deleting an active accent copy leaves its source theme in place', async ()
   assert.match(dom.get('themeDeleteText').textContent, /"Sunset custom"/);
   assert.equal(dom.get('themeDeleteWarning').hidden, false);
   dom.get('btnThemeDeleteConfirm').click();
-  await waitFor(() => /Thema "Sunset custom" verwijderd\. Terug naar Dark\./.test(core.toastsEl.textContent));
+  await waitFor(() => /Theme "Sunset custom" deleted\. Switched back to Dark\./.test(core.toastsEl.textContent));
   assert.deepEqual(calls.delete, ['user-sunset-custom']);
   assert.equal(card('user-sunset-custom'), null);
   assert.ok(card('user-sunset'), 'the source theme stays in the list');
@@ -315,16 +315,16 @@ test('deleting an active accent copy leaves its source theme in place', async ()
   assert.equal(dom.document.documentElement.dataset.theme, 'dark');
 });
 
-test('a failed delete shows a Dutch error and leaves the card in place', async () => {
+test('a failed delete shows an English error and leaves the card in place', async () => {
   reset();
   await themeUi.initThemeUi();
   card('user-sunset').click();
   await waitFor(() => core.state.lib.settings.themeId === 'user-sunset');
-  nextDeleteError = new Error("Error invoking remote method 'themes:delete': ThemeManagementError: Het thema kon niet worden verwijderd.");
+  nextDeleteError = new Error("Error invoking remote method 'themes:delete': ThemeManagementError: The theme could not be deleted.");
   dom.get('btnThemeDelete').click();
   dom.get('btnThemeDeleteConfirm').click();
-  await waitFor(() => /Kon thema niet verwijderen: Het thema kon niet worden verwijderd\./.test(core.toastsEl.textContent));
-  assert.match(dom.get('themeManageStatus').textContent, /Kon thema niet verwijderen/);
+  await waitFor(() => /Could not delete theme: The theme could not be deleted\./.test(core.toastsEl.textContent));
+  assert.match(dom.get('themeManageStatus').textContent, /Could not delete theme/);
   assert.ok(card('user-sunset'));
   assert.equal(core.state.lib.settings.themeId, 'user-sunset');
   assert.equal(dom.get('themeDeleteDialog').open, false);
@@ -344,12 +344,12 @@ test('the target picker exports an inactive theme without changing the active on
   await themeUi.initThemeUi();
   const select = setTarget('dark');
   assert.equal(select.value, 'dark');
-  assert.match(dom.get('btnThemeExport').title, /Exporteer "Dark"/);
+  assert.match(dom.get('btnThemeExport').title, /Export "Dark"/);
   assert.equal(dom.get('btnThemeExport').disabled, false);
   assert.equal(dom.get('btnThemeDelete').disabled, true, 'Dark cannot be deleted');
 
   dom.get('btnThemeExport').click();
-  await waitFor(() => /Thema "Dark" geëxporteerd naar C:\exports\Dark\.sbtheme\./.test(core.toastsEl.textContent));
+  await waitFor(() => /Theme "Dark" exported to C:\exports\Dark\.sbtheme\./.test(core.toastsEl.textContent));
   assert.deepEqual(calls.export, ['dark']);
   assert.equal(core.state.lib.settings.themeId, 'user-sunset', 'exporting does not switch the active theme');
   assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset');
@@ -369,13 +369,13 @@ test('deleting an inactive source through the target picker keeps the active acc
   await themeUi.initThemeUi();
   setTarget('user-sunset');
   assert.equal(dom.get('btnThemeDelete').disabled, false);
-  assert.match(dom.get('btnThemeDelete').title, /Verwijder "Sunset"/);
+  assert.match(dom.get('btnThemeDelete').title, /Delete "Sunset"/);
   dom.get('btnThemeDelete').click();
   assert.match(dom.get('themeDeleteText').textContent, /"Sunset"/);
   assert.equal(dom.get('themeDeleteWarning').hidden, true, 'the source theme itself is not active');
   dom.get('btnThemeDeleteConfirm').click();
-  await waitFor(() => /Thema "Sunset" verwijderd\./.test(dom.get('themeManageStatus').textContent));
-  assert.doesNotMatch(core.toastsEl.textContent, /Terug naar Dark/);
+  await waitFor(() => /Theme "Sunset" deleted\./.test(dom.get('themeManageStatus').textContent));
+  assert.doesNotMatch(core.toastsEl.textContent, /Switched back to Dark/);
   assert.deepEqual(calls.delete, ['user-sunset']);
   assert.equal(card('user-sunset'), null);
   assert.equal(card('user-sunset-custom').classList.contains('active'), true);
@@ -401,7 +401,7 @@ test('a management action locks theme card selection until it finishes', async (
   assert.equal(core.state.lib.settings.themeId, 'dark');
 
   release();
-  await waitFor(() => /Thema "Ocean Breeze" geïmporteerd\./.test(dom.get('themeManageStatus').textContent));
+  await waitFor(() => /Theme "Ocean Breeze" imported\./.test(dom.get('themeManageStatus').textContent));
   card('user-sunset').click();
   await waitFor(() => core.state.lib.settings.themeId === 'user-sunset');
   assert.deepEqual(calls.set, ['user-sunset']);

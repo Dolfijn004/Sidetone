@@ -96,7 +96,7 @@ export function parseProfileThemes(raw: unknown): ParsedProfileThemes {
     return {
       present: true,
       themes: [],
-      skipped: [{ id: '', name: 'themes', reason: 'de themalijst is geen lijst' }],
+      skipped: [{ id: '', name: 'themes', reason: 'the themes list is not an array' }],
     };
   }
   const themes: ThemeDocumentRecord[] = [];
@@ -106,16 +106,16 @@ export function parseProfileThemes(raw: unknown): ParsedProfileThemes {
     const id = entry && typeof entry === 'object' ? (entry as { id?: unknown }).id : undefined;
     const label = typeof id === 'string' && id ? id : '';
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) {
-      skipped.push({ id: '', name: label, reason: 'geen thema-object' });
+      skipped.push({ id: '', name: label, reason: 'not a theme object' });
       continue;
     }
     const record = entry as { id?: unknown; document?: unknown };
     if (!isUserThemeId(record.id)) {
-      skipped.push({ id: label, name: label, reason: 'ongeldige thema-id' });
+      skipped.push({ id: label, name: label, reason: 'invalid theme id' });
       continue;
     }
     if (seen.has(record.id)) {
-      skipped.push({ id: record.id, name: record.id, reason: 'dubbele thema-id' });
+      skipped.push({ id: record.id, name: record.id, reason: 'duplicate theme id' });
       continue;
     }
     try {
@@ -142,23 +142,23 @@ function limitBytesLabel(bytes: number): string {
 
 /** Warn in the profile preview when restoring its themes would hit a limit. */
 export function profileThemeLimitWarning(entries: ThemeDocumentRecord[]): string | null {
-  const refused = 'Bij terugzetten wordt het profiel geweigerd en blijft je huidige bibliotheek ongewijzigd.';
+  const refused = 'Restoring this profile is refused and your current library stays unchanged.';
   if (entries.length > MAX_THEMES) {
-    return `Dit profiel bevat te veel eigen thema's: maximaal ${MAX_THEMES} eigen thema's kunnen worden teruggezet. ${refused}`;
+    return `This profile contains too many custom themes: at most ${MAX_THEMES} custom themes can be restored. ${refused}`;
   }
   let total = 0;
   for (const entry of entries) {
     const bytes = Buffer.byteLength(serializeThemeDocument(entry.document), 'utf8');
     if (bytes > MAX_THEME_FILE_BYTES) {
-      return `Het thema "${entry.document.name}" in dit profiel is te groot: maximaal ${limitBytesLabel(
+      return `The theme "${entry.document.name}" in this profile is too large: at most ${limitBytesLabel(
         MAX_THEME_FILE_BYTES,
-      )} per themabestand. ${refused}`;
+      )} per theme file. ${refused}`;
     }
     total += bytes;
     if (total > MAX_TOTAL_THEME_BYTES) {
-      return `De thema's in dit profiel zijn samen te groot: maximaal ${limitBytesLabel(
+      return `The themes in this profile are too large together: at most ${limitBytesLabel(
         MAX_TOTAL_THEME_BYTES,
-      )} inclusief back-ups. ${refused}`;
+      )} including backups. ${refused}`;
     }
   }
   return null;
@@ -170,7 +170,7 @@ export async function snapshotThemesForProfile(service: ThemeService | null): Pr
   return service.snapshotThemes();
 }
 
-/** Replace all custom themes with the profile set, with Dutch limit messages. */
+/** Replace all custom themes with the profile set, with English limit messages. */
 export async function restoreProfileThemes(
   service: ThemeService | null,
   entries: ThemeDocumentRecord[],
@@ -178,7 +178,7 @@ export async function restoreProfileThemes(
   if (!service) {
     throw new ThemeManagementError(
       'SERVICE_UNAVAILABLE',
-      'Themabeheer is nu niet beschikbaar. Er is niets gewijzigd.',
+      'Theme management is not available right now. Nothing was changed.',
     );
   }
   try {
@@ -190,23 +190,23 @@ export async function restoreProfileThemes(
         case 'SERVICE_STOPPED':
           throw new ThemeManagementError(
             'SERVICE_UNAVAILABLE',
-            'Themabeheer is nu niet beschikbaar. Er is niets gewijzigd.',
+            'Theme management is not available right now. Nothing was changed.',
           );
         case 'TOO_MANY_THEMES':
           throw new ThemeManagementError(
             'THEME_LIMIT',
-            `Het profiel bevat te veel eigen thema's: maximaal ${MAX_THEMES} eigen thema's kunnen worden teruggezet. Er is niets gewijzigd.`,
+            `This profile contains too many custom themes: at most ${MAX_THEMES} custom themes can be restored. Nothing was changed.`,
           );
         case 'TOTAL_TOO_LARGE':
           throw new ThemeManagementError(
             'THEME_LIMIT',
-            `De thema's in dit profiel zijn samen te groot: maximaal ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} inclusief back-ups. Er is niets gewijzigd.`,
+            `The themes in this profile are too large together: at most ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} including backups. Nothing was changed.`,
           );
         case 'THEME_TOO_LARGE': {
-          const name = err.details?.themeName ?? 'een thema';
+          const name = err.details?.themeName ?? 'a theme';
           throw new ThemeManagementError(
             'THEME_LIMIT',
-            `Het thema "${name}" in dit profiel is te groot. Maximaal ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per themabestand. Er is niets gewijzigd.`,
+            `The theme "${name}" in this profile is too large. At most ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per theme file. Nothing was changed.`,
           );
         }
         default:
@@ -215,51 +215,51 @@ export async function restoreProfileThemes(
     }
     throw new ThemeManagementError(
       'THEME_IO',
-      "De thema's uit dit profiel konden niet worden teruggezet. Er is niets gewijzigd.",
+      'The themes in this profile could not be restored. Nothing was changed.',
     );
   }
 }
 
 const importMessages: Record<string, string> = {
-  FILE_TOO_LARGE: `Het themabestand is te groot. Maximaal ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per bestand.`,
-  INVALID_JSON: 'Het themabestand is geen geldige JSON.',
+  FILE_TOO_LARGE: `The theme file is too large. At most ${limitBytesLabel(MAX_THEME_FILE_BYTES)} per file.`,
+  INVALID_JSON: 'The theme file is not valid JSON.',
   UNSUPPORTED_VERSION:
-    'Deze themaversie wordt niet ondersteund. Gebruik een versie 1 .sbtheme-bestand.',
-  UNKNOWN_FIELD: 'Het themabestand bevat een onbekend veld.',
-  UNKNOWN_TOKEN: 'Het themabestand bevat een onbekend token of een lettertype-token.',
-  MISSING_TOKEN: 'Het themabestand mist verplichte kleur-tokens.',
-  INVALID_COLOR: 'Het themabestand bevat een ongeldige kleur.',
+    'This theme version is not supported. Use a version 1 .sbtheme file.',
+  UNKNOWN_FIELD: 'The theme file contains an unknown field.',
+  UNKNOWN_TOKEN: 'The theme file contains an unknown token or a font token.',
+  MISSING_TOKEN: 'The theme file is missing required colour tokens.',
+  INVALID_COLOR: 'The theme file contains an invalid colour.',
 };
 
-const genericInvalidFile = 'Het gekozen bestand is geen geldig .sbtheme-bestand (versie 1).';
+const genericInvalidFile = 'The chosen file is not a valid .sbtheme file (version 1).';
 
 function translateImportError(err: unknown): ThemeManagementError {
   if (err instanceof ThemeManagementError) return err;
   if (err instanceof ThemeServiceError) {
     switch (err.code) {
       case 'SERVICE_STOPPED':
-        return new ThemeManagementError('SERVICE_UNAVAILABLE', 'Themabeheer is nu niet beschikbaar.');
+        return new ThemeManagementError('SERVICE_UNAVAILABLE', 'Theme management is not available right now.');
       case 'DUPLICATE_THEME': {
-        const name = err.details?.existingName ?? 'dit thema';
+        const name = err.details?.existingName ?? 'this theme';
         return new ThemeManagementError(
           'DUPLICATE_THEME',
-          `Dit thema is een duplicaat: er bestaat al een thema met de naam "${name}". Er is niets geïmporteerd en het bestaande thema is niet overschreven.`,
+          `This theme is a duplicate: a theme named "${name}" already exists. Nothing was imported and the existing theme was not overwritten.`,
         );
       }
       case 'TOO_MANY_THEMES':
         return new ThemeManagementError(
           'THEME_IO',
-          `De themalimiet is bereikt: je kunt maximaal ${MAX_THEMES} eigen thema's bewaren.`,
+          `Theme limit reached: you can keep at most ${MAX_THEMES} custom themes.`,
         );
       case 'TOTAL_TOO_LARGE':
         return new ThemeManagementError(
           'THEME_IO',
-          `De thema-opslag is vol: eigen thema's mogen samen maximaal ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} gebruiken, inclusief back-ups.`,
+          `Theme storage is full: custom themes can use at most ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} together, including backups.`,
         );
       case 'THEME_IO':
         return new ThemeManagementError(
           'THEME_IO',
-          'Het themabestand kon niet worden gelezen. Kies een bestaand .sbtheme-bestand.',
+          'The theme file could not be read. Choose an existing .sbtheme file.',
         );
       default:
         return new ThemeManagementError('INVALID_THEME_FILE', genericInvalidFile);
@@ -275,7 +275,7 @@ function translateImportError(err: unknown): ThemeManagementError {
       importMessages[err.code] ?? genericInvalidFile,
     );
   }
-  return new ThemeManagementError('INVALID_THEME_FILE', 'Het importeren van het thema is mislukt.');
+  return new ThemeManagementError('INVALID_THEME_FILE', 'Importing the theme failed.');
 }
 
 function translateExportError(err: unknown): ThemeManagementError {
@@ -283,21 +283,21 @@ function translateExportError(err: unknown): ThemeManagementError {
   if (err instanceof ThemeServiceError) {
     switch (err.code) {
       case 'SERVICE_STOPPED':
-        return new ThemeManagementError('SERVICE_UNAVAILABLE', 'Themabeheer is nu niet beschikbaar.');
+        return new ThemeManagementError('SERVICE_UNAVAILABLE', 'Theme management is not available right now.');
       case 'THEME_NOT_FOUND':
-        return new ThemeManagementError('THEME_NOT_FOUND', 'Dit thema bestaat niet meer.');
+        return new ThemeManagementError('THEME_NOT_FOUND', 'This theme no longer exists.');
       case 'INVALID_THEME_ID':
-        return new ThemeManagementError('INVALID_THEME_ID', 'Dit is geen geldig thema.');
+        return new ThemeManagementError('INVALID_THEME_ID', 'This is not a valid theme.');
       default:
         return new ThemeManagementError(
           'THEME_IO',
-          'Het themabestand kon niet worden opgeslagen. Kies een andere locatie.',
+          'The theme file could not be saved. Choose another location.',
         );
     }
   }
   return new ThemeManagementError(
     'THEME_IO',
-    'Het themabestand kon niet worden opgeslagen. Kies een andere locatie.',
+    'The theme file could not be saved. Choose another location.',
   );
 }
 
@@ -307,7 +307,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
 
   function requireService(): ThemeService {
     if (!deps.service) {
-      throw new ThemeManagementError('SERVICE_UNAVAILABLE', 'Themabeheer is nu niet beschikbaar.');
+      throw new ThemeManagementError('SERVICE_UNAVAILABLE', 'Theme management is not available right now.');
     }
     return deps.service;
   }
@@ -321,7 +321,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       if (typeof filePath !== 'string' || !filePath.trim()) {
         throw new ThemeManagementError(
           'INVALID_THEME_FILE',
-          'Kies een .sbtheme-bestand om te importeren.',
+          'Choose a .sbtheme file to import.',
         );
       }
       const service = requireService();
@@ -342,12 +342,12 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
   function exportTheme(id: unknown, targetPath: unknown): Promise<ThemeExportResult> {
     return run(async () => {
       if (typeof id !== 'string' || !id) {
-        throw new ThemeManagementError('INVALID_THEME_ID', 'Dit is geen geldig thema.');
+        throw new ThemeManagementError('INVALID_THEME_ID', 'This is not a valid theme.');
       }
       if (typeof targetPath !== 'string' || !targetPath.trim()) {
         throw new ThemeManagementError(
           'THEME_IO',
-          'Kies waar je het themabestand wilt opslaan.',
+          'Choose where to save the theme file.',
         );
       }
       const service = requireService();
@@ -368,19 +368,19 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       if (resolveThemeId(id) !== null) {
         throw new ThemeManagementError(
           'BUILT_IN_PROTECTED',
-          "Ingebouwde thema's kunnen niet worden verwijderd.",
+          'Built-in themes cannot be deleted.',
         );
       }
       if (!isUserThemeId(id)) {
         throw new ThemeManagementError(
           'INVALID_THEME_ID',
-          'Dit is geen eigen thema en kan niet worden verwijderd.',
+          'This is not a custom theme and cannot be deleted.',
         );
       }
       const service = requireService();
       const existing = service.getTheme(id);
       if (!existing || existing.source !== 'user') {
-        throw new ThemeManagementError('THEME_NOT_FOUND', 'Dit thema bestaat niet meer.');
+        throw new ThemeManagementError('THEME_NOT_FOUND', 'This theme no longer exists.');
       }
       const library = deps.getLibrary();
       const previousThemeId = library.settings.themeId;
@@ -393,7 +393,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
           library.settings.themeId = previousThemeId;
           throw new ThemeManagementError(
             'PERSIST_FAILED',
-            'Het thema kon niet worden verwijderd: de themakeuze kon niet worden bewaard.',
+            'The theme could not be deleted: the theme selection could not be saved.',
           );
         }
       }
@@ -405,14 +405,14 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
           library.settings.themeId = previousThemeId;
           await deps.persist(false).catch(() => undefined);
         }
-        throw new ThemeManagementError('THEME_IO', 'Het thema kon niet worden verwijderd.');
+        throw new ThemeManagementError('THEME_IO', 'The theme could not be deleted.');
       }
       if (!removed) {
         if (fellBack) {
           library.settings.themeId = previousThemeId;
           await deps.persist(false).catch(() => undefined);
         }
-        throw new ThemeManagementError('THEME_NOT_FOUND', 'Dit thema bestaat niet meer.');
+        throw new ThemeManagementError('THEME_NOT_FOUND', 'This theme no longer exists.');
       }
       if (fellBack) deps.setWindowTheme(DEFAULT_THEME_ID);
       const activeId = library.settings.themeId;

@@ -180,7 +180,7 @@ test('a built-in extra theme gets a summary card and applies through the built-i
   await themeUi.initThemeUi();
   const midnight = card('midnight');
   assert.equal(midnight.querySelector('.themeChoiceName').textContent, 'Midnight');
-  assert.equal(midnight.querySelector('.themeChoiceHint').textContent, 'Rustig donkerblauw voor laat werken.');
+  assert.equal(midnight.querySelector('.themeChoiceHint').textContent, 'Calm dark blue for late-night work.');
   midnight.click();
   await waitFor(() => core.state.lib.settings.themeId === 'midnight', 'Midnight selected');
   assert.equal(dom.document.documentElement.dataset.theme, 'midnight');
