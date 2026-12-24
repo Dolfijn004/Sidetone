@@ -36,6 +36,10 @@
             <small class="navSub" id="deckNavState">Off</small>
           </button>
           <div class="sideNavExtensions" id="navExtensionPanels"></div>
+          <button class="navItem" id="navThemes" data-view="themes" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.5-3.3 2 2 0 0 1 1.5-3.3H18a3 3 0 0 0 3-3.2A9 9 0 0 0 12 3Z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10.5" cy="7.5" r="1"/><circle cx="15" cy="8" r="1"/></svg>
+            <span>Themes</span>
+          </button>
           <button class="navItem" id="navRouting" data-view="routing">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h7M15 6h5M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="13" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/></svg>
             <span>Audio routing</span>
@@ -319,8 +323,11 @@
                   <div class="cardHead">
                     <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3>Appearance</h3></div>
                   </div>
-                  <div id="themeChoices" class="themeChoices" role="radiogroup" aria-label="Theme"></div>
-                  <span class="hint">Choose one theme for the whole app. It does not follow the system theme.</span>
+                  <div id="themeChoices" class="themeChoices themeQuickChoices" role="radiogroup" aria-label="Theme"></div>
+                  <div class="themeQuickFoot">
+                    <span class="hint">Choose one theme for the whole app. It does not follow the system theme.</span>
+                    <button id="btnManageThemes" class="btn ghost small" type="button" title="Open the Themes panel to edit, import, export or delete themes">Manage themes</button>
+                  </div>
                   <div class="accentPicker">
                     <div class="accentRow">
                       <label class="accentLabel" for="themeAccent">Accent colour</label>
@@ -329,19 +336,6 @@
                       <button id="btnThemeAccentReset" class="btn ghost small accentReset" type="button" disabled>Use original accent</button>
                     </div>
                     <span id="themeAccentHint" class="hint">Changing the accent saves a copy of the active theme; the original theme stays unchanged.</span>
-                  </div>
-                  <div class="themeManage">
-                    <div class="themeManageTargetRow">
-                      <label class="accentLabel" for="themeManageTarget">Theme to export or delete</label>
-                      <select id="themeManageTarget" class="edSelect themeManageTarget" aria-label="Theme to export or delete"></select>
-                    </div>
-                    <div id="themeManageRow" class="themeManageRow">
-                      <button id="btnThemeEdit" class="btn ghost small" type="button" title="Choose a theme first." disabled>✏️ Edit theme</button>
-                      <button id="btnThemeImport" class="btn ghost small" type="button" title="Import a .sbtheme file">📥 Import theme</button>
-                      <button id="btnThemeExport" class="btn ghost small" type="button" title="Choose a theme first." disabled>📤 Export theme</button>
-                      <button id="btnThemeDelete" class="btn danger small" type="button" title="Choose a theme first." disabled>🗑 Delete theme</button>
-                    </div>
-                    <span id="themeManageStatus" class="hint" aria-live="polite"></span>
                   </div>
                 </section>
 
@@ -455,6 +449,39 @@
                 </section>
               </div>
             </div>
+          </div>
+        </section>
+
+        <section class="view themePanelView" id="themesView" hidden aria-labelledby="themesPanelTitle">
+          <header class="pageHead">
+            <div class="pageHeadCopy">
+              <h2 id="themesPanelTitle">Themes</h2>
+              <p>Choose, edit, import, export and delete themes.</p>
+            </div>
+            <div class="pageActions">
+              <button id="btnThemesPanelClose" class="iconBtn themePanelClose" type="button" title="Close themes" aria-label="Close themes">✕</button>
+            </div>
+          </header>
+          <div class="themePanelBody">
+            <div id="themePanelChoices" class="themeChoices themePanelChoices" role="radiogroup" aria-label="Themes"></div>
+            <section class="card themePanelManage" aria-labelledby="themeManageTitle">
+              <div class="cardHead">
+                <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎛</span><h3 id="themeManageTitle">Manage themes</h3></div>
+              </div>
+              <div class="themeManage">
+                <div class="themeManageTargetRow">
+                  <label class="accentLabel" for="themeManageTarget">Theme to export or delete</label>
+                  <select id="themeManageTarget" class="edSelect themeManageTarget" aria-label="Theme to export or delete"></select>
+                </div>
+                <div id="themeManageRow" class="themeManageRow">
+                  <button id="btnThemeEdit" class="btn ghost small" type="button" title="Choose a theme first." disabled>✏️ Edit theme</button>
+                  <button id="btnThemeImport" class="btn ghost small" type="button" title="Import a .sbtheme file">📥 Import theme</button>
+                  <button id="btnThemeExport" class="btn ghost small" type="button" title="Choose a theme first." disabled>📤 Export theme</button>
+                  <button id="btnThemeDelete" class="btn danger small" type="button" title="Choose a theme first." disabled>🗑 Delete theme</button>
+                </div>
+                <span id="themeManageStatus" class="hint" aria-live="polite"></span>
+              </div>
+            </section>
           </div>
         </section>
 

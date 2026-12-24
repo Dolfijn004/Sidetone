@@ -62,6 +62,8 @@ export const viewHooks = {
   extensionPanel: null as ((id: string | null) => void) | null,
   /** Scrolls the active theme card into view when Settings opens. */
   settings: null as (() => void) | null,
+  /** Shows the Themes panel, bringing the active theme card into view. */
+  themes: null as (() => void) | null,
 };
 
 /** The deck card in Settings; null until the window is ready to draw it. */
@@ -292,8 +294,10 @@ export const deckViewEl = $<HTMLElement>('deckView');
 export const routingViewEl = $<HTMLElement>('routingView');
 export const extensionsViewEl = $<HTMLElement>('extensionsView');
 export const settingsViewEl = $<HTMLElement>('settingsView');
+export const themesViewEl = $<HTMLElement>('themesView');
 export const navSoundsEl = $<HTMLButtonElement>('navSounds');
 export const navDeckEl = $<HTMLButtonElement>('navDeck');
+export const navThemesEl = $<HTMLButtonElement>('navThemes');
 export const navRoutingEl = $<HTMLButtonElement>('navRouting');
 export const navExtensionsEl = $<HTMLButtonElement>('navExtensions');
 export const navSettingsEl = $<HTMLButtonElement>('navSettings');
@@ -421,7 +425,7 @@ export async function copyDiagnostics(): Promise<void> {
   }
 }
 
-export type BaseViewName = 'sounds' | 'deck' | 'routing' | 'extensions' | 'settings';
+export type BaseViewName = 'sounds' | 'deck' | 'themes' | 'routing' | 'extensions' | 'settings';
 export const EXTENSION_PANEL_VIEW_PREFIX = 'extension:';
 export type ExtensionPanelViewName = `${typeof EXTENSION_PANEL_VIEW_PREFIX}${string}`;
 export type ViewName = BaseViewName | ExtensionPanelViewName;
@@ -444,9 +448,11 @@ export function setView(view: ViewName): void {
   routingViewEl.hidden = view !== 'routing';
   extensionsViewEl.hidden = view !== 'extensions';
   settingsViewEl.hidden = view !== 'settings';
+  themesViewEl.hidden = view !== 'themes';
   for (const [name, button] of [
     ['sounds', navSoundsEl],
     ['deck', navDeckEl],
+    ['themes', navThemesEl],
     ['routing', navRoutingEl],
     ['extensions', navExtensionsEl],
     ['settings', navSettingsEl],
@@ -457,6 +463,7 @@ export function setView(view: ViewName): void {
     else button.removeAttribute('aria-current');
   }
   viewHooks.extensionPanel?.(panelId);
+  if (view === 'themes') viewHooks.themes?.();
   if (view === 'routing') updateRouteSummary();
   if (view === 'extensions') viewHooks.extensions?.();
   if (view === 'settings') {

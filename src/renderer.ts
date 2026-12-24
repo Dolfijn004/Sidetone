@@ -631,6 +631,9 @@ export function bindEvents(): void {
         return;
       }
 
+      // The Themes panel handles its own Escape so an open theme dialog keeps priority.
+      if (event.key === 'Escape' && state.view === 'themes') return;
+
       if (event.key === 'Escape') {
         // A drawer or the editor closes first; only a bare window press stops everything.
         if (!ttsPanelEl.hidden) return void closeTts();

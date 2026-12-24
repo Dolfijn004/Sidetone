@@ -1,10 +1,10 @@
 /**
- * Thin Settings → Appearance controls for importing, exporting and deleting
- * themes. The rules live in electron/theme-management.ts; this module only
- * binds buttons, the target picker and the confirmation dialog to English
- * status messages so a separate themes panel can replace the UI later.
+ * Themes panel controls for importing, exporting and deleting themes, plus the
+ * panel open/close wiring and focus return. The rules live in
+ * electron/theme-management.ts; this module only binds the panel controls, the
+ * target picker and the confirmation dialog to English status messages.
  */
-import { $, toast } from './renderer-core.js';
+import { $, setView, state, toast, type ViewName } from './renderer-core.js';
 import type { ThemeSummary } from './shared/themes.js';
 
 export type ThemeManageHost = {
@@ -27,6 +27,65 @@ let statusMessage = '';
 let targetId: string | null = null;
 let lastSelectedId: string | null = null;
 let pendingDelete: ThemeSummary | null = null;
+let panelReturnView: ViewName = 'sounds';
+let panelReturnFocus: HTMLElement | null = null;
+
+function focusTargetUsable(target: HTMLElement | null): target is HTMLElement {
+  if (!target) return false;
+  if (target.isConnected === false) return false;
+  let node: HTMLElement | null = target;
+  while (node) {
+    if (node.hidden === true) return false;
+    node = (node.parentElement ?? node.parentNode ?? null) as HTMLElement | null;
+  }
+  return true;
+}
+
+/** The card list that is visible in the current view. */
+export function visibleThemeHostId(): 'themePanelChoices' | 'themeChoices' {
+  return state.view === 'themes' ? 'themePanelChoices' : 'themeChoices';
+}
+
+function activeThemeCard(): HTMLButtonElement | null {
+  return $<HTMLElement>(visibleThemeHostId())?.querySelector<HTMLButtonElement>('.themeChoice.active') ?? null;
+}
+
+function focusActiveThemeCard(): void {
+  (activeThemeCard() ?? $<HTMLElement>('themeManageTarget'))?.focus();
+}
+
+/** Open the Themes panel from the sidebar or the Appearance quick choice. */
+export function openThemesPanel(opener?: HTMLElement | null): void {
+  if (state.view === 'themes') return;
+  const nav = $<HTMLElement>('navThemes');
+  const active = opener ?? (document.activeElement as HTMLElement | null);
+  panelReturnView = state.view;
+  panelReturnFocus = active ?? nav;
+  setView('themes');
+  if (active === nav) {
+    // Sidebar panel items keep focus on their sidebar item, like extension panels.
+    nav?.focus();
+    return;
+  }
+  const activeCard = activeThemeCard();
+  const closeBtn = $<HTMLButtonElement>('btnThemesPanelClose');
+  (activeCard ?? closeBtn)?.focus();
+}
+
+/** Close the Themes panel with Escape or its close button; false when a theme dialog is open. */
+export function closeThemesPanel(): boolean {
+  if (state.view !== 'themes') return false;
+  const editorDialog = $<HTMLDialogElement>('themeEditorDialog');
+  const deleteDialog = $<HTMLDialogElement>('themeDeleteDialog');
+  if (editorDialog?.open || deleteDialog?.open) return false;
+  const targetView = panelReturnView;
+  const targetFocus = panelReturnFocus;
+  setView(targetView);
+  const nav = $<HTMLElement>('navThemes');
+  const focusBack = focusTargetUsable(targetFocus) ? targetFocus : nav;
+  focusBack?.focus();
+  return true;
+}
 
 export function errorText(err: unknown): string {
   const message = err instanceof Error ? err.message : String(err);
@@ -165,12 +224,14 @@ async function runAction<T>(
   verb: string,
   task: () => Promise<T | null>,
   successText: (result: T) => string,
+  focusAfter?: () => void,
 ): Promise<void> {
   if (busy || !host) return;
   if (!apiReady()) {
     toast('Theme management is not available right now.', true);
     return;
   }
+  const focusBefore = document.activeElement as HTMLElement | null;
   busy = true;
   renderThemeManagement();
   try {
@@ -186,6 +247,16 @@ async function runAction<T>(
   } finally {
     busy = false;
     renderThemeManagement();
+    if (focusAfter) {
+      focusAfter();
+    } else if (
+      focusBefore &&
+      focusBefore !== document.body &&
+      focusTargetUsable(focusBefore) &&
+      !(focusBefore as HTMLButtonElement).disabled
+    ) {
+      focusBefore.focus();
+    }
   }
 }
 
@@ -238,6 +309,7 @@ async function confirmDelete(): Promise<void> {
       result.fellBack
         ? `Theme "${result.deletedName}" deleted. Switched back to Dark.`
         : `Theme "${result.deletedName}" deleted.`,
+    focusActiveThemeCard,
   );
 }
 
@@ -249,6 +321,18 @@ export function initThemeManagement(nextHost: ThemeManageHost): void {
     return;
   }
   wired = true;
+  $<HTMLButtonElement>('navThemes')?.addEventListener('click', () => openThemesPanel($<HTMLElement>('navThemes')));
+  $<HTMLButtonElement>('btnManageThemes')?.addEventListener('click', () =>
+    openThemesPanel($<HTMLElement>('btnManageThemes')),
+  );
+  $<HTMLButtonElement>('btnThemesPanelClose')?.addEventListener('click', () => closeThemesPanel());
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || state.view !== 'themes') return;
+    if (closeThemesPanel()) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  });
   $<HTMLButtonElement>('btnThemeImport')?.addEventListener('click', () => void importTheme());
   $<HTMLButtonElement>('btnThemeExport')?.addEventListener('click', () =>
     void exportThemeFor(targetTheme()),

@@ -1,5 +1,5 @@
 /**
- * Settings → Appearance theme editor dialog.
+ * Theme editor dialog, opened from the Themes panel.
  *
  * The editor changes the 16 core colours with live preview in the token layer.
  * Preview changes stay in the renderer; only Save writes through the theme

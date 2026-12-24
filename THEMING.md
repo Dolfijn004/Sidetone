@@ -21,7 +21,12 @@ backups working. Step 8 adds ten extra built-in themes next to Dark and Light
 extensible list in `src/shared/themes.ts`. Step 9 adds the theme editor in
 Settings → Appearance for the 16 core colours with live preview, base reset,
 built-in copies, custom in-place edits, English contrast warnings and snapshot
-rollback on cancel. Pad colours come in a later step.
+rollback on cancel. Step 10 moves full theme management into a dedicated
+`Themes` panel in the sidebar, built like the extension panels: the full theme
+list, target picker, import, export, delete and `Edit theme` with the editor.
+Settings → Appearance keeps a compact quick theme choice and a `Manage themes`
+button that opens the panel. Both lists draw the same cards from one state and
+one renderer. Pad colours come in a later step.
 
 ## Fixed token rule
 
@@ -166,12 +171,12 @@ the app (16 core and 19 deck), 36 semantic colour tokens added in Step 1/2 and
 
 ## Built-in themes
 
-Settings → Appearance offers twelve fixed built-in themes: Dark (Default),
-Light and ten extra themes. The choice is stored as `settings.themeId` and
-never follows the operating system theme. Every built-in id below is reserved;
-custom user themes start with `user-` and appear after the built-in cards when
-they exist. With no custom themes, Appearance shows the twelve built-in cards
-and no empty section.
+The Themes panel and the Settings → Appearance quick choice offer twelve fixed
+built-in themes: Dark (Default), Light and ten extra themes. The choice is
+stored as `settings.themeId` and never follows the operating system theme.
+Every built-in id below is reserved; custom user themes start with `user-` and
+appear after the built-in cards when they exist. With no custom themes, both
+lists show the twelve built-in cards and no empty section.
 
 | Id | Name | Base | Description |
 | --- | --- | --- | --- |
@@ -213,8 +218,8 @@ theme has the full token set. The UI, IPC and theme service read `THEMES` and
    contrast (3:1) and light `--line` contrast (3:1);
    `tests/theme-accent.test.mjs` also derives accent copies for every built-in
    theme. Do not add a palette that fails these checks.
-4. View the new theme in the dev app at Settings → Appearance, at normal size
-   and at 125% scaling, before committing.
+4. View the new theme in the dev app in the Themes panel and in Settings →
+   Appearance, at normal size and at 125% scaling, before committing.
 
 Those two edits (the `ThemeId` union and one `EXTRA_THEME_SPECS` entry) are
 the only code changes needed for a regular core palette; the UI, IPC, theme
@@ -362,12 +367,14 @@ the restored theme immediately.
 
 ## Custom themes in the app
 
-Settings → Appearance shows the built-in cards first, followed by the loaded
-custom themes sorted by name. Each card has the same style as Dark and Light:
+The Themes panel and the Appearance quick choice show the built-in cards
+first, followed by the loaded custom themes sorted by name. Both hosts draw the
+same card component from one `themeSummaries` list and one active selection:
 name, description (or `Custom theme.` when a custom theme has none), a five
 colour swatch strip (`--bg`, `--surface`, `--accent`, `--ok`, `--text`), a
 selected check mark, `role="radio"` and arrow/Home/End keyboard navigation over
-the whole list. Choosing a card applies the theme at once and saves it.
+the whole list. Choosing a card in either list applies the theme at once, saves
+it and redraws both lists so they never drift apart.
 
 The main-process resolver is `electron/theme-selection.ts`; the IPC handlers
 live in `electron/ipc-themes.ts` and follow the small existing invoke pattern.
@@ -397,8 +404,9 @@ unknown theme id ... in settings; using Default (dark)` log line, both on
 reading the active theme and when choosing it. `themes:setActive` saves before
 it updates the window and rolls the in-memory choice back when the write fails.
 The app keeps starting and the renderer shows Dark as the selected card.
-Import, export, delete and the theme editor are available from Settings →
-Appearance; pad colours are a later step.
+Import, export, delete and the theme editor are available from the Themes
+panel; Appearance keeps only the compact theme choice, the accent picker and
+the `Manage themes` button. Pad colours are a later step.
 
 ## Accent picker and accent copies
 
@@ -441,24 +449,71 @@ inline `--accent` colour from Step 1 as a fixed piece; the theme accent drives
 the app chrome, buttons, focus rings, active selections, drop highlight and the
 on-screen deck navigation and focus tokens.
 
+## Themes panel and Appearance quick choice (Step 10)
+
+The sidebar has its own `Themes` item (`navThemes`, order: Sounds, Deck, Themes,
+Audio routing, Extensions, Settings). It opens the full-page `themesView` panel
+with the same header structure as extension panels (`pageHead`, title, short
+English summary), its own close button (`btnThemesPanelClose`, title and
+`aria-label` `Close themes`) and `themePanelChoices` as the full card list.
+The management card below the list holds the target picker (`themeManageTarget`),
+`Edit theme`, `Import theme`, `Export theme`, `Delete theme` and the status line.
+No management control remains in Settings → Appearance.
+
+Settings → Appearance keeps the compact `themeChoices` list (`themeQuickChoices`,
+fixed height 168 px, scrollable), the accent picker and a `Manage themes`
+button (`btnManageThemes`) that opens the panel. `src/renderer-theme.ts` draws
+one card component through `drawThemeCard` into both hosts (`themeChoices` and
+`themePanelChoices`) and uses one selection function and one keyboard handler
+for both; `visibleThemeHostId()` in `src/renderer-theme-manage.ts` picks the list
+that belongs to the current view for focus and reveal. There is no separate
+state, copy or management path for the panel.
+
+- **Opening and closing:** `openThemesPanel()` stores the previous view and
+  opener, then switches to `themes`. Opening from the sidebar keeps focus on
+  `navThemes`, like extension panels; opening from `Manage themes` moves focus
+  to the active card in the panel (fallback: the close button). Escape or the
+  close button calls `closeThemesPanel()`, which restores the previous view and
+  the opener if it is still usable and falls back to `navThemes` otherwise.
+  When the theme editor or delete confirmation dialog is open, the panel stays
+  open and the native dialog handles Escape first. The global capture-phase
+  Escape handler in `src/renderer.ts` returns early in the `themes` view so it
+  never calls `stopAll` by accident.
+- **Focus and keyboard:** Enter or Space on `navThemes` opens the panel; Tab
+  reaches the cards, the management card and the close button. Arrow keys,
+  Home and End move through the cards in whichever list is focused and keep
+  focus inside that list after the redraw. Cancel, Escape and Save in the editor
+  return focus to the selected card in the visible host. After delete, focus
+  returns to the new active card in the panel; import and export restore focus
+  to their button after the action finishes.
+- **Scrolling and small windows:** both lists scroll. The active card is
+  brought into view with `scrollIntoView({ block: 'nearest' })` after drawing,
+  when Settings opens (`viewHooks.settings`) and when the panel opens
+  (`viewHooks.themes`), so a long list never hides the active theme. The panel
+  body is a flex column: the card list takes the remaining height and scrolls,
+  while the management card stays visible. At 980 px and narrower the panel
+  header stays on one row with the close button on the right and the body
+  padding shrinks, so 125% scaling and a small window keep the list, management
+  controls and close button in view.
+
+`tests/theme-panel-ui.test.mjs` covers the panel markup, shared cards and
+synchronised selection, keyboard open/Escape/focus return from both openers,
+Escape with open editor/delete dialogs, active-card scrolling, opening from
+another view, hidden-opener fallback, management actions from the panel and
+focus after delete.
+
 ## Importing, exporting and deleting themes
 
 The rules live in `electron/theme-management.ts` (`createThemeManager` in
-`electron/theme-service.ts` style, independent of the Settings UI) so a
-dedicated themes panel can move the controls later without changing the
-behaviour. `electron/ipc-themes.ts` binds the pickers, the save dialog and one
-shared action queue with theme selection and accent edits;
-`src/renderer-theme-manage.ts` is only the thin Settings → Appearance layer
-with English messages, and `src/renderer-theme.ts` calls it after drawing the
-cards. The Appearance theme list has a fixed height and scrolls when the twelve
-built-in cards and custom themes make it longer; after drawing, the active card
-is brought into view with `scrollIntoView({ block: 'nearest' })` so a long list
-does not hide the chosen theme. Opening Settings again also calls
-`revealActiveThemeCard` through `viewHooks.settings`, so the active card stays
-visible at a small window and at 125% scaling. A target dropdown above the action buttons lets you export or delete
-another theme without activating it; the active theme is only changed by
-clicking a card, and card selection and accent edits are ignored while a
-management action runs.
+`electron/theme-service.ts` style, independent of the UI).
+`electron/ipc-themes.ts` binds the pickers, the save dialog and one shared
+action queue with theme selection and accent edits;
+`src/renderer-theme-manage.ts` binds the panel controls, panel open/close wiring,
+focus return and confirmation dialog with English messages, and
+`src/renderer-theme.ts` calls it after drawing the cards. A target dropdown above
+the action buttons lets you export or delete another theme without activating
+it; the active theme is only changed by clicking a card, and card selection and
+accent edits are ignored while a management action runs.
 
 - **Import:** the file picker accepts `.sbtheme` files. The service validates
 the version 1 format and limits (64 KB per file, 200 custom themes, 5 MB total
@@ -496,16 +551,17 @@ custom delete does not touch `settings`. The service removes the backup and
 folder entry before the primary `.sbtheme` file, so a failed cleanup leaves a
 loadable theme. The export default file name also avoids Windows reserved
 device names such as `CON`.
-- **Messages:** the new Appearance controls, confirmation dialog, status line
-  and error messages are English; existing Appearance labels from earlier steps
-  stay as they were.
+- **Messages:** the Themes panel controls, Appearance quick choice, confirmation
+  dialog, status line and error messages are English; existing labels from
+  earlier steps stay as they were.
 
 ## Theme editor
 
-Settings → Appearance has an **Edit theme** button next to the active theme
-card. The button is disabled with an English title when editing is unavailable,
-no theme is selected, another theme action is running, or an accent save is in
-flight. The editor opens in a modal `<dialog>` for the active theme. It shows
+The Themes panel management card has an **Edit theme** button for the theme
+picked in the target picker (by default the active theme). The button is
+disabled with an English title when editing is unavailable, no theme is
+selected, another theme action is running, or an accent save is in flight. The
+editor opens in a modal `<dialog>` for that theme. It shows
 the 16 required core colour tokens in five labelled blocks: Background
 (`--bg`, `--sidebar`), Panels (`--surface`, `--surface-2`, `--surface-3`),
 Text (`--text`, `--muted`), Accent (`--accent`, `--accent-soft`,
@@ -744,8 +800,8 @@ The theme service lives in `electron/theme-service.ts` and runs in the main
 process. At startup it creates `userData/themes/` when needed, loads the
 version 1 files in that folder and logs `[theme] service ready: ...`. Its list
 contains the twelve built-in themes and the custom `user-...` themes.
-Settings → Appearance reads that list through the theme IPC route above, and
-choosing a theme saves it as `settings.themeId`.
+The Themes panel and the Appearance quick choice read that list through the
+theme IPC route above, and choosing a theme saves it as `settings.themeId`.
 
 Saving, importing and deleting run one at a time through an action queue, so
 an import cannot see a half-finished save or delete. A write goes to a unique

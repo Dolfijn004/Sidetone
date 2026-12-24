@@ -15,6 +15,7 @@ import {
   initThemeManagement,
   isThemeManagementBusy,
   renderThemeManagement,
+  visibleThemeHostId,
 } from './renderer-theme-manage.js';
 import {
   initThemeEditor,
@@ -23,6 +24,7 @@ import {
 } from './renderer-theme-editor.js';
 
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
+const THEME_CARD_HOST_IDS = ['themeChoices', 'themePanelChoices'] as const;
 const ACCENT_HEX_RE = /^#[0-9a-f]{6}$/i;
 
 let themeSummaries: ThemeSummary[] = builtinSummaries();
@@ -161,18 +163,31 @@ function currentThemeId(): string {
   return themeSummaries.some((theme) => theme.id === selected) ? selected : DEFAULT_THEME_ID;
 }
 
-function focusThemeChoice(id: string): void {
-  document
-    .getElementById('themeChoices')
-    ?.querySelector<HTMLButtonElement>(`.themeChoice[data-theme-id="${id}"]`)
-    ?.focus();
+function themeCardHosts(): HTMLElement[] {
+  return THEME_CARD_HOST_IDS.map((id) => $<HTMLElement>(id)).filter(Boolean);
 }
 
-/** Keep the selected card inside the fixed-height scrollable theme list. */
+function focusThemeChoice(id: string, preferredHost?: HTMLElement | null): void {
+  const selector = `.themeChoice[data-theme-id="${id}"]`;
+  const visibleHost = $<HTMLElement>(visibleThemeHostId());
+  const hosts = preferredHost
+    ? [preferredHost]
+    : [visibleHost, ...themeCardHosts().filter((host) => host !== visibleHost)];
+  for (const host of hosts) {
+    const button = host?.querySelector<HTMLButtonElement>(selector);
+    if (!button) continue;
+    button.focus();
+    if (document.activeElement === button) return;
+  }
+}
+
+/** Keep the selected card inside the active scrollable theme list. */
 export function revealActiveThemeCard(): void {
-  const activeCard = $<HTMLElement>('themeChoices')?.querySelector<HTMLButtonElement>('.themeChoice.active');
-  if (activeCard && typeof activeCard.scrollIntoView === 'function') {
-    activeCard.scrollIntoView({ block: 'nearest' });
+  for (const host of themeCardHosts()) {
+    const activeCard = host.querySelector<HTMLButtonElement>('.themeChoice.active');
+    if (activeCard && typeof activeCard.scrollIntoView === 'function') {
+      activeCard.scrollIntoView({ block: 'nearest' });
+    }
   }
 }
 
@@ -328,12 +343,12 @@ function wireAccentUi(): void {
   });
 }
 
-async function chooseTheme(id: string): Promise<void> {
+async function chooseTheme(id: string, sourceHost?: HTMLElement): Promise<void> {
   if (isThemeManagementBusy() || isThemeEditorOpen()) return;
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
   if (currentThemeId() === id && currentDomThemeId() === id) {
-    focusThemeChoice(id);
+    focusThemeChoice(id, sourceHost);
     return;
   }
   const generation = ++chooseGeneration;
@@ -353,7 +368,7 @@ async function chooseTheme(id: string): Promise<void> {
     toast(`Theme set to ${name}.`);
     await renderThemeChoices(true);
     await refreshAccentUi();
-    focusThemeChoice(applied);
+    focusThemeChoice(applied, sourceHost);
   } catch (err) {
     if (generation !== chooseGeneration) return;
     toast(`Could not set theme: ${(err as Error).message}`, true);
@@ -370,10 +385,43 @@ export async function renderThemeChoices(reload = false): Promise<void> {
   drawThemeChoices();
 }
 
-function drawThemeChoices(): void {
-  const host = $<HTMLElement>('themeChoices');
-  if (!host) return;
-  const current = currentThemeId();
+/** One theme card component, drawn into both the Appearance list and the Themes panel. */
+function drawThemeCard(theme: ThemeSummary, current: string, host: HTMLElement): HTMLElement {
+  const active = theme.id === current;
+  const swatches = h(
+    'span',
+    { class: 'themeSwatches', 'aria-hidden': 'true' },
+    ...THEME_SWATCH_TOKENS.map((token) =>
+      h('span', {
+        class: 'themeSwatch',
+        style: `background-color: ${theme.swatches[token] || 'var(--bg)'}`,
+      }),
+    ),
+  );
+  const hint = theme.description || (theme.source === 'user' ? 'Custom theme.' : '');
+  return h(
+    'button',
+    {
+      type: 'button',
+      class: active ? 'themeChoice active' : 'themeChoice',
+      role: 'radio',
+      'aria-checked': String(active),
+      tabindex: active ? '0' : '-1',
+      'data-theme-id': theme.id,
+      onclick: () => void chooseTheme(theme.id, host),
+    },
+    swatches,
+    h(
+      'span',
+      { class: 'themeChoiceRow' },
+      h('span', { class: 'themeChoiceName', text: theme.name }),
+      active ? h('span', { class: 'themeChoiceCheck', text: '✓' }) : null,
+    ),
+    h('span', { class: 'themeChoiceHint', text: hint }),
+  );
+}
+
+function drawThemeCards(host: HTMLElement, current: string): void {
   host.onkeydown = (event: KeyboardEvent) => {
     const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
     if (!keys.includes(event.key)) return;
@@ -387,44 +435,14 @@ function drawThemeChoices(): void {
     else next = (at - 1 + buttons.length) % buttons.length;
     event.preventDefault();
     const nextId = buttons[next].getAttribute('data-theme-id');
-    if (nextId) void chooseTheme(nextId);
+    if (nextId) void chooseTheme(nextId, host);
   };
-  host.replaceChildren(
-    ...themeSummaries.map((theme) => {
-      const active = theme.id === current;
-      const swatches = h(
-        'span',
-        { class: 'themeSwatches', 'aria-hidden': 'true' },
-        ...THEME_SWATCH_TOKENS.map((token) =>
-          h('span', {
-            class: 'themeSwatch',
-            style: `background-color: ${theme.swatches[token] || 'var(--bg)'}`,
-          }),
-        ),
-      );
-      const hint = theme.description || (theme.source === 'user' ? 'Custom theme.' : '');
-      return h(
-        'button',
-        {
-          type: 'button',
-          class: active ? 'themeChoice active' : 'themeChoice',
-          role: 'radio',
-          'aria-checked': String(active),
-          tabindex: active ? '0' : '-1',
-          'data-theme-id': theme.id,
-          onclick: () => void chooseTheme(theme.id),
-        },
-        swatches,
-        h(
-          'span',
-          { class: 'themeChoiceRow' },
-          h('span', { class: 'themeChoiceName', text: theme.name }),
-          active ? h('span', { class: 'themeChoiceCheck', text: '✓' }) : null,
-        ),
-        h('span', { class: 'themeChoiceHint', text: hint }),
-      );
-    }),
-  );
+  host.replaceChildren(...themeSummaries.map((theme) => drawThemeCard(theme, current, host)));
+}
+
+function drawThemeChoices(): void {
+  const current = currentThemeId();
+  for (const host of themeCardHosts()) drawThemeCards(host, current);
   revealActiveThemeCard();
   const selectedSummary = themeSummaries.find((theme) => theme.id === current) ?? null;
   renderThemeManagement(selectedSummary);
@@ -435,6 +453,11 @@ function drawThemeChoices(): void {
 export async function initThemeUi(reload = true): Promise<void> {
   wireAccentUi();
   viewHooks.settings = revealActiveThemeCard;
+  viewHooks.themes = () => {
+    revealActiveThemeCard();
+    const selected = themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null;
+    renderThemeManagement(selected);
+  };
   initThemeManagement({
     getSelectedTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
     getThemes: () => themeSummaries,
