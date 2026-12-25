@@ -113,7 +113,7 @@ function isManagementError(code, pattern) {
   };
 }
 
-test('import stores a valid file and rejects duplicate names or content with an English message', async () => {
+test('import stores a valid file and rejects a clashing name without offering a silent overwrite', async () => {
   const env = await setup({ files: [] });
   const { manager } = createManager(env);
   assert.deepEqual(
@@ -140,7 +140,7 @@ test('import stores a valid file and rejects duplicate names or content with an 
 
   await assert.rejects(
     manager.importTheme(source),
-    isManagementError('DUPLICATE_THEME', /duplicate: a theme named "Sunset".*Nothing was imported.*was not overwritten/),
+    isManagementError('DUPLICATE_THEME', /clashes with a theme named "Sunset".*Nothing was imported.*was not overwritten/),
   );
   assert.equal(await fsp.readFile(path.join(env.themesDir, 'user-sunset.sbtheme'), 'utf8'), originalText);
   assert.equal(
@@ -149,12 +149,11 @@ test('import stores a valid file and rejects duplicate names or content with an 
     'a duplicate import writes no second theme',
   );
 
-  const sameContent = path.join(sources, 'renamed.sbtheme');
-  await fsp.writeFile(sameContent, JSON.stringify(themeDoc({ name: 'Other name' })), 'utf8');
-  await assert.rejects(
-    manager.importTheme(sameContent),
-    isManagementError('DUPLICATE_THEME', /"Sunset"/),
-  );
+  const renamed = path.join(sources, 'renamed.sbtheme');
+  await fsp.writeFile(renamed, JSON.stringify(themeDoc({ name: 'Other name' })), 'utf8');
+  const renamedImport = await manager.importTheme(renamed);
+  assert.equal(renamedImport.id, 'user-other-name', 'a new name without a clash imports directly');
+  assert.equal(renamedImport.resolution, 'added');
 
   const sameName = path.join(sources, 'same-name.sbtheme');
   await fsp.writeFile(
@@ -267,7 +266,10 @@ test('export writes canonical .sbtheme files for built-ins and custom themes tha
   assert.equal(darkResult.id, 'dark');
   assert.equal(darkResult.name, 'Dark');
   const darkText = await fsp.readFile(darkResult.path, 'utf8');
-  const darkParsed = format.parseThemeText(darkText, Buffer.byteLength(darkText));
+  const darkFile = format.parseThemePortableText(darkText, Buffer.byteLength(darkText));
+  const darkParsed = darkFile.document;
+  assert.equal(darkFile.id, 'dark');
+  assert.equal(darkParsed.version, 2);
   assert.equal(darkParsed.name, 'Dark');
   assert.equal(darkParsed.base, 'dark');
   assert.equal(darkParsed.tokens['--bg'], '#0b0d12');
@@ -293,7 +295,7 @@ test('export writes canonical .sbtheme files for built-ins and custom themes tha
   assert.equal(freshService.getTheme('user-dark').tokens['--accent'], '#6f4bf0');
 
   const lightResult = await manager.exportTheme('light', path.join(out, 'light.sbtheme'));
-  const lightParsed = format.parseThemeText(await fsp.readFile(lightResult.path, 'utf8'));
+  const lightParsed = format.parseThemePortableText(await fsp.readFile(lightResult.path, 'utf8')).document;
   assert.equal(lightParsed.name, 'Light');
   assert.equal(lightParsed.base, 'light');
   assert.equal(lightParsed.tokens['--bg'], '#f3f5fa');
@@ -307,7 +309,7 @@ test('export writes canonical .sbtheme files for built-ins and custom themes tha
     const result = await manager.exportTheme(theme.id, path.join(out, `builtin-${theme.id}.sbtheme`));
     assert.equal(result.id, theme.id);
     assert.equal(result.name, theme.name);
-    const parsed = format.parseThemeText(await fsp.readFile(result.path, 'utf8'));
+    const parsed = format.parseThemePortableText(await fsp.readFile(result.path, 'utf8')).document;
     assert.equal(parsed.name, theme.name);
     assert.equal(parsed.description, theme.description);
     assert.equal(parsed.base, theme.base);
@@ -320,7 +322,9 @@ test('export writes canonical .sbtheme files for built-ins and custom themes tha
   assert.equal(freshService.getTheme('user-midnight').tokens['--bg'], '#0b1020');
 
   const customResult = await manager.exportTheme('user-sunset-custom', path.join(out, 'custom.sbtheme'));
-  const customParsed = format.parseThemeText(await fsp.readFile(customResult.path, 'utf8'));
+  const customFile = format.parseThemePortableText(await fsp.readFile(customResult.path, 'utf8'));
+  const customParsed = customFile.document;
+  assert.equal(customFile.id, 'user-sunset-custom');
   assert.equal(customParsed.name, 'Sunset custom');
   assert.deepEqual(customParsed.accentFrom, { themeId: 'user-sunset', accent: '#d97757' });
   assert.equal(customParsed.tokens['--accent'], '#00a86b');

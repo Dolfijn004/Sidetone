@@ -26,7 +26,11 @@ const api = {
       : ipcRenderer.invoke('themes:getAccent'),
   setThemeAccent: (accent: string) => ipcRenderer.invoke('themes:setAccent', accent),
   resetThemeAccent: () => ipcRenderer.invoke('themes:resetAccent'),
-  importTheme: () => ipcRenderer.invoke('themes:import'),
+  importTheme: (resolution?: unknown) =>
+    resolution === 'replace' || resolution === 'copy'
+      ? ipcRenderer.invoke('themes:import', resolution)
+      : ipcRenderer.invoke('themes:import'),
+  cancelThemeImport: () => ipcRenderer.invoke('themes:importCancel'),
   exportTheme: (themeId: string) => ipcRenderer.invoke('themes:export', themeId),
   deleteTheme: (themeId: string) => ipcRenderer.invoke('themes:delete', themeId),
   duplicateTheme: (themeId: string, name?: string) =>

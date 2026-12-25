@@ -506,7 +506,7 @@ test('import, export and delete work from the selected theme card', async () => 
 
   nextImport = 'Ocean Breeze';
   dom.get('btnThemeImport').click();
-  await waitFor(() => /Theme "Ocean Breeze" imported\./.test(dom.get('themeManageStatus').textContent), 'import status');
+  await waitFor(() => /Theme "Ocean Breeze" imported with 0 snippets\./.test(dom.get('themeManageStatus').textContent), 'import status');
   assert.ok(cardIn('themePanelChoices', 'user-ocean-breeze'), 'the page shows the imported card');
   assert.deepEqual(scene().includes('user-ocean-breeze:false'), true);
 

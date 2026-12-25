@@ -55,6 +55,12 @@ editor with the full-page colour editor from screen-T2: all 71 colour tokens in
 seven collapsible groups, search by token name and hex value, accent swatches,
 per-colour Reset, Reset all colours with confirmation, live preview and the same
 Save/Cancel snapshot rollback, with the Themes page hidden while editing.
+Step 18 merges export and import into one complete `.sbtheme` file: one version 2
+file carries the colours, `theme.css`, and every CSS snippet with its name,
+content and `Use my CSS` (enabled) state. Import asks `Replace existing theme`
+or `Add as a copy` only when a custom theme has the same name or source id,
+imports a new name directly, keeps the whole theme and snippet update atomic,
+and still reads older version 1 or version 2 files without snippets.
 
 ## Safe mode
 
@@ -638,35 +644,53 @@ and New theme (`New theme`, `New theme 2`, ...) copy the selected theme or Dark
 through `duplicateTheme`, select the copy and return it; New theme then opens
 the editor on the new copy.
 
-- **Import:** the file picker accepts version 1 and portable version 2
+- **Import:** the file picker accepts version 1 and complete portable version 2
 `.sbtheme` files, and `ThemeService.importTheme` also accepts a version 2 theme
 folder with `theme.json` (and optional `theme.css`). Version 1 files store as
 loose `<id>.sbtheme` files; version 2 files and folders store as version 2
-folders. The service validates the format and limits (64 KB per theme.json or
-version 1 file, 64 KB for theme.css, 200 custom themes, 5 MB total including
-`.bak` backups) and stores through the existing queue and atomic write under a
-new `user-...` id. Invalid files, invalid CSS (with the English validator
-explanation), unsupported versions, oversize files and limit errors become
-clear English messages and write nothing.
-- **Duplicates:** the management layer asks the service to reject a duplicate
-before it chooses an id. A theme is a duplicate when a custom theme has the
-same name (case-insensitive) or identical base, tokens, optional `accentFrom`
-and `theme.css`. Importing a duplicate is refused with a message that names the
-existing theme, says it is a duplicate and states that nothing was imported
-or overwritten. Built-in themes are not counted as duplicates, so
-exporting a built-in theme and importing that file again works.
-- **Export:** built-in themes, version 1 custom themes and version 2 folder
-themes export through the save dialog as `.sbtheme` files. Built-ins and
-version 1 custom themes keep the canonical version 1 JSON. A version 2 folder
-theme exports as portable version 2 JSON with an optional top-level `css`
-field, so it imports again as a folder theme with the same `theme.css`. The
-target dropdown selects the theme to export, so exporting a built-in theme or
-another custom theme does not change the active appearance. Built-ins get
-all colour tokens from their built-in definition (fonts are never written);
-custom themes keep their stored tokens, `accentFrom` and CSS. The `.sbtheme`
-extension is added when missing, and the file writes atomically. Exported
-files import again when no custom theme has the same name or content; importing
-an unchanged custom export is refused by the duplicate rule.
+folders, together with any imported CSS snippets under the target theme id. The
+service validates the format and limits (64 KB per theme.json or version 1
+file, 64 KB for `theme.css`, 64 KB per CSS snippet, at most 20 snippets per
+theme, 200 custom themes, 5 MB total including `.bak` backups and snippets)
+and stores through the existing queue and atomic write. Invalid files, invalid
+CSS (with the English validator explanation), unsupported versions, oversize
+files and limit errors become clear English messages and write nothing.
+- **Name or id clash:** before writing, import compares the file name and its
+  optional source `id` with every custom theme (case-insensitive name, exact
+  `user-...` id). Built-in themes are never replaced or counted as clashes. A
+  new name without a clash imports directly with no question and gets a free
+  `user-...` id. On a clash the UI asks `Replace existing theme` or
+  `Add as a copy` (and `Cancel` imports nothing): `Replace existing theme`
+  updates the existing theme in place, including its colours, `theme.css`,
+  name, imported snippets and their on/off state, and removes snippets that
+  are not in the file; it keeps the existing id and also updates a version 1
+  loose theme into a version 2 folder when the file needs one. `Add as a copy`
+  keeps the existing theme untouched, creates a new `user-...` id and a free
+  name (for example `Harbor (2)`, then `Harbor (3)`), and attaches the copied
+  snippets to the new id. The confirmation message names the imported theme
+  and its snippet count, for example `Theme "Harbor" imported with 2
+  snippets.` or `Theme "Harbor" replaced with 2 snippets.`.
+- **Atomic import:** all validation, conflict resolution, snippet planning and
+  the combined 5 MB check happen before any write. Snippet files are staged and
+  written first, then the theme file or folder is stored atomically. If any
+  write fails, the previous snippet files are restored byte-for-byte and a
+  failed theme write removes the newly written snippets and restores the old
+  theme files, backups and loaded state. A failed import leaves the existing
+  theme and its snippets exactly as they were.
+- **Export:** all themes (built-in, version 1 custom and version 2 folder)
+  export through the save dialog as one complete `.sbtheme` file in existing
+  format version 2. It contains the complete colour tokens (never fonts), the
+  optional `accentFrom`, the theme's `theme.css` as `css` when present, a
+  top-level `id` with the source theme id, and a `snippets` array with every
+  loose CSS snippet of that theme (`{ name, css, enabled }`), sorted by name.
+  `enabled` is the snippet's `Use my CSS` on/off state, so a theme with an off
+  snippet looks the same after import without changing the receiver's built-in
+  or base theme. Exports without `css`, `snippets` or `id` keep the old shape
+  and still import. Built-ins get all colour tokens from their built-in
+  definition; custom themes keep their stored tokens, `accentFrom`, CSS and
+  `enabled` states. The `.sbtheme` extension is added when missing, and the
+  file writes atomically. Exporting a theme does not change the active
+  selection.
 - **Delete:** built-in ids cannot be deleted. Deleting a custom theme removes
 its loose `.sbtheme` file or its whole version 2 folder (theme.json, theme.css
 and their `.bak` files), plus its loose custom CSS snippets. The UI asks for
@@ -1182,16 +1206,24 @@ not valid `user-...` ids, including `dark.sbtheme`, `light.sbtheme` or
 built-in theme. A loose `.sbtheme` file wins over a folder with the same id and
 logs the ignored folder; loose files must stay version 1.
 
-Import accepts a version 1 or portable version 2 `.sbtheme` file, and the
-service/manager also accept a version 2 theme folder with `theme.json` (and
-optional `theme.css`). It stores the canonical JSON under the assigned
-`user-...` id and validates the same CSS rules as snippets. Other file
-extensions, invalid folder layouts, invalid CSS and imports over the file,
-count or total-size limit are rejected with a clear English message and write
-nothing. The default service call keeps the unique-id behaviour; the
-management layer passes `{ rejectDuplicate: true }` to refuse duplicates
-instead of creating a renamed copy, and calls `exportTheme(id, targetPath)`
-inside the same queue for atomic exports.
+Import accepts older version 1 files, older version 2 files without snippets,
+complete version 2 `.sbtheme` files (colours, `css`, `id` and `snippets`), and a
+version 2 theme folder with `theme.json` (and optional `theme.css`).
+`inspectImport(filePath)` reads and validates a file without writing and reports
+a clash by custom theme name (case-insensitive) or source `user-...` id.
+`importTheme(filePath, { resolution })` stores the canonical theme under a free
+`user-...` id, or applies `resolution: 'replace'` to the existing clashing theme
+or `resolution: 'copy'` to add a free copy such as `Harbor (2)`. Imported
+snippets are written as loose `.css` files linked to the target theme id with
+their imported `enabled` (`Use my CSS`) state; replace removes snippets that are
+not in the file. All validation, snippet count/size checks, combined 5 MB check
+and conflict checks finish before writing; a failure restores the previous
+snippets and theme files. Other file extensions, invalid folder layouts,
+invalid CSS or snippets, too many snippets, and file, count or total-size limit
+violations are rejected with a clear English message and write nothing.
+`exportTheme(id, targetPath)` runs in the same queue and writes one complete
+version 2 `.sbtheme` file using `serializeThemeFile` with `id`, optional `css`
+and `snippets`; older files keep importing through the same parser.
 
 ## Theme file format version 2 (folder themes, Step 12)
 
@@ -1202,11 +1234,13 @@ version 1 (`format`, `version`, `name`, `description`, `base`, optional
 The 71 colour tokens, required core tokens, colour forms, name/description
 rules and 64 KB document limit are the same as version 1.
 
-Existing loose `.sbtheme` files keep loading, saving, backing up, exporting and
-importing exactly as version 1. Nothing is migrated automatically, newly saved
-version 1 themes stay loose version 1 files, and a downgrade to an older
-Sidetone still reads and writes those v1 files unchanged. Version 2 themes are
-ignored by older versions but do not affect v1 files.
+Existing loose `.sbtheme` files keep loading, saving, backing up and importing
+as version 1. Nothing is migrated automatically, newly saved version 1 themes
+stay loose version 1 files, and a downgrade to an older Sidetone still reads and
+writes those v1 files unchanged. Exporting any theme now writes a complete
+version 2 `.sbtheme` file (see `Complete theme files (Step 18)`); older version
+1 exports still import as loose version 1 themes. Version 2 themes are ignored
+by older versions but do not affect v1 files.
 
 - **`theme.css` rules:** optional file in the same folder. It is validated by
 the shared snippet validator in `src/shared/theme-css.ts` (`validateThemeCss`,
@@ -1232,18 +1266,20 @@ or accent copy and the Default (dark) fallback remaining last. The theme editor
 preview appends `theme.css` after its draft tokens so preview matches the
 saved look.
 - **Limits and safety:** 64 KB per `theme.json` or version 1 file, 64 KB per
-`theme.css`, 200 custom themes and 5 MB total including all `.bak` files (a
-folder's managed size is `theme.json` + `theme.css` + their backups). Duplicate
-detection includes `theme.css` as well as base, tokens and `accentFrom`. Folder
-writes clean up temporary files and restore the old state when a later rename
-fails.
-- **Import and export:** exporting a version 2 folder theme writes a portable
-`.sbtheme` JSON with `"version": 2` and an optional top-level `"css"` field
-(validated with the same shared validator); importing that file creates a
-folder theme again with the same `theme.css`. Exporting a folder theme without
-CSS omits `css`; built-in and loose version 1 themes still export as version 1
-JSON. Folders can be imported through `importTheme(folderPath)`; the file picker
-imports the portable `.sbtheme` export.
+`theme.css`, 64 KB per CSS snippet, at most 20 snippets per theme, 200 custom
+themes and 5 MB total including all `.bak` files and loose snippets (a
+folder's managed size is `theme.json` + `theme.css` + their backups). Import
+name/id clashes are resolved by Replace existing theme or Add as a copy instead
+of content-based duplicate rejection. Folder writes clean up temporary files
+and restore the old state when a later rename fails.
+- **Import and export:** every export is a complete portable version 2
+`.sbtheme` JSON with `"version": 2`, the source `id`, an optional top-level
+`"css"` field, and an optional `snippets` array of `{ name, css, enabled }`
+entries. Importing that file creates a folder theme again with the same
+`theme.css` and snippets attached to the target theme id; replace vs copy and
+old files without snippets are described under `Complete theme files (Step
+18)`. Folders can still be imported through `importTheme(folderPath)`; the file
+picker imports the portable `.sbtheme` export.
 - **Profiles, backups and delete:** `snapshotThemes` stores `{ id, document }`
 for loose v1 themes and `{ id, document, css? }` for version 2 folder themes in
 profiles and automatic backups. `parseProfileThemes` validates `css` with the
@@ -1326,3 +1362,99 @@ default use look unchanged.
   `library:setCollectionColors`, the editor reset, and theme switching that
   recomputes ink and falls back when theme tokens cannot be measured. Pack, profile and library IPC tests cover old files
   without colours and round trips through packs, profiles and `flushSync`.
+
+## Complete theme files (Step 18)
+
+The Themes panel Import and Export actions share one complete `.sbtheme` file
+in existing format `sidetone-theme`, version 2. Older version 1 files and older
+version 2 files without `id` or `snippets` stay valid and still import.
+
+A complete export from theme `user-harbor` looks like this (illustrative; a
+real export contains the stored colour tokens, and `css` or `snippets` are
+omitted when empty):
+
+```json
+{
+  "format": "sidetone-theme",
+  "version": 2,
+  "name": "Harbor",
+  "description": "Harbour dusk colours.",
+  "base": "dark",
+  "id": "user-harbor",
+  "tokens": { "--bg": "#101418", "--accent": "#d97757" },
+  "css": ":root {\n  --accent: #123456;\n}\n",
+  "snippets": [
+    { "name": "Neon Glow", "css": ":root { --ok: #00aa88; }", "enabled": true },
+    { "name": "Quiet Glow", "css": ":root { --warn: #ffaa00; }", "enabled": false }
+  ]
+}
+```
+
+- **Export contents:** one export contains all colour tokens of that theme
+  (never the three font tokens), optional `accentFrom`, the theme's `theme.css`
+  in `css` when present, a top-level `id` with the source theme id (built-in id
+  or `user-...`), and every loose CSS snippet of that theme in `snippets`, sorted
+  by name. Each snippet has its display `name`, validated colour-only `css`, and
+  `enabled` boolean. `enabled` is the snippet's `Use my CSS` state; there is no
+  second stored flag. Snippets of other themes and built-in or base-theme
+  snippets of the receiver are never included or changed. Exports always write
+  one version 2 file, including for built-in and loose version 1 source themes.
+- **Import with a new name:** when no custom theme has the same name
+  (case-insensitive) or source `user-...` id, the file imports directly with no
+  choice dialog under a new free `user-...` id. Version 1 files store as loose
+  `.sbtheme` files; version 2 files store as version 2 folders with `theme.css`.
+  Imported snippets are written as loose `.css` files whose metadata header
+  links them to the imported target theme id, not to the receiver's built-in or
+  base theme. Their `enabled` state is preserved, so an off snippet stays off
+  and an on snippet stays on exactly as exported. Built-in theme ids and names
+  are not replaceable clashes; importing a built-in export creates or copies a
+  custom theme.
+- **Name or id clash:** the import dialog asks `Replace existing theme` or
+  `Add as a copy` (and `Cancel` imports nothing). `Replace existing theme`
+  updates the existing theme in place: colours, name, description, `theme.css`,
+  imported snippets with their on/off state, and removes snippets for that
+  theme that are not in the file (including when the file has no snippets). It
+  keeps the existing theme id, and replaces a version 1 loose theme with a
+  version 2 folder when the imported file needs one. `Add as a copy` leaves the
+  existing theme, its files and its snippets untouched, creates a new free
+  `user-...` id and a free name such as `Harbor (2)` (then `Harbor (3)`), and
+  attaches the imported snippets to the new id. A same-id clash with a different
+  file name also asks; replace updates the name to the file's name, copy uses
+  the free name.
+- **Confirmation and UI text:** after a successful import the status line and
+  toast name the imported theme and snippet count, for example
+  `Theme "Harbor" imported with 2 snippets.` for a new or copied theme and
+  `Theme "Harbor" replaced with 2 snippets.` for a replacement. The conflict
+  dialog, buttons, warning, status and errors are all English. Replacing the
+  active theme reapplies the new colour tokens, `theme.css` and custom CSS
+  snippets immediately and reloads the snippet panel (an unsaved active CSS
+  draft first offers Save, Discard or Cancel); Cancel clears the pending import
+  in the main process so an old choice cannot be applied later.
+- **Atomicity:** validation, conflict checks, snippet planning (names, count,
+  64 KB per snippet), and the combined 5 MB limit for themes, `.bak` backups and
+  loose snippets happen before any write. Snippet files are staged and written
+  first; if the theme write then fails, the new snippets are removed and the
+  old snippets are restored from their exact bytes. A failed theme write also
+  restores the old theme files, backups and loaded state. When a snippet write
+  fails, the old snippets and the existing theme stay exactly as they were and
+  temporary files are removed. Invalid files and limit failures write nothing.
+- **Limits:** 64 KB per snippet CSS, at most 20 snippets per theme, 64 KB per
+  `theme.json` or version 1 file, 64 KB for `theme.css`, 200 custom themes, and
+  5 MB total for stored themes, backups and snippets together. Clear English
+  errors name the limit; for example too many snippets reports the 20-snippet
+  limit, an oversized snippet reports the 64 KB limit, and storage overflow
+  reports the 5 MB total including backups and CSS snippets.
+- **Code and tests:** the format fields and validation live in
+  `src/shared/theme-format.ts` (`ThemePortableSnippet`, `parseThemePortableText`,
+  `serializeThemeFile`), complete import/export and atomic snippet handling in
+  `electron/theme-service.ts`, conflict resolution and measurements in
+  `electron/theme-management.ts`, IPC and preload in `electron/ipc-themes.ts` and
+  `electron/preload.ts`, and the conflict dialog in `src/index.html` and
+  `src/renderer-theme-manage.ts`. `tests/theme-complete-file.test.mjs` covers
+  the complete round trip (colours, `theme.css`, snippets, on/off state and
+  `Use my CSS` state), built-in state independence, old files without snippets,
+  replace cleanup and version 1 upgrade, add-as-copy free id/name, atomic
+  failure with byte-for-byte rollback, the limits, and a full theme with 20
+  snippets of exactly 64 KB with escaped newlines round-tripping export and
+  import; UI and IPC tests cover the conflict dialog, active-theme refresh,
+  the cancellation of a pending import and pending import resolution.

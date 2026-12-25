@@ -5,7 +5,7 @@
  * target picker and the confirmation dialog to English status messages.
  */
 import { $, setView, state, toast, type ViewName } from './renderer-core.js';
-import type { ThemeSummary } from './shared/themes.js';
+import type { ThemeImportConflict, ThemeImportResolution, ThemeImportResult, ThemeSummary } from './shared/themes.js';
 import { isSafeModeSession } from './renderer-theme-session.js';
 
 export type ThemeManageHost = {
@@ -17,8 +17,10 @@ export type ThemeManageHost = {
   isThemeActive(id: string): boolean;
   /** Apply a returned active-theme payload from main. */
   applyPayload(payload: unknown): void;
-  /** Reload cards and accent controls after a change in main. */
-  refresh(): Promise<void>;
+  /** Reload cards and accent controls after a change in main; reloadCss forces a fresh snippet reload. */
+  refresh(options?: { reloadCss?: boolean }): Promise<void>;
+  /** Optional guard before replacing the active theme while custom CSS has unsaved edits. */
+  beforeImportReplace?(themeId: string): Promise<boolean>;
   /** Update the Edit button for the theme selected in the target picker. */
   syncEditButton?(target: ThemeSummary | null): void;
   /** True while the theme editor is opening, open or saving. */
@@ -40,6 +42,7 @@ let wired = false;
 let busy = false;
 let statusMessage = '';
 let pendingDelete: ThemeSummary | null = null;
+let pendingImportConflict: ThemeImportConflict | null = null;
 let panelReturnView: ViewName = 'sounds';
 let panelReturnFocus: HTMLElement | null = null;
 
@@ -95,12 +98,14 @@ export function closeThemesPanel(): boolean {
   const cssUnsavedDialog = $<HTMLDialogElement>('themeCssUnsavedDialog');
   const cssNameDialog = $<HTMLDialogElement>('themeCssNameDialog');
   const cssDeleteDialog = $<HTMLDialogElement>('themeCssDeleteDialog');
+  const importConflictDialog = $<HTMLDialogElement>('themeImportConflictDialog');
   if (
     host?.isEditorBusy?.() === true ||
     deleteDialog?.open ||
     cssUnsavedDialog?.open ||
     cssNameDialog?.open ||
-    cssDeleteDialog?.open
+    cssDeleteDialog?.open ||
+    importConflictDialog?.open
   ) {
     return false;
   }
@@ -212,6 +217,10 @@ export function renderThemeManagement(selected: ThemeSummary | null = selectedTh
             : 'Built-in themes cannot be deleted.';
   }
   if (confirmBtn) confirmBtn.disabled = busy;
+  for (const id of ['btnThemeImportReplace', 'btnThemeImportCopy', 'btnThemeImportCancel']) {
+    const btn = $<HTMLButtonElement>(id);
+    if (btn) btn.disabled = busy;
+  }
   host?.syncEditButton?.(selected);
   const statusEl = $<HTMLElement>('themeManageStatus');
   if (statusEl && statusMessage) statusEl.textContent = statusMessage;
@@ -293,16 +302,99 @@ async function runAction<T>(
   }
 }
 
+function snippetCountLabel(count: number): string {
+  return `${count} snippet${count === 1 ? '' : 's'}`;
+}
+
+function importSuccessText(result: ThemeImportResult): string {
+  const count = result.snippetCount ?? 0;
+  const verb = result.resolution === 'replaced' ? 'replaced' : 'imported';
+  return `Theme "${result.name}" ${verb} with ${snippetCountLabel(count)}.`;
+}
+
+function openImportConflictDialog(conflict: ThemeImportConflict): void {
+  pendingImportConflict = conflict;
+  const dialog = $<HTMLDialogElement>('themeImportConflictDialog');
+  if (!dialog) return;
+  const text = $<HTMLElement>('themeImportConflictText');
+  if (text) {
+    const reason = conflict.nameConflict
+      ? conflict.idConflict
+        ? `A theme named "${conflict.existingName}" with the same id already exists.`
+        : `A theme named "${conflict.existingName}" already exists.`
+      : `A theme with the same id already exists as "${conflict.existingName}".`;
+    text.textContent = `${reason} The file "${conflict.importedName}" contains ${snippetCountLabel(conflict.snippetCount)}. Replace the existing theme or add it as "${conflict.suggestedName}".`;
+  }
+  const warning = $<HTMLElement>('themeImportConflictWarning');
+  if (warning) {
+    warning.hidden = false;
+    warning.textContent =
+      'Replace existing theme updates the existing theme and its CSS snippets. Add as a copy keeps the existing theme untouched.';
+  }
+  renderThemeManagement();
+  dialog.showModal();
+  $<HTMLButtonElement>('btnThemeImportCancel')?.focus();
+}
+
+function closeImportConflictDialog(): void {
+  pendingImportConflict = null;
+  const dialog = $<HTMLDialogElement>('themeImportConflictDialog');
+  if (dialog?.open) dialog.close();
+}
+
+function clearPendingImport(): void {
+  if (typeof window.api?.cancelThemeImport === 'function') {
+    void window.api.cancelThemeImport().catch(() => undefined);
+  }
+}
+
 async function importTheme(): Promise<void> {
+  const owner = host;
+  let conflict: ThemeImportConflict | null = null;
+  await runAction(
+    'import',
+    async () => {
+      const response = await window.api.importTheme();
+      if (!response) return null;
+      if ('conflict' in response) {
+        conflict = response.conflict;
+        return null;
+      }
+      await owner?.refresh();
+      return response;
+    },
+    importSuccessText,
+  );
+  if (conflict) openImportConflictDialog(conflict);
+}
+
+async function resolveImportConflict(resolution: ThemeImportResolution): Promise<void> {
+  const conflict = pendingImportConflict;
+  if (!conflict) return;
+  if (resolution === 'replace' && host?.isThemeActive(conflict.existingId) && host.beforeImportReplace) {
+    const allowed = await host.beforeImportReplace(conflict.existingId);
+    if (!allowed) return;
+  }
+  closeImportConflictDialog();
   const owner = host;
   await runAction(
     'import',
     async () => {
-      const result = await window.api.importTheme();
-      if (result) await owner?.refresh();
-      return result;
+      const response = await window.api.importTheme(resolution);
+      if (!response || 'conflict' in response) return null;
+      const activeReplaced =
+        response.resolution === 'replaced' && owner?.isThemeActive(response.id) === true;
+      if (activeReplaced) {
+        try {
+          owner?.applyPayload(await window.api.getActiveTheme());
+        } catch {
+          // The theme file was stored; refresh still reloads the cards and CSS.
+        }
+      }
+      await owner?.refresh({ reloadCss: activeReplaced });
+      return response;
     },
-    (result) => `Theme "${result.name}" imported.`,
+    importSuccessText,
   );
 }
 
@@ -479,6 +571,27 @@ export function initThemeManagement(nextHost: ThemeManageHost): void {
   });
   dialog?.addEventListener('cancel', () => {
     pendingDelete = null;
+    renderThemeManagement();
+  });
+  $<HTMLButtonElement>('btnThemeImportReplace')?.addEventListener('click', () =>
+    void resolveImportConflict('replace'),
+  );
+  $<HTMLButtonElement>('btnThemeImportCopy')?.addEventListener('click', () =>
+    void resolveImportConflict('copy'),
+  );
+  $<HTMLButtonElement>('btnThemeImportCancel')?.addEventListener('click', () => {
+    closeImportConflictDialog();
+    clearPendingImport();
+    renderThemeManagement();
+  });
+  const conflictDialog = $<HTMLDialogElement>('themeImportConflictDialog');
+  conflictDialog?.addEventListener('close', () => {
+    pendingImportConflict = null;
+    renderThemeManagement();
+  });
+  conflictDialog?.addEventListener('cancel', () => {
+    pendingImportConflict = null;
+    clearPendingImport();
     renderThemeManagement();
   });
   renderThemeManagement();

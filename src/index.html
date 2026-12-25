@@ -963,6 +963,17 @@
       </div>
     </dialog>
 
+    <dialog id="themeImportConflictDialog" class="themeDeleteDialog themeImportConflictDialog" aria-labelledby="themeImportConflictTitle">
+      <h2 id="themeImportConflictTitle">Theme already exists</h2>
+      <p id="themeImportConflictText"></p>
+      <p id="themeImportConflictWarning" class="themeDeleteWarning" hidden></p>
+      <div class="themeDeleteActions">
+        <button id="btnThemeImportCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="btnThemeImportCopy" class="btn ghost" type="button">Add as a copy</button>
+        <button id="btnThemeImportReplace" class="btn primary" type="button">Replace existing theme</button>
+      </div>
+    </dialog>
+
     <dialog id="themeEditorResetDialog" class="themeDeleteDialog themeEditorResetDialog" aria-labelledby="themeEditorResetTitle">
       <h2 id="themeEditorResetTitle">Reset all colours?</h2>
       <p id="themeEditorResetText"></p>

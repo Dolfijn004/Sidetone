@@ -982,6 +982,14 @@ export async function initThemeUi(reload = true): Promise<void> {
       }
       return ensureThemeCssReadyForLeave();
     },
+    beforeImportReplace: async (themeId) => {
+      if (themeId !== currentThemeId()) return true;
+      if (isThemeCssBusy()) {
+        toast('Wait for the custom CSS action to finish, then replace the theme.', true);
+        return false;
+      }
+      return ensureThemeCssReadyForLeave();
+    },
     deleteCssWarning: (theme) => {
       if (typeof window.api?.listThemeCss !== 'function') {
         return theme.id === currentThemeId() && isThemeCssDirty()
@@ -995,10 +1003,10 @@ export async function initThemeUi(reload = true): Promise<void> {
       if (theme) void openThemeEditor(theme);
     },
     focusThemeCard: (id) => focusThemeChoice(id),
-    refresh: async () => {
+    refresh: async (options) => {
       await renderThemeChoices(true);
       await refreshAccentUi();
-      await syncThemeCssForTheme();
+      await syncThemeCssForTheme(undefined, { reload: options?.reloadCss === true });
     },
   });
   initThemeEditor({

@@ -27,7 +27,7 @@ import {
   type ThemeDeleteResult,
   type ThemeDuplicateResult,
   type ThemeExportResult,
-  type ThemeImportResult,
+  type ThemeImportResponse,
   type ThemePayload,
   type ThemeSummary,
 } from '../src/shared/themes.js';
@@ -261,18 +261,45 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     event.returnValue = currentPayload();
   });
 
-  ipcMain.handle('themes:import', async (): Promise<ThemeImportResult | null> => {
-    assertThemeWritable();
-    const win = deps.getWin();
-    if (!win) throw new Error('Theme management is not available right now.');
-    const picked = await dialog.showOpenDialog(win, {
-      title: 'Import theme',
-      buttonLabel: 'Import',
-      filters: [{ name: 'Sidetone theme', extensions: [THEME_EXTENSION] }],
-      properties: ['openFile'],
-    });
-    if (picked.canceled || !picked.filePaths[0]) return null;
-    return manager.importTheme(picked.filePaths[0]);
+  let pendingImportPath: string | null = null;
+  ipcMain.handle(
+    'themes:import',
+    async (_event, resolution?: unknown): Promise<ThemeImportResponse | null> => {
+      assertThemeWritable();
+      if (resolution !== undefined) {
+        if (resolution !== 'replace' && resolution !== 'copy') {
+          throw new Error('Choose Replace existing theme or Add as a copy.');
+        }
+        if (!pendingImportPath) {
+          throw new Error('No theme import is waiting for a choice. Choose a .sbtheme file again.');
+        }
+        const pending = pendingImportPath;
+        pendingImportPath = null;
+        return manager.importTheme(pending, { resolution });
+      }
+      const win = deps.getWin();
+      if (!win) throw new Error('Theme management is not available right now.');
+      const picked = await dialog.showOpenDialog(win, {
+        title: 'Import theme',
+        buttonLabel: 'Import',
+        filters: [{ name: 'Sidetone theme', extensions: [THEME_EXTENSION] }],
+        properties: ['openFile'],
+      });
+      if (picked.canceled || !picked.filePaths[0]) return null;
+      const sourcePath = picked.filePaths[0];
+      pendingImportPath = null;
+      const preview = await manager.inspectThemeImport(sourcePath);
+      if (preview.conflict) {
+        pendingImportPath = sourcePath;
+        return {
+          conflict: { ...preview.conflict, snippetCount: preview.snippetCount },
+        };
+      }
+      return manager.importTheme(sourcePath);
+    },
+  );
+  ipcMain.handle('themes:importCancel', (): void => {
+    pendingImportPath = null;
   });
 
   ipcMain.handle('themes:export', async (_event, requested: unknown): Promise<ThemeExportResult | null> => {

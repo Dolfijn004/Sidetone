@@ -47,8 +47,10 @@ let nextExport = null;
 let nextDeleteError = null;
 let nextImportError = null;
 let nextExportError = null;
+let nextImportConflict = null;
 let importGate = null;
-const calls = { list: 0, set: [], import: 0, export: [], delete: [] };
+const importResolutions = [];
+const calls = { list: 0, set: [], import: 0, export: [], delete: [], cancelImport: 0, getActive: 0 };
 
 function payloadFor(id) {
   const theme = listResult.find((entry) => entry.id === id) ?? listResult[0];
@@ -60,7 +62,7 @@ function payloadFor(id) {
 
 function summaryForImport(name) {
   return {
-    id: `user-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`,
+    id: `user-${name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')}`,
     name,
     description: 'Imported theme.',
     base: 'dark',
@@ -82,20 +84,69 @@ const dom = installAppDom({
       calls.list += 1;
       return listResult;
     },
-    getActiveTheme: async () => payloadFor(activeId),
+    getActiveTheme: async () => {
+      calls.getActive += 1;
+      return payloadFor(activeId);
+    },
     setActiveTheme: async (id) => {
       calls.set.push(id);
       activeId = listResult.some((theme) => theme.id === id) ? id : 'dark';
       return payloadFor(activeId);
     },
-    importTheme: async () => {
+    importTheme: async (resolution) => {
       calls.import += 1;
+      importResolutions.push(resolution);
       if (importGate) await importGate;
       if (nextImportError) throw nextImportError;
+      if (nextImportConflict && !resolution) return { conflict: nextImportConflict };
+      if (resolution === 'replace' && nextImportConflict) {
+        const existing = listResult.find((entry) => entry.id === nextImportConflict.existingId);
+        if (existing) {
+          listResult = listResult.map((entry) =>
+            entry.id === existing.id
+              ? {
+                  ...entry,
+                  name: nextImportConflict.importedName,
+                  swatches: { ...entry.swatches, '--accent': '#00a86b' },
+                }
+              : entry,
+          );
+        }
+        return {
+          id: nextImportConflict.existingId,
+          name: nextImportConflict.importedName,
+          description: existing?.description ?? 'Imported theme.',
+          base: existing?.base ?? 'dark',
+          snippetCount: nextImportConflict.snippetCount,
+          resolution: 'replaced',
+        };
+      }
+      if (resolution === 'copy' && nextImportConflict) {
+        const summary = summaryForImport(nextImportConflict.suggestedName);
+        listResult = [...listResult, summary];
+        return {
+          id: summary.id,
+          name: summary.name,
+          description: summary.description,
+          base: summary.base,
+          snippetCount: nextImportConflict.snippetCount,
+          resolution: 'copied',
+        };
+      }
       if (!nextImport) return null;
       const summary = summaryForImport(nextImport);
       listResult = [...listResult, summary];
-      return { id: summary.id, name: summary.name, description: summary.description, base: summary.base };
+      return {
+        id: summary.id,
+        name: summary.name,
+        description: summary.description,
+        base: summary.base,
+        snippetCount: 0,
+        resolution: 'added',
+      };
+    },
+    cancelThemeImport: async () => {
+      calls.cancelImport += 1;
     },
     exportTheme: async (id) => {
       calls.export.push(id);
@@ -132,12 +183,16 @@ function reset({ themes = [...BUILTINS, ...CUSTOMS], active = 'dark', selected =
   nextDeleteError = null;
   nextImportError = null;
   nextExportError = null;
+  nextImportConflict = null;
   importGate = null;
+  importResolutions.length = 0;
   calls.list = 0;
   calls.set.length = 0;
   calls.import = 0;
   calls.export.length = 0;
   calls.delete.length = 0;
+  calls.cancelImport = 0;
+  calls.getActive = 0;
   core.state.lib = {
     ...core.state.lib,
     settings: { ...core.state.lib.settings, themeId: selected },
@@ -153,6 +208,10 @@ function reset({ themes = [...BUILTINS, ...CUSTOMS], active = 'dark', selected =
   dialog.open = false;
   dialog.close();
   dom.get('themeDeleteWarning').hidden = true;
+  const conflictDialog = dom.get('themeImportConflictDialog');
+  conflictDialog.open = false;
+  conflictDialog.close();
+  dom.get('themeImportConflictWarning').hidden = true;
 }
 
 async function waitFor(check, message = 'condition') {
@@ -188,8 +247,8 @@ test('importing shows an English success message, skips silently on cancel and s
   await themeUi.initThemeUi();
   nextImport = 'Ocean Breeze';
   dom.get('btnThemeImport').click();
-  await waitFor(() => /Theme "Ocean Breeze" imported\./.test(dom.get('themeManageStatus').textContent));
-  assert.match(core.toastsEl.textContent, /Theme "Ocean Breeze" imported\./);
+  await waitFor(() => /Theme "Ocean Breeze" imported with 0 snippets\./.test(dom.get('themeManageStatus').textContent));
+  assert.match(core.toastsEl.textContent, /Theme "Ocean Breeze" imported with 0 snippets\./);
   assert.equal(calls.import, 1);
   assert.ok(card('user-ocean-breeze'), 'the refreshed list shows the imported theme');
   assert.equal(calls.list, 2, 'the list reloads after importing');
@@ -200,7 +259,7 @@ test('importing shows an English success message, skips silently on cancel and s
   await waitFor(() => calls.import === 2);
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(core.toastsEl.textContent, '', 'cancelling the picker shows no toast');
-  assert.equal(dom.get('themeManageStatus').textContent, 'Theme "Ocean Breeze" imported.');
+  assert.equal(dom.get('themeManageStatus').textContent, 'Theme "Ocean Breeze" imported with 0 snippets.');
 
   const before = [...listResult];
   nextImportError = new Error(
@@ -378,6 +437,94 @@ test('selecting a custom source and deleting it falls back to Dark while its cop
   assert.equal(dom.document.documentElement.dataset.theme, 'dark');
 });
 
+test('a clashing import asks Replace existing theme or Add as a copy and confirms name and snippet count', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  const conflict = {
+    importedName: 'Sunset',
+    importedId: 'user-sunset',
+    existingId: 'user-sunset',
+    existingName: 'Sunset',
+    idConflict: true,
+    nameConflict: true,
+    suggestedName: 'Sunset (2)',
+    snippetCount: 2,
+  };
+  const dialog = dom.get('themeImportConflictDialog');
+
+  nextImportConflict = { ...conflict };
+  dom.get('btnThemeImport').click();
+  await waitFor(() => dialog.open, 'conflict dialog opens');
+  assert.match(dom.get('themeImportConflictText').textContent, /Sunset/);
+  assert.match(dom.get('themeImportConflictText').textContent, /2 snippets/);
+  assert.match(dom.get('themeImportConflictText').textContent, /Sunset \(2\)/);
+  assert.match(dom.get('themeImportConflictWarning').textContent, /Replace existing theme.*Add as a copy/);
+  assert.ok(dom.get('btnThemeImportReplace'), 'Replace existing theme button exists');
+  assert.ok(dom.get('btnThemeImportCopy'), 'Add as a copy button exists');
+  assert.equal(calls.import, 1);
+  assert.deepEqual(importResolutions, [undefined]);
+
+  dom.get('btnThemeImportCancel').click();
+  assert.equal(dialog.open, false);
+  assert.equal(calls.import, 1, 'cancel finishes no import');
+  assert.equal(calls.cancelImport, 1, 'cancel clears the pending import in main');
+  assert.ok(card('user-sunset'), 'the existing Sunset card stays');
+  assert.equal(card('user-sunset-2'), null);
+
+  nextImportConflict = { ...conflict };
+  dom.get('btnThemeImport').click();
+  await waitFor(() => dialog.open, 'conflict dialog opens again');
+  dom.get('btnThemeImportCopy').click();
+  await waitFor(
+    () => /Theme "Sunset \(2\)" imported with 2 snippets\./.test(dom.get('themeManageStatus').textContent),
+    'copy confirmation names the free copy and snippet count',
+  );
+  assert.equal(dialog.open, false);
+  assert.deepEqual(importResolutions, [undefined, undefined, 'copy']);
+  assert.match(core.toastsEl.textContent, /Theme "Sunset \(2\)" imported with 2 snippets\./);
+  assert.ok(card('user-sunset-2'), 'the copied theme appears in the list');
+
+  nextImportConflict = { ...conflict };
+  core.toastsEl.replaceChildren();
+  dom.get('btnThemeImport').click();
+  await waitFor(() => dialog.open, 'conflict dialog opens for replace');
+  dom.get('btnThemeImportReplace').click();
+  await waitFor(
+    () => /Theme "Sunset" replaced with 2 snippets\./.test(dom.get('themeManageStatus').textContent),
+    'replace confirmation names the theme and snippet count',
+  );
+  assert.equal(dialog.open, false);
+  assert.deepEqual(importResolutions, [undefined, undefined, 'copy', undefined, 'replace']);
+  assert.match(core.toastsEl.textContent, /Theme "Sunset" replaced with 2 snippets\./);
+});
+
+test('replacing the active theme applies its new colours and reloads custom CSS', async () => {
+  reset({ active: 'user-sunset' });
+  await themeUi.initThemeUi();
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #d97757/);
+  const getsBefore = calls.getActive;
+  nextImportConflict = {
+    importedName: 'Sunset Active',
+    importedId: 'user-sunset',
+    existingId: 'user-sunset',
+    existingName: 'Sunset',
+    idConflict: true,
+    nameConflict: false,
+    suggestedName: 'Sunset Active (2)',
+    snippetCount: 2,
+  };
+  dom.get('btnThemeImport').click();
+  const dialog = dom.get('themeImportConflictDialog');
+  await waitFor(() => dialog.open, 'conflict dialog opens for the active theme');
+  dom.get('btnThemeImportReplace').click();
+  await waitFor(
+    () => /Theme "Sunset Active" replaced with 2 snippets\./.test(dom.get('themeManageStatus').textContent),
+    'active replace finishes',
+  );
+  assert.equal(calls.getActive, getsBefore + 1, 'the active payload is fetched again after a replace');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #00a86b/);
+});
+
 test('a management action locks theme card selection until it finishes', async () => {
   reset({ themes: [...BUILTINS, ...CUSTOMS], active: 'dark' });
   await themeUi.initThemeUi();
@@ -397,7 +544,7 @@ test('a management action locks theme card selection until it finishes', async (
   assert.equal(core.state.lib.settings.themeId, 'dark');
 
   release();
-  await waitFor(() => /Theme "Ocean Breeze" imported\./.test(dom.get('themeManageStatus').textContent));
+  await waitFor(() => /Theme "Ocean Breeze" imported with 0 snippets\./.test(dom.get('themeManageStatus').textContent));
   card('user-sunset').click();
   await waitFor(() => core.state.lib.settings.themeId === 'user-sunset');
   assert.deepEqual(calls.set, ['user-sunset']);

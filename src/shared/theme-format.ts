@@ -7,7 +7,13 @@
  * `css` field. Version 1 files stay unchanged and keep working.
  */
 import { COLOR_TOKENS, CORE_COLOR_TOKENS, FONT_TOKENS, getTheme, resolveThemeId } from './themes.js';
-import { MAX_THEME_CSS_BYTES, normalizeThemeCssText, validateThemeCss } from './theme-css.js';
+import {
+  MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPETS,
+  normalizeThemeCssText,
+  validateSnippetName,
+  validateThemeCss,
+} from './theme-css.js';
 import { MAX_THEME_ID_LENGTH, USER_THEME_ID_RE } from './theme-id.js';
 
 export { MAX_THEME_ID_LENGTH, USER_THEME_ID_RE, isUserThemeId } from './theme-id.js';
@@ -19,7 +25,15 @@ export const THEME_EXTENSION = 'sbtheme';
 export const THEME_FOLDER_FILE = 'theme.json';
 export const THEME_CSS_FILE = 'theme.css';
 export const MAX_THEME_FILE_BYTES = 64 * 1024;
-export const MAX_THEME_PORTABLE_BYTES = MAX_THEME_FILE_BYTES + MAX_THEME_CSS_BYTES + 4096;
+// One complete portable file holds the theme JSON (64 KB), theme.css (64 KB)
+// and up to 20 snippets of 64 KB. JSON escaping can expand each newline or
+// quote to two bytes and a control character to six, so leave room for the
+// worst-case escaped text plus the snippet metadata envelope.
+export const MAX_THEME_PORTABLE_BYTES =
+  MAX_THEME_FILE_BYTES * 6 +
+  MAX_THEME_CSS_BYTES * 6 +
+  MAX_THEME_CSS_SNIPPETS * (MAX_THEME_CSS_BYTES * 6 + 4096) +
+  8192;
 export const MAX_THEMES = 200;
 export const MAX_TOTAL_THEME_BYTES = 5 * 1024 * 1024;
 export const MAX_THEME_NAME_LENGTH = 60;
@@ -52,8 +66,35 @@ export type ThemeDocumentV2 = Omit<ThemeDocumentV1, 'version'> & {
 
 export type ThemeDocument = ThemeDocumentV1 | ThemeDocumentV2;
 
-/** The portable version 2 `.sbtheme` shape: the folder theme plus optional CSS. */
-export type ThemePortableDocument = ThemeDocumentV2 & { css?: string };
+/** One loose CSS snippet as carried inside a complete `.sbtheme` file. */
+export type ThemePortableSnippet = {
+  name: string;
+  /** Validated colour-only CSS, with line endings normalised to LF. */
+  css: string;
+  /** The `Use my CSS` on/off state of this snippet. */
+  enabled: boolean;
+};
+
+/** Optional complete-file fields, only valid in portable version 2 files. */
+export type ThemePortableExtras = {
+  /** Source theme id, used to detect a same-id conflict on import. */
+  id?: string;
+  snippets?: ThemePortableSnippet[];
+};
+
+/** The portable version 2 `.sbtheme` shape: colours, optional CSS and snippets. */
+export type ThemePortableDocument = ThemeDocumentV2 & {
+  id?: string;
+  css?: string;
+  snippets?: ThemePortableSnippet[];
+};
+
+export type ThemePortableParseResult = {
+  document: ThemeDocument;
+  css?: string;
+  id?: string;
+  snippets?: ThemePortableSnippet[];
+};
 
 /** A stored theme with its id, as carried by a private profile or backup. */
 export type ThemeDocumentRecord = {
@@ -73,7 +114,9 @@ export type ThemeFormatErrorCode =
   | 'UNKNOWN_TOKEN'
   | 'MISSING_TOKEN'
   | 'INVALID_COLOR'
-  | 'INVALID_CSS';
+  | 'INVALID_CSS'
+  | 'INVALID_SNIPPET'
+  | 'TOO_MANY_SNIPPETS';
 
 export class ThemeFormatError extends Error {
   readonly code: ThemeFormatErrorCode;
@@ -87,6 +130,7 @@ export class ThemeFormatError extends Error {
 
 const ALLOWED_COLOR_TOKENS = new Set(COLOR_TOKENS);
 const ALLOWED_TOP_FIELDS = new Set(['format', 'version', 'name', 'description', 'base', 'accentFrom', 'tokens']);
+const ALLOWED_PORTABLE_FIELDS = new Set([...ALLOWED_TOP_FIELDS, 'css', 'id', 'snippets']);
 const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 const RGB_COLOR_RE = /^rgb\(\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*,\s*([0-9]{1,3})\s*\)$/;
 const RGBA_COLOR_RE =
@@ -175,10 +219,96 @@ function validateCssField(css: unknown): string | undefined {
   return normalized === '' ? undefined : normalized;
 }
 
+function validatePortableId(raw: unknown): string {
+  if (typeof raw !== 'string' || !raw) {
+    throw new ThemeFormatError('INVALID_FIELD', 'Theme "id" must be a built-in theme id or a user-... theme id.');
+  }
+  if (resolveThemeId(raw) !== null) return raw;
+  if (raw.length <= MAX_THEME_ID_LENGTH && USER_THEME_ID_RE.test(raw)) return raw;
+  throw new ThemeFormatError(
+    'INVALID_FIELD',
+    'Theme "id" must be a built-in theme id or a user-... theme id.',
+  );
+}
+
+function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
+  if (!Array.isArray(raw)) {
+    throw new ThemeFormatError('INVALID_FIELD', 'Theme "snippets" must be a list of CSS snippets.');
+  }
+  if (raw.length > MAX_THEME_CSS_SNIPPETS) {
+    throw new ThemeFormatError(
+      'TOO_MANY_SNIPPETS',
+      `Theme file has too many CSS snippets (${raw.length}). At most ${MAX_THEME_CSS_SNIPPETS} snippets are allowed per theme.`,
+    );
+  }
+  const snippets: ThemePortableSnippet[] = [];
+  const seen = new Set<string>();
+  for (const entry of raw) {
+    if (!isPlainObject(entry)) {
+      throw new ThemeFormatError('INVALID_SNIPPET', 'Every CSS snippet must be an object with a name and CSS.');
+    }
+    for (const key of Object.keys(entry)) {
+      if (key !== 'name' && key !== 'css' && key !== 'enabled') {
+        throw new ThemeFormatError(
+          'UNKNOWN_FIELD',
+          `Unknown CSS snippet field "${key}". Allowed fields are name, css and enabled.`,
+        );
+      }
+    }
+    let name: string;
+    try {
+      name = validateSnippetName(entry.name);
+    } catch (err) {
+      throw new ThemeFormatError(
+        'INVALID_SNIPPET',
+        `A CSS snippet in the theme file has an invalid name: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    const key = name.toLowerCase();
+    if (seen.has(key)) {
+      throw new ThemeFormatError(
+        'INVALID_SNIPPET',
+        `Theme file has more than one CSS snippet named "${name}".`,
+      );
+    }
+    seen.add(key);
+    if (typeof entry.css !== 'string') {
+      throw new ThemeFormatError('INVALID_SNIPPET', `CSS snippet "${name}" must have CSS text.`);
+    }
+    try {
+      validateThemeCss(entry.css);
+    } catch (err) {
+      throw new ThemeFormatError(
+        'INVALID_SNIPPET',
+        `CSS snippet "${name}" is not valid: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    if (entry.enabled !== undefined && typeof entry.enabled !== 'boolean') {
+      throw new ThemeFormatError(
+        'INVALID_SNIPPET',
+        `CSS snippet "${name}" must have an on/off state of true or false.`,
+      );
+    }
+    snippets.push({
+      name,
+      css: normalizeThemeCssText(entry.css),
+      enabled: entry.enabled !== false,
+    });
+  }
+  return snippets;
+}
+
+type ValidatedThemeFields = {
+  doc: ThemeDocument;
+  css?: string;
+  id?: string;
+  snippets?: ThemePortableSnippet[];
+};
+
 function validateThemeFields(
   input: unknown,
   allowCss: boolean,
-): { doc: ThemeDocument; css?: string } {
+): ValidatedThemeFields {
   if (!isPlainObject(input)) {
     throw new ThemeFormatError('INVALID_THEME', 'A theme file must contain one JSON object.');
   }
@@ -199,12 +329,12 @@ function validateThemeFields(
     );
   }
   const version = rawVersion as 1 | 2;
-  const allowedFields = allowCss ? new Set([...ALLOWED_TOP_FIELDS, 'css']) : ALLOWED_TOP_FIELDS;
+  const allowedFields = allowCss ? ALLOWED_PORTABLE_FIELDS : ALLOWED_TOP_FIELDS;
   for (const key of Object.keys(input)) {
     if (!allowedFields.has(key)) {
       throw new ThemeFormatError(
         'UNKNOWN_FIELD',
-        `Unknown theme field "${key}". Allowed fields are format, version, name, description, base, accentFrom and tokens${allowCss ? ' (and css in version 2 files)' : ''}.`,
+        `Unknown theme field "${key}". Allowed fields are format, version, name, description, base, accentFrom and tokens${allowCss ? ' (and css, id and snippets in version 2 files)' : ''}.`,
       );
     }
   }
@@ -312,7 +442,26 @@ function validateThemeFields(
     }
     css = validateCssField(input.css);
   }
-  return { doc, ...(css !== undefined ? { css } : {}) };
+  let id: string | undefined;
+  if (allowCss && input.id !== undefined) {
+    if (version !== THEME_VERSION_V2) {
+      throw new ThemeFormatError('INVALID_FIELD', 'Theme "id" is only allowed in version 2 theme files.');
+    }
+    id = validatePortableId(input.id);
+  }
+  let snippets: ThemePortableSnippet[] | undefined;
+  if (allowCss && input.snippets !== undefined) {
+    if (version !== THEME_VERSION_V2) {
+      throw new ThemeFormatError('INVALID_FIELD', 'Theme "snippets" is only allowed in version 2 theme files.');
+    }
+    snippets = validatePortableSnippets(input.snippets);
+  }
+  return {
+    doc,
+    ...(css !== undefined ? { css } : {}),
+    ...(id !== undefined ? { id } : {}),
+    ...(snippets !== undefined ? { snippets } : {}),
+  };
 }
 
 /** Validate one theme object (version 1 or 2) and return its canonical form. */
@@ -351,12 +500,12 @@ export function parseThemeText(text: string, byteLengthValue?: number): ThemeDoc
   return validateThemeDocument(parsed);
 }
 
-/** Parse and validate a portable .sbtheme file: version 1 or version 2 with optional css. */
+/** Parse and validate a portable .sbtheme file: version 1 or a complete version 2 file. */
 export function parseThemePortableText(
   text: string,
   byteLengthValue?: number,
   maxBytes = MAX_THEME_PORTABLE_BYTES,
-): { document: ThemeDocument; css?: string } {
+): ThemePortableParseResult {
   const size = byteLengthValue ?? byteLength(text);
   if (size > maxBytes) {
     throw new ThemeFormatError(
@@ -390,6 +539,8 @@ export function parseThemePortableText(
   return {
     document: result.doc,
     ...(result.css !== undefined ? { css: result.css } : {}),
+    ...(result.id !== undefined ? { id: result.id } : {}),
+    ...(result.snippets !== undefined ? { snippets: result.snippets } : {}),
   };
 }
 
@@ -399,17 +550,39 @@ export function serializeThemeDocument(input: unknown): string {
   return `${JSON.stringify(doc, null, 2)}\n`;
 }
 
-/** Canonical portable .sbtheme text for a version 2 folder theme, with its CSS when present. */
-export function serializeThemeFile(input: unknown, css?: string | null): string {
-  const doc = validateThemeDocument(input);
+/**
+ * Canonical portable .sbtheme text. Version 2 files can carry css, an id and
+ * CSS snippets. A version 1 document is upgraded to version 2 when complete
+ * file fields are supplied, so one export always holds the whole theme.
+ */
+export function serializeThemeFile(
+  input: unknown,
+  css?: string | null,
+  extras: ThemePortableExtras = {},
+): string {
+  let doc = validateThemeDocument(input);
+  const cleanId = extras.id === undefined ? undefined : validatePortableId(extras.id);
+  const cleanSnippets =
+    extras.snippets === undefined ? undefined : validatePortableSnippets(extras.snippets);
+  const hasCss = css !== undefined && css !== null && css !== '';
+  const hasSnippets = cleanSnippets !== undefined && cleanSnippets.length > 0;
   if (doc.version === THEME_VERSION) {
-    if (css !== undefined && css !== null && css !== '') {
-      throw new ThemeFormatError('INVALID_FIELD', 'Version 1 theme files cannot contain custom CSS.');
+    if (cleanId === undefined && !hasSnippets) {
+      if (hasCss) {
+        throw new ThemeFormatError('INVALID_FIELD', 'Version 1 theme files cannot contain custom CSS.');
+      }
+      return serializeThemeDocument(doc);
     }
-    return serializeThemeDocument(doc);
+    doc = validateThemeDocument({ ...doc, version: THEME_VERSION_V2 });
   }
+  const v2 = doc as ThemeDocumentV2;
   const cleanCss = css === undefined || css === null ? undefined : validateCssField(css);
-  const portable: ThemePortableDocument = { ...doc, ...(cleanCss !== undefined ? { css: cleanCss } : {}) };
+  const portable: ThemePortableDocument = {
+    ...v2,
+    ...(cleanId !== undefined ? { id: cleanId } : {}),
+    ...(cleanCss !== undefined ? { css: cleanCss } : {}),
+    ...(hasSnippets ? { snippets: cleanSnippets } : {}),
+  };
   return `${JSON.stringify(portable, null, 2)}\n`;
 }
 

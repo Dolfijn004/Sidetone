@@ -736,17 +736,19 @@ test('preload exposes import, export and delete on the expected IPC channels', a
   assert.equal(typeof exposed.api.importTheme, 'function');
   assert.equal(typeof exposed.api.exportTheme, 'function');
   assert.equal(typeof exposed.api.deleteTheme, 'function');
+  await exposed.api.cancelThemeImport();
   await exposed.api.importTheme();
   await exposed.api.exportTheme('user-ocean');
   await exposed.api.deleteTheme('user-sunset');
-  assert.deepEqual(invoked.slice(-3), [
+  assert.deepEqual(invoked.slice(-4), [
+    ['themes:importCancel'],
     ['themes:import'],
     ['themes:export', 'user-ocean'],
     ['themes:delete', 'user-sunset'],
   ]);
 });
 
-test('themes:import picks a file, imports it and rejects a duplicate without overwriting', async () => {
+test('themes:import picks a file, imports fresh files and asks replace or copy on a clash', async () => {
   const env = await setup({ themes: [] });
   const ipc = attach(env);
   const sources = path.join(env.root, 'sources');
@@ -769,24 +771,50 @@ test('themes:import picks a file, imports it and rejects a duplicate without ove
     name: 'Sunset',
     description: 'Warm dark colours.',
     base: 'dark',
+    snippetCount: 0,
+    resolution: 'added',
   });
   const storedFile = path.join(env.userData, 'themes', 'user-sunset.sbtheme');
   const original = await fsp.readFile(storedFile, 'utf8');
   assert.equal(JSON.parse(original).tokens['--accent'], '#d97757');
   assert.ok(env.logs.some((line) => line.includes('imported "Sunset"')));
 
-  await assert.rejects(
-    ipc.invoke('themes:import'),
-    (err) => /duplicate: a theme named "Sunset"/.test(err.message) && /was not overwritten/.test(err.message),
-  );
-  assert.equal(await fsp.readFile(storedFile, 'utf8'), original, 'the existing theme file is untouched');
-  assert.equal(fs.readdirSync(path.join(env.userData, 'themes')).filter((name) => name.endsWith('.sbtheme')).length, 1);
+  openDialogResult = { canceled: false, filePaths: [source] };
+  const conflict = await ipc.invoke('themes:import');
+  assert.equal(conflict.conflict.existingId, 'user-sunset');
+  assert.equal(conflict.conflict.existingName, 'Sunset');
+  assert.equal(conflict.conflict.importedName, 'Sunset');
+  assert.equal(conflict.conflict.idConflict, false, 'version 1 file has no source id');
+  assert.equal(conflict.conflict.nameConflict, true);
+  assert.equal(conflict.conflict.suggestedName, 'Sunset (2)');
+  assert.equal(conflict.conflict.snippetCount, 0);
+  assert.equal(await fsp.readFile(storedFile, 'utf8'), original, 'asking keeps the existing theme untouched');
+
+  await ipc.invoke('themes:importCancel');
+  await assert.rejects(ipc.invoke('themes:import', 'copy'), /No theme import is waiting/);
+  assert.equal(await fsp.readFile(storedFile, 'utf8'), original, 'a cancelled choice keeps the existing theme untouched');
+  openDialogResult = { canceled: false, filePaths: [source] };
+  const conflictAgain = await ipc.invoke('themes:import');
+  assert.equal(conflictAgain.conflict.existingId, 'user-sunset');
+
+  const copied = await ipc.invoke('themes:import', 'copy');
+  assert.equal(copied.id, 'user-sunset-2');
+  assert.equal(copied.name, 'Sunset (2)');
+  assert.equal(copied.snippetCount, 0);
+  assert.equal(copied.resolution, 'copied');
+  assert.equal(await fsp.readFile(storedFile, 'utf8'), original, 'the existing theme stays untouched');
+  assert.equal(fs.readdirSync(path.join(env.userData, 'themes')).filter((name) => name.endsWith('.sbtheme')).length, 2);
+  await assert.rejects(ipc.invoke('themes:import', 'replace'), /No theme import is waiting/);
 
   const bad = path.join(sources, 'bad.sbtheme');
   await fsp.writeFile(bad, '{ nope', 'utf8');
   openDialogResult = { canceled: false, filePaths: [bad] };
   await assert.rejects(ipc.invoke('themes:import'), /not valid JSON/);
-  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), [...BUILTIN_IDS, 'user-sunset']);
+  assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), [
+    ...BUILTIN_IDS,
+    'user-sunset',
+    'user-sunset-2',
+  ]);
 });
 
 test('themes:export opens a save dialog and writes built-ins and custom themes as .sbtheme', async () => {
@@ -808,7 +836,8 @@ test('themes:export opens a save dialog and writes built-ins and custom themes a
   assert.deepEqual(dark, { path: `${darkTarget}.sbtheme`, id: 'dark', name: 'Dark' });
   const darkDoc = JSON.parse(await fsp.readFile(dark.path, 'utf8'));
   assert.equal(darkDoc.format, 'sidetone-theme');
-  assert.equal(darkDoc.version, 1);
+  assert.equal(darkDoc.version, 2);
+  assert.equal(darkDoc.id, 'dark');
   assert.equal(darkDoc.name, 'Dark');
   assert.equal(darkDoc.tokens['--bg'], '#0b0d12');
   assert.equal(darkDoc.tokens['--accent'], '#6f4bf0');

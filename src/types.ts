@@ -16,7 +16,8 @@ import type {
   ThemeEditorSaveRequest,
   ThemeEditorSaveResult,
   ThemeExportResult,
-  ThemeImportResult,
+  ThemeImportResolution,
+  ThemeImportResponse,
   ThemePayload,
   ThemeSummary,
 } from './shared/themes.js';
@@ -381,8 +382,14 @@ export interface Api {
   setThemeAccent(accent: string): Promise<ThemePayload>;
   /** Restores the accent of the theme the active accent copy came from. */
   resetThemeAccent(): Promise<ThemePayload>;
-  /** Opens a .sbtheme picker and imports the theme; null when cancelled. */
-  importTheme(): Promise<ThemeImportResult | null>;
+  /**
+   * Opens a .sbtheme picker and imports the theme; null when cancelled.
+   * Without a resolution, a name or id clash returns `{ conflict }` instead
+   * of importing; pass 'replace' or 'copy' to finish that pending import.
+   */
+  importTheme(resolution?: ThemeImportResolution): Promise<ThemeImportResponse | null>;
+  /** Clear a pending conflict import when the dialog is cancelled. */
+  cancelThemeImport(): Promise<void>;
   /** Opens a save dialog and exports the theme; null when cancelled. */
   exportTheme(themeId: string): Promise<ThemeExportResult | null>;
   /** Deletes a custom theme, falling back to Dark when it was active. */

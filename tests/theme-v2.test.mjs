@@ -410,7 +410,7 @@ test('import and export accept both forms and folder themes round-trip as v2 .sb
   assert.equal(exportedJson.version, 2);
   assert.equal(exportedJson.css, CSS_PINK);
   assert.equal(exportedJson.name, 'Folder');
-  assert.equal('id' in exportedJson, false);
+  assert.equal(exportedJson.id, 'user-folder');
 
   const plainExport = await manager.exportTheme('user-plain', path.join(out, 'plain.sbtheme'));
   assert.equal(JSON.parse(await fsp.readFile(plainExport.path, 'utf8')).version, 2);
@@ -427,7 +427,9 @@ test('import and export accept both forms and folder themes round-trip as v2 .sb
   assert.equal(fs.existsSync(path.join(themesDir, 'user-loose.sbtheme')), true);
   assert.equal(fs.existsSync(path.join(themesDir, 'user-loose')), false);
   const looseExport = await manager.exportTheme('user-loose', path.join(out, 'loose.sbtheme'));
-  assert.equal(JSON.parse(await fsp.readFile(looseExport.path, 'utf8')).version, 1);
+  const looseExportJson = JSON.parse(await fsp.readFile(looseExport.path, 'utf8'));
+  assert.equal(looseExportJson.version, 2);
+  assert.equal(looseExportJson.id, 'user-loose');
 
   // Importing a directory creates a folder theme and keeps its CSS.
   const folderSource = path.join(root, 'folder-source');
@@ -455,8 +457,8 @@ test('import and export accept both forms and folder themes round-trip as v2 .sb
   assert.equal(fresh.service.getTheme(reimportedPlain.id).formatVersion, 2);
 
   const reimportedLoose = await freshManager.importTheme(looseExport.path);
-  assert.equal(fs.existsSync(path.join(fresh.themesDir, reimportedLoose.id, 'theme.json')), false, 'different name avoids duplicate');
-  assert.equal(fresh.service.getTheme(reimportedLoose.id).formatVersion, 1);
+  assert.equal(fs.existsSync(path.join(fresh.themesDir, reimportedLoose.id, 'theme.json')), true, 'a complete v2 export imports as a folder');
+  assert.equal(fresh.service.getTheme(reimportedLoose.id).formatVersion, 2);
   await fresh.service.stop();
   await source.service.stop();
 

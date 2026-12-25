@@ -279,13 +279,40 @@ export type ThemeAccentInfo = {
   contrastWarning?: string;
 };
 
-/** Result of importing one .sbtheme file into a new custom theme. */
+/** How an import resolves a clash with an existing custom theme. */
+export type ThemeImportResolution = 'replace' | 'copy';
+
+/** What import did: add a new name, add a free copy, or replace an existing theme. */
+export type ThemeImportAction = 'added' | 'copied' | 'replaced';
+
+/** Conflict details shown when a file matches an existing custom theme by name or id. */
+export type ThemeImportConflict = {
+  importedName: string;
+  /** Source id from the file; empty for older files without an id. */
+  importedId: string;
+  existingId: string;
+  existingName: string;
+  idConflict: boolean;
+  nameConflict: boolean;
+  /** Free name used by Add as a copy, for example Harbor (2). */
+  suggestedName: string;
+  snippetCount: number;
+};
+
+/** Result of importing one .sbtheme file. */
 export type ThemeImportResult = {
   id: string;
   name: string;
   description: string;
   base: 'dark' | 'light';
+  /** Number of CSS snippets imported with this theme. */
+  snippetCount?: number;
+  /** Added under a free name, added as a copy, or replaced an existing theme. */
+  resolution?: ThemeImportAction;
 };
+
+/** First import call result: a finished import or a conflict that needs a choice. */
+export type ThemeImportResponse = ThemeImportResult | { conflict: ThemeImportConflict };
 
 /** Result of duplicating a theme into a new custom copy. */
 export type ThemeDuplicateResult = ThemeImportResult & {
