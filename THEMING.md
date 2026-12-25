@@ -50,7 +50,11 @@ style. Step 16 rebuilds the page to the approved two-tab mockup: fixed `Themes`
 and `Custom CSS` tabs, search, Import, New theme, a one-screen five-column
 theme grid, selected-card actions (Edit theme, Export, Duplicate, Delete),
 the snippet list with on/off toggles, New snippet and the Colour tokens (71)
-dialog, and no theme controls in Settings at all.
+dialog, and no theme controls in Settings at all. Step 17 replaces the modal
+editor with the full-page colour editor from screen-T2: all 71 colour tokens in
+seven collapsible groups, search by token name and hex value, accent swatches,
+per-colour Reset, Reset all colours with confirmation, live preview and the same
+Save/Cancel snapshot rollback, with the Themes page hidden while editing.
 
 ## Fixed token rule
 
@@ -423,7 +427,7 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for any built-in theme or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
 | `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
 | `themes:duplicate` | `duplicateTheme(themeId, name?)` | Copies a built-in or custom theme into a new active custom theme with a unique name (default `<Name> copy`), saves the selection and returns `{ id, name, description, base, active }`. Used by Duplicate and New theme. |
-| `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, the 16 opaque core `values`, the dark/light `baseValues` and raw stored `overrides`. |
+| `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, `values` and dark/light `baseValues` for all 71 colour tokens (hex with alpha for translucent colours) and raw stored `overrides`. |
 | `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. |
 | `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names, on/off state (`enabled`) and the active file. |
 | `themes:cssLoad` | `loadThemeCss(themeId, file)` | Reads, validates and returns one snippet (`{ file, name, themeId, enabled, css }`), also when it is off. Invalid CSS is rejected with an English message. |
@@ -666,74 +670,116 @@ reserved device names such as `CON`.
 The Themes tab footer has an **Edit theme** button for the selected card. Its
 title follows the selected theme and the button is disabled with an English
 title when editing is unavailable, no theme is selected, another theme action
-is running, or an accent save is in flight. The editor opens in a modal
-`<dialog>` for that theme. Opening it previews the selected theme immediately;
-when the selected theme is not the active theme the active theme's loose custom
-CSS snippet layer is hidden during the preview, and Cancel restores both the
-previously active theme and that layer and returns focus to its card, while
-Save switches to the saved result. It shows
-the 16 required core colour tokens in five labelled blocks: Background
-(`--bg`, `--sidebar`), Panels (`--surface`, `--surface-2`, `--surface-3`),
-Text (`--text`, `--muted`), Accent (`--accent`, `--accent-soft`,
-`--accent-text`, `--danger`, `--danger-soft`, `--ok`, `--ok-soft`, `--warn`) and
-Borders (`--line`). The optional semantic, deck and font tokens are not in the
-editor; they inherit from the Dark or Light base as before.
+is running, or an accent save is in flight. **Edit theme** opens the full-page
+colour editor (`themeEditorPage`) in place of the Themes tab (`themePageMain`
+is hidden; the sidebar keeps `Themes` active). The page follows screen-T2:
 
-Each row has a native colour field, a `#rrggbb` text field and a Reset button.
-Valid values apply immediately while dragging or typing; invalid values show
-`Use a colour like #6f4bf0.`, keep the last valid preview colour and block Save
-until corrected. Reset returns the token to the value of the base built-in
-(Dark or Light) that the theme derives from, not to the current built-in's
-colour. Preview writes only the renderer token layer (`sidetone-theme-tokens`);
-for a version 2 folder theme the dialog also receives its validated `theme.css`
-and appends it after the draft tokens, so preview and contrast checks match the
-saved look. The saved theme, selection and profile files are untouched until
-Save, so closing the app during a preview discards the draft.
+- A back link `← Themes`, the heading `Edit <Theme name>` and a short subtitle.
+- `Reset all colours`, `Cancel` and `Save` in the page header.
+- A **Live preview** card with a small app mock, the theme name, the metadata
+  line (`Built-in theme · based on Dark` or `Custom theme · based on Dark`),
+  the name and description fields for custom themes, six accent swatches and
+  the built-in copy note. The note keeps the earlier wording: saving creates a
+  custom copy named `<Name> custom` (`Dark custom`, or the next free number)
+  and colours you do not change keep their saved values.
+- A **Colours** card with the search field and all 71 `COLOR_TOKENS` in seven
+  collapsible groups from `THEME_EDITOR_GROUPS`: Core colours (16), Surfaces &
+  lines (8), Text & icons (9), Feedback (10), Deck (19), Pads & collection (4)
+  and Effects & shadows (5). Core colours and Surfaces & lines start open; the
+  others start collapsed. Each group heading is a button with
+  `aria-expanded`/`aria-controls`, its colour count and a row per token.
+
+Each token row shows the label and token name, a native colour field, a
+`#rrggbb` or `#rrggbbaa` text field and a per-colour **Reset** button. Valid
+values apply immediately while dragging or typing; invalid values show
+`Use a colour like #6f4bf0 or #6f4bf080.`, keep the last valid preview colour
+and block Save until corrected. Translucent tokens keep their alpha in the
+value field as `#rrggbbaa` (`editorValueHex`), so the four alpha tokens such as
+`--deck-rim` keep a visible translucent value instead of turning black; the
+native colour picker shows an opaque preview composited over the effective
+surface (`editorPickerHex`). Reset returns that token to the base built-in
+value (Dark or Light) the theme derives from, not to the current built-in's
+colour, and is disabled when the token already has that value. Reset after a
+change saves the base hex explicitly, also when the original custom colour was
+translucent; untouched raw values stay raw in the saved copy.
+
+The search field filters rows and groups by token name, label and current hex
+value, case-insensitively. Matching groups open automatically; a group heading
+can still collapse matching rows. Clearing the search restores the normal
+collapse state, and a query with no matches shows
+`No colours match "<query>".`
+
+The preview card mock and its accent swatches use the effective tokens after
+`theme.css`, so they match the live preview and contrast warning. The accent
+swatches come from
+`THEME_EDITOR_ACCENT_SWATCHES` (Teal, Purple, Orange, Blue, Rose, Grey).
+Clicking one sets `--accent`; the matching swatch is marked `aria-pressed`.
+**Reset all colours** opens the `themeEditorResetDialog` confirmation with the
+number of colours and the base name; confirming sets every token to
+`baseValues` and recomputes the dirty state, while cancelling keeps the draft.
+The status row shows `Unsaved changes.` while token values, name or description
+differ from the saved values.
+
+Opening the page previews the selected theme immediately; when the selected
+theme is not the active theme the active theme's loose custom CSS snippet layer
+is hidden during the preview, and Cancel/Back/Escape restores both the
+previously active theme and that layer and returns focus to its card, while
+Save switches to the saved result. Preview writes only the renderer token layer
+(`sidetone-theme-tokens`); for a version 2 folder theme the editor also receives
+its validated `theme.css` and appends it after the draft tokens, so preview and
+contrast checks match the saved look. The saved theme, selection and profile
+files are untouched until Save.
 
 The editor session captures the active `{ id, css }` token layer when it opens
-and cancels from that snapshot without a main round trip. Cancel, Escape and the
-close button roll back every preview change, restore the previously active
+and cancels from that snapshot without a main round trip. **Cancel**, the back
+link and Escape roll back every preview change, restore the previously active
 theme exactly (including translucent stored colours) and return focus to the
-active theme card. While Save is in flight the fields, Save, Cancel and Close
-are disabled and Escape cannot start a second save; a dialog `close` event also
-rolls back any open draft. A failed save keeps the dialog open with the draft
-preview, shows an English error in the status line and toast, re-enables the
-controls and returns focus to Save. The first field (the name for a custom
-theme, the Background hex field for a built-in) gets initial focus. The dialog
-uses a scrollable body and a responsive single-column layout at narrow sizes so
-it stays usable at a small window and 125% scaling; the footer buttons remain
-visible.
+active theme card. Escape first closes the Reset all confirmation when it is
+open. While Save is in flight the fields, Save, Cancel, Back, Reset all,
+swatches and search are disabled and Escape cannot start a second save. A
+failed save keeps the page open with the draft preview, shows an English error
+in the status line and toast, re-enables the controls and returns focus to Save.
+If an invalid hex sits in a collapsed group or behind a search filter, Save
+clears the search, expands that group, scrolls the row into view and focuses the
+field, with the token label in the status line.
+The first field (the name for a custom theme, the Background hex field for a
+built-in) gets initial focus. The colour list and preview card scroll inside
+the page, with a two-column token grid that becomes one column below 1180 px
+and a stacked single-column layout below 840 px, so the page stays usable at
+940×620 and 125% scaling without horizontal overflow. A click on another
+sidebar item is held while the editor page is open.
 
 Saving a built-in creates a unique `user-...` copy (for example `Dark custom`,
 or `Dark custom 2` when that name exists) with description `Custom theme based
-on Dark.`, switches to it and leaves the built-in unchanged. Saving a custom
-theme edits it in place, including its name and description; built-in name and
-description fields are read-only. Custom theme names must not be empty; plain
-text and length rules come from the `.sbtheme` v1 parser (1–60 characters for a
-name, at most 200 for a description).
+on Dark.`, switches to it and leaves the built-in unchanged. A built-in copy
+stores all 71 built-in raw colour values with the changed tokens overlaid.
+Saving a custom theme edits it in place, including its name and description;
+built-in name and description fields are hidden and disabled. Custom theme
+names must not be empty; plain text and length rules come from the `.sbtheme`
+v1 parser (1–60 characters for a name, at most 200 for a description).
 
-The save request sends all 16 core values plus `changedTokens`, the core tokens
-the user actually changed. Main validates every submitted value and builds the
-stored `.sbtheme` v1 document through the theme service (same queue, atomic
+The save request sends all 71 colour values plus `changedTokens`, the tokens
+whose value differs from the opened theme. Main validates every submitted
+colour, requires all 16 core tokens and accepts any `COLOR_TOKENS` entry in
+`tokens` and `changedTokens` through the theme service (same queue, atomic
 temp/sync/rename write, 64 KB file limit, 200-theme limit and 5 MB total limit).
 For a custom theme, only `changedTokens` are overlaid on its raw stored
 `overrides`, so untouched values such as `#10141880` or `rgb(...)` keep their
 exact saved value and `accentFrom` and optional overrides are preserved; an
-explicit edit or Reset replaces that token with the chosen opaque colour. A
-built-in copy stores the 16 core colours with optional tokens inherited from
-the base. If saving the new theme selection fails, the previous selection is
-kept; main removes a newly created copy or restores the previous custom
-version, and the English error says when that compensation also failed instead
-of claiming nothing changed.
+explicit edit or Reset replaces that token with the chosen hex value. If
+saving the new theme selection fails, the previous selection is kept; main
+removes a newly created copy or restores the previous custom version, and the
+English error says when that compensation also failed instead of claiming
+nothing changed.
 
 The contrast rule matches the existing accent rule: when `--on-accent` on the
 resolved `--accent` is below 4.5:1, an English warning shows the ratio and says
-`You can still save.` Saving is never blocked by this warning. All editor
-texts are English. The shared helpers live in `src/shared/theme-editor.ts`, the
-save rules in `electron/theme-management.ts`, and the dialog logic in
+`You can still save.` Saving is never blocked by this warning. All editor texts
+are English. The shared helpers live in `src/shared/theme-editor.ts`, the save
+rules in `electron/theme-management.ts`, and the page logic in
 `src/renderer-theme-editor.ts`; `tests/theme-editor.test.mjs`,
-`tests/theme-editor-management.test.mjs`, `tests/theme-editor-ui.test.mjs` and
-`tests/theme-ipc.test.mjs` cover the editor.
+`tests/theme-editor-management.test.mjs`, `tests/theme-editor-ui.test.mjs`,
+`tests/theme-panel-ui.test.mjs` and `tests/theme-ipc.test.mjs` cover the editor.
 
 ## Custom CSS (Step 11)
 

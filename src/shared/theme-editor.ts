@@ -1,10 +1,10 @@
 /**
- * Theme editor helpers shared by main and the Themes panel editor dialog.
+ * Theme editor helpers shared by main and the Themes page colour editor.
  *
- * The editor changes the 16 required core colour tokens in five clear groups.
- * Every other colour token inherits from the base built-in theme as before.
+ * The editor changes all 71 Sidetone colour tokens in seven clear groups.
+ * Missing or untouched optional tokens inherit from the base built-in theme.
  */
-import { CORE_COLOR_TOKENS } from './themes.js';
+import { COLOR_TOKENS, CORE_COLOR_TOKENS } from './themes.js';
 import { normalizeThemeColor } from './theme-format.js';
 
 export type ThemeEditorToken = {
@@ -20,34 +20,17 @@ export type ThemeEditorGroup = {
 
 export const THEME_EDITOR_GROUPS: readonly ThemeEditorGroup[] = [
   {
-    id: 'background',
-    label: 'Background',
+    id: 'core',
+    label: 'Core colours',
     tokens: [
       { token: '--bg', label: 'Background' },
       { token: '--sidebar', label: 'Sidebar' },
-    ],
-  },
-  {
-    id: 'panels',
-    label: 'Panels',
-    tokens: [
       { token: '--surface', label: 'Surface' },
-      { token: '--surface-2', label: 'Raised surface' },
-      { token: '--surface-3', label: 'Highest surface' },
-    ],
-  },
-  {
-    id: 'text',
-    label: 'Text',
-    tokens: [
-      { token: '--text', label: 'Main text' },
-      { token: '--muted', label: 'Muted text' },
-    ],
-  },
-  {
-    id: 'accent',
-    label: 'Accent',
-    tokens: [
+      { token: '--surface-2', label: 'Surface 2' },
+      { token: '--surface-3', label: 'Surface 3' },
+      { token: '--text', label: 'Text' },
+      { token: '--muted', label: 'Muted' },
+      { token: '--line', label: 'Line' },
       { token: '--accent', label: 'Accent' },
       { token: '--accent-soft', label: 'Soft accent' },
       { token: '--accent-text', label: 'Accent text' },
@@ -59,9 +42,95 @@ export const THEME_EDITOR_GROUPS: readonly ThemeEditorGroup[] = [
     ],
   },
   {
-    id: 'borders',
-    label: 'Borders',
-    tokens: [{ token: '--line', label: 'Borders' }],
+    id: 'surfaces',
+    label: 'Surfaces & lines',
+    tokens: [
+      { token: '--surface-raised', label: 'Surface raised' },
+      { token: '--surface-hover', label: 'Surface hover' },
+      { token: '--surface-emoji', label: 'Surface emoji' },
+      { token: '--surface-keycap', label: 'Surface keycap' },
+      { token: '--surface-window', label: 'Surface window' },
+      { token: '--scrollbar-thumb', label: 'Scrollbar thumb' },
+      { token: '--scrollbar-thumb-hover', label: 'Scrollbar thumb hover' },
+      { token: '--cover-fade', label: 'Cover fade' },
+    ],
+  },
+  {
+    id: 'text',
+    label: 'Text & icons',
+    tokens: [
+      { token: '--text-soft', label: 'Soft text' },
+      { token: '--text-dim', label: 'Dim text' },
+      { token: '--text-faint', label: 'Faint text' },
+      { token: '--text-quiet', label: 'Quiet text' },
+      { token: '--text-bright', label: 'Bright text' },
+      { token: '--text-icon', label: 'Icon text' },
+      { token: '--icon-hover', label: 'Icon hover' },
+      { token: '--accent-text-bright', label: 'Bright accent text' },
+      { token: '--on-accent', label: 'On accent' },
+    ],
+  },
+  {
+    id: 'feedback',
+    label: 'Feedback',
+    tokens: [
+      { token: '--accent-hover', label: 'Accent hover' },
+      { token: '--focus-ring', label: 'Focus ring' },
+      { token: '--danger-strong', label: 'Strong danger' },
+      { token: '--danger-text', label: 'Danger text' },
+      { token: '--danger-text-muted', label: 'Muted danger text' },
+      { token: '--danger-text-soft', label: 'Soft danger text' },
+      { token: '--danger-text-bright', label: 'Bright danger text' },
+      { token: '--danger-text-light', label: 'Light danger text' },
+      { token: '--warn-text', label: 'Warning text' },
+      { token: '--warn-text-soft', label: 'Soft warning text' },
+    ],
+  },
+  {
+    id: 'deck',
+    label: 'Deck',
+    tokens: [
+      { token: '--deck-nav', label: 'Deck navigation' },
+      { token: '--deck-folder', label: 'Deck folder' },
+      { token: '--deck-play', label: 'Deck play' },
+      { token: '--deck-mat', label: 'Deck mat' },
+      { token: '--deck-board', label: 'Deck board' },
+      { token: '--deck-board-top', label: 'Deck board top' },
+      { token: '--deck-key', label: 'Deck key' },
+      { token: '--deck-key-top', label: 'Deck key top' },
+      { token: '--deck-panel', label: 'Deck panel' },
+      { token: '--deck-panel-edge', label: 'Deck panel edge' },
+      { token: '--deck-rim', label: 'Deck rim' },
+      { token: '--deck-hairline', label: 'Deck hairline' },
+      { token: '--deck-ink', label: 'Deck ink' },
+      { token: '--deck-ink-soft', label: 'Soft deck ink' },
+      { token: '--deck-on-folder', label: 'Deck on folder' },
+      { token: '--deck-hint', label: 'Deck hint' },
+      { token: '--deck-focus', label: 'Deck focus' },
+      { token: '--deck-danger', label: 'Deck danger' },
+      { token: '--deck-menu-hover', label: 'Deck menu hover' },
+    ],
+  },
+  {
+    id: 'pads',
+    label: 'Pads & collection',
+    tokens: [
+      { token: '--surface-pad-end', label: 'Pad end surface' },
+      { token: '--surface-meter', label: 'Meter surface' },
+      { token: '--favorite', label: 'Favorite icon' },
+      { token: '--favorite-glow', label: 'Favorite glow' },
+    ],
+  },
+  {
+    id: 'effects',
+    label: 'Effects & shadows',
+    tokens: [
+      { token: '--shadow-tint', label: 'Shadow tint' },
+      { token: '--cover-art-bg', label: 'Cover art background' },
+      { token: '--drop-backdrop', label: 'Drop backdrop' },
+      { token: '--dialog-backdrop', label: 'Dialog backdrop' },
+      { token: '--ambient-glow', label: 'Ambient glow' },
+    ],
   },
 ];
 
@@ -69,10 +138,27 @@ export const THEME_EDITOR_TOKEN_LABELS: Record<string, string> = Object.fromEntr
   THEME_EDITOR_GROUPS.flatMap((group) => group.tokens.map((entry) => [entry.token, entry.label])),
 );
 
-const COVERED_TOKENS = new Set(THEME_EDITOR_GROUPS.flatMap((group) => group.tokens.map((entry) => entry.token)));
-if (CORE_COLOR_TOKENS.some((token) => !COVERED_TOKENS.has(token))) {
+const LISTED_TOKENS = THEME_EDITOR_GROUPS.flatMap((group) => group.tokens.map((entry) => entry.token));
+if (
+  LISTED_TOKENS.length !== COLOR_TOKENS.length ||
+  new Set(LISTED_TOKENS).size !== COLOR_TOKENS.length ||
+  COLOR_TOKENS.some((token) => !LISTED_TOKENS.includes(token))
+) {
+  throw new Error('The theme editor groups must cover all 71 colour tokens exactly once.');
+}
+if (CORE_COLOR_TOKENS.some((token) => !LISTED_TOKENS.includes(token))) {
   throw new Error('The theme editor groups must cover all 16 core colour tokens.');
 }
+
+/** Accent choices shown as swatches in the preview card. */
+export const THEME_EDITOR_ACCENT_SWATCHES: readonly { hex: string; label: string }[] = [
+  { hex: '#2bb39a', label: 'Teal' },
+  { hex: '#6f4bf0', label: 'Purple' },
+  { hex: '#d97757', label: 'Orange' },
+  { hex: '#3f8cff', label: 'Blue' },
+  { hex: '#e35d75', label: 'Rose' },
+  { hex: '#8d97ab', label: 'Grey' },
+];
 
 export const CONTRAST_MIN_RATIO = 4.5;
 
@@ -124,6 +210,38 @@ function rgbToHex(color: Rgb): string {
   return `#${part(color.r)}${part(color.g)}${part(color.b)}`;
 }
 
+function rgbaToHex(color: Rgba): string {
+  const alpha = Math.round(Math.max(0, Math.min(1, color.a)) * 255)
+    .toString(16)
+    .padStart(2, '0');
+  return `${rgbToHex(color)}${alpha}`;
+}
+
+/**
+ * Editor value for any colour token: lowercase #rrggbb for opaque colours and
+ * #rrggbbaa for translucent colours, so all 71 tokens keep their alpha.
+ */
+export function editorValueHex(value: unknown, fallback = '#000000'): string {
+  if (typeof value !== 'string') return fallback;
+  const parsed = parseColor(value);
+  if (!parsed) return fallback;
+  return parsed.a < 1 ? rgbaToHex(parsed) : rgbToHex(parsed);
+}
+
+/** Opaque #rrggbb for a native colour input, compositing alpha over a surface. */
+export function editorPickerHex(value: unknown, under: unknown = '#000000'): string {
+  const fallback = normalizeEditorHex(under)?.slice(0, 7) ?? '#000000';
+  if (typeof value !== 'string') return fallback;
+  const parsed = parseColor(value);
+  if (!parsed) return fallback;
+  if (parsed.a >= 1) return rgbToHex(parsed);
+  const parsedUnder = typeof under === 'string' ? parseColor(under) : null;
+  const solidUnder = parsedUnder
+    ? composite(parsedUnder, { r: 255, g: 255, b: 255 })
+    : { r: 0, g: 0, b: 0 };
+  return rgbToHex(composite(parsed, solidUnder));
+}
+
 /** WCAG contrast ratio between a foreground and background colour, or null for an invalid colour. */
 export function contrastRatio(foreground: string, background: string): number | null {
   const fg = parseColor(foreground);
@@ -143,11 +261,11 @@ export function themeContrastWarning(tokens: Record<string, string>): string | n
   return `Contrast warning: text on the accent colour has ${ratio.toFixed(2)}:1 contrast. Aim for at least 4.5:1. You can still save.`;
 }
 
-/** Canonical lowercase #rrggbb for the editor, or null for an invalid value. */
+/** Canonical lowercase #rrggbb or #rrggbbaa for the editor, or null for an invalid value. */
 export function normalizeEditorHex(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
-  return /^#[0-9a-fA-F]{6}$/.test(trimmed) ? trimmed.toLowerCase() : null;
+  return /^#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(trimmed) ? trimmed.toLowerCase() : null;
 }
 
 /** Convert any opaque stored colour to #rrggbb for the colour input; fall back when it has alpha. */

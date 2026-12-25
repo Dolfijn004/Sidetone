@@ -433,6 +433,8 @@
         </section>
 
         <section class="view themePageView" id="themesView" hidden aria-labelledby="themesPanelTitle">
+          <div id="themePageMain" class="themePageMain">
+
           <header class="pageHead themePageHead">
             <div class="pageHeadCopy">
               <h2 id="themesPanelTitle">Themes</h2>
@@ -535,6 +537,83 @@
               </section>
             </div>
           </div>
+          </div>
+
+          <section id="themeEditorPage" class="themeEditorPage" hidden aria-labelledby="themeEditorTitle">
+            <div class="themeEditorTop">
+              <button id="btnThemeEditorBack" class="themeEditorBack" type="button" title="Back to Themes">← Themes</button>
+              <div class="themeEditorHeader">
+                <div class="themeEditorTitleCopy">
+                  <h2 id="themeEditorTitle">Edit theme</h2>
+                  <p id="themeEditorSubtitle" class="hint">Simple editing: pick a colour for any part of the app. Changes preview live; click Save to keep them.</p>
+                </div>
+                <div class="themeEditorHeaderActions">
+                  <button id="btnThemeEditorResetAll" class="btn ghost" type="button" title="Reset all colours to the base theme values">Reset all colours</button>
+                  <button id="btnThemeEditorCancel" class="btn ghost" type="button">Cancel</button>
+                  <button id="btnThemeEditorSave" class="btn primary" type="button">Save</button>
+                </div>
+              </div>
+            </div>
+            <div class="themeEditorLayout">
+              <aside class="card themeEditorPreviewCard" aria-labelledby="themeEditorPreviewTitle">
+                <h3 id="themeEditorPreviewTitle" class="themeEditorCardTitle">Live preview</h3>
+                <div id="themeEditorPreviewMock" class="themeEditorPreviewMock" aria-hidden="true">
+                  <div class="themeEditorMockSide">
+                    <span class="themeEditorMockLogo"></span>
+                    <span class="themeEditorMockNav"></span>
+                    <span class="themeEditorMockNav short"></span>
+                    <span class="themeEditorMockNav"></span>
+                    <span class="themeEditorMockNav short"></span>
+                  </div>
+                  <div class="themeEditorMockMain">
+                    <div class="themeEditorMockHead"><span>Sounds</span><span class="themeEditorMockPill"></span></div>
+                    <div class="themeEditorMockCards">
+                      <span class="themeEditorMockCard"><span class="themeEditorMockDot"></span><span class="themeEditorMockBar"></span><span class="themeEditorMockLine"></span></span>
+                      <span class="themeEditorMockCard"><span class="themeEditorMockDot"></span><span class="themeEditorMockBar"></span><span class="themeEditorMockLine"></span></span>
+                      <span class="themeEditorMockCard"><span class="themeEditorMockDot"></span><span class="themeEditorMockBar"></span><span class="themeEditorMockLine"></span></span>
+                    </div>
+                  </div>
+                </div>
+                <h4 id="themeEditorPreviewName" class="themeEditorPreviewName">Dark</h4>
+                <p id="themeEditorPreviewMeta" class="hint themeEditorPreviewMeta">Built-in theme · based on Dark</p>
+                <div id="themeEditorFields" class="themeEditorFields" hidden>
+                  <div class="themeEditorField">
+                    <label for="themeEditorName">Name</label>
+                    <input id="themeEditorName" class="edInput" type="text" maxlength="60" autocomplete="off" spellcheck="false" />
+                  </div>
+                  <div class="themeEditorField">
+                    <label for="themeEditorDescription">Description</label>
+                    <input id="themeEditorDescription" class="edInput" type="text" maxlength="200" autocomplete="off" spellcheck="false" />
+                  </div>
+                </div>
+                <div class="themeEditorAccentBlock">
+                  <span id="themeEditorAccentLabel" class="themeEditorAccentLabel">Accent</span>
+                  <div id="themeEditorSwatches" class="themeEditorSwatches" role="group" aria-labelledby="themeEditorAccentLabel"></div>
+                </div>
+                <p id="themeEditorNote" class="hint themeEditorPreviewNote"></p>
+              </aside>
+
+              <section class="card themeEditorColoursCard" aria-labelledby="themeEditorColoursTitle">
+                <div class="themeEditorColoursHead">
+                  <div class="themeEditorColoursCopy">
+                    <h3 id="themeEditorColoursTitle" class="themeEditorCardTitle">Colours</h3>
+                    <span id="themeColoursSummary" class="hint">All 71 colours, grouped by part of the app</span>
+                  </div>
+                  <div class="searchWrap themeColourSearchWrap">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+                    <input id="themeColourSearch" type="search" placeholder="Search colours or hex" autocomplete="off" aria-label="Search colours by token name or hex value" />
+                  </div>
+                </div>
+                <p id="themeEditorWarning" class="themeEditorWarning" role="status" hidden></p>
+                <div id="themeEditorGroups" class="themeEditorGroups"></div>
+                <p id="themeColourEmpty" class="themeEmptyState hint" hidden>No colours match your search.</p>
+                <div class="themeEditorStatusRow">
+                  <span id="themeEditorStatus" class="hint themeEditorStatus" role="status" aria-live="polite"></span>
+                  <span id="themeEditorDirty" class="hint themeEditorDirty" hidden>Unsaved changes.</span>
+                </div>
+              </section>
+            </div>
+          </section>
         </section>
 
         <div class="bottomStack">
@@ -880,34 +959,12 @@
       </div>
     </dialog>
 
-    <dialog id="themeEditorDialog" class="themeEditorDialog" aria-labelledby="themeEditorTitle" aria-describedby="themeEditorNote">
-      <div class="themeEditorHead">
-        <div>
-          <h2 id="themeEditorTitle">Edit theme</h2>
-          <p id="themeEditorNote" class="hint"></p>
-        </div>
-        <button id="btnThemeEditorClose" class="iconBtn" type="button" title="Close" aria-label="Close">✕</button>
-      </div>
-      <div class="themeEditorBody">
-        <div class="themeEditorFields">
-          <div class="themeEditorField">
-            <label for="themeEditorName">Name</label>
-            <input id="themeEditorName" class="edInput" type="text" maxlength="60" autocomplete="off" />
-          </div>
-          <div class="themeEditorField">
-            <label for="themeEditorDescription">Description</label>
-            <input id="themeEditorDescription" class="edInput" type="text" maxlength="200" autocomplete="off" />
-          </div>
-        </div>
-        <p id="themeEditorWarning" class="themeEditorWarning" role="status" hidden></p>
-        <div id="themeEditorGroups" class="themeEditorGroups"></div>
-      </div>
-      <div class="themeEditorFoot">
-        <span id="themeEditorStatus" class="hint themeEditorStatus" role="status" aria-live="polite"></span>
-        <div class="themeEditorActions">
-          <button id="btnThemeEditorCancel" class="btn ghost" type="button">Cancel</button>
-          <button id="btnThemeEditorSave" class="btn primary" type="button">Save theme</button>
-        </div>
+    <dialog id="themeEditorResetDialog" class="themeDeleteDialog themeEditorResetDialog" aria-labelledby="themeEditorResetTitle">
+      <h2 id="themeEditorResetTitle">Reset all colours?</h2>
+      <p id="themeEditorResetText"></p>
+      <div class="themeDeleteActions">
+        <button id="btnThemeEditorResetCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="btnThemeEditorResetConfirm" class="btn danger" type="button">Reset all colours</button>
       </div>
     </dialog>
 

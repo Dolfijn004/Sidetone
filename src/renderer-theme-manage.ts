@@ -81,14 +81,12 @@ export function openThemesPanel(opener?: HTMLElement | null): void {
 /** Close the Themes panel with Escape or its close button; false when a theme dialog is open. */
 export function closeThemesPanel(): boolean {
   if (state.view !== 'themes') return false;
-  const editorDialog = $<HTMLDialogElement>('themeEditorDialog');
   const deleteDialog = $<HTMLDialogElement>('themeDeleteDialog');
   const cssUnsavedDialog = $<HTMLDialogElement>('themeCssUnsavedDialog');
   const cssNameDialog = $<HTMLDialogElement>('themeCssNameDialog');
   const cssDeleteDialog = $<HTMLDialogElement>('themeCssDeleteDialog');
   if (
     host?.isEditorBusy?.() === true ||
-    editorDialog?.open ||
     deleteDialog?.open ||
     cssUnsavedDialog?.open ||
     cssNameDialog?.open ||

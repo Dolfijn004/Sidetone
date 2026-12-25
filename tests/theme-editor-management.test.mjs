@@ -15,7 +15,8 @@ const {
   createThemeManager,
   ThemeManagementError,
 } = require('../dist/electron/theme-management.js');
-const { THEMES, CORE_COLOR_TOKENS } = require('../dist/src/shared/themes.js');
+const { THEMES, COLOR_TOKENS, CORE_COLOR_TOKENS } = require('../dist/src/shared/themes.js');
+const { editorValueHex } = require('../dist/src/shared/theme-editor.js');
 const BUILTIN_IDS = THEMES.map((theme) => theme.id);
 
 const roots = [];
@@ -110,7 +111,7 @@ function isError(code, pattern) {
   };
 }
 
-test('getThemeEditor returns core values, base values and copy name for built-ins and customs', async () => {
+test('getThemeEditor returns all colour values, base values and copy name for built-ins and customs', async () => {
   const env = await setup({
     files: [
       [
@@ -135,10 +136,16 @@ test('getThemeEditor returns core values, base values and copy name for built-in
   assert.equal(midnight.base, 'dark');
   assert.equal(midnight.baseName, 'Dark');
   assert.equal(midnight.copyName, 'Midnight custom 2', 'copy name stays unique');
-  assert.deepEqual(Object.keys(midnight.values).sort(), [...CORE_COLOR_TOKENS].sort());
-  assert.deepEqual(Object.keys(midnight.baseValues).sort(), [...CORE_COLOR_TOKENS].sort());
+  assert.deepEqual(Object.keys(midnight.values).sort(), [...COLOR_TOKENS].sort());
+  assert.deepEqual(Object.keys(midnight.baseValues).sort(), [...COLOR_TOKENS].sort());
   assert.equal(midnight.values['--bg'], midnightTheme.tokens['--bg']);
+  assert.equal(midnight.values['--surface-raised'], midnightTheme.tokens['--surface-raised']);
   assert.equal(midnight.baseValues['--bg'], dark.tokens['--bg']);
+  assert.equal(midnight.baseValues['--surface-raised'], dark.tokens['--surface-raised']);
+  assert.equal(midnight.values['--deck-rim'], editorValueHex(midnightTheme.tokens['--deck-rim']));
+  assert.match(midnight.values['--deck-rim'], /^#[0-9a-f]{8}$/);
+  assert.notEqual(midnight.values['--deck-rim'], '#000000');
+  assert.equal(midnight.baseValues['--deck-rim'], editorValueHex(dark.tokens['--deck-rim']));
   assert.deepEqual(midnight.overrides, {});
 
   const ocean = manager.getThemeEditor('user-ocean');
@@ -187,8 +194,8 @@ test('saving a built-in theme creates a custom copy and leaves the original unch
   assert.equal(result.active.id, 'user-dark-custom');
   assert.match(result.active.css, /--bg: #123456;/);
   assert.match(result.active.css, /--accent: #777777;/);
-  assert.match(result.active.css, /--on-accent: #ffffff;/, 'optional tokens inherit from the base theme');
-  assert.match(result.active.css, /--accent-hover: #8060ff;/, 'base optional tokens stay inherited');
+  assert.match(result.active.css, /--on-accent: #ffffff;/, 'optional built-in tokens are copied');
+  assert.match(result.active.css, /--accent-hover: #8060ff;/, 'optional built-in tokens keep their values');
 
   assert.equal(env.library.settings.themeId, 'user-dark-custom');
   assert.deepEqual(persistCalls, [false]);
@@ -199,10 +206,11 @@ test('saving a built-in theme creates a custom copy and leaves the original unch
   assert.equal(stored.source, 'user');
   assert.deepEqual(
     Object.keys(stored.overrides).sort(),
-    [...CORE_COLOR_TOKENS].sort(),
-    'the editor stores only the 16 core colours',
+    [...COLOR_TOKENS].sort(),
+    'the built-in copy stores all 71 colour tokens',
   );
   assert.equal(stored.tokens['--surface-raised'], dark.tokens['--surface-raised']);
+  assert.equal(stored.tokens['--deck-rim'], dark.tokens['--deck-rim'], 'raw translucent values stay raw');
   assert.equal('accentFrom' in stored, false);
   assert.equal(env.service.getTheme('dark').tokens['--bg'], dark.tokens['--bg']);
 
@@ -212,8 +220,9 @@ test('saving a built-in theme creates a custom copy and leaves the original unch
   assert.equal(fileDoc.version, 1);
   assert.equal(fileDoc.name, 'Dark custom');
   assert.equal(fileDoc.base, 'dark');
-  assert.deepEqual(Object.keys(fileDoc.tokens).sort(), [...CORE_COLOR_TOKENS].sort());
+  assert.deepEqual(Object.keys(fileDoc.tokens).sort(), [...COLOR_TOKENS].sort());
   assert.equal(fileDoc.tokens['--bg'], '#123456');
+  assert.equal(fileDoc.tokens['--deck-rim'], dark.tokens['--deck-rim'], 'the copy keeps the raw translucent value');
   assert.deepEqual((await manager.listThemes()).map((theme) => theme.id), [...BUILTIN_IDS, 'user-dark-custom']);
 
   // A second copy gets the numbered name and id.
@@ -306,9 +315,9 @@ test('editor validation errors are clear English messages and change nothing', a
   await assert.rejects(
     manager.saveThemeEditor({
       themeId: 'user-sunset',
-      tokens: { ...manager.getThemeEditor('user-sunset').values, '--surface-raised': '#111111' },
+      tokens: { ...manager.getThemeEditor('user-sunset').values, '--bogus': '#111111' },
     }),
-    isError('INVALID_THEME', /only the 16 core colours.*cannot be edited here/),
+    isError('INVALID_THEME', /only Sidetone colour tokens.*cannot be edited here/),
   );
   const incomplete = { ...manager.getThemeEditor('user-sunset').values };
   delete incomplete['--bg'];
@@ -321,8 +330,8 @@ test('editor validation errors are clear English messages and change nothing', a
     isError('INVALID_THEME', /list of changed colours is not valid/),
   );
   await assert.rejects(
-    manager.saveThemeEditor({ themeId: 'user-sunset', tokens, changedTokens: ['--surface-raised'] }),
-    isError('INVALID_THEME', /only the 16 core colours.*cannot be edited here/),
+    manager.saveThemeEditor({ themeId: 'user-sunset', tokens, changedTokens: ['--bogus'] }),
+    isError('INVALID_THEME', /only Sidetone colour tokens.*cannot be edited here/),
   );
   await assert.rejects(
     manager.saveThemeEditor({ themeId: 'not-a-theme', tokens: manager.getThemeEditor('user-sunset').values }),
@@ -385,7 +394,7 @@ test('untouched translucent core colours survive custom edits and explicit reset
   const env = await setup({ files: [['user-sunset', sourceDoc]], settings: { themeId: 'user-sunset' } });
   const { manager } = createManager(env);
   const editor = manager.getThemeEditor('user-sunset');
-  assert.equal(editor.values['--bg'], '#0b0d12', 'the opaque picker value falls back to the dark base');
+  assert.equal(editor.values['--bg'], '#10141880', 'the translucent value keeps its alpha in hex');
   assert.equal(editor.overrides['--bg'], '#10141880');
 
   const result = await manager.saveThemeEditor({
@@ -550,4 +559,42 @@ test('editor saves enforce the theme count, file size and total size limits in E
     }),
     isError('SERVICE_UNAVAILABLE', /not available right now.*Nothing was changed/),
   );
+});
+
+test('saving an edited optional colour keeps all other built-in colours and updates only changed custom tokens', async () => {
+  const env = await setup({ files: [] });
+  const { manager } = createManager(env);
+  const editor = manager.getThemeEditor('dark');
+  const dark = THEMES.find((theme) => theme.id === 'dark');
+  const result = await manager.saveThemeEditor({
+    themeId: 'dark',
+    tokens: { ...editor.values, '--deck-nav': '#223344', '--surface-raised': '#445566' },
+    changedTokens: ['--deck-nav', '--surface-raised'],
+  });
+  assert.equal(result.created, true);
+  assert.match(result.active.css, /--deck-nav: #223344;/);
+  assert.match(result.active.css, /--surface-raised: #445566;/);
+  assert.match(result.active.css, /--bg: #0b0d12;/, 'untouched built-in colours stay intact');
+  const stored = env.service.getTheme('user-dark-custom');
+  assert.equal(stored.tokens['--deck-nav'], '#223344');
+  assert.equal(stored.tokens['--surface-raised'], '#445566');
+  assert.equal(stored.tokens['--bg'], dark.tokens['--bg']);
+  assert.deepEqual(Object.keys(stored.overrides).sort(), [...COLOR_TOKENS].sort());
+
+  // A custom theme stores only the tokens the editor changed.
+  const customEnv = await setup({
+    files: [['user-sunset', themeDoc({ name: 'Sunset', tokens: { '--deck-nav': '#111111' } })]],
+    settings: { themeId: 'user-sunset' },
+  });
+  const customManager = createManager(customEnv);
+  const customEditor = customManager.manager.getThemeEditor('user-sunset');
+  await customManager.manager.saveThemeEditor({
+    themeId: 'user-sunset',
+    tokens: { ...customEditor.values, '--deck-nav': '#223344', '--favorite': '#abcdef' },
+    changedTokens: ['--deck-nav', '--favorite'],
+  });
+  const updated = customEnv.service.getTheme('user-sunset');
+  assert.equal(updated.tokens['--deck-nav'], '#223344');
+  assert.equal(updated.tokens['--favorite'], '#abcdef');
+  assert.equal(updated.overrides['--surface-raised'], undefined, 'untouched optional colours are not stored');
 });

@@ -32,6 +32,7 @@ import {
   type ThemeCssSnippetRecord,
 } from '../src/shared/theme-css.js';
 import {
+  COLOR_TOKENS,
   CORE_COLOR_TOKENS,
   DEFAULT_THEME_ID,
   THEMES,
@@ -47,7 +48,7 @@ import {
   type ThemeSummary,
 } from '../src/shared/themes.js';
 import { accentCopyName } from '../src/shared/theme-accent.js';
-import { editorColorHex } from '../src/shared/theme-editor.js';
+import { editorValueHex } from '../src/shared/theme-editor.js';
 import { activeThemePayload, listThemeSummaries, resolveThemeInfo } from './theme-selection.js';
 import {
   ThemeServiceError,
@@ -465,15 +466,27 @@ function translateExportError(err: unknown): ThemeManagementError {
   );
 }
 
-const CORE_TOKEN_SET = new Set<string>(CORE_COLOR_TOKENS);
+const COLOR_TOKEN_SET = new Set<string>(COLOR_TOKENS);
 
-function coreColorValues(tokens: Record<string, string>, baseTokens: Record<string, string>): Record<string, string> {
+function colorValuesFor(
+  tokens: Record<string, string>,
+  baseTokens: Record<string, string>,
+  keys: readonly string[],
+): Record<string, string> {
   const values: Record<string, string> = {};
-  for (const token of CORE_COLOR_TOKENS) {
-    const fallback = editorColorHex(baseTokens[token] ?? '', '#000000');
-    values[token] = editorColorHex(tokens[token] ?? '', fallback);
+  for (const token of keys) {
+    const fallback = editorValueHex(baseTokens[token] ?? '', '#000000');
+    values[token] = editorValueHex(tokens[token] ?? fallback, fallback);
   }
   return values;
+}
+
+function coreColorValues(tokens: Record<string, string>, baseTokens: Record<string, string>): Record<string, string> {
+  return colorValuesFor(tokens, baseTokens, CORE_COLOR_TOKENS);
+}
+
+function allColorValues(tokens: Record<string, string>, baseTokens: Record<string, string>): Record<string, string> {
+  return colorValuesFor(tokens, baseTokens, COLOR_TOKENS);
 }
 
 function uniqueCopyName(
@@ -701,6 +714,8 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       let cssOptions: { css: string } | undefined;
       if (builtInId) {
         const builtIn = THEMES.find((theme) => theme.id === builtInId)!;
+        // Duplicate keeps the existing copy shape: core colours only; optional
+        // tokens inherit from the base theme. The editor copy stores all 71.
         tokens = coreColorValues(builtIn.tokens, getTheme(builtIn.base).tokens);
       } else {
         const user = source as UserTheme;
@@ -768,7 +783,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
     if (builtInId) {
       const builtIn = THEMES.find((theme) => theme.id === builtInId)!;
       const baseTheme = getTheme(builtIn.base);
-      const baseValues = coreColorValues(baseTheme.tokens, baseTheme.tokens);
+      const baseValues = allColorValues(baseTheme.tokens, baseTheme.tokens);
       return {
         themeId: builtIn.id,
         source: 'built-in',
@@ -780,7 +795,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
           builtIn.name,
           service.listThemes().map((theme) => theme.name),
         ),
-        values: coreColorValues(builtIn.tokens, baseTheme.tokens),
+        values: allColorValues(builtIn.tokens, baseTheme.tokens),
         baseValues,
         overrides: {},
       };
@@ -794,7 +809,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
     }
     const existing = found as UserTheme;
     const baseTheme = getTheme(existing.base);
-    const baseValues = coreColorValues(baseTheme.tokens, baseTheme.tokens);
+    const baseValues = allColorValues(baseTheme.tokens, baseTheme.tokens);
     return {
       themeId: existing.id,
       source: 'user',
@@ -803,7 +818,7 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       base: existing.base,
       baseName: baseTheme.name,
       copyName: existing.name,
-      values: coreColorValues(existing.tokens, baseTheme.tokens),
+      values: allColorValues(existing.tokens, baseTheme.tokens),
       baseValues,
       overrides: { ...existing.overrides },
       ...(existing.themeCss ? { themeCss: existing.themeCss } : {}),
@@ -830,10 +845,10 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       }
       const tokens = input.tokens as Record<string, unknown>;
       for (const key of Object.keys(tokens)) {
-        if (!CORE_TOKEN_SET.has(key)) {
+        if (!COLOR_TOKEN_SET.has(key)) {
           throw new ThemeManagementError(
             'INVALID_THEME',
-            `The theme editor can change only the 16 core colours; "${key}" cannot be edited here.`,
+            `The theme editor can change only Sidetone colour tokens; "${key}" cannot be edited here.`,
           );
         }
       }
@@ -853,10 +868,10 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
         }
         changedTokens = new Set<string>();
         for (const entry of input.changedTokens) {
-          if (typeof entry !== 'string' || !CORE_TOKEN_SET.has(entry)) {
+          if (typeof entry !== 'string' || !COLOR_TOKEN_SET.has(entry)) {
             throw new ThemeManagementError(
               'INVALID_THEME',
-              `The theme editor can change only the 16 core colours; "${String(entry)}" cannot be edited here.`,
+              `The theme editor can change only Sidetone colour tokens; "${String(entry)}" cannot be edited here.`,
             );
           }
           changedTokens.add(entry);
@@ -875,23 +890,29 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       try {
         if (builtInId) {
           const builtIn = THEMES.find((theme) => theme.id === builtInId)!;
-          const builtInValues = coreColorValues(builtIn.tokens, getTheme(builtIn.base).tokens);
+          const baseTokens = getTheme(builtIn.base).tokens;
+          const rawBuiltInTokens: Record<string, string> = {};
+          for (const token of COLOR_TOKENS) {
+            rawBuiltInTokens[token] = builtIn.tokens[token] ?? baseTokens[token] ?? '#000000';
+          }
           const name = accentCopyName(
             builtIn.name,
             service.listThemes().map((theme) => theme.name),
           );
-          // Validate every submitted core colour, but keep the built-in values
-          // for tokens the editor did not touch.
+          // Validate every submitted colour, but keep the built-in raw values
+          // (including translucent colours) for tokens the editor did not touch.
           validateThemeDocument({
             format: THEME_FORMAT,
             version: THEME_VERSION,
             name,
             description: `Custom theme based on ${builtIn.name}.`,
             base: builtIn.base,
-            tokens: { ...builtInValues, ...tokens },
+            tokens: { ...rawBuiltInTokens, ...tokens },
           });
-          const copyTokens: Record<string, string> = { ...builtInValues };
-          for (const token of changedTokens) copyTokens[token] = tokens[token] as string;
+          const copyTokens: Record<string, string> = { ...rawBuiltInTokens };
+          for (const token of changedTokens) {
+            if (token in tokens) copyTokens[token] = tokens[token] as string;
+          }
           const doc = validateThemeDocument({
             format: THEME_FORMAT,
             version: THEME_VERSION,
@@ -926,7 +947,9 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
             tokens: { ...existing.overrides, ...tokens },
           });
           const nextOverrides: Record<string, string> = { ...existing.overrides };
-          for (const token of changedTokens) nextOverrides[token] = tokens[token] as string;
+          for (const token of changedTokens) {
+            if (token in tokens) nextOverrides[token] = tokens[token] as string;
+          }
           const doc = validateThemeDocument({
             format: THEME_FORMAT,
             version: THEME_VERSION,

@@ -111,8 +111,20 @@ test('font families use the font tokens or inherit', () => {
 
 test('every CSS custom property used in src/styles.css is defined', () => {
   const defined = new Set([...css.matchAll(/(--[\w-]+)\s*:/g)].map((match) => match[1]));
-  // Set on elements at runtime by src/deck.ts.
-  const runtime = new Set(['--c', '--cols', '--stripCols']);
+  // Set on elements at runtime by src/deck.ts and the theme editor preview mock.
+  const runtime = new Set([
+    '--c',
+    '--cols',
+    '--stripCols',
+    '--mock-bg',
+    '--mock-sidebar',
+    '--mock-surface',
+    '--mock-surface-2',
+    '--mock-line',
+    '--mock-text',
+    '--mock-accent',
+    '--mock-muted',
+  ]);
   const used = [...css.matchAll(/var\(\s*(--[\w-]+)/g)].map((match) => match[1]);
   const missing = [...new Set(used.filter((name) => !defined.has(name) && !runtime.has(name)))];
   assert.deepEqual(missing, [], `Undefined CSS variables: ${missing.join(', ')}`);

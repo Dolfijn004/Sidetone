@@ -1,12 +1,14 @@
 /**
- * Theme editor dialog, opened from the Themes panel.
+ * Full-page theme colour editor, opened from the Themes page.
  *
- * The editor changes the 16 core colours with live preview in the token layer.
- * Preview changes stay in the renderer; only Save writes through the theme
- * service in main. Cancel restores the previously active theme.
+ * The editor changes all 71 colour tokens in seven collapsible groups with
+ * live preview in the token layer. Preview changes stay in the renderer; only
+ * Save writes through the theme service in main. Cancel, Back and Escape
+ * restore the previously active theme.
  */
 import { $, h, toast } from './renderer-core.js';
 import {
+  COLOR_TOKENS,
   CORE_COLOR_TOKENS,
   getTheme,
   themeCssFor,
@@ -14,7 +16,9 @@ import {
   type ThemeSummary,
 } from './shared/themes.js';
 import {
+  THEME_EDITOR_ACCENT_SWATCHES,
   THEME_EDITOR_GROUPS,
+  editorPickerHex,
   normalizeEditorHex,
   themeContrastWarning,
   type ThemeEditorToken,
@@ -32,7 +36,7 @@ export type ThemeEditorSnapshot = {
 
 export type ThemeEditorHost = {
   getActiveTheme(): ThemeSummary | null;
-  /** The theme picked in the Themes panel target picker, for the Edit button. */
+  /** The theme picked in the Themes page card list, for the Edit button. */
   getEditTheme?(): ThemeSummary | null;
   /** True while another theme action (for example an accent save) is in flight. */
   isBusy(): boolean;
@@ -53,20 +57,38 @@ export type ThemeEditorHost = {
 };
 
 type EditorRow = {
+  entry: ThemeEditorToken;
+  groupId: string;
+  row: HTMLElement;
   color: HTMLInputElement;
   hex: HTMLInputElement;
   reset: HTMLButtonElement;
   error: HTMLElement;
 };
 
+type EditorGroup = {
+  id: string;
+  section: HTMLElement;
+  toggle: HTMLButtonElement;
+  body: HTMLElement;
+  rows: EditorRow[];
+};
+
 type EditorSession = {
   info: ThemeEditorInfo;
   values: Record<string, string>;
+  initialValues: Record<string, string>;
   changedTokens: Set<string>;
   previousThemeId: string;
   previousSnapshot: ThemeEditorSnapshot;
   rows: Map<string, EditorRow>;
+  groups: Map<string, EditorGroup>;
   invalidTokens: Set<string>;
+  expandedGroups: Set<string>;
+  searchCollapsed: Set<string>;
+  query: string;
+  initialName: string;
+  initialDescription: string;
 };
 
 let host: ThemeEditorHost | null = null;
@@ -75,6 +97,8 @@ let opening = false;
 let saving = false;
 let restoring = false;
 let session: EditorSession | null = null;
+
+const DEFAULT_EXPANDED_GROUPS = ['core', 'surfaces'];
 
 function apiReady(): boolean {
   return (
@@ -129,7 +153,7 @@ function normalizeEditorInfo(raw: unknown): ThemeEditorInfo | null {
   const rawBaseValues = value.baseValues && typeof value.baseValues === 'object' ? value.baseValues : {};
   const values: Record<string, string> = {};
   const baseValues: Record<string, string> = {};
-  for (const token of CORE_COLOR_TOKENS) {
+  for (const token of COLOR_TOKENS) {
     const hex = normalizeEditorHex((rawValues as Record<string, unknown>)[token]);
     const baseHex = normalizeEditorHex((rawBaseValues as Record<string, unknown>)[token]);
     if (!hex || !baseHex) return null;
@@ -175,7 +199,11 @@ function normalizeEditorInfo(raw: unknown): ThemeEditorInfo | null {
 function previewTokens(current: EditorSession): Record<string, string> {
   const tokens: Record<string, string> = { ...getTheme(current.info.base).tokens };
   if (current.info.source === 'built-in') {
-    Object.assign(tokens, current.values);
+    // Keep the built-in's raw optional colours (some built-ins change deck
+    // colours from their base) and overlay the edited values on top.
+    Object.assign(tokens, getTheme(current.info.themeId).tokens);
+    for (const token of CORE_COLOR_TOKENS) tokens[token] = current.values[token];
+    for (const token of current.changedTokens) tokens[token] = current.values[token];
   } else {
     // Use the raw stored overrides for untouched tokens so translucent colours
     // keep their exact saved look until the user edits them.
@@ -185,11 +213,17 @@ function previewTokens(current: EditorSession): Record<string, string> {
   return tokens;
 }
 
+function previewCss(current: EditorSession): string {
+  const baseCss = themeCssFor(current.info.base, previewTokens(current));
+  return current.info.themeCss ? `${baseCss}\n${current.info.themeCss}` : baseCss;
+}
+
+function effectivePreview(current: EditorSession): Record<string, string> {
+  return effectiveThemeTokens(previewTokens(current), current.info.themeCss);
+}
+
 function applyPreview(current: EditorSession): void {
-  const tokens = previewTokens(current);
-  const baseCss = themeCssFor(current.info.base, tokens);
-  const css = current.info.themeCss ? `${baseCss}\n${current.info.themeCss}` : baseCss;
-  host?.applyPreview(css, current.info.themeId);
+  host?.applyPreview(previewCss(current), current.info.themeId);
 }
 
 function updateWarning(current: EditorSession): void {
@@ -210,29 +244,66 @@ function setStatus(message: string, bad = false): void {
   el.classList.toggle('bad', bad);
 }
 
+function currentNameValue(current: EditorSession): string {
+  const input = $<HTMLInputElement>('themeEditorName');
+  return current.info.source === 'user' && input ? input.value : current.info.name;
+}
+
+function currentDescriptionValue(current: EditorSession): string {
+  const input = $<HTMLInputElement>('themeEditorDescription');
+  return current.info.source === 'user' && input ? input.value : current.info.description;
+}
+
+function isDirty(current: EditorSession): boolean {
+  if (current.info.source === 'user') {
+    if (currentNameValue(current) !== current.initialName) return true;
+    if (currentDescriptionValue(current) !== current.initialDescription) return true;
+  }
+  return COLOR_TOKENS.some((token) => current.values[token] !== current.initialValues[token]);
+}
+
+function updateDirty(current: EditorSession): void {
+  const el = $<HTMLElement>('themeEditorDirty');
+  if (!el) return;
+  el.hidden = !isDirty(current);
+  el.textContent = 'Unsaved changes.';
+}
+
 function updateRowReset(current: EditorSession, token: string): void {
   const row = current.rows.get(token);
   if (!row) return;
-  const label = THEME_EDITOR_GROUPS.flatMap((group) => group.tokens).find(
-    (entry) => entry.token === token,
-  );
-  const name = label?.label ?? token;
+  const name = row.entry.label;
   const atBase = current.values[token].toLowerCase() === current.info.baseValues[token].toLowerCase();
   row.reset.disabled = saving || atBase;
   row.reset.title = `Reset ${name} to the ${current.info.baseName} value`;
   row.reset.setAttribute('aria-label', `Reset ${name} to the ${current.info.baseName} value`);
 }
 
+function updateSwatches(effective: Record<string, string>): void {
+  const hostEl = $<HTMLElement>('themeEditorSwatches');
+  if (!hostEl) return;
+  for (const button of [...hostEl.querySelectorAll<HTMLButtonElement>('.themeEditorSwatch')]) {
+    const hex = button.getAttribute('data-hex') ?? '';
+    button.setAttribute('aria-pressed', String((effective['--accent'] ?? '').toLowerCase() === hex));
+  }
+}
+
 function updateControls(current: EditorSession): void {
   const saveBtn = $<HTMLButtonElement>('btnThemeEditorSave');
   const cancelBtn = $<HTMLButtonElement>('btnThemeEditorCancel');
-  const closeBtn = $<HTMLButtonElement>('btnThemeEditorClose');
+  const backBtn = $<HTMLButtonElement>('btnThemeEditorBack');
+  const resetAllBtn = $<HTMLButtonElement>('btnThemeEditorResetAll');
+  const search = $<HTMLInputElement>('themeColourSearch');
   if (saveBtn) saveBtn.disabled = saving;
   if (cancelBtn) cancelBtn.disabled = saving;
-  if (closeBtn) closeBtn.disabled = saving;
+  if (backBtn) backBtn.disabled = saving;
+  if (resetAllBtn) resetAllBtn.disabled = saving;
+  if (search) search.disabled = saving;
+  const builtIn = current.info.source === 'built-in';
+  const fields = $<HTMLElement>('themeEditorFields');
+  if (fields) fields.hidden = builtIn;
   const name = $<HTMLInputElement>('themeEditorName');
   const description = $<HTMLInputElement>('themeEditorDescription');
-  const builtIn = current.info.source === 'built-in';
   if (name) name.disabled = saving || builtIn;
   if (description) description.disabled = saving || builtIn;
   for (const [token, row] of current.rows) {
@@ -240,6 +311,84 @@ function updateControls(current: EditorSession): void {
     row.hex.disabled = saving;
     updateRowReset(current, token);
   }
+  for (const button of [
+    ...($<HTMLElement>('themeEditorSwatches')?.querySelectorAll<HTMLButtonElement>('.themeEditorSwatch') ?? []),
+  ]) {
+    button.disabled = saving;
+  }
+  updateDirty(current);
+}
+
+function updatePreviewCard(current: EditorSession): void {
+  const info = current.info;
+  const effective = effectivePreview(current);
+  const nameEl = $<HTMLElement>('themeEditorPreviewName');
+  if (nameEl) nameEl.textContent = currentNameValue(current).trim() || info.name;
+  const metaEl = $<HTMLElement>('themeEditorPreviewMeta');
+  if (metaEl) {
+    metaEl.textContent = `${info.source === 'user' ? 'Custom theme' : 'Built-in theme'} · based on ${info.baseName}`;
+  }
+  const note = $<HTMLElement>('themeEditorNote');
+  if (note) {
+    note.textContent =
+      info.source === 'built-in'
+        ? `Saving creates a custom copy named "${info.copyName}"; ${info.name} stays unchanged. Colours you do not change keep their saved values.`
+        : `Editing "${info.name}" in place. Colours you do not change keep their saved values.`;
+  }
+  const mock = $<HTMLElement>('themeEditorPreviewMock');
+  if (mock) {
+    const vars: Record<string, string> = {
+      '--mock-bg': effective['--bg'],
+      '--mock-sidebar': effective['--sidebar'],
+      '--mock-surface': effective['--surface'],
+      '--mock-surface-2': effective['--surface-2'],
+      '--mock-line': effective['--line'],
+      '--mock-text': effective['--text'],
+      '--mock-accent': effective['--accent'],
+      '--mock-muted': effective['--muted'],
+    };
+    if (typeof mock.style.setProperty === 'function') {
+      for (const [name, value] of Object.entries(vars)) mock.style.setProperty(name, value);
+    } else {
+      mock.style.backgroundColor = effective['--bg'];
+    }
+  }
+  updateSwatches(effective);
+}
+
+function renderSwatches(current: EditorSession): void {
+  const hostEl = $<HTMLElement>('themeEditorSwatches');
+  if (!hostEl) return;
+  hostEl.replaceChildren(
+    ...THEME_EDITOR_ACCENT_SWATCHES.map((swatch) => {
+      const button = h('button', {
+        type: 'button',
+        class: 'themeEditorSwatch',
+        'data-hex': swatch.hex,
+        title: `Use accent ${swatch.hex} (${swatch.label})`,
+        'aria-label': `Set accent to ${swatch.hex}`,
+        style: `background-color: ${swatch.hex}`,
+      });
+      button.addEventListener('click', () => {
+        if (saving) return;
+        setTokenValue(current, '--accent', swatch.hex, 'picker');
+      });
+      return button;
+    }),
+  );
+}
+
+function markInvalidHex(current: EditorSession, token: string, row: EditorRow): void {
+  current.invalidTokens.add(token);
+  row.hex.setAttribute('aria-invalid', 'true');
+  row.error.hidden = false;
+  row.error.textContent = 'Use a colour like #6f4bf0 or #6f4bf080.';
+}
+
+function clearHexError(row: EditorRow): void {
+  row.hex.removeAttribute('aria-invalid');
+  row.error.hidden = true;
+  row.error.textContent = '';
 }
 
 function setTokenValue(
@@ -252,33 +401,67 @@ function setTokenValue(
   const row = current.rows.get(token);
   if (!normalized || !row) return;
   current.values[token] = normalized;
-  current.changedTokens.add(token);
+  if (normalized === current.initialValues[token]) current.changedTokens.delete(token);
+  else current.changedTokens.add(token);
   current.invalidTokens.delete(token);
-  row.color.value = normalized;
+  const surface = effectivePreview(current)['--surface'] ?? '#000000';
+  row.color.value = editorPickerHex(normalized, surface);
   if (source !== 'hex') row.hex.value = normalized;
-  row.hex.removeAttribute('aria-invalid');
-  row.error.hidden = true;
-  row.error.textContent = '';
+  clearHexError(row);
   updateRowReset(current, token);
   applyPreview(current);
   updateWarning(current);
+  updatePreviewCard(current);
+  applyGroupVisibility(current);
   updateControls(current);
 }
 
-function markInvalidHex(current: EditorSession, token: string, row: EditorRow): void {
-  current.invalidTokens.add(token);
-  row.hex.setAttribute('aria-invalid', 'true');
-  row.error.hidden = false;
-  row.error.textContent = 'Use a colour like #6f4bf0.';
+function matchesQuery(current: EditorSession, row: EditorRow, query: string): boolean {
+  if (!query) return true;
+  const token = row.entry.token.toLowerCase();
+  const label = row.entry.label.toLowerCase();
+  const value = current.values[row.entry.token].toLowerCase();
+  return token.includes(query) || label.includes(query) || value.includes(query);
 }
 
-function clearHexError(row: EditorRow): void {
-  row.hex.removeAttribute('aria-invalid');
-  row.error.hidden = true;
-  row.error.textContent = '';
+function applyGroupVisibility(current: EditorSession): void {
+  const query = current.query.trim().toLowerCase();
+  let visibleCount = 0;
+  for (const group of current.groups.values()) {
+    let matches = 0;
+    for (const row of group.rows) {
+      const match = matchesQuery(current, row, query);
+      row.row.hidden = !match;
+      if (match) matches += 1;
+    }
+    const hasMatch = matches > 0;
+    group.section.hidden = query ? !hasMatch : false;
+    let open: boolean;
+    if (query) open = hasMatch && !current.searchCollapsed.has(group.id);
+    else open = current.expandedGroups.has(group.id);
+    group.body.hidden = !open;
+    group.toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+    visibleCount += matches;
+  }
+  const empty = $<HTMLElement>('themeColourEmpty');
+  if (empty) {
+    empty.hidden = !(query && visibleCount === 0);
+    empty.textContent = query ? `No colours match "${current.query.trim()}".` : '';
+  }
+  const summary = $<HTMLElement>('themeColoursSummary');
+  if (summary) {
+    summary.textContent = query
+      ? `${visibleCount} of ${COLOR_TOKENS.length} colours match`
+      : `All ${COLOR_TOKENS.length} colours, grouped by part of the app`;
+  }
 }
 
-function buildTokenRow(current: EditorSession, entry: ThemeEditorToken): HTMLElement {
+function buildTokenRow(
+  current: EditorSession,
+  entry: ThemeEditorToken,
+  groupId: string,
+  effective: Record<string, string>,
+): EditorRow {
   const key = entry.token.replace(/^--/, '');
   const colorId = `themeEditor-${key}-color`;
   const hexId = `themeEditor-${key}-hex`;
@@ -288,7 +471,7 @@ function buildTokenRow(current: EditorSession, entry: ThemeEditorToken): HTMLEle
     type: 'color',
     id: colorId,
     class: 'themeEditorColor',
-    value,
+    value: editorPickerHex(value, effective['--surface'] ?? '#000000'),
     'aria-label': `${entry.label} colour picker`,
   });
   const hex = h('input', {
@@ -296,7 +479,7 @@ function buildTokenRow(current: EditorSession, entry: ThemeEditorToken): HTMLEle
     id: hexId,
     class: 'edInput themeEditorHex',
     value,
-    maxlength: '7',
+    maxlength: '9',
     spellcheck: 'false',
     autocomplete: 'off',
     'aria-label': `${entry.label} hex value`,
@@ -313,7 +496,25 @@ function buildTokenRow(current: EditorSession, entry: ThemeEditorToken): HTMLEle
     role: 'alert',
   });
   error.hidden = true;
-  const row: EditorRow = { color, hex, reset, error };
+  const rowEl = h(
+    'div',
+    { class: 'themeEditorRow', 'data-token': entry.token, 'data-group': groupId },
+    h(
+      'div',
+      { class: 'themeEditorRowLine' },
+      color,
+      h(
+        'label',
+        { class: 'themeEditorTokenLabel', for: hexId },
+        h('span', { class: 'themeEditorTokenName', text: entry.label }),
+        h('span', { class: 'themeEditorTokenCode', text: entry.token }),
+      ),
+      hex,
+      reset,
+    ),
+    error,
+  );
+  const row: EditorRow = { entry, groupId, row: rowEl, color, hex, reset, error };
   current.rows.set(entry.token, row);
 
   color.addEventListener('input', () => setTokenValue(current, entry.token, color.value, 'picker'));
@@ -339,59 +540,154 @@ function buildTokenRow(current: EditorSession, entry: ThemeEditorToken): HTMLEle
     if (saving) return;
     setTokenValue(current, entry.token, current.info.baseValues[entry.token], 'reset');
   });
+  return row;
+}
 
-  const label = h('label', { class: 'themeEditorTokenLabel', for: hexId, text: entry.label });
-  return h(
-    'div',
-    { class: 'themeEditorRow', 'data-token': entry.token },
-    label,
-    h('div', { class: 'themeEditorInputs' }, color, hex, reset),
-    error,
-  );
+function renderGroups(current: EditorSession): void {
+  current.rows.clear();
+  current.groups.clear();
+  current.expandedGroups = new Set(DEFAULT_EXPANDED_GROUPS);
+  current.searchCollapsed = new Set();
+  current.query = '';
+  current.invalidTokens.clear();
+  const groupsEl = $<HTMLElement>('themeEditorGroups');
+  if (!groupsEl) return;
+  const effective = effectivePreview(current);
+  const groupNodes = THEME_EDITOR_GROUPS.map((group) => {
+    const bodyId = `themeEditorGroupBody-${group.id}`;
+    const body = h('div', { class: 'themeEditorGroupBody', id: bodyId });
+    const toggle = h(
+      'button',
+      {
+        type: 'button',
+        class: 'themeEditorGroupToggle',
+        'aria-expanded': 'false',
+        'aria-controls': bodyId,
+      },
+      h('span', { class: 'themeEditorGroupChevron', 'aria-hidden': 'true', text: '▾' }),
+      h('span', { class: 'themeEditorGroupLabel', text: group.label }),
+      h('span', { class: 'themeEditorGroupCount', text: String(group.tokens.length) }),
+    );
+    const rows = group.tokens.map((entry) => buildTokenRow(current, entry, group.id, effective));
+    body.append(h('div', { class: 'themeEditorRows' }, ...rows.map((row) => row.row)));
+    const section = h(
+      'section',
+      {
+        class: 'themeEditorGroup',
+        'data-group-id': group.id,
+      },
+      h('h3', { class: 'themeEditorGroupHeading' }, toggle),
+      body,
+    );
+    toggle.addEventListener('click', () => {
+      if (saving) return;
+      if (current.query.trim()) {
+        if (current.searchCollapsed.has(group.id)) current.searchCollapsed.delete(group.id);
+        else current.searchCollapsed.add(group.id);
+      } else if (current.expandedGroups.has(group.id)) {
+        current.expandedGroups.delete(group.id);
+      } else {
+        current.expandedGroups.add(group.id);
+      }
+      applyGroupVisibility(current);
+    });
+    current.groups.set(group.id, { id: group.id, section, toggle, body, rows });
+    return section;
+  });
+  groupsEl.replaceChildren(...groupNodes);
+  applyGroupVisibility(current);
 }
 
 function renderSession(current: EditorSession): void {
   const builtIn = current.info.source === 'built-in';
+  const title = $<HTMLElement>('themeEditorTitle');
+  if (title) title.textContent = `Edit ${current.info.name}`;
+  const subtitle = $<HTMLElement>('themeEditorSubtitle');
+  if (subtitle) {
+    subtitle.textContent =
+      'Simple editing: pick a colour for any part of the app. Changes preview live; click Save to keep them.';
+  }
   const name = $<HTMLInputElement>('themeEditorName');
   const description = $<HTMLInputElement>('themeEditorDescription');
-  const note = $<HTMLElement>('themeEditorNote');
   if (name) name.value = current.info.name;
   if (description) description.value = current.info.description;
-  if (note) {
-    note.textContent = builtIn
-      ? `Saving creates a custom copy named "${current.info.copyName}"; ${current.info.name} stays unchanged. Colours you do not change keep the ${current.info.baseName} values.`
-      : `Editing "${current.info.name}" in place. Colours you do not change keep the ${current.info.baseName} values.`;
-  }
+  const fields = $<HTMLElement>('themeEditorFields');
+  if (fields) fields.hidden = builtIn;
+  const search = $<HTMLInputElement>('themeColourSearch');
+  if (search) search.value = '';
   setStatus('');
-  const groupsEl = $<HTMLElement>('themeEditorGroups');
-  if (groupsEl) {
-    groupsEl.replaceChildren(
-      ...THEME_EDITOR_GROUPS.map((group) =>
-        h(
-          'section',
-          {
-            class: 'themeEditorGroup',
-            'aria-labelledby': `themeEditorGroup-${group.id}`,
-          },
-          h('h3', { id: `themeEditorGroup-${group.id}`, text: group.label }),
-          ...group.tokens.map((entry) => buildTokenRow(current, entry)),
-        ),
-      ),
-    );
-  }
+  renderSwatches(current);
+  renderGroups(current);
+  updatePreviewCard(current);
   updateWarning(current);
   updateControls(current);
 }
 
-function closeDialog(): void {
-  const dialog = $<HTMLDialogElement>('themeEditorDialog');
+function openEditorPage(): void {
+  const main = $<HTMLElement>('themePageMain');
+  const page = $<HTMLElement>('themeEditorPage');
+  if (main) main.hidden = true;
+  if (page) page.hidden = false;
+}
+
+function closeEditorPage(): void {
+  const page = $<HTMLElement>('themeEditorPage');
+  const main = $<HTMLElement>('themePageMain');
+  if (page) page.hidden = true;
+  if (main) main.hidden = false;
+}
+
+function closeResetDialog(): void {
+  const dialog = $<HTMLDialogElement>('themeEditorResetDialog');
   if (dialog?.open) dialog.close();
+}
+
+function openResetDialog(): void {
+  const current = session;
+  if (!current || saving) return;
+  const dialog = $<HTMLDialogElement>('themeEditorResetDialog');
+  if (!dialog) return;
+  const text = $<HTMLElement>('themeEditorResetText');
+  if (text) {
+    text.textContent = `This resets all ${COLOR_TOKENS.length} colours to the ${current.info.baseName} values. Your saved theme stays unchanged until you click Save.`;
+  }
+  updateControls(current);
+  if (!dialog.open) dialog.showModal();
+  $<HTMLButtonElement>('btnThemeEditorResetCancel')?.focus();
+}
+
+function confirmResetAll(): void {
+  const current = session;
+  if (!current || saving) return;
+  closeResetDialog();
+  current.invalidTokens.clear();
+  for (const token of COLOR_TOKENS) {
+    const value = current.info.baseValues[token];
+    current.values[token] = value;
+    const row = current.rows.get(token);
+    if (!row) continue;
+    row.color.value = value;
+    row.hex.value = value;
+    clearHexError(row);
+    updateRowReset(current, token);
+  }
+  current.changedTokens = new Set(
+    COLOR_TOKENS.filter((token) => current.values[token] !== current.initialValues[token]),
+  );
+  applyPreview(current);
+  updateWarning(current);
+  updatePreviewCard(current);
+  applyGroupVisibility(current);
+  updateControls(current);
+  setStatus('');
+  $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
 }
 
 async function rollback(current: EditorSession): Promise<void> {
   session = null;
   restoring = true;
-  closeDialog();
+  closeResetDialog();
+  closeEditorPage();
   renderButton(buttonTheme());
   try {
     await host?.restoreTheme(current.previousSnapshot);
@@ -406,9 +702,10 @@ async function rollback(current: EditorSession): Promise<void> {
 
 async function cancelEditor(): Promise<void> {
   if (saving) return;
+  closeResetDialog();
   const current = session;
   if (!current) {
-    closeDialog();
+    closeEditorPage();
     return;
   }
   await rollback(current);
@@ -418,15 +715,27 @@ async function saveEditor(): Promise<void> {
   if (saving || opening) return;
   const current = session;
   if (!current) return;
-  for (const token of CORE_COLOR_TOKENS) {
+  for (const token of COLOR_TOKENS) {
     const row = current.rows.get(token);
     if (!row) continue;
     if (!normalizeEditorHex(row.hex.value)) markInvalidHex(current, token, row);
   }
   if (current.invalidTokens.size > 0) {
-    setStatus('Fix the highlighted colours before saving.', true);
-    const firstToken = CORE_COLOR_TOKENS.find((token) => current.invalidTokens.has(token));
-    if (firstToken) current.rows.get(firstToken)?.hex.focus();
+    const firstToken = COLOR_TOKENS.find((token) => current.invalidTokens.has(token));
+    const row = firstToken ? current.rows.get(firstToken) : undefined;
+    if (row) {
+      current.query = '';
+      const search = $<HTMLInputElement>('themeColourSearch');
+      if (search) search.value = '';
+      current.searchCollapsed.clear();
+      current.expandedGroups.add(row.groupId);
+      applyGroupVisibility(current);
+      row.row.scrollIntoView?.({ block: 'nearest' });
+      row.hex.focus();
+      setStatus(`Fix ${row.entry.label} (${row.entry.token}) before saving.`, true);
+    } else {
+      setStatus('Fix the highlighted colours before saving.', true);
+    }
     return;
   }
   const nameInput = $<HTMLInputElement>('themeEditorName');
@@ -463,7 +772,8 @@ async function saveEditor(): Promise<void> {
     await host?.refresh();
     session = null;
     saving = false;
-    closeDialog();
+    closeResetDialog();
+    closeEditorPage();
     renderButton(buttonTheme());
     host?.focusThemeList(result.id);
     toast(result.created ? `Theme "${result.name}" created.` : `Theme "${result.name}" saved.`);
@@ -477,7 +787,7 @@ async function saveEditor(): Promise<void> {
   }
 }
 
-/** Open the editor for the theme picked in the target picker (or a given theme). */
+/** Open the full-page editor for the selected theme card (or a given theme). */
 export async function openThemeEditor(themeOverride?: ThemeSummary | null): Promise<void> {
   if (opening || saving || restoring || host?.isBusy() || isThemeManagementBusy()) return;
   const theme = themeOverride ?? host?.getEditTheme?.() ?? host?.getActiveTheme() ?? null;
@@ -498,20 +808,28 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
     const raw = await window.api.getThemeEditor(theme.id);
     const info = normalizeEditorInfo(raw);
     if (!info) throw new Error('The theme editor returned invalid data.');
-    const dialog = $<HTMLDialogElement>('themeEditorDialog');
-    if (!dialog) throw new Error('The theme editor dialog is missing.');
+    const page = $<HTMLElement>('themeEditorPage');
+    const groupsEl = $<HTMLElement>('themeEditorGroups');
+    if (!page || !groupsEl) throw new Error('The theme editor page is missing.');
     const next: EditorSession = {
       info,
       values: { ...info.values },
+      initialValues: { ...info.values },
       changedTokens: new Set(),
       previousThemeId,
       previousSnapshot,
       rows: new Map(),
+      groups: new Map(),
       invalidTokens: new Set(),
+      expandedGroups: new Set(DEFAULT_EXPANDED_GROUPS),
+      searchCollapsed: new Set(),
+      query: '',
+      initialName: info.name,
+      initialDescription: info.description,
     };
     session = next;
+    openEditorPage();
     renderSession(next);
-    dialog.showModal();
     applyPreview(next);
     const firstFocus =
       info.source === 'user'
@@ -520,6 +838,7 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
     firstFocus?.focus();
   } catch (err) {
     session = null;
+    closeEditorPage();
     toast(`Could not open theme editor: ${errorText(err)}`, true);
   } finally {
     opening = false;
@@ -527,7 +846,7 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
   }
 }
 
-/** Wire the Edit button, editor controls and dialog events once. */
+/** Wire the Edit button and the full-page editor controls once. */
 export function initThemeEditor(nextHost: ThemeEditorHost): void {
   host = nextHost;
   if (wired) {
@@ -538,16 +857,62 @@ export function initThemeEditor(nextHost: ThemeEditorHost): void {
   $<HTMLButtonElement>('btnThemeEdit')?.addEventListener('click', () =>
     void openThemeEditor(getThemeManagementTarget()),
   );
+  $<HTMLButtonElement>('btnThemeEditorBack')?.addEventListener('click', () => void cancelEditor());
   $<HTMLButtonElement>('btnThemeEditorCancel')?.addEventListener('click', () => void cancelEditor());
-  $<HTMLButtonElement>('btnThemeEditorClose')?.addEventListener('click', () => void cancelEditor());
   $<HTMLButtonElement>('btnThemeEditorSave')?.addEventListener('click', () => void saveEditor());
-  const dialog = $<HTMLDialogElement>('themeEditorDialog');
-  dialog?.addEventListener('cancel', (event) => {
+  $<HTMLButtonElement>('btnThemeEditorResetAll')?.addEventListener('click', () => openResetDialog());
+  $<HTMLButtonElement>('btnThemeEditorResetCancel')?.addEventListener('click', () => {
+    closeResetDialog();
+    $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
+  });
+  $<HTMLButtonElement>('btnThemeEditorResetConfirm')?.addEventListener('click', () => confirmResetAll());
+  $<HTMLInputElement>('themeColourSearch')?.addEventListener('input', (event) => {
+    const current = session;
+    if (!current) return;
+    current.query = (event.target as HTMLInputElement).value ?? '';
+    current.searchCollapsed = new Set();
+    applyGroupVisibility(current);
+  });
+  for (const id of ['themeEditorName', 'themeEditorDescription']) {
+    $<HTMLInputElement>(id)?.addEventListener('input', () => {
+      const current = session;
+      if (!current || current.info.source !== 'user') return;
+      updatePreviewCard(current);
+      updateDirty(current);
+    });
+  }
+  const resetDialog = $<HTMLDialogElement>('themeEditorResetDialog');
+  resetDialog?.addEventListener('cancel', (event) => {
     event.preventDefault();
+    closeResetDialog();
+    $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
+  });
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    if (resetDialog?.open) {
+      event.preventDefault();
+      event.stopPropagation();
+      closeResetDialog();
+      $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
+      return;
+    }
+    if (!session || saving || opening || restoring) return;
+    event.preventDefault();
+    event.stopPropagation();
     void cancelEditor();
   });
-  dialog?.addEventListener('close', () => {
-    if (session) void rollback(session);
-  });
+  window.addEventListener(
+    'click',
+    (event) => {
+      if (!isThemeEditorOpen()) return;
+      const target = event.target as HTMLElement | null;
+      const nav = target?.closest?.('.sideNav .navItem') as HTMLElement | null;
+      if (nav && nav.id !== 'navThemes') {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    true,
+  );
   renderButton(buttonTheme());
 }

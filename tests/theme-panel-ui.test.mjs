@@ -8,7 +8,8 @@ import test from 'node:test';
 import { installAppDom } from './fixtures/app-dom.mjs';
 
 const require = createRequire(import.meta.url);
-const { THEMES, CORE_COLOR_TOKENS, themeSummaryFor } = require('../dist/src/shared/themes.js');
+const { THEMES, COLOR_TOKENS, themeSummaryFor } = require('../dist/src/shared/themes.js');
+const { editorValueHex } = require('../dist/src/shared/theme-editor.js');
 
 const BUILTINS = THEMES.map((theme) => themeSummaryFor({ ...theme, source: 'built-in' }));
 const DARK = THEMES.find((theme) => theme.id === 'dark');
@@ -86,8 +87,8 @@ function editorInfo(id = 'dark') {
     base: summary?.base ?? 'dark',
     baseName: 'Dark',
     copyName: builtIn ? `${summary?.name ?? 'Dark'} custom` : summary?.name ?? 'Dark',
-    values: Object.fromEntries(CORE_COLOR_TOKENS.map((token) => [token, def.tokens[token]])),
-    baseValues: Object.fromEntries(CORE_COLOR_TOKENS.map((token) => [token, DARK.tokens[token]])),
+    values: Object.fromEntries(COLOR_TOKENS.map((token) => [token, editorValueHex(def.tokens[token] ?? '', editorValueHex(DARK.tokens[token] ?? '', '#000000'))])),
+    baseValues: Object.fromEntries(COLOR_TOKENS.map((token) => [token, editorValueHex(DARK.tokens[token] ?? '', '#000000')])),
     overrides: {},
   };
 }
@@ -229,13 +230,18 @@ function reset() {
   dom.get('themeManageStatus').textContent = '';
   dom.get('themeDeleteWarning').hidden = true;
   dom.get('themeDeleteDialog').open = false;
-  dom.get('themeEditorDialog').open = false;
+  dom.get('themeEditorResetDialog').open = false;
   dom.get('themeEditorWarning').hidden = true;
+  dom.get('themeEditorDirty').hidden = true;
   dom.get('themeEditorGroups').replaceChildren();
+  dom.get('themeEditorSwatches').replaceChildren();
+  dom.get('themeColourSearch').value = '';
+  dom.get('themePageMain').hidden = false;
+  dom.get('themeEditorPage').hidden = true;
   dom.get('btnThemeDeleteConfirm').disabled = false;
   dom.get('btnThemeEditorSave').disabled = false;
   dom.get('btnThemeEditorCancel').disabled = false;
-  dom.get('btnThemeEditorClose').disabled = false;
+  dom.get('btnThemeEditorBack').disabled = false;
 }
 
 async function waitFor(check, message = 'condition') {
@@ -545,17 +551,17 @@ test('Duplicate copies the selected theme and New theme creates one and opens th
   assert.equal(dom.document.activeElement, cardIn('themePanelChoices', 'user-sunset-copy'));
 
   dom.get('btnThemeNew').click();
-  await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for the new theme');
+  await waitFor(() => !dom.get('themeEditorPage').hidden, 'editor opens for the new theme');
   assert.deepEqual(calls.duplicate.at(-1), { id: 'user-sunset-copy', name: 'New theme' });
   assert.equal(core.state.lib.settings.themeId, 'user-new-theme');
   assert.equal(calls.editor.at(-1), 'user-new-theme');
   assert.equal(dom.get('themeEditorName').value, 'New theme');
   dom.get('btnThemeEditorCancel').click();
-  await waitFor(() => !dom.get('themeEditorDialog').open, 'editor closed');
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closed');
   assert.ok(cardIn('themePanelChoices', 'user-new-theme'), 'the new theme stays in the grid');
 });
 
-test('Escape keeps the Themes page open while a theme dialog is open and never stops all sounds', async () => {
+test('Escape in the theme editor goes back to the Themes page and never stops all sounds', async () => {
   reset();
   await themeUi.initThemeUi();
   core.setView('settings');
@@ -563,13 +569,12 @@ test('Escape keeps the Themes page open while a theme dialog is open and never s
   assert.equal(core.state.view, 'themes');
 
   dom.get('btnThemeEdit').click();
-  await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens on the Themes page');
+  await waitFor(() => !dom.get('themeEditorPage').hidden, 'editor opens on the Themes page');
   dom.window.dispatch('keydown', { key: 'Escape' });
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'Escape closes the editor page');
   assert.equal(core.state.view, 'themes', 'Escape in the editor does not close the Themes page');
-  assert.equal(dom.get('themeEditorDialog').open, true, 'the dialog keeps its own Escape handling');
+  assert.equal(dom.get('themePageMain').hidden, false, 'the Themes tab returns');
   assert.equal(stopAllCalls, 0, 'Escape in the editor never stops all sounds');
-  dom.get('btnThemeEditorCancel').click();
-  await waitFor(() => !dom.get('themeEditorDialog').open, 'editor closes');
   await waitFor(() => dom.document.activeElement === cardIn('themePanelChoices', 'dark'), 'editor rollback finishes');
 
   cardIn('themePanelChoices', 'user-sunset').click();
@@ -603,17 +608,17 @@ test('Edit theme in the Themes page returns focus to the card after cancel and s
   await themeUi.initThemeUi();
   dom.get('navThemes').click();
   dom.get('btnThemeEdit').click();
-  await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens from the page');
+  await waitFor(() => !dom.get('themeEditorPage').hidden, 'editor opens from the page');
   assert.equal(calls.editor.at(-1), 'dark');
   dom.get('btnThemeEditorCancel').click();
-  await waitFor(() => !dom.get('themeEditorDialog').open, 'editor closed');
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closed');
   await waitFor(() => dom.document.activeElement === cardIn('themePanelChoices', 'dark'), 'cancel focus returns to the card');
   assert.equal(core.state.view, 'themes', 'closing the editor keeps the Themes page open');
 
   dom.get('btnThemeEdit').click();
-  await waitFor(() => dom.get('themeEditorDialog').open, 'editor reopens');
+  await waitFor(() => !dom.get('themeEditorPage').hidden, 'editor reopens');
   dom.get('btnThemeEditorSave').click();
-  await waitFor(() => calls.saveEditor.length === 1 && !dom.get('themeEditorDialog').open, 'save closes the editor');
+  await waitFor(() => calls.saveEditor.length === 1 && dom.get('themeEditorPage').hidden, 'save closes the editor');
   assert.equal(core.state.lib.settings.themeId, 'user-dark-custom');
   assert.ok(cardIn('themePanelChoices', 'user-dark-custom'));
   assert.match(dom.get('themeSelectedText').textContent, /^Dark custom is selected\./);
@@ -629,14 +634,14 @@ test('Edit theme edits the selected custom theme and Cancel keeps it active', as
   await waitFor(() => core.state.lib.settings.themeId === 'user-sunset', 'Sunset selected');
   assert.match(dom.get('btnThemeEdit').title, /Edit "Sunset"/);
   dom.get('btnThemeEdit').click();
-  await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for the selected theme');
+  await waitFor(() => !dom.get('themeEditorPage').hidden, 'editor opens for the selected theme');
   assert.equal(calls.editor.at(-1), 'user-sunset');
   assert.equal(dom.get('themeEditorName').disabled, false);
   assert.equal(dom.get('themeEditorName').value, 'Sunset');
   assert.match(dom.get('themeEditorNote').textContent, /Editing "Sunset" in place/);
   assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset', 'preview shows the selected theme');
   dom.get('btnThemeEditorCancel').click();
-  await waitFor(() => !dom.get('themeEditorDialog').open, 'editor closed');
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closed');
   await waitFor(() => dom.document.activeElement === cardIn('themePanelChoices', 'user-sunset'), 'focus returns to the selected card');
   assert.equal(core.state.lib.settings.themeId, 'user-sunset', 'selected theme stays active');
   assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset', 'theme layer restored');
@@ -665,11 +670,11 @@ test('the Themes page stays open while the editor is still opening', async () =>
     assert.equal(manage.closeThemesPanel(), false, 'page cannot close while opening');
     dom.window.dispatch('keydown', { key: 'Escape' });
     assert.equal(core.state.view, 'themes', 'Escape keeps the page open while opening');
-    assert.equal(dom.get('themeEditorDialog').open, false);
+    assert.equal(dom.get('themeEditorPage').hidden, true);
     release();
-    await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens after the request finishes');
+    await waitFor(() => !dom.get('themeEditorPage').hidden, 'editor opens after the request finishes');
     dom.get('btnThemeEditorCancel').click();
-    await waitFor(() => !dom.get('themeEditorDialog').open, 'editor closed');
+    await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closed');
   } finally {
     window.api.getThemeEditor = original;
   }
