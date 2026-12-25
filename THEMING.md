@@ -56,6 +56,19 @@ seven collapsible groups, search by token name and hex value, accent swatches,
 per-colour Reset, Reset all colours with confirmation, live preview and the same
 Save/Cancel snapshot rollback, with the Themes page hidden while editing.
 
+## Safe mode
+
+Safe mode is session-only. `--safe-mode`, the tray item `Start in safe mode` /
+`Restart in safe mode`, or holding Escape while Sidetone starts opens the app
+with built-in Dark and skips all custom themes, `theme.css` and custom CSS
+snippets. The saved theme id, themes, snippets and settings stay byte-for-byte
+unchanged on disk; theme and CSS controls and IPC writes are blocked for the
+session. The banner shows `Safe mode is on. Your theme and custom CSS are
+skipped this session.` with a `Restart normally` button that relaunches without
+safe mode. A normal restart brings back the saved theme, its `theme.css` and its
+snippets. `--disable-theme-css` keeps the selected theme and only skips
+`theme.css` and snippets for that session.
+
 ## Fixed token rule
 
 1. Every colour and font family in `src/styles.css` comes from a token defined

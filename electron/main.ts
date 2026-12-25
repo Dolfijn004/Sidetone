@@ -62,11 +62,25 @@ import { extensionPanelResponse, isAllowedPanelFrameNavigation } from './extensi
 import { isAllowedAppPermission } from './permissions.js';
 import { EXTENSION_PANEL_SCHEME } from '../src/shared/extensions.js';
 import type { Sound } from '../src/shared/helpers.js';
-import { resetThemeSetting } from '../src/shared/themes.js';
+import { DEFAULT_THEME_ID, resetThemeSetting } from '../src/shared/themes.js';
+import { isUserThemeId } from '../src/shared/theme-format.js';
 import { createThemeService, createActionQueue, type ThemeService } from './theme-service.js';
 import { createThemeCssStore, type ThemeCssStore } from './theme-css.js';
 import { activeThemeBackground } from './theme-selection.js';
 import { registerThemeIpc } from './ipc-themes.js';
+import { registerSafeModeIpc } from './ipc-safe-mode.js';
+import {
+  createStartupEscapeWatcher,
+  loadStartupWindow,
+  relaunchArgs,
+  STARTUP_GATE_HTML,
+  waitForWindowLoad,
+} from './safe-mode.js';
+import {
+  RESET_THEME_FLAG,
+  sessionModeFromArgv,
+  type SessionMode,
+} from '../src/shared/safe-mode.js';
 
 // Keep in sync with build.appId in package.json. Windows uses it for the
 // taskbar identity, the shortcut and the "Start with Windows" registry value.
@@ -130,6 +144,55 @@ let themeCssStore: ThemeCssStore | null = null;
 let themeShutdownDone = false;
 let themeShutdownPromise: Promise<void> | null = null;
 
+const startupArgMode = sessionModeFromArgv(process.argv);
+let safeMode = startupArgMode.safeMode;
+let themeCssDisabled = startupArgMode.themeCssDisabled;
+let startupGate: BrowserWindow | null = null;
+let startupInputWatcher: ReturnType<typeof createStartupEscapeWatcher> | null = null;
+let startupAcceptingInput = false;
+
+function currentSessionMode(): SessionMode {
+  return { safeMode, themeCssDisabled: safeMode || themeCssDisabled };
+}
+
+function enterSafeMode(reason: string): void {
+  if (safeMode) return;
+  safeMode = true;
+  themeCssDisabled = true;
+  log(`[safe-mode] ${reason}`);
+}
+
+function handleStartupInput(input: unknown): void {
+  if (!startupAcceptingInput || !startupInputWatcher) return;
+  if (startupInputWatcher.handleInput(input)) enterSafeMode('Escape held during startup');
+}
+
+function restartApp(inSafeMode: boolean): boolean {
+  if (quitting) return false;
+  log(`[safe-mode] restarting ${inSafeMode ? 'in safe mode' : 'normally'}`);
+  // Entering safe mode must not write the profile while the normal session
+  // closes (the renderer's beforeunload flush is skipped by the session guard).
+  const previousSafeMode = safeMode;
+  const previousCssDisabled = themeCssDisabled;
+  if (inSafeMode) {
+    safeMode = true;
+    themeCssDisabled = true;
+    autoBackups?.stop();
+  }
+  quitting = true;
+  try {
+    app.relaunch({ args: relaunchArgs(process.argv, inSafeMode) });
+  } catch (err) {
+    quitting = false;
+    safeMode = previousSafeMode;
+    themeCssDisabled = previousCssDisabled;
+    log(`[safe-mode] could not relaunch: ${(err as Error).message}`);
+    return false;
+  }
+  app.quit();
+  return true;
+}
+
 function stopExtensions(): Promise<void> {
   if (extensionsShutdownDone) return Promise.resolve();
   if (extensionsShutdownPromise) return extensionsShutdownPromise;
@@ -168,12 +231,14 @@ function stopThemeService(): Promise<void> {
 
 /** Main passes this to library/profile normalisation, so custom ids stay valid. */
 function themeIsAvailable(themeId: string): boolean {
+  if (safeMode && isUserThemeId(themeId)) return true;
   return Boolean(themeService?.getTheme(themeId));
 }
 
 /** Window background for a theme id, including a custom theme's `--bg`. */
 function themeBackgroundFor(themeId: string): string {
-  return activeThemeBackground(themeService, themeId, log);
+  if (safeMode) return activeThemeBackground(null, DEFAULT_THEME_ID);
+  return activeThemeBackground(themeService, themeId, log, { disableThemeCss: themeCssDisabled });
 }
 
 function restartExtensionsAfterFailedUpdate(): void {
@@ -227,6 +292,10 @@ function applyLoginItem(): void {
 // Startup writes synchronously before writers exist; runtime resets use the
 // serialized persist path so they cannot race an in-flight save.
 function resetAppearance(source: string, save: 'sync' | 'async'): void {
+  if (safeMode) {
+    log(`[theme] ${source}: appearance reset skipped in safe mode`);
+    return;
+  }
   const settings = getLibrary().settings;
   if (!resetThemeSetting(settings)) {
     log(`[theme] ${source}: appearance is already Default (dark)`);
@@ -266,8 +335,10 @@ function updateTrayMenu(): void {
       {
         label: isWindows ? 'Start with Windows' : 'Start at login',
         type: 'checkbox',
+        enabled: !safeMode,
         checked: getLibrary().settings.openAtLogin,
         click: (item) => {
+          if (safeMode) return;
           getLibrary().settings.openAtLogin = item.checked;
           applyLoginItem();
           void persist(false);
@@ -275,7 +346,11 @@ function updateTrayMenu(): void {
           getWin()?.webContents.send('settings:changed', getLibrary().settings);
         },
       },
-      { label: 'Reset appearance', click: () => resetAppearance('tray menu', 'async') },
+      { label: 'Reset appearance', enabled: !safeMode, click: () => resetAppearance('tray menu', 'async') },
+      {
+        label: getWin() && !getWin()?.isDestroyed() ? 'Restart in safe mode' : 'Start in safe mode',
+        click: () => restartApp(true),
+      },
       { type: 'separator' },
       {
         label: 'Quit Sidetone',
@@ -381,6 +456,46 @@ function createTray(): void {
     log('[tray] ready');
   } catch (err) {
     log(`[tray] could not start: ${(err as Error).message}`);
+  }
+}
+
+/** Small startup gate that listens for held Escape before the main window is ready. */
+function createStartupGate(): void {
+  try {
+    const gate = new BrowserWindow({
+      width: 380,
+      height: 128,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      show: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      backgroundColor: '#0b0d12',
+      title: 'Sidetone',
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        devTools: false,
+      },
+    });
+    startupGate = gate;
+    gate.webContents.on('before-input-event', (_event, input) => handleStartupInput(input));
+    gate.once('ready-to-show', () => {
+      if (gate.isDestroyed()) return;
+      gate.show();
+      gate.focus();
+    });
+    gate.on('closed', () => {
+      if (startupGate === gate) startupGate = null;
+    });
+    void gate.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(STARTUP_GATE_HTML)}`);
+  } catch (err) {
+    startupGate = null;
+    log(`[safe-mode] could not create the startup gate: ${(err as Error).message}`);
   }
 }
 
@@ -502,6 +617,7 @@ let writeChain: Promise<void> = Promise.resolve();
 
 /** Atomic write + rolling .bak, serialized so two saves can never interleave. */
 function persist(register = false): Promise<string[]> {
+  if (safeMode) return Promise.resolve(getLastHotkeyFailures());
   const task = writeChain.then(async () => {
     ensureDirs();
     const file = libraryPath();
@@ -543,7 +659,11 @@ async function scanSoundsFolder(): Promise<Sound[]> {
 }
 
 
-function createWindow(): void {
+function delay(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function createWindow(options: { deferShow?: boolean } = {}): BrowserWindow {
   const created = new BrowserWindow({
     width: 1200,
     height: 820,
@@ -595,7 +715,8 @@ function createWindow(): void {
   });
 
   setWin(created);
-  created.once('ready-to-show', () => getWin()?.show());
+  created.webContents.on('before-input-event', (_event, input) => handleStartupInput(input));
+  if (!options.deferShow) created.once('ready-to-show', () => getWin()?.show());
   created.on('closed', () => {
     setWin(null);
   });
@@ -632,6 +753,36 @@ function createWindow(): void {
   });
 
   void created.loadURL('app://soundboard/index.html');
+  return created;
+}
+
+/**
+ * Load the main window hidden while the startup gate still listens for Escape.
+ * If Escape arrives during that load, reload once with safe mode active before
+ * showing the window. The gate stays up for a short minimum period so a fast
+ * window load cannot skip the key check.
+ */
+async function createStartupWindow(): Promise<void> {
+  const win = createWindow({ deferShow: true });
+  await loadStartupWindow(win, {
+    watcher: startupInputWatcher,
+    isSafeMode: () => safeMode,
+    wait: delay,
+  });
+  startupAcceptingInput = false;
+  startupInputWatcher = null;
+  if (startupGate && !startupGate.isDestroyed()) startupGate.close();
+  startupGate = null;
+  if (win.isDestroyed()) return;
+  if (!safeMode && process.argv.includes(RESET_THEME_FLAG)) {
+    resetAppearance(RESET_THEME_FLAG, 'sync');
+    const loaded = waitForWindowLoad(win);
+    win.webContents.reload();
+    await loaded;
+  }
+  if (win.isDestroyed()) return;
+  win.show();
+  win.focus();
 }
 
 
@@ -740,6 +891,10 @@ function diagnosticsReport(devices: unknown): string {
 
 function registerIpc(): void {
   const themeQueue = createActionQueue();
+  registerSafeModeIpc({
+    getSessionMode: currentSessionMode,
+    restartNormally: () => restartApp(false),
+  });
   registerLibraryIpc({
     persist,
     applyLoginItem,
@@ -754,6 +909,7 @@ function registerIpc(): void {
     getThemeService: () => themeService,
     getThemeCssStore: () => themeCssStore,
     enqueueTheme: themeQueue,
+    sessionMode: currentSessionMode,
   });
   registerThemeIpc({
     service: themeService,
@@ -766,6 +922,7 @@ function registerIpc(): void {
     log,
     getWin,
     enqueue: themeQueue,
+    sessionMode: currentSessionMode,
     userData: app.getPath('userData'),
     ...(themeCssStore ? { cssStore: themeCssStore } : {}),
   });
@@ -793,15 +950,25 @@ if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on('second-instance', (_event, argv) => {
-    const resetRequested = argv.includes('--reset-theme');
+    const resetRequested = argv.includes(RESET_THEME_FLAG);
+    const requestedMode = sessionModeFromArgv(argv);
     void app.whenReady().then(() => {
-      if (resetRequested) resetAppearance('--reset-theme', 'async');
+      if (requestedMode.safeMode) {
+        restartApp(true);
+        return;
+      }
+      if (resetRequested) resetAppearance(RESET_THEME_FLAG, 'async');
       showWindow();
     });
   });
 
   app.whenReady().then(async () => {
     log(`[data] folder ${dataMove}`);
+    if (!safeMode) {
+      startupInputWatcher = createStartupEscapeWatcher();
+      startupAcceptingInput = true;
+      createStartupGate();
+    }
     protocol.handle(EXTENSION_PANEL_SCHEME, (request) =>
       extensionPanelResponse(request.url, async (id) =>
         extensionManager ? extensionManager.panelHtml(id) : null,
@@ -868,13 +1035,15 @@ if (!app.requestSingleInstanceLock()) {
 
     const hadExistingAppData = hasExistingAppData(app.getPath('userData'));
     ensureDirs();
-    const customThemes = createThemeService({ userData: app.getPath('userData'), log });
-    themeService = customThemes;
-    themeCssStore = createThemeCssStore({ userData: app.getPath('userData'), log });
-    await customThemes.start().catch((err) => log(`[theme] could not start the theme service: ${(err as Error).message}`));
-    loadLibrary({ isThemeAvailable: themeIsAvailable });
-    if (process.argv.includes('--reset-theme')) resetAppearance('--reset-theme', 'sync');
-    applyLoginItem();
+    if (!safeMode) {
+      const customThemes = createThemeService({ userData: app.getPath('userData'), log });
+      themeService = customThemes;
+      await customThemes.start().catch((err) => log(`[theme] could not start the theme service: ${(err as Error).message}`));
+      themeCssStore = createThemeCssStore({ userData: app.getPath('userData'), log });
+    }
+    loadLibrary({ isThemeAvailable: themeIsAvailable, preserveThemeId: safeMode });
+    if (safeMode) log('[safe-mode] built-in Dark is active; custom themes and CSS are skipped');
+    if (!safeMode) applyLoginItem();
     setLastHotkeyFailures(reconcileHotkeys());
     await scanSoundsFolder();
     await fsp
@@ -941,21 +1110,26 @@ if (!app.requestSingleInstanceLock()) {
         onAction: (action) => getWin()?.webContents.send('deck:action', action),
       }),
     );
-    createWindow();
+    if (startupInputWatcher) await createStartupWindow();
+    else createWindow();
     createTray();
     updater.start();
-    watchSoundsFolder();
-    autoBackups = createAutoBackupRunner({
-      getLibrary,
-      getDeck,
-      soundsDir,
-      coversDir,
-      autoBackupsDir,
-      getThemeService: () => themeService,
-      getThemeCssStore: () => themeCssStore,
-      log,
-    });
-    autoBackups.start();
+    if (!safeMode) {
+      watchSoundsFolder();
+      autoBackups = createAutoBackupRunner({
+        getLibrary,
+        getDeck,
+        soundsDir,
+        coversDir,
+        autoBackupsDir,
+        getThemeService: () => themeService,
+        getThemeCssStore: () => themeCssStore,
+        log,
+      });
+      autoBackups.start();
+    } else {
+      log('[safe-mode] automatic backups are skipped this session');
+    }
     const hotkeyFailures = getLastHotkeyFailures();
     if (hotkeyFailures.length) log(`[hotkeys] unavailable: ${hotkeyFailures.join(', ')}`);
 

@@ -18,6 +18,7 @@ import {
 } from './shared/theme-css.js';
 import { errorText, isThemeManagementBusy } from './renderer-theme-manage.js';
 import { isThemeEditorOpen } from './renderer-theme-editor.js';
+import { isThemeCssSkipped, themeCssSessionMessage } from './renderer-theme-session.js';
 
 export type ThemeCssHost = {
   /** The active theme card, or null when none is available. */
@@ -95,6 +96,7 @@ function checkboxEnabled(): boolean {
 }
 
 function stateStatusText(): string {
+  if (isThemeCssSkipped()) return themeCssSessionMessage();
   return checkboxEnabled() ? 'Your CSS is on.' : 'Your CSS is switched off.';
 }
 
@@ -192,6 +194,11 @@ function notifyAccentChanged(previewCss?: string): void {
 }
 
 function writeCustomCssLayer(css: string, previewCss?: string): void {
+  const skipped = isThemeCssSkipped();
+  if (skipped) {
+    css = '';
+    previewCss = undefined;
+  }
   const style = customStyleElement(css !== '');
   if (!css) {
     if (style) {
@@ -199,7 +206,7 @@ function writeCustomCssLayer(css: string, previewCss?: string): void {
       style.remove();
     }
     viewHooks.padColors?.();
-    notifyAccentChanged(previewCss);
+    if (!skipped) notifyAccentChanged(previewCss);
     return;
   }
   if (!style) return;
@@ -223,6 +230,10 @@ function cancelPreview(): void {
 /** Validate the draft and apply it locally; never writes to disk and keeps the last working layer on errors. */
 function applyPreviewNow(): void {
   previewTimer = null;
+  if (isThemeCssSkipped()) {
+    clearCustomCssLayer();
+    return;
+  }
   if (busy || loadError || !activeTheme() || !apiReady()) return;
   const css = textareaValue();
   try {
@@ -242,6 +253,7 @@ function applyPreviewNow(): void {
 }
 
 function schedulePreview(): void {
+  if (isThemeCssSkipped()) return;
   cancelPreview();
   previewTimer = setTimeout(() => {
     previewTimer = null;
@@ -290,6 +302,10 @@ function applySnippetCss(css: string): void {
 
 /** Apply the layer only while the snippet is on; an off snippet clears it. */
 function applySnippetState(snippet: Pick<ThemeCssSnippet, 'css' | 'enabled'>): void {
+  if (isThemeCssSkipped()) {
+    clearCustomCssLayer();
+    return;
+  }
   if (snippet.enabled) applySnippetCss(snippet.css);
   else clearCustomCssLayer();
 }
@@ -358,6 +374,7 @@ function afterEditorChange(): void {
 }
 
 function handleSaveShortcut(event: KeyboardEvent): boolean {
+  if (isThemeCssSkipped()) return false;
   if (!(event.ctrlKey || event.metaKey) || event.key?.toLowerCase() !== 's') return false;
   event.preventDefault();
   event.stopPropagation?.();
@@ -394,6 +411,10 @@ function handleEditorKeydown(event: KeyboardEvent): void {
 }
 
 function undoChanges(): void {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return;
+  }
   if (busy || loadError || baseCss === null) {
     drawControls();
     return;
@@ -402,6 +423,7 @@ function undoChanges(): void {
 }
 
 function insertExample(): void {
+  if (isThemeCssSkipped()) return;
   if (busy || loadError) return;
   const area = textarea();
   if (!area) return;
@@ -691,7 +713,13 @@ function drawSnippetList(blocked: boolean): void {
 
 function drawControls(): void {
   const theme = activeTheme();
-  const blocked = busy || isThemeManagementBusy() || isThemeEditorOpen() || !theme || !apiReady();
+  const blocked =
+    busy ||
+    isThemeManagementBusy() ||
+    isThemeEditorOpen() ||
+    isThemeCssSkipped() ||
+    !theme ||
+    !apiReady();
   const forEl = $<HTMLElement>('themeCssFor');
   if (forEl) {
     forEl.textContent = theme ? `Snippets for ${theme.name}` : 'Snippets';
@@ -796,6 +824,13 @@ function drawControls(): void {
 
 function resetDraftToBaseline(): void {
   cancelPreview();
+  if (isThemeCssSkipped()) {
+    setEditorValue('');
+    clearCustomCssLayer();
+    setStatus('', false);
+    drawControls();
+    return;
+  }
   setEditorValue(baseCss ?? '');
   if (selected && baseCss !== null) applySnippetState({ ...selected, css: baseCss });
   else clearCustomCssLayer();
@@ -821,6 +856,10 @@ function updateSummary(snippet: ThemeCssSnippet): void {
 }
 
 async function saveExisting(): Promise<boolean> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return false;
+  }
   const theme = activeTheme();
   if (!theme || !selected || baseCss === null) return false;
   if (busy) return false;
@@ -865,6 +904,10 @@ async function saveExisting(): Promise<boolean> {
 }
 
 async function saveNewSnippet(): Promise<boolean> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return false;
+  }
   const theme = activeTheme();
   if (!theme || busy || loadError) return false;
   const nameInput = $<HTMLInputElement>('themeCssSnippetName');
@@ -936,6 +979,10 @@ async function saveNewSnippet(): Promise<boolean> {
 }
 
 async function saveFromButton(): Promise<boolean> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return false;
+  }
   if (busy || loadError) return false;
   if (!selected) return saveNewSnippet();
   return saveExisting();
@@ -943,6 +990,10 @@ async function saveFromButton(): Promise<boolean> {
 
 
 async function renameSnippet(): Promise<boolean> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return false;
+  }
   const theme = activeTheme();
   if (!theme || !selected || busy) return false;
   const previousFile = selected.file;
@@ -1020,6 +1071,10 @@ async function renameSnippet(): Promise<boolean> {
 }
 
 async function setSnippetEnabled(file: string, nextEnabled: boolean): Promise<void> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return;
+  }
   const theme = activeTheme();
   if (!theme || busy || loadError) {
     drawControls();
@@ -1106,6 +1161,10 @@ async function setSnippetEnabled(file: string, nextEnabled: boolean): Promise<vo
 }
 
 async function toggleSelectedSnippet(): Promise<void> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return;
+  }
   if (busy || loadError) {
     drawControls();
     return;
@@ -1131,6 +1190,10 @@ async function toggleSelectedSnippet(): Promise<void> {
 }
 
 async function newSnippet(): Promise<void> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return;
+  }
   if (busy || loadError) {
     drawControls();
     return;
@@ -1172,6 +1235,10 @@ function openTokensDialog(): void {
 /* ------------------------------------------------------------------ loading */
 
 async function loadSnippetFromPicker(file: string): Promise<void> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return;
+  }
   const theme = activeTheme();
   if (!theme || busy || !file) {
     drawControls();
@@ -1237,6 +1304,10 @@ async function loadSnippetFromPicker(file: string): Promise<void> {
 }
 
 async function deleteSelectedSnippet(): Promise<boolean> {
+  if (isThemeCssSkipped()) {
+    drawControls();
+    return false;
+  }
   const theme = activeTheme();
   if (!theme || !selected || busy) return false;
   const target = { ...selected };
@@ -1367,6 +1438,23 @@ export async function syncThemeCssForTheme(
   options?: { reload?: boolean },
 ): Promise<void> {
   if (!host) return;
+  if (isThemeCssSkipped()) {
+    ++loadGeneration;
+    cancelPreview();
+    clearCustomCssLayer();
+    initialized = true;
+    loadedThemeId = null;
+    snippets = [];
+    selected = null;
+    baseCss = '';
+    draftEnabled = true;
+    loadError = false;
+    setEditorValue('');
+    setNameField('');
+    setStatus('', false);
+    drawControls();
+    return;
+  }
   if (!apiReady()) {
     drawControls();
     return;

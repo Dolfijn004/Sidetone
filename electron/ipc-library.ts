@@ -8,6 +8,7 @@ import type { Settings, Sound } from '../src/shared/helpers.js';
 import { themeBackground } from '../src/shared/themes.js';
 import type { ThemeService, ActionQueue } from './theme-service.js';
 import type { ThemeCssStore } from './theme-css.js';
+import type { SessionMode } from '../src/shared/safe-mode.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeckIpc } from './ipc-library-deck.js';
 import { registerDeleteIpc } from './ipc-library-delete.js';
@@ -52,6 +53,8 @@ export type LibraryIpcDeps = {
   getThemeCssStore?: () => ThemeCssStore | null;
   /** Shared queue with theme IPC so restores and theme edits run one at a time. */
   enqueueTheme: ActionQueue;
+  /** Live session flags, including safe mode entered with Escape during startup. */
+  sessionMode?: () => SessionMode;
 };
 
 export function registerLibraryIpc(deps: LibraryIpcDeps): void {
@@ -68,6 +71,8 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     themeBackground: themeBackgroundFor,
   } = deps;
   const themeOptions: NormalizeSettingsOptions = isThemeAvailable ? { isThemeAvailable } : {};
+  const sessionMode = (): SessionMode =>
+    deps.sessionMode?.() ?? { safeMode: false, themeCssDisabled: false };
 
   ipcMain.handle('library:get', () => getLibrary());
   const setWindowTheme = (themeId: string): void => {
@@ -106,6 +111,10 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   ipcMain.handle('library:patchSettings', async (_event, incoming: unknown) => {
+    if (sessionMode().safeMode) {
+      // Safe mode never changes the saved theme or settings.
+      return { hotkeyFailures: getLastHotkeyFailures() };
+    }
     const next = normalizeSettings((incoming ?? {}) as Partial<Settings>, (message) => log(message), themeOptions);
     const library = getLibrary();
     const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
@@ -173,6 +182,7 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     getThemeService: deps.getThemeService,
     getThemeCssStore: deps.getThemeCssStore,
     enqueueTheme: deps.enqueueTheme,
+    isSafeMode: () => sessionMode().safeMode,
   });
 
   // The window handler stays in the core, as the plan keeps the window here.
@@ -191,6 +201,10 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
 
   // Last-chance save on window close: sendSync because the renderer is unloading.
   ipcMain.on('library:flushSync', (event, payload: unknown) => {
+    if (sessionMode().safeMode) {
+      event.returnValue = true;
+      return;
+    }
     try {
       const value = (payload ?? {}) as {
         sounds?: unknown;

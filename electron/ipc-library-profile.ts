@@ -90,6 +90,8 @@ export type ProfileIpcContext = CoverIpcContext & StoreIpcContext & {
   getThemeCssStore?: () => ThemeCssStore | null;
   /** Shared queue with theme IPC so a restore cannot interleave with theme edits. */
   enqueueTheme: ActionQueue;
+  /** Safe mode blocks restores, so saved themes, snippets and settings stay untouched. */
+  isSafeMode?: () => boolean;
 };
 
 export function registerProfileIpc(ctx: ProfileIpcContext): void {
@@ -389,6 +391,9 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
   }
 
   async function restoreParsedProfileExclusive(parsed: ParsedProfile, source: string) {
+    if (ctx.isSafeMode?.()) {
+      throw new Error('Profile restore is not available in safe mode. Restart normally to restore a profile.');
+    }
     const previous = ctx.getLibrary();
     const previousRevision = getLibraryRevision();
     const previousFiles = new Set(previous.sounds.map((sound) => path.basename(sound.file)).filter(Boolean));

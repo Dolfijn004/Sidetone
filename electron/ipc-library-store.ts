@@ -132,8 +132,13 @@ export function loadLibrary(options: NormalizeSettingsOptions = {}): void {
       library = normalizeLibrary(parsed, (message) => log(message), options);
       if (candidate !== libraryPath()) {
         log(`[library] recovered from ${path.basename(candidate)}`);
-      } else if (previousThemeId !== undefined && previousThemeId !== library.settings.themeId) {
+      } else if (
+        !options.preserveThemeId &&
+        previousThemeId !== undefined &&
+        previousThemeId !== library.settings.themeId
+      ) {
         // Save the fallback once so a disappeared custom theme stops logging on every start.
+        // Safe mode preserves the theme id and never rewrites the profile on load.
         try {
           writeLibrarySync();
         } catch (err) {

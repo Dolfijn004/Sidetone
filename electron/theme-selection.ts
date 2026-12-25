@@ -7,6 +7,7 @@ import {
   THEMES,
   resolveThemeId,
   themeBackground,
+  themePayload,
   themePayloadFor,
   themeSummaryFor,
   type ThemeId,
@@ -19,6 +20,13 @@ import { themeSwatchesWithCss } from '../src/shared/theme-swatches.js';
 import type { ThemeInfo, ThemeService } from './theme-service.js';
 
 type ThemeLookup = Pick<ThemeService, 'getTheme'> | null;
+
+export type ThemeResolveOptions = {
+  /** Safe mode always resolves to built-in Dark and never reports an unknown custom id. */
+  safeMode?: boolean;
+  /** Session-only CSS skip: keep the theme but ignore its theme.css. */
+  disableThemeCss?: boolean;
+};
 
 function builtinInfo(id: ThemeId): ThemeInfo {
   const theme = THEMES.find((entry) => entry.id === id) ?? THEMES[0];
@@ -56,7 +64,9 @@ export function activeThemeInfo(
   service: ThemeLookup,
   themeId: unknown,
   log?: (message: string) => void,
+  options: ThemeResolveOptions = {},
 ): ThemeInfo {
+  if (options.safeMode) return builtinInfo(DEFAULT_THEME_ID);
   const found = resolveThemeInfo(service, themeId);
   if (found) return found;
   log?.(`[theme] unknown theme id ${JSON.stringify(themeId)} in settings; using Default (dark)`);
@@ -68,8 +78,15 @@ export function activeThemePayload(
   service: ThemeLookup,
   themeId: unknown,
   log?: (message: string) => void,
+  options: ThemeResolveOptions = {},
 ): ThemePayload {
-  return themePayloadFor(activeThemeInfo(service, themeId, log));
+  if (options.safeMode) return themePayload(DEFAULT_THEME_ID);
+  const theme = activeThemeInfo(service, themeId, log, options);
+  if (options.disableThemeCss && theme.themeCss !== undefined) {
+    const { themeCss: _skipped, ...withoutCss } = theme;
+    return themePayloadFor(withoutCss);
+  }
+  return themePayloadFor(theme);
 }
 
 /** Electron's window background prefers a plain #rrggbb colour. */
@@ -93,15 +110,23 @@ export function activeThemeBackground(
   service: ThemeLookup,
   themeId: unknown,
   log?: (message: string) => void,
+  options: ThemeResolveOptions = {},
 ): string {
-  const theme = activeThemeInfo(service, themeId, log);
-  const effective = effectiveThemeTokens(theme.tokens, theme.themeCss);
+  if (options.safeMode) return themeBackground(DEFAULT_THEME_ID);
+  const theme = activeThemeInfo(service, themeId, log, options);
+  const effective = effectiveThemeTokens(
+    theme.tokens,
+    options.disableThemeCss ? undefined : theme.themeCss,
+  );
   return windowBackground(effective['--bg'], themeBackground(DEFAULT_THEME_ID));
 }
 
 /** The small list for the Themes panel: built-ins first, then customs. */
-export function listThemeSummaries(service: ThemeService | null): ThemeSummary[] {
-  const themes: ThemeInfo[] = service
+export function listThemeSummaries(
+  service: ThemeService | null,
+  options: ThemeResolveOptions = {},
+): ThemeSummary[] {
+  const themes: ThemeInfo[] = service && !options.safeMode
     ? service.listThemes()
     : THEMES.map((theme) => ({
         id: theme.id,
@@ -113,7 +138,9 @@ export function listThemeSummaries(service: ThemeService | null): ThemeSummary[]
       }));
   return themes.map((theme) => {
     const summary = themeSummaryFor(theme);
-    if (theme.themeCss) summary.swatches = themeSwatchesWithCss(theme.tokens, theme.themeCss);
+    if (theme.themeCss && !options.disableThemeCss) {
+      summary.swatches = themeSwatchesWithCss(theme.tokens, theme.themeCss);
+    }
     return summary;
   });
 }

@@ -6,6 +6,7 @@
  */
 import { $, setView, state, toast, type ViewName } from './renderer-core.js';
 import type { ThemeSummary } from './shared/themes.js';
+import { isSafeModeSession } from './renderer-theme-session.js';
 
 export type ThemeManageHost = {
   /** The theme card that is currently selected in the list. */
@@ -150,6 +151,8 @@ export function getThemeManagementTarget(): ThemeSummary | null {
 
 /** Update button availability and status for the selected theme card. */
 export function renderThemeManagement(selected: ThemeSummary | null = selectedTheme()): void {
+  const safeMode = isSafeModeSession();
+  const lockedTitle = 'Theme changes are off in safe mode.';
   const available = apiReady();
   const canCopy = typeof window.api?.duplicateTheme === 'function';
   const importBtn = $<HTMLButtonElement>('btnThemeImport');
@@ -160,43 +163,53 @@ export function renderThemeManagement(selected: ThemeSummary | null = selectedTh
   const confirmBtn = $<HTMLButtonElement>('btnThemeDeleteConfirm');
 
   if (importBtn) {
-    importBtn.disabled = busy || !available;
-    importBtn.title = available
-      ? 'Import a .sbtheme file'
-      : 'Theme management is not available right now.';
+    importBtn.disabled = safeMode || busy || !available;
+    importBtn.title = safeMode
+      ? lockedTitle
+      : available
+        ? 'Import a .sbtheme file'
+        : 'Theme management is not available right now.';
   }
   if (newBtn) {
-    newBtn.disabled = busy || !canCopy || !selected;
-    newBtn.title = !canCopy
-      ? 'Creating themes is not available right now.'
-      : `Create a new custom theme based on "${selected?.name ?? 'the selected theme'}"`;
+    newBtn.disabled = safeMode || busy || !canCopy || !selected;
+    newBtn.title = safeMode
+      ? lockedTitle
+      : !canCopy
+        ? 'Creating themes is not available right now.'
+        : `Create a new custom theme based on "${selected?.name ?? 'the selected theme'}"`;
   }
   if (duplicateBtn) {
-    duplicateBtn.disabled = busy || !canCopy || !selected;
-    duplicateBtn.title = !canCopy
-      ? 'Duplicating themes is not available right now.'
-      : selected
-        ? `Duplicate "${selected.name}"`
-        : 'Choose a theme first.';
+    duplicateBtn.disabled = safeMode || busy || !canCopy || !selected;
+    duplicateBtn.title = safeMode
+      ? lockedTitle
+      : !canCopy
+        ? 'Duplicating themes is not available right now.'
+        : selected
+          ? `Duplicate "${selected.name}"`
+          : 'Choose a theme first.';
   }
   if (exportBtn) {
-    exportBtn.disabled = busy || !available || !selected;
-    exportBtn.title = !available
-      ? 'Theme management is not available right now.'
-      : selected
-        ? `Export "${selected.name}" as a .sbtheme file`
-        : 'Choose a theme first.';
+    exportBtn.disabled = safeMode || busy || !available || !selected;
+    exportBtn.title = safeMode
+      ? lockedTitle
+      : !available
+        ? 'Theme management is not available right now.'
+        : selected
+          ? `Export "${selected.name}" as a .sbtheme file`
+          : 'Choose a theme first.';
   }
   if (deleteBtn) {
     const isCustom = selected?.source === 'user';
-    deleteBtn.disabled = busy || !available || !selected || !isCustom;
-    deleteBtn.title = !available
-      ? 'Theme management is not available right now.'
-      : !selected
-        ? 'Choose a theme first.'
-        : isCustom
-          ? `Delete "${selected.name}"`
-          : 'Built-in themes cannot be deleted.';
+    deleteBtn.disabled = safeMode || busy || !available || !selected || !isCustom;
+    deleteBtn.title = safeMode
+      ? lockedTitle
+      : !available
+        ? 'Theme management is not available right now.'
+        : !selected
+          ? 'Choose a theme first.'
+          : isCustom
+            ? `Delete "${selected.name}"`
+            : 'Built-in themes cannot be deleted.';
   }
   if (confirmBtn) confirmBtn.disabled = busy;
   host?.syncEditButton?.(selected);
@@ -242,6 +255,10 @@ async function runAction<T>(
   successText: (result: T) => string,
   focusAfter?: () => void,
 ): Promise<void> {
+  if (isSafeModeSession()) {
+    toast('Theme changes are off in safe mode.', true);
+    return;
+  }
   if (busy || !host) return;
   if (!apiReady()) {
     toast('Theme management is not available right now.', true);
@@ -325,6 +342,10 @@ async function duplicateSelected(): Promise<void> {
 }
 
 async function createNewTheme(): Promise<void> {
+  if (isSafeModeSession()) {
+    toast('Theme changes are off in safe mode.', true);
+    return;
+  }
   const source = selectedTheme();
   if (!source || busy || !host) return;
   if (typeof window.api?.duplicateTheme !== 'function') {
@@ -377,6 +398,10 @@ function openDeleteWithWarning(theme: ThemeSummary): void {
 
 /** Open the delete confirmation for any custom theme card. */
 export function requestDeleteTheme(theme: ThemeSummary | null): void {
+  if (isSafeModeSession()) {
+    toast('Theme changes are off in safe mode.', true);
+    return;
+  }
   if (!theme) return;
   if (theme.source !== 'user') {
     toast('Built-in themes cannot be deleted.', true);

@@ -359,6 +359,12 @@ export type DeckImportResult = {
 
 export interface Api {
   platform: string;
+  /** True when this session started in safe mode (flag or held Escape). */
+  safeMode: boolean;
+  /** True when theme.css and custom CSS snippets are skipped for this session. */
+  themeCssDisabled: boolean;
+  /** Restart the app without safe mode or session-only CSS flags. */
+  restartNormally(): Promise<boolean>;
   /** Active theme data for the blocking boot script. */
   initialTheme: { id: string; css: string };
   fuseStatus(): Promise<{ present: boolean; hint: string }>;

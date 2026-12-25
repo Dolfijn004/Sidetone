@@ -35,6 +35,7 @@ import {
   themeCssDeleteWarning,
 } from './renderer-theme-css.js';
 import { defaultSettings, type Settings } from './types.js';
+import { isSafeModeSession, SAFE_MODE_NOTICE } from './renderer-theme-session.js';
 
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
 const THEME_CARD_HOST_ID = 'themePanelChoices';
@@ -57,6 +58,7 @@ let accentRefreshGeneration = 0;
 let accentUiWired = false;
 let accentBusy = false;
 let cardBusy = false;
+let safeModeUiWired = false;
 
 type ThemeGroupId = 'user' | 'builtin';
 const THEME_GROUPS: readonly { id: ThemeGroupId; label: string }[] = [
@@ -150,6 +152,10 @@ function writeThemePayload(payload: unknown): string | null {
  * main for its resolved payload (the same data the boot script received).
  */
 export async function applyTheme(themeId: unknown): Promise<void> {
+  if (isSafeModeSession()) {
+    writeThemeLayer(themeCss(DEFAULT_THEME_ID), DEFAULT_THEME_ID);
+    return;
+  }
   const generation = ++applyGeneration;
   const builtin = resolveThemeId(themeId);
   if (builtin) {
@@ -216,6 +222,11 @@ function normalizeSummaries(raw: unknown): ThemeSummary[] {
 }
 
 async function refreshThemeList(): Promise<boolean> {
+  if (isSafeModeSession()) {
+    themeSummaries = builtinSummaries();
+    listLoaded = true;
+    return true;
+  }
   const generation = ++listGeneration;
   try {
     const list = typeof window.api.listThemes === 'function' ? await window.api.listThemes() : null;
@@ -232,6 +243,7 @@ async function refreshThemeList(): Promise<boolean> {
 }
 
 function currentThemeId(): string {
+  if (isSafeModeSession()) return DEFAULT_THEME_ID;
   const selected = state.lib.settings.themeId;
   return themeSummaries.some((theme) => theme.id === selected) ? selected : DEFAULT_THEME_ID;
 }
@@ -436,13 +448,18 @@ function drawAccentUi(): void {
   if (!accentInfo) {
     if (input) input.disabled = true;
     if (resetBtn) resetBtn.disabled = true;
-    if (hintEl) hintEl.textContent = 'Accent controls are not available right now.';
+    if (hintEl) {
+      hintEl.textContent = isSafeModeSession()
+        ? 'Accent changes are off in safe mode.'
+        : 'Accent controls are not available right now.';
+    }
     renderThemeEditorButton(selected);
     return;
   }
   const isCopy = accentInfo.originalAccent !== null;
   const locked = accentInfo.accentLocked === true;
-  const blocked = accentBusy || cardBusy || locked || accentPreviewActive;
+  const safeMode = isSafeModeSession();
+  const blocked = accentBusy || cardBusy || locked || accentPreviewActive || safeMode;
   if (input) {
     const hex = accentInfo.accentHex ?? accentInfo.originalAccentHex ?? '#6f4bf0';
     if (input.value !== hex) input.value = hex;
@@ -451,7 +468,9 @@ function drawAccentUi(): void {
   if (valueEl) valueEl.textContent = (accentInfo.accentHex ?? accentInfo.accent).toUpperCase();
   if (resetBtn) resetBtn.disabled = blocked || !accentInfo.canReset;
   if (hintEl) {
-    if (locked) {
+    if (safeMode) {
+      hintEl.textContent = 'Accent changes are off in safe mode.';
+    } else if (locked) {
       hintEl.textContent =
         accentInfo.accentLockSource === 'snippet'
           ? `${accentInfo.themeName} sets its accent in a custom CSS snippet, so it cannot be changed here.`
@@ -471,6 +490,10 @@ function drawAccentUi(): void {
 }
 
 function applyThemeResult(payload: unknown): void {
+  if (isSafeModeSession()) {
+    writeThemeLayer(themeCss(DEFAULT_THEME_ID), DEFAULT_THEME_ID);
+    return;
+  }
   const applied = writeThemePayload(payload);
   if (!applied) {
     writeThemeLayer(themeCss(DEFAULT_THEME_ID), DEFAULT_THEME_ID);
@@ -481,6 +504,7 @@ function applyThemeResult(payload: unknown): void {
 }
 
 async function saveAccent(requested: string): Promise<void> {
+  if (isSafeModeSession()) return;
   if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   if (typeof window.api?.setThemeAccent !== 'function') {
     toast('Could not save accent: accent controls are not available.', true);
@@ -514,6 +538,7 @@ async function saveAccent(requested: string): Promise<void> {
 }
 
 async function resetAccent(): Promise<void> {
+  if (isSafeModeSession()) return;
   if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   if (typeof window.api?.resetThemeAccent !== 'function') {
     toast('Could not restore original accent: accent controls are not available.', true);
@@ -558,6 +583,7 @@ function wireAccentUi(): void {
 }
 
 async function chooseTheme(id: string): Promise<void> {
+  if (isSafeModeSession()) return;
   if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
@@ -617,6 +643,13 @@ async function chooseTheme(id: string): Promise<void> {
 export async function applyExternalSettings(settings: Partial<Settings>): Promise<boolean> {
   const next = { ...defaultSettings(), ...settings };
   const previousThemeId = state.lib.settings.themeId;
+  if (isSafeModeSession()) {
+    // Keep the saved theme id untouched for a normal restart.
+    next.themeId = previousThemeId;
+    state.lib.settings = next;
+    await initThemeUi(false);
+    return true;
+  }
   const themeChanged = next.themeId !== previousThemeId;
   if (themeChanged && (isThemeCssDirty() || isThemeCssBusy())) {
     const cssBusy = isThemeCssBusy();
@@ -669,7 +702,8 @@ function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
     h('span', { class: 'themePreviewDot', style: `background-color: ${accent}` }),
   );
   const hint = theme.source === 'user' ? 'Custom' : 'Built-in';
-  return h(
+  const safeMode = isSafeModeSession();
+  const card = h(
     'button',
     {
       type: 'button',
@@ -678,7 +712,7 @@ function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
       'aria-checked': String(active),
       tabindex: '-1',
       'data-theme-id': theme.id,
-      title: theme.description || theme.name,
+      title: safeMode ? 'Theme changes are off in safe mode.' : theme.description || theme.name,
       onclick: () => void chooseTheme(theme.id),
     },
     preview,
@@ -690,6 +724,11 @@ function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
     ),
     h('span', { class: 'themeChoiceHint', text: hint }),
   );
+  if (safeMode) {
+    card.disabled = true;
+    card.setAttribute('aria-disabled', 'true');
+  }
+  return card;
 }
 
 function themeGroupThemes(id: ThemeGroupId): ThemeSummary[] {
@@ -875,8 +914,40 @@ function drawThemeChoices(): void {
   renderThemeEditorButton(selectedSummary);
 }
 
+function initSafeModeUi(): void {
+  const banner = $<HTMLElement>('safeModeBanner');
+  const notice = $<HTMLElement>('safeModeNotice');
+  const restart = $<HTMLButtonElement>('btnSafeModeRestart');
+  const safeMode = isSafeModeSession();
+  if (notice) notice.textContent = SAFE_MODE_NOTICE;
+  if (restart) restart.textContent = 'Restart normally';
+  if (banner) banner.hidden = !safeMode;
+  if (safeModeUiWired) return;
+  safeModeUiWired = true;
+  restart?.addEventListener('click', () => {
+    if (isSafeModeSession() === false) return;
+    if (typeof window.api?.restartNormally !== 'function') {
+      toast('Could not restart normally: restart is not available.', true);
+      return;
+    }
+    restart.disabled = true;
+    void Promise.resolve(window.api.restartNormally())
+      .then((started) => {
+        if (started === false) {
+          restart.disabled = false;
+          toast('Could not restart normally. Please try again.', true);
+        }
+      })
+      .catch((err) => {
+        restart.disabled = false;
+        toast(`Could not restart normally: ${errorText(err)}`, true);
+      });
+  });
+}
+
 /** Boot, Settings changes and profile restores all refresh the active theme. */
 export async function initThemeUi(reload = true): Promise<void> {
+  initSafeModeUi();
   loadThemeGroupOpen();
   wireAccentUi();
   wireThemePage();

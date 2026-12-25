@@ -26,6 +26,7 @@ import {
 import { normalizeThemeCssText, validateThemeCss } from './shared/theme-css.js';
 import { effectiveThemeTokens } from './shared/theme-effective.js';
 import { errorText, getThemeManagementTarget, isThemeManagementBusy } from './renderer-theme-manage.js';
+import { isSafeModeSession } from './renderer-theme-session.js';
 
 export type ThemeEditorSnapshot = {
   id: string;
@@ -118,9 +119,11 @@ function buttonTheme(): ThemeSummary | null {
 function renderButton(theme: ThemeSummary | null): void {
   const button = $<HTMLButtonElement>('btnThemeEdit');
   if (!button) return;
+  const safeMode = isSafeModeSession();
   const available = apiReady();
   const builtIn = theme?.source === 'built-in';
   button.disabled =
+    safeMode ||
     !available ||
     !theme ||
     opening ||
@@ -128,13 +131,15 @@ function renderButton(theme: ThemeSummary | null): void {
     restoring ||
     host?.isBusy() === true ||
     isThemeManagementBusy();
-  button.title = !available
-    ? 'Theme editing is not available right now.'
-    : !theme
-      ? 'Choose a theme first.'
-      : builtIn
-        ? `Edit "${theme.name}" (saves a custom copy)`
-        : `Edit "${theme.name}"`;
+  button.title = safeMode
+    ? 'Theme editing is off in safe mode.'
+    : !available
+      ? 'Theme editing is not available right now.'
+      : !theme
+        ? 'Choose a theme first.'
+        : builtIn
+          ? `Edit "${theme.name}" (saves a custom copy)`
+          : `Edit "${theme.name}"`;
 }
 
 /** Update the Edit button for the currently active theme card. */
@@ -715,6 +720,10 @@ async function cancelEditor(): Promise<void> {
 }
 
 async function saveEditor(): Promise<void> {
+  if (isSafeModeSession()) {
+    setStatus('Theme editing is off in safe mode.', true);
+    return;
+  }
   if (saving || opening) return;
   const current = session;
   if (!current) return;
@@ -792,6 +801,7 @@ async function saveEditor(): Promise<void> {
 
 /** Open the full-page editor for the selected theme card (or a given theme). */
 export async function openThemeEditor(themeOverride?: ThemeSummary | null): Promise<void> {
+  if (isSafeModeSession()) return;
   if (opening || saving || restoring || host?.isBusy() || isThemeManagementBusy()) return;
   const theme = themeOverride ?? host?.getEditTheme?.() ?? host?.getActiveTheme() ?? null;
   if (!theme) {

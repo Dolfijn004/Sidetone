@@ -1,8 +1,17 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
+const sessionMode = ipcRenderer.sendSync('safe-mode:state') as
+  | { safeMode?: unknown; themeCssDisabled?: unknown }
+  | undefined;
+
 const api = {
   /** The renderer needs this for the few labels and options that differ per OS. */
   platform: process.platform,
+  /** Safe mode is decided in main before the final window load, including held Escape. */
+  safeMode: sessionMode?.safeMode === true,
+  themeCssDisabled: sessionMode?.themeCssDisabled === true || sessionMode?.safeMode === true,
+  /** The banner button calls this to restart without the session-only safe flags. */
+  restartNormally: () => ipcRenderer.invoke('safe-mode:restart-normally') as Promise<boolean>,
   /** Read before first paint so the saved theme is active without a dark flash. */
   initialTheme: ipcRenderer.sendSync('theme:initial') as { id: string; css: string },
   /** Whether FUSE is present, with the install hint the window shows when it is not. */

@@ -19,6 +19,9 @@ import {
   type ThemeCssSnippet,
 } from '../src/shared/theme-css.js';
 import {
+  DEFAULT_THEME_ID,
+  THEMES,
+  themePayload,
   themePayloadFor,
   type ThemeAccentInfo,
   type ThemeDeleteResult,
@@ -54,8 +57,15 @@ import { themeContrastWarning } from '../src/shared/theme-editor.js';
 import {
   activeThemeInfo,
   activeThemePayload,
+  listThemeSummaries,
   resolveThemeInfo,
 } from './theme-selection.js';
+import {
+  SAFE_MODE_CSS_BLOCK_MESSAGE,
+  SAFE_MODE_THEME_BLOCK_MESSAGE,
+  THEME_CSS_DISABLED_MESSAGE,
+  type SessionMode,
+} from '../src/shared/safe-mode.js';
 import { createThemeManager } from './theme-management.js';
 import { createThemeCssStore, type ThemeCssStore } from './theme-css.js';
 import { createActionQueue, type ActionQueue, type ThemeService } from './theme-service.js';
@@ -74,6 +84,8 @@ export type ThemeIpcDeps = {
   userData?: string;
   /** Shared snippet store so profiles and accent controls see the same state. */
   cssStore?: ThemeCssStore;
+  /** Live safe-mode flags, including Escape entered during startup. */
+  sessionMode?: () => SessionMode;
 };
 
 function canonicalAccent(value: string | undefined): string {
@@ -117,6 +129,20 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   // click cannot overwrite the selection while an accent copy is saved or a
   // theme is deleted.
   const themeQueue = deps.enqueue ?? createActionQueue();
+  const sessionMode = (): SessionMode =>
+    deps.sessionMode?.() ?? { safeMode: false, themeCssDisabled: false };
+  const isSafeMode = (): boolean => sessionMode().safeMode;
+  const isCssSkipped = (): boolean => {
+    const mode = sessionMode();
+    return mode.safeMode || mode.themeCssDisabled;
+  };
+  const assertThemeWritable = (): void => {
+    if (isSafeMode()) throw new Error(SAFE_MODE_THEME_BLOCK_MESSAGE);
+  };
+  const assertCssWritable = (): void => {
+    if (isSafeMode()) throw new Error(SAFE_MODE_CSS_BLOCK_MESSAGE);
+    if (isCssSkipped()) throw new Error(THEME_CSS_DISABLED_MESSAGE);
+  };
   const cssStore =
     deps.cssStore ??
     createThemeCssStore({
@@ -132,8 +158,13 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     enqueue: themeQueue,
     deleteThemeCss: (themeId) => cssStore.deleteForTheme(themeId),
   });
-  const currentPayload = (): ThemePayload =>
-    activeThemePayload(deps.service, deps.getLibrary().settings.themeId, deps.log);
+  const currentPayload = (): ThemePayload => {
+    const mode = sessionMode();
+    if (mode.safeMode) return themePayload(DEFAULT_THEME_ID);
+    return activeThemePayload(deps.service, deps.getLibrary().settings.themeId, deps.log, {
+      disableThemeCss: mode.themeCssDisabled,
+    });
+  };
 
   function accentLockedMessage(
     active: { name: string },
@@ -158,16 +189,36 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   }
 
   const currentAccentInfo = async (previewCss?: string): Promise<ThemeAccentInfo> => {
+    if (isSafeMode()) {
+      const dark = THEMES.find((theme) => theme.id === DEFAULT_THEME_ID) ?? THEMES[0];
+      const accent = canonicalAccent(dark.tokens['--accent'] ?? '');
+      return {
+        themeId: DEFAULT_THEME_ID,
+        themeName: dark.name,
+        accent,
+        accentHex: opaqueColorToHex(accent),
+        originalAccent: null,
+        originalAccentHex: null,
+        sourceName: null,
+        canReset: false,
+        accentLocked: false,
+      };
+    }
     const library = deps.getLibrary();
     const active = activeThemeInfo(deps.service, library.settings.themeId, deps.log);
-    const savedSnippetCss = await activeSnippetCss(active.id);
+    const cssOff = isCssSkipped();
+    const savedSnippetCss = cssOff ? null : await activeSnippetCss(active.id);
     const snippetCss = previewCss === undefined ? savedSnippetCss : previewCss;
-    const effective = effectiveThemeTokens(active.tokens, active.themeCss, snippetCss ?? undefined);
+    const effective = effectiveThemeTokens(
+      active.tokens,
+      cssOff ? undefined : active.themeCss,
+      snippetCss ?? undefined,
+    );
     const accent = canonicalAccent(effective['--accent']);
     const source = active.accentFrom ?? null;
     const originalAccent = source ? canonicalAccent(source.accent) : null;
     const sourceInfo = source ? resolveThemeInfo(deps.service, source.themeId) : null;
-    const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
+    const lock = cssOff ? null : resolveAccentLock(active.themeCss, snippetCss ?? undefined);
     const accentLocked = lock !== null;
     const builtIn = active.source === 'built-in';
     // A built-in's own designed colours never warn; user CSS overrides that
@@ -192,7 +243,12 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     };
   };
 
-  ipcMain.handle('themes:list', (): ThemeSummary[] => manager.listThemes());
+  ipcMain.handle('themes:list', (): ThemeSummary[] =>
+    listThemeSummaries(deps.service, {
+      safeMode: isSafeMode(),
+      disableThemeCss: isCssSkipped(),
+    }),
+  );
   ipcMain.handle('themes:getActive', (): ThemePayload => currentPayload());
   ipcMain.handle('themes:getAccent', (_event, previewCss?: unknown): Promise<ThemeAccentInfo> => {
     const preview =
@@ -206,6 +262,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   });
 
   ipcMain.handle('themes:import', async (): Promise<ThemeImportResult | null> => {
+    assertThemeWritable();
     const win = deps.getWin();
     if (!win) throw new Error('Theme management is not available right now.');
     const picked = await dialog.showOpenDialog(win, {
@@ -219,6 +276,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   });
 
   ipcMain.handle('themes:export', async (_event, requested: unknown): Promise<ThemeExportResult | null> => {
+    assertThemeWritable();
     const win = deps.getWin();
     if (!win) throw new Error('Theme management is not available right now.');
     const theme = resolveThemeInfo(deps.service, requested);
@@ -233,48 +291,78 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     return manager.exportTheme(theme.id, picked.filePath);
   });
 
-  ipcMain.handle('themes:delete', (_event, requested: unknown): Promise<ThemeDeleteResult> =>
-    manager.deleteTheme(requested),
-  );
+  ipcMain.handle('themes:delete', (_event, requested: unknown): Promise<ThemeDeleteResult> => {
+    assertThemeWritable();
+    return manager.deleteTheme(requested);
+  });
 
   ipcMain.handle(
     'themes:duplicate',
-    (_event, requested: unknown, name?: unknown): Promise<ThemeDuplicateResult> =>
-      manager.duplicateTheme(requested, name),
+    (_event, requested: unknown, name?: unknown): Promise<ThemeDuplicateResult> => {
+      assertThemeWritable();
+      return manager.duplicateTheme(requested, name);
+    },
   );
 
-  ipcMain.handle('themes:getEditor', async (_event, requested: unknown) =>
-    manager.getThemeEditor(requested),
-  );
-  ipcMain.handle('themes:saveEditor', (_event, requested: unknown) =>
-    manager.saveThemeEditor(requested),
-  );
+  ipcMain.handle('themes:getEditor', async (_event, requested: unknown) => {
+    assertThemeWritable();
+    return manager.getThemeEditor(requested);
+  });
+  ipcMain.handle('themes:saveEditor', (_event, requested: unknown) => {
+    assertThemeWritable();
+    return manager.saveThemeEditor(requested);
+  });
 
   ipcMain.handle('themes:cssList', (_event, themeId: unknown): Promise<ThemeCssList> =>
-    themeQueue(() => cssStore.list(themeId)),
+    themeQueue(() => {
+      if (isCssSkipped()) {
+        return {
+          themeId: typeof themeId === 'string' ? themeId : '',
+          snippets: [],
+          activeFile: null,
+        };
+      }
+      return cssStore.list(themeId);
+    }),
   );
   ipcMain.handle(
     'themes:cssLoad',
     (_event, themeId: unknown, file: unknown): Promise<ThemeCssSnippet> =>
-      themeQueue(() => cssStore.load(themeId, file)),
+      themeQueue(() => {
+        assertCssWritable();
+        return cssStore.load(themeId, file);
+      }),
   );
   ipcMain.handle('themes:cssSave', (_event, request: unknown): Promise<ThemeCssSnippet> =>
-    themeQueue(() => cssStore.save(request as ThemeCssSaveRequest)),
+    themeQueue(() => {
+      assertCssWritable();
+      return cssStore.save(request as ThemeCssSaveRequest);
+    }),
   );
   ipcMain.handle('themes:cssRename', (_event, request: unknown): Promise<ThemeCssSnippet> =>
-    themeQueue(() => cssStore.rename(request as ThemeCssRenameRequest)),
+    themeQueue(() => {
+      assertCssWritable();
+      return cssStore.rename(request as ThemeCssRenameRequest);
+    }),
   );
   ipcMain.handle('themes:cssSetEnabled', (_event, request: unknown): Promise<ThemeCssSnippet> =>
-    themeQueue(() => cssStore.setEnabled(request as ThemeCssEnabledRequest)),
+    themeQueue(() => {
+      assertCssWritable();
+      return cssStore.setEnabled(request as ThemeCssEnabledRequest);
+    }),
   );
   ipcMain.handle(
     'themes:cssDelete',
     (_event, request: unknown): Promise<ThemeCssDeleteResult> =>
-      themeQueue(() => cssStore.remove(request as ThemeCssDeleteRequest)),
+      themeQueue(() => {
+        assertCssWritable();
+        return cssStore.remove(request as ThemeCssDeleteRequest);
+      }),
   );
 
   ipcMain.handle('themes:setActive', (_event, requested: unknown): Promise<ThemePayload> =>
     themeQueue(async () => {
+      assertThemeWritable();
       const library = deps.getLibrary();
       const next = activeThemeInfo(deps.service, requested, deps.log);
       const previous = library.settings.themeId;
@@ -295,6 +383,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
 
   ipcMain.handle('themes:setAccent', (_event, requested: unknown): Promise<ThemePayload> =>
     themeQueue(async () => {
+      assertThemeWritable();
       const service = deps.service;
       if (!service) throw new Error('The theme service is not available.');
       // Validate the colour before creating or touching a theme file.
@@ -365,6 +454,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
 
   ipcMain.handle('themes:resetAccent', (): Promise<ThemePayload> =>
     themeQueue(async () => {
+      assertThemeWritable();
       const service = deps.service;
       if (!service) throw new Error('The theme service is not available.');
       const library = deps.getLibrary();

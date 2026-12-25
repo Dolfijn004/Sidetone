@@ -2467,6 +2467,34 @@ select:focus {
   box-shadow: 0 10px 30px color-mix(in srgb, var(--shadow-tint) 45%, transparent);
 }
 
+.safeModeBanner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: min(760px, calc(100vw - 32px));
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--surface) 92%, var(--warn));
+  color: var(--warn-text);
+  font-size: 12px;
+  line-height: 1.45;
+  box-shadow: 0 10px 30px color-mix(in srgb, var(--shadow-tint) 45%, transparent);
+}
+
+.safeModeBanner[hidden] {
+  display: none;
+}
+
+.safeModeBanner .btn {
+  flex: none;
+}
+
 .warn {
   padding: 10px 12px;
   border: 1px solid color-mix(in srgb, var(--warn) 30%, transparent);

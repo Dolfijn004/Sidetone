@@ -14,6 +14,8 @@ export type SettingsReporter = (message: string) => void;
 export type NormalizeSettingsOptions = {
   /** Main passes the theme service, so a present custom theme keeps its user id. */
   isThemeAvailable?: (themeId: string) => boolean;
+  /** Safe mode keeps the saved theme id exactly as read, so it never rewrites the file. */
+  preserveThemeId?: boolean;
 };
 
 function normalizeThemeId(
@@ -22,6 +24,7 @@ function normalizeThemeId(
   options: NormalizeSettingsOptions,
 ): string {
   if (value === undefined) return DEFAULT_THEME_ID;
+  if (options.preserveThemeId && typeof value === 'string') return value;
   const builtin = resolveThemeId(value);
   if (builtin) return builtin;
   if (typeof value === 'string' && isUserThemeId(value) && options.isThemeAvailable?.(value) === true) {
