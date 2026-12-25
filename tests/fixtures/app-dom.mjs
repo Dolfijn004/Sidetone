@@ -396,8 +396,31 @@ export function installAppDom({ api = {} } = {}) {
   };
   const fullApi = { ...baseApi, ...api };
 
+  const storage = new Map();
+  const localStorageMock = {
+    getItem(key) {
+      return storage.has(String(key)) ? storage.get(String(key)) : null;
+    },
+    setItem(key, value) {
+      storage.set(String(key), String(value));
+    },
+    removeItem(key) {
+      storage.delete(String(key));
+    },
+    clear() {
+      storage.clear();
+    },
+    key(index) {
+      return [...storage.keys()][index] ?? null;
+    },
+    get length() {
+      return storage.size;
+    },
+  };
+
   const windowMock = {
     api: fullApi,
+    localStorage: localStorageMock,
     innerWidth: 1200,
     innerHeight: 800,
     addEventListener(type, handler) {
@@ -442,6 +465,7 @@ export function installAppDom({ api = {} } = {}) {
     api: fullApi,
     body,
     elements,
+    localStorage: localStorageMock,
     get: (id) => documentMock.getElementById(id),
   };
 }

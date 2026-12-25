@@ -251,6 +251,7 @@ function reset() {
     settings: { ...core.state.lib.settings, themeId: 'dark' },
   };
   dom.get('themePanelChoices').replaceChildren();
+  dom.localStorage.clear();
   core.toastsEl.replaceChildren();
   dom.document.documentElement.dataset.theme = '';
   dom.get('sidetone-theme-tokens').textContent = '';

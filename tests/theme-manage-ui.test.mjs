@@ -143,6 +143,7 @@ function reset({ themes = [...BUILTINS, ...CUSTOMS], active = 'dark', selected =
     settings: { ...core.state.lib.settings, themeId: selected },
   };
   dom.get('themePanelChoices').replaceChildren();
+  dom.localStorage.clear();
   core.toastsEl.replaceChildren();
   dom.document.documentElement.dataset.theme = '';
   dom.get('sidetone-theme-tokens').textContent = '';

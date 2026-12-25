@@ -193,6 +193,7 @@ function reset({ selected = 'dark' } = {}) {
   dom.document.documentElement.dataset.theme = '';
   dom.get('sidetone-theme-tokens').textContent = '';
   dom.get('themePanelChoices').replaceChildren();
+  dom.localStorage.clear();
   core.toastsEl.replaceChildren();
   dom.get('themeAccent').value = '';
   dom.get('themeAccent').disabled = false;

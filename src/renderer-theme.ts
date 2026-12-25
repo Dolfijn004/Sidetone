@@ -58,6 +58,56 @@ let accentUiWired = false;
 let accentBusy = false;
 let cardBusy = false;
 
+type ThemeGroupId = 'user' | 'builtin';
+const THEME_GROUPS: readonly { id: ThemeGroupId; label: string }[] = [
+  { id: 'user', label: 'Your themes' },
+  { id: 'builtin', label: 'Built-in' },
+];
+const THEME_GROUP_STORAGE_KEY = 'sidetone.themeGroups.v1';
+const DEFAULT_THEME_GROUP_OPEN: Record<ThemeGroupId, boolean> = { user: true, builtin: true };
+let themeGroupOpen: Record<ThemeGroupId, boolean> = { ...DEFAULT_THEME_GROUP_OPEN };
+let searchCollapsedGroups = new Set<ThemeGroupId>();
+
+function themeGroupFor(theme: ThemeSummary): ThemeGroupId {
+  return theme.source === 'user' ? 'user' : 'builtin';
+}
+
+function readStoredThemeGroups(): Record<ThemeGroupId, boolean> | null {
+  try {
+    const storage = typeof window !== 'undefined' ? window.localStorage : undefined;
+    if (!storage) return null;
+    const raw = storage.getItem(THEME_GROUP_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const value = parsed as { user?: unknown; builtin?: unknown };
+    return {
+      user: typeof value.user === 'boolean' ? value.user : true,
+      builtin: typeof value.builtin === 'boolean' ? value.builtin : true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function loadThemeGroupOpen(): void {
+  themeGroupOpen = readStoredThemeGroups() ?? { ...DEFAULT_THEME_GROUP_OPEN };
+  searchCollapsedGroups = new Set();
+}
+
+function saveThemeGroupOpen(): void {
+  try {
+    const storage = typeof window !== 'undefined' ? window.localStorage : undefined;
+    if (!storage) return;
+    storage.setItem(
+      THEME_GROUP_STORAGE_KEY,
+      JSON.stringify({ user: themeGroupOpen.user, builtin: themeGroupOpen.builtin }),
+    );
+  } catch {
+    /* keeping the current fold state in memory is enough when storage is unavailable */
+  }
+}
+
 function builtinSummaries(): ThemeSummary[] {
   return THEMES.map((theme) => themeSummaryFor({ ...theme, source: 'built-in' }));
 }
@@ -190,9 +240,28 @@ function themeCardHost(): HTMLElement | null {
   return $<HTMLElement>(THEME_CARD_HOST_ID);
 }
 
+function themeControlIsVisible(el: HTMLElement | null): boolean {
+  if (!el || el.isConnected === false) return false;
+  let node: HTMLElement | null = el;
+  while (node) {
+    if (node.hidden === true) return false;
+    node = (node.parentElement ?? node.parentNode ?? null) as HTMLElement | null;
+  }
+  return true;
+}
+
 function focusThemeChoice(id: string): void {
-  const button = themeCardHost()?.querySelector<HTMLButtonElement>(`.themeChoice[data-theme-id="${id}"]`);
-  button?.focus();
+  const button = themeCardHost()?.querySelector<HTMLButtonElement>(`.themeChoice[data-theme-id="${id}"]`) ?? null;
+  if (button && themeControlIsVisible(button)) {
+    button.focus();
+    return;
+  }
+  const toggle = button?.closest('.themeGroup')?.querySelector<HTMLButtonElement>('.themeGroupToggle') ?? null;
+  if (toggle && themeControlIsVisible(toggle)) {
+    toggle.focus();
+    return;
+  }
+  $<HTMLButtonElement>('themeTabThemes')?.focus();
 }
 
 /** Keep the selected card inside the scrollable theme list. */
@@ -288,6 +357,7 @@ function wireThemePage(): void {
   const search = $<HTMLInputElement>('themeSearch');
   search?.addEventListener('input', () => {
     searchQuery = search.value;
+    searchCollapsedGroups = new Set();
     drawThemeChoices();
   });
   search?.addEventListener('keydown', (event) => {
@@ -296,6 +366,7 @@ function wireThemePage(): void {
       event.stopPropagation?.();
       search.value = '';
       searchQuery = '';
+      searchCollapsedGroups = new Set();
       drawThemeChoices();
     }
   });
@@ -605,7 +676,7 @@ function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
       class: active ? 'themeChoice active' : 'themeChoice',
       role: 'radio',
       'aria-checked': String(active),
-      tabindex: active ? '0' : '-1',
+      tabindex: '-1',
       'data-theme-id': theme.id,
       title: theme.description || theme.name,
       onclick: () => void chooseTheme(theme.id),
@@ -621,11 +692,140 @@ function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
   );
 }
 
+function themeGroupThemes(id: ThemeGroupId): ThemeSummary[] {
+  return themeSummaries.filter((theme) => themeGroupFor(theme) === id);
+}
+
+function searchIsActive(): boolean {
+  return searchQuery.trim().length > 0;
+}
+
+function groupIsOpen(id: ThemeGroupId, hasMatches: boolean): boolean {
+  if (searchIsActive()) return hasMatches && !searchCollapsedGroups.has(id);
+  return themeGroupOpen[id];
+}
+
+/** Sync fold state and search visibility for both groups without rebuilding cards. */
+function syncThemeGroupTabStops(host: HTMLElement): void {
+  for (const card of host.querySelectorAll<HTMLButtonElement>('.themeChoice')) {
+    card.setAttribute('tabindex', '-1');
+  }
+  for (const section of host.querySelectorAll<HTMLElement>('.themeGroup')) {
+    if (section.hidden === true) continue;
+    const body = section.querySelector<HTMLElement>('.themeGroupBody');
+    if (!body || body.hidden === true) continue;
+    const cards = [...section.querySelectorAll<HTMLButtonElement>('.themeChoice')];
+    const tabStop = cards.find((card) => card.classList.contains('active')) ?? cards[0];
+    tabStop?.setAttribute('tabindex', '0');
+  }
+}
+
+/** Sync fold state and search visibility for both groups without rebuilding cards. */
+function syncThemeGroups(host: HTMLElement): void {
+  const queryActive = searchIsActive();
+  const visible = visibleThemes();
+  for (const section of host.querySelectorAll<HTMLElement>('.themeGroup')) {
+    const raw = section.getAttribute('data-group-id');
+    if (raw !== 'user' && raw !== 'builtin') continue;
+    const id = raw as ThemeGroupId;
+    const all = themeGroupThemes(id);
+    const hasMatches = visible.some((theme) => themeGroupFor(theme) === id);
+    section.hidden = queryActive && !hasMatches;
+    const open = groupIsOpen(id, hasMatches);
+    const toggle = section.querySelector<HTMLButtonElement>('.themeGroupToggle');
+    const body = section.querySelector<HTMLElement>('.themeGroupBody');
+    const chevron = section.querySelector<HTMLElement>('.themeGroupChevron');
+    if (body) body.hidden = !open;
+    if (toggle) toggle.setAttribute('aria-expanded', String(open));
+    if (chevron) chevron.textContent = open ? '▾' : '▸';
+    const empty = section.querySelector<HTMLElement>('.themeGroupEmpty');
+    if (empty) empty.hidden = queryActive || all.length > 0;
+  }
+  syncThemeGroupTabStops(host);
+}
+
+function buildThemeGroup(
+  host: HTMLElement,
+  id: ThemeGroupId,
+  label: string,
+  all: ThemeSummary[],
+  matches: ThemeSummary[],
+  current: string,
+): HTMLElement {
+  const labelId = `themeGroup-${id}-label`;
+  const bodyId = `themeGroup-${id}-body`;
+  const toggle = h(
+    'button',
+    {
+      type: 'button',
+      id: `themeGroup-${id}-toggle`,
+      class: 'themeGroupToggle',
+      'aria-expanded': 'true',
+      'aria-controls': bodyId,
+    },
+    h('span', { class: 'themeGroupChevron', 'aria-hidden': 'true', text: '▾' }),
+    h('span', { class: 'themeGroupLabel', id: labelId, text: label }),
+    h('span', { class: 'themeGroupCount', text: String(all.length) }),
+  );
+  const toggleGroup = (): void => {
+    if (searchIsActive()) {
+      if (!visibleThemes().some((theme) => themeGroupFor(theme) === id)) return;
+      if (searchCollapsedGroups.has(id)) searchCollapsedGroups.delete(id);
+      else searchCollapsedGroups.add(id);
+    } else {
+      themeGroupOpen[id] = !themeGroupOpen[id];
+      saveThemeGroupOpen();
+    }
+    syncThemeGroups(host);
+  };
+  toggle.addEventListener('click', toggleGroup);
+  toggle.addEventListener('keydown', (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key === 'Enter' || key === ' ' || key === 'Spacebar') {
+      event.preventDefault();
+      toggleGroup();
+    }
+  });
+  const children: HTMLElement[] = [];
+  if (id === 'user' && all.length === 0) {
+    children.push(
+      h('p', {
+        class: 'hint themeGroupEmpty',
+        text: 'No custom themes yet. Use Import or New theme above to add one.',
+      }),
+    );
+  }
+  children.push(
+    h('div', { class: 'themeGroupGrid' }, ...matches.map((theme) => drawThemeCard(theme, current))),
+  );
+  return h(
+    'section',
+    { class: 'themeGroup', 'data-group-id': id },
+    h('h3', { class: 'themeGroupHeading' }, toggle),
+    h(
+      'div',
+      {
+        class: 'themeGroupBody',
+        id: bodyId,
+        role: 'radiogroup',
+        'aria-labelledby': labelId,
+      },
+      ...children,
+    ),
+  );
+}
+
 function drawThemeCards(host: HTMLElement, current: string): void {
   host.onkeydown = (event: KeyboardEvent) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || typeof target.closest !== 'function' || !target.closest('.themeChoice')) return;
     const keys = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
     if (!keys.includes(event.key)) return;
-    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.themeChoice')];
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.themeChoice')].filter((button) => {
+      const group = button.closest('.themeGroup') as HTMLElement | null;
+      const body = button.closest('.themeGroupBody') as HTMLElement | null;
+      return group?.hidden !== true && body?.hidden !== true;
+    });
     if (!buttons.length) return;
     const at = Math.max(0, buttons.indexOf(document.activeElement as HTMLButtonElement));
     let next = at;
@@ -648,7 +848,19 @@ function drawThemeCards(host: HTMLElement, current: string): void {
     }
   }
   host.hidden = visible.length === 0;
-  host.replaceChildren(...visible.map((theme) => drawThemeCard(theme, current)));
+  host.replaceChildren(
+    ...THEME_GROUPS.map((group) =>
+      buildThemeGroup(
+        host,
+        group.id,
+        group.label,
+        themeGroupThemes(group.id),
+        visible.filter((theme) => themeGroupFor(theme) === group.id),
+        current,
+      ),
+    ),
+  );
+  syncThemeGroups(host);
   updateThemeCount(visible.length);
 }
 
@@ -665,6 +877,7 @@ function drawThemeChoices(): void {
 
 /** Boot, Settings changes and profile restores all refresh the active theme. */
 export async function initThemeUi(reload = true): Promise<void> {
+  loadThemeGroupOpen();
   wireAccentUi();
   wireThemePage();
   setThemeTab(activeThemeTab);

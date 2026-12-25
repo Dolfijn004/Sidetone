@@ -138,6 +138,7 @@ async function reset({ active = 'dark', seed } = {}) {
     settings: { ...core.state.lib.settings, themeId: active },
   };
   dom.get('themePanelChoices').replaceChildren();
+  dom.localStorage.clear();
   core.toastsEl.replaceChildren();
   dom.get('themeCssStatus').textContent = '';
   dom.get('themeCssStatus').classList.remove('bad');

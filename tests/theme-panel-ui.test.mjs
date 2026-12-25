@@ -226,6 +226,7 @@ function reset() {
     settings: { ...core.state.lib.settings, themeId: 'dark' },
   };
   dom.get('themePanelChoices').replaceChildren();
+  dom.localStorage.clear();
   core.toastsEl.replaceChildren();
   dom.get('themeManageStatus').textContent = '';
   dom.get('themeDeleteWarning').hidden = true;
@@ -311,7 +312,7 @@ test('Settings holds no theme controls and the Themes page has the two tabs from
   assert.match(panelHtml, /id="themeTabThemes" role="tab"[^>]*aria-selected="true"/);
   assert.match(panelHtml, /id="themeTabCss" role="tab"[^>]*aria-selected="false"/);
   assert.match(panelHtml, /id="themeInstalledCount"/);
-  assert.match(panelHtml, /id="themePanelChoices" class="themePanelChoices" role="radiogroup"/);
+  assert.match(panelHtml, /id="themePanelChoices" class="themePanelChoices" role="group"/);
   assert.match(panelHtml, /id="themeSelectedText"/);
   assert.match(panelHtml, /id="themePanelAccent"/);
   assert.match(panelHtml, /id="btnThemeEdit"[^>]*>Edit theme<\/button>/);
@@ -383,7 +384,7 @@ test('the fixed top tabs switch between Themes and Custom CSS and the search fil
   search.value = '';
   search.dispatch('input');
   assert.equal(dom.get('themePanelChoices').hidden, false);
-  assert.equal(dom.get('themePanelChoices').children.length, BUILTINS.length + CUSTOMS.length);
+  assert.equal(dom.get('themePanelChoices').querySelectorAll('.themeChoice').length, BUILTINS.length + CUSTOMS.length);
 
   dom.get('themeTabCss').click();
   assert.equal(themeUi.activeThemePageTab(), 'css');
@@ -435,7 +436,7 @@ test('the Themes tab keeps one card list and syncs the selection footer', async 
 
   const panelHost = host('themePanelChoices');
   cardIn('themePanelChoices', 'light').focus();
-  panelHost.onkeydown({ key: 'ArrowRight', preventDefault() {} });
+  panelHost.onkeydown({ key: 'ArrowRight', target: cardIn('themePanelChoices', 'light'), preventDefault() {} });
   await waitFor(
     () => core.state.lib.settings.themeId === 'midnight' && cardIn('themePanelChoices', 'midnight')?.getAttribute('aria-checked') === 'true',
     'arrow key selects Midnight',
@@ -559,6 +560,43 @@ test('Duplicate copies the selected theme and New theme creates one and opens th
   dom.get('btnThemeEditorCancel').click();
   await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closed');
   assert.ok(cardIn('themePanelChoices', 'user-new-theme'), 'the new theme stays in the grid');
+});
+
+test('Duplicate and Delete keep keyboard focus usable when the selected theme sits in a folded group', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  dom.get('navThemes').click();
+  cardIn('themePanelChoices', 'user-sunset').click();
+  await waitFor(() => core.state.lib.settings.themeId === 'user-sunset', 'Sunset selected');
+
+  const groupPart = (id, selector) =>
+    dom.get('themePanelChoices').querySelector(`.themeGroup[data-group-id="${id}"] ${selector}`);
+  const userToggle = groupPart('user', '.themeGroupToggle');
+  const builtinToggle = groupPart('builtin', '.themeGroupToggle');
+  userToggle.click();
+  assert.equal(groupPart('user', '.themeGroupBody').hidden, true);
+
+  dom.get('btnThemeDuplicate').click();
+  await waitFor(() => /Theme "Sunset copy" created\./.test(dom.get('themeManageStatus').textContent), 'duplicate status');
+  assert.equal(core.state.lib.settings.themeId, 'user-sunset-copy');
+  assert.equal(
+    dom.document.activeElement,
+    groupPart('user', '.themeGroupToggle'),
+    'duplicate focus falls back to the folded group header',
+  );
+
+  groupPart('builtin', '.themeGroupToggle').click();
+  assert.equal(groupPart('builtin', '.themeGroupBody').hidden, true);
+  dom.get('btnThemeDelete').click();
+  assert.equal(dom.get('themeDeleteDialog').open, true);
+  dom.get('btnThemeDeleteConfirm').click();
+  await waitFor(() => /Theme "Sunset copy" deleted\. Switched back to Dark\./.test(dom.get('themeManageStatus').textContent), 'delete status');
+  assert.equal(core.state.lib.settings.themeId, 'dark');
+  assert.equal(
+    dom.document.activeElement,
+    groupPart('builtin', '.themeGroupToggle'),
+    'delete focus falls back to the folded built-in header',
+  );
 });
 
 test('Escape in the theme editor goes back to the Themes page and never stops all sounds', async () => {

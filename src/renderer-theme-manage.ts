@@ -42,7 +42,7 @@ let pendingDelete: ThemeSummary | null = null;
 let panelReturnView: ViewName = 'sounds';
 let panelReturnFocus: HTMLElement | null = null;
 
-function focusTargetUsable(target: HTMLElement | null): target is HTMLElement {
+function focusTargetUsable(target: HTMLElement | null): boolean {
   if (!target) return false;
   if (target.isConnected === false) return false;
   let node: HTMLElement | null = target;
@@ -58,7 +58,17 @@ function activeThemeCard(): HTMLButtonElement | null {
 }
 
 function focusActiveThemeCard(): void {
-  (activeThemeCard() ?? $<HTMLElement>('themeTabThemes'))?.focus();
+  const active = activeThemeCard();
+  if (active && focusTargetUsable(active)) {
+    active.focus();
+    return;
+  }
+  const toggle = active?.closest('.themeGroup')?.querySelector<HTMLButtonElement>('.themeGroupToggle') ?? null;
+  if (toggle && focusTargetUsable(toggle)) {
+    toggle.focus();
+    return;
+  }
+  $<HTMLButtonElement>('themeTabThemes')?.focus();
 }
 
 /** Open the Themes panel from the sidebar or the Appearance theme row. */
@@ -74,8 +84,7 @@ export function openThemesPanel(opener?: HTMLElement | null): void {
     nav?.focus();
     return;
   }
-  const activeCard = activeThemeCard();
-  (activeCard ?? $<HTMLElement>('themeTabThemes'))?.focus();
+  focusActiveThemeCard();
 }
 
 /** Close the Themes panel with Escape or its close button; false when a theme dialog is open. */

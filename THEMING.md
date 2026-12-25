@@ -535,14 +535,23 @@ The page header on the Themes tab holds search (`themeSearch` with the shared
 on the right. Clicking a tab or pressing Enter/Space switches tabs; Left/Right
 and Home/End move between them.
 
-- **Themes tab (`themePanelThemes`):** `themePanelChoices` is the only card
-  list, drawn as a five-column grid (`themeChoiceGrid`) with explicit
-  `minmax(0, 1fr)` rows so the twelve built-ins and custom themes fit one
-  screen without scrolling at normal sizes; extra rows scroll inside the grid.
-  Each card has a preview (`themeChoicePreview` with `themePreviewSide`,
+- **Themes tab (`themePanelThemes`):** `themePanelChoices` holds two
+  collapsible groups in order: `Your themes` for every `user-...` theme
+  (imported, created, duplicated or accent copies) and `Built-in` for the
+  twelve built-ins. Each group has a header button (`themeGroupToggle`) with
+  the group name (`themeGroupLabel`), its theme count (`themeGroupCount`) and
+  a chevron; `aria-expanded` shows the state and Enter/Space or a click folds
+  the group. Both groups start open. The fold state is app-wide UI state in
+  `localStorage` under `sidetone.themeGroups.v1` (not theme data or a profile
+  setting), so it survives a restart. Search works over both groups: matching
+  folded groups open while a query is active, groups without matches hide,
+  and clearing the query restores the saved fold state. An empty `Your themes`
+  group shows `No custom themes yet. Use Import or New theme above to add
+  one.` with the existing header buttons nearby. Each card (`themeGroupGrid`
+  five-column grid) has a preview (`themeChoicePreview` with `themePreviewSide`,
   `themePreviewMain`, `themePreviewBar`, `themePreviewDot`) and a second line
-  `Built-in` or `Custom`. Search filters cards by name and kind. The selected
-  card is highlighted with `aria-pressed` and `.active`.
+  `Built-in` or `Custom`. The selected card is highlighted with `aria-pressed`
+  and `.active`, and the footer keeps its name even when its group is folded.
 - **Selected footer:** `themeSelectedText` reads `<Name> is selected. Open it to
   edit its colours, export it or delete it.` The accent card (`themePanelAccent`
   with `themeAccent`, `themeAccentValue`, `btnThemeAccentReset`,
@@ -563,9 +572,10 @@ and Home/End move between them.
   in `src/renderer.ts` returns early in the `themes` view so it never calls
   `stopAll` by accident.
 - **Focus and keyboard:** Enter or Space on `navThemes` opens the page; Tab
-  reaches the search field, Import, New theme, the tabs, the cards, the accent
-  picker and the footer actions. Arrow keys, Home and End move through the cards
-  and keep focus inside the list after the redraw. Cancel, Escape and Save in
+  reaches the search field, Import, New theme, the tabs, the group headers, the
+  visible cards, the accent picker and the footer actions. Arrow keys, Home and
+  End move through visible cards and skip folded groups, keeping focus inside
+  the list after the redraw. Cancel, Escape and Save in
   the editor return focus to the selected card; after delete focus returns to
   the new active card; import, export and duplicate restore focus to their
   button after the action finishes.
@@ -580,18 +590,25 @@ and Home/End move between them.
   line and the Ctrl+S / Tab hints. The hidden legacy select
   (`themeCssSnippet`) stays for the existing logic and tests.
 - **Layout and small windows:** at 980 px and narrower the page header wraps
-  with the search and buttons still on one row, the sidebar shrinks and the
-  grid keeps five columns. The Themes tab body scrolls only when the cards
-  exceed the available height; the Custom CSS tab fills the height with the
-  editor card and its textarea. All controls work in the Light theme.
+  with the search and buttons still on one row, the sidebar shrinks and each
+  group grid keeps five columns. All 15 cards (three custom plus twelve
+  built-in) with both groups open fit without scrolling at 1440x900 and at the
+  minimum window 940x620; a compact `max-height: 760px` rule shrinks the group
+  headers and card rows so the headers cost no extra scroll row. Extra cards
+  scroll inside `themePanelChoices`. The Custom CSS tab fills the height with
+  the editor card and its textarea. All controls work in the Light theme.
 
 `tests/theme-panel-ui.test.mjs` covers the page markup, the two tabs and tab
 keys, the absence of theme controls in Settings, search, the selected footer,
 keyboard open/Escape/focus return, Escape with open editor/delete dialogs,
 import/export/delete, Duplicate and New theme, editor focus and focus after
-delete. `tests/theme-ui.test.mjs`, `tests/theme-accent-ui.test.mjs`,
-`tests/theme-css-ui.test.mjs`, `tests/theme-editor-ui.test.mjs` and
-`tests/theme-manage-ui.test.mjs` use `themePanelChoices` as the card host.
+delete. `tests/theme-ui.test.mjs` also covers the group counts, fold on click
+and Enter/Space, remembered fold state read from storage on a fresh boot,
+search opening folded groups and restoring the saved state, the empty
+`Your themes` line and a selected card in a folded group. The other theme UI
+tests, `tests/theme-accent-ui.test.mjs`, `tests/theme-css-ui.test.mjs`,
+`tests/theme-editor-ui.test.mjs` and `tests/theme-manage-ui.test.mjs` use
+`themePanelChoices` as the card host.
 
 ## Importing, exporting and deleting themes
 
