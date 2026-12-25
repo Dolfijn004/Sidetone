@@ -331,32 +331,23 @@ test('a failed delete shows an English error and leaves the card in place', asyn
   assert.equal(dom.get('btnThemeDelete').disabled, false, 'the button is usable again after an error');
 });
 
-function setTarget(id) {
-  const select = dom.get('themeManageTarget');
-  select.value = id;
-  select.dispatch('change');
-  return select;
-}
-
-test('the target picker exports an inactive theme without changing the active one', async () => {
+test('export follows the selected theme card', async () => {
   reset({ active: 'user-sunset', selected: 'user-sunset' });
-  nextExport = { path: 'C:\exports\Dark.sbtheme', id: 'dark', name: 'Dark' };
+  nextExport = { path: 'C:\\exports\\Sunset.sbtheme', id: 'user-sunset', name: 'Sunset' };
   await themeUi.initThemeUi();
-  const select = setTarget('dark');
-  assert.equal(select.value, 'dark');
-  assert.match(dom.get('btnThemeExport').title, /Export "Dark"/);
+  assert.match(dom.get('btnThemeExport').title, /Export "Sunset"/);
   assert.equal(dom.get('btnThemeExport').disabled, false);
-  assert.equal(dom.get('btnThemeDelete').disabled, true, 'Dark cannot be deleted');
+  assert.equal(dom.get('btnThemeDelete').disabled, false, 'Sunset is a custom theme');
 
   dom.get('btnThemeExport').click();
-  await waitFor(() => /Theme "Dark" exported to C:\exports\Dark\.sbtheme\./.test(core.toastsEl.textContent));
-  assert.deepEqual(calls.export, ['dark']);
-  assert.equal(core.state.lib.settings.themeId, 'user-sunset', 'exporting does not switch the active theme');
+  await waitFor(() => /Theme "Sunset" exported to C:\\exports\\Sunset\.sbtheme\./.test(core.toastsEl.textContent));
+  assert.deepEqual(calls.export, ['user-sunset']);
+  assert.equal(core.state.lib.settings.themeId, 'user-sunset', 'exporting keeps the selected theme active');
   assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset');
   assert.equal(card('user-sunset').classList.contains('active'), true);
 });
 
-test('deleting an inactive source through the target picker keeps the active accent copy', async () => {
+test('selecting a custom source and deleting it falls back to Dark while its copy stays', async () => {
   const copy = {
     id: 'user-sunset-custom',
     name: 'Sunset custom',
@@ -365,24 +356,25 @@ test('deleting an inactive source through the target picker keeps the active acc
     source: 'user',
     swatches: { '--bg': '#101418', '--surface': '#1b222a', '--accent': '#00a86b', '--ok': '#4fd1a5', '--text': '#eef2f7' },
   };
-  reset({ themes: [...BUILTINS, CUSTOMS[0], copy], active: 'user-sunset-custom' });
+  reset({ themes: [...BUILTINS, CUSTOMS[0], copy], active: 'user-sunset-custom', selected: 'user-sunset-custom' });
   await themeUi.initThemeUi();
-  setTarget('user-sunset');
   assert.equal(dom.get('btnThemeDelete').disabled, false);
+  assert.match(dom.get('btnThemeDelete').title, /Delete "Sunset custom"/);
+
+  card('user-sunset').click();
+  await waitFor(() => core.state.lib.settings.themeId === 'user-sunset', 'source selected');
   assert.match(dom.get('btnThemeDelete').title, /Delete "Sunset"/);
   dom.get('btnThemeDelete').click();
   assert.match(dom.get('themeDeleteText').textContent, /"Sunset"/);
-  assert.equal(dom.get('themeDeleteWarning').hidden, true, 'the source theme itself is not active');
+  assert.equal(dom.get('themeDeleteWarning').hidden, false, 'the source is now the active theme');
   assert.equal(dom.get('themeDeleteCssWarning').hidden, true, 'no CSS warning without snippets');
   dom.get('btnThemeDeleteConfirm').click();
-  await waitFor(() => /Theme "Sunset" deleted\./.test(dom.get('themeManageStatus').textContent));
-  assert.doesNotMatch(core.toastsEl.textContent, /Switched back to Dark/);
+  await waitFor(() => /Theme "Sunset" deleted\. Switched back to Dark\./.test(dom.get('themeManageStatus').textContent));
   assert.deepEqual(calls.delete, ['user-sunset']);
   assert.equal(card('user-sunset'), null);
-  assert.equal(card('user-sunset-custom').classList.contains('active'), true);
-  assert.equal(core.state.lib.settings.themeId, 'user-sunset-custom');
-  assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset-custom');
-  assert.equal(dom.get('themeManageTarget').value, 'user-sunset-custom', 'the target returns to the active copy');
+  assert.ok(card('user-sunset-custom'), 'the accent copy stays in the list');
+  assert.equal(core.state.lib.settings.themeId, 'dark');
+  assert.equal(dom.document.documentElement.dataset.theme, 'dark');
 });
 
 test('a management action locks theme card selection until it finishes', async () => {
@@ -395,7 +387,9 @@ test('a management action locks theme card selection until it finishes', async (
   nextImport = 'Ocean Breeze';
   dom.get('btnThemeImport').click();
   await waitFor(() => calls.import === 1);
-  assert.equal(dom.get('themeManageTarget').disabled, true);
+  assert.equal(dom.get('btnThemeImport').disabled, true);
+  assert.equal(dom.get('btnThemeExport').disabled, true, 'Export waits while importing');
+  assert.equal(dom.get('btnThemeDelete').disabled, true, 'Delete waits while importing');
   card('user-sunset').click();
   await new Promise((resolve) => setTimeout(resolve, 15));
   assert.deepEqual(calls.set, [], 'a card click is ignored while importing');

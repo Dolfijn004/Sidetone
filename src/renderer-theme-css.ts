@@ -6,7 +6,8 @@
  * theme token layer. Main validates and stores every snippet; this layer keeps
  * unsaved text safe with an explicit Save / Discard / Cancel prompt.
  */
-import { $, toast, viewHooks } from './renderer-core.js';
+import { $, h, toast, viewHooks } from './renderer-core.js';
+import { COLOR_TOKENS } from './shared/themes.js';
 import {
   normalizeThemeCssText,
   validateSnippetName,
@@ -56,6 +57,7 @@ let loadError = false;
 let statusMessage = '';
 let statusBad = false;
 let loadGeneration = 0;
+let listFocus: { file: string; kind: 'themeCssToggleInput' | 'themeCssSnippetPick' } | null = null;
 let pendingUnsaved: ((choice: UnsavedChoice) => void) | null = null;
 let pendingName: ((name: string | null) => void) | null = null;
 let pendingDelete: ((ok: boolean) => void) | null = null;
@@ -607,12 +609,92 @@ function snippetsSignature(): string {
     .join('\u0001');
 }
 
+function drawSnippetList(blocked: boolean): void {
+  const listEl = $<HTMLElement>('themeCssSnippetList');
+  if (!listEl) return;
+  const activeEl = (typeof document === 'undefined' ? null : document.activeElement) as HTMLElement | null;
+  const activeFile = activeEl && listEl.contains(activeEl) ? activeEl.getAttribute('data-file') : null;
+  const focus =
+    activeEl && activeFile
+      ? {
+          file: activeFile,
+          kind: activeEl.classList.contains('themeCssToggleInput')
+            ? ('themeCssToggleInput' as const)
+            : ('themeCssSnippetPick' as const),
+        }
+      : listFocus;
+  if (!snippets.length) {
+    listEl.replaceChildren(h('span', { class: 'hint themeCssSnippetsEmpty', text: 'No snippets yet.' }));
+    listFocus = null;
+    return;
+  }
+  const rows = snippets.map((snippet) => {
+    const isSelected = selected?.file === snippet.file;
+    const input = h('input', {
+      type: 'checkbox',
+      class: 'themeCssToggleInput',
+      'data-file': snippet.file,
+      'aria-label': `Turn ${snippet.name} ${snippet.enabled ? 'off' : 'on'}`,
+    }) as HTMLInputElement;
+    input.checked = snippet.enabled;
+    input.disabled = blocked;
+    input.addEventListener('change', () => {
+      listFocus = { file: snippet.file, kind: 'themeCssToggleInput' };
+      void setSnippetEnabled(snippet.file, input.checked);
+    });
+    const label = h(
+      'label',
+      {
+        class: 'themeCssToggle',
+        title: snippet.enabled ? `Turn "${snippet.name}" off` : `Turn "${snippet.name}" on`,
+      },
+      input,
+      h(
+        'span',
+        { class: 'themeCssToggleTrack', 'aria-hidden': 'true' },
+        h('span', { class: 'themeCssToggleThumb' }),
+      ),
+    );
+    const pick = h('button', {
+      type: 'button',
+      class: isSelected ? 'themeCssSnippetPick active' : 'themeCssSnippetPick',
+      'data-file': snippet.file,
+      ...(isSelected ? { 'aria-current': 'true' } : {}),
+      title: `Edit "${snippet.name}"`,
+      text: snippet.name,
+    });
+    pick.addEventListener('click', () => {
+      listFocus = { file: snippet.file, kind: 'themeCssSnippetPick' };
+      if (snippet.file !== selected?.file) void loadSnippetFromPicker(snippet.file);
+    });
+    return h(
+      'div',
+      {
+        class: isSelected ? 'themeCssSnippetItem active' : 'themeCssSnippetItem',
+        'data-file': snippet.file,
+      },
+      label,
+      pick,
+    );
+  });
+  listEl.replaceChildren(...rows);
+  if (focus && !blocked) {
+    const next = [...listEl.querySelectorAll(`.${focus.kind}`)].find(
+      (el) => el.getAttribute('data-file') === focus.file,
+    ) as HTMLElement | undefined;
+    if (next) {
+      next.focus?.();
+      if (listFocus && listFocus.file === focus.file) listFocus = null;
+    }
+  }
+}
+
 function drawControls(): void {
   const theme = activeTheme();
   const blocked = busy || isThemeManagementBusy() || isThemeEditorOpen() || !theme || !apiReady();
   const forEl = $<HTMLElement>('themeCssFor');
   if (forEl) {
-    forEl.textContent = theme ? `For ${theme.name}` : 'Choose a theme first.';
+    forEl.textContent = theme ? `Snippets for ${theme.name}` : 'Snippets';
   }
   const select = $<HTMLSelectElement>('themeCssSnippet');
   if (select) {
@@ -676,6 +758,20 @@ function drawControls(): void {
         ? 'Fix or delete the snippet that could not be loaded.'
         : 'Save this CSS as a new snippet with the name above';
   }
+  const newBtn = $<HTMLButtonElement>('btnThemeCssNew');
+  if (newBtn) {
+    newBtn.disabled = blocked || loadError;
+    newBtn.title =
+      blocked || loadError
+        ? 'Custom CSS is not available right now.'
+        : 'Start a new custom CSS snippet';
+  }
+  const tokensBtn = $<HTMLButtonElement>('btnThemeCssTokens');
+  if (tokensBtn) {
+    tokensBtn.disabled = false;
+    tokensBtn.title = `Show the ${COLOR_TOKENS.length} colour tokens you can use`;
+  }
+  drawSnippetList(blocked);
   const renameBtn = $<HTMLButtonElement>('btnThemeCssRename');
   if (renameBtn) {
     renameBtn.disabled = blocked || !selected;
@@ -923,26 +1019,14 @@ async function renameSnippet(): Promise<boolean> {
   }
 }
 
-async function toggleSelectedSnippet(): Promise<void> {
+async function setSnippetEnabled(file: string, nextEnabled: boolean): Promise<void> {
   const theme = activeTheme();
-  if (busy || loadError) {
+  if (!theme || busy || loadError) {
     drawControls();
     return;
   }
-  cancelPreview();
-  const box = $<HTMLInputElement>('themeCssEnabled');
-  const nextEnabled = box ? box.checked : !checkboxEnabled();
-  if (!theme) {
-    drawControls();
-    return;
-  }
-  if (!selected) {
-    draftEnabled = nextEnabled;
-    if (draftEnabled) applyPreviewNow();
-    else {
-      clearCustomCssLayer();
-      setStatus('', false);
-    }
+  const target = snippets.find((snippet) => snippet.file === file);
+  if (!target) {
     drawControls();
     return;
   }
@@ -951,7 +1035,34 @@ async function toggleSelectedSnippet(): Promise<void> {
     drawControls();
     return;
   }
-  const target = selected;
+  const isSelected = selected?.file === file;
+  cancelPreview();
+  if (!isSelected) {
+    busy = true;
+    drawControls();
+    try {
+      const raw = await window.api.setThemeCssEnabled({
+        themeId: theme.id,
+        file: target.file,
+        enabled: nextEnabled,
+      });
+      if (activeTheme()?.id !== theme.id) return;
+      const snippet = normalizeSnippet(raw, theme.id, target.file, target.name);
+      validateThemeCss(snippet.css);
+      snippets = snippets.map((entry) =>
+        entry.file === snippet.file ? summaryFromSnippet(snippet) : entry,
+      );
+      setStatus('', false);
+    } catch (err) {
+      if (activeTheme()?.id !== theme.id) return;
+      const message = `Could not turn custom CSS ${nextEnabled ? 'on' : 'off'}: ${errorText(err)}`;
+      showError(message);
+    } finally {
+      busy = false;
+      drawControls();
+    }
+    return;
+  }
   busy = true;
   drawControls();
   try {
@@ -992,6 +1103,70 @@ async function toggleSelectedSnippet(): Promise<void> {
     busy = false;
     drawControls();
   }
+}
+
+async function toggleSelectedSnippet(): Promise<void> {
+  if (busy || loadError) {
+    drawControls();
+    return;
+  }
+  cancelPreview();
+  const box = $<HTMLInputElement>('themeCssEnabled');
+  const nextEnabled = box ? box.checked : !checkboxEnabled();
+  if (!activeTheme()) {
+    drawControls();
+    return;
+  }
+  if (!selected) {
+    draftEnabled = nextEnabled;
+    if (draftEnabled) applyPreviewNow();
+    else {
+      clearCustomCssLayer();
+      setStatus('', false);
+    }
+    drawControls();
+    return;
+  }
+  await setSnippetEnabled(selected.file, nextEnabled);
+}
+
+async function newSnippet(): Promise<void> {
+  if (busy || loadError) {
+    drawControls();
+    return;
+  }
+  if (isDirty() && !(await ensureThemeCssReadyForLeave())) {
+    drawControls();
+    return;
+  }
+  if (busy) return;
+  cancelPreview();
+  selected = null;
+  baseCss = '';
+  draftEnabled = true;
+  loadError = false;
+  setEditorValue('');
+  setNameField('');
+  clearCustomCssLayer();
+  setStatus('', false);
+  drawControls();
+  textarea()?.focus();
+}
+
+function drawTokensList(): void {
+  const list = $<HTMLElement>('themeTokensList');
+  if (!list || list.children.length > 0) return;
+  list.replaceChildren(
+    ...COLOR_TOKENS.map((token) => h('code', { class: 'themeTokenItem', text: token })),
+  );
+}
+
+function openTokensDialog(): void {
+  drawTokensList();
+  const dialog = $<HTMLDialogElement>('themeTokensDialog');
+  if (!dialog) return;
+  if (!dialog.open) dialog.showModal();
+  $<HTMLButtonElement>('btnThemeTokensClose')?.focus();
 }
 
 /* ------------------------------------------------------------------ loading */
@@ -1332,6 +1507,12 @@ export function initThemeCss(nextHost: ThemeCssHost): void {
   $<HTMLButtonElement>('btnThemeCssUndo')?.addEventListener('click', () => undoChanges());
   $<HTMLButtonElement>('btnThemeCssExample')?.addEventListener('click', () => insertExample());
   $<HTMLButtonElement>('btnThemeCssSaveAs')?.addEventListener('click', () => void saveNewSnippet());
+  $<HTMLButtonElement>('btnThemeCssNew')?.addEventListener('click', () => void newSnippet());
+  $<HTMLButtonElement>('btnThemeCssTokens')?.addEventListener('click', () => openTokensDialog());
+  $<HTMLButtonElement>('btnThemeTokensClose')?.addEventListener('click', () => {
+    const dialog = $<HTMLDialogElement>('themeTokensDialog');
+    if (dialog?.open) dialog.close();
+  });
   $<HTMLButtonElement>('btnThemeCssRename')?.addEventListener('click', () => void renameSnippet());
   $<HTMLButtonElement>('btnThemeCssDelete')?.addEventListener('click', () => void deleteSelectedSnippet());
 

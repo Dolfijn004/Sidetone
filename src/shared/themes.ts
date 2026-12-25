@@ -287,6 +287,12 @@ export type ThemeImportResult = {
   base: 'dark' | 'light';
 };
 
+/** Result of duplicating a theme into a new custom copy. */
+export type ThemeDuplicateResult = ThemeImportResult & {
+  /** The new copy is the active theme after the duplicate. */
+  active: ThemePayload;
+};
+
 /** Result of exporting one theme to a .sbtheme file. */
 export type ThemeExportResult = {
   path: string;

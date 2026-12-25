@@ -250,7 +250,7 @@ test('choosing an accent applies it at once, creates and selects a copy, and kee
   assert.match(style, /--on-accent: #000000;/);
   assert.match(style, /--focus-ring: #/);
   assert.match(style, /--accent-soft: #/);
-  assert.equal(card('dark').querySelectorAll('.themeSwatch')[2].getAttribute('style'), 'background-color: #6f4bf0');
+  assert.equal(card('dark').querySelector('.themePreviewBar').getAttribute('style'), 'background-color: #6f4bf0');
   const copy = card('user-dark-custom');
   assert.ok(copy, 'the copy card appears in the list');
   assert.equal(copy.querySelector('.themeChoiceName').textContent, 'Dark custom');

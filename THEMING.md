@@ -46,7 +46,11 @@ Step 15 removes the redundant theme block from Settings → Appearance and moves
 the accent picker into the Themes panel: Appearance keeps one compact row with
 the active theme name and an `Open Themes panel` button, while the theme cards,
 management controls and accent picker live in the panel as cards in the same
-style.
+style. Step 16 rebuilds the page to the approved two-tab mockup: fixed `Themes`
+and `Custom CSS` tabs, search, Import, New theme, a one-screen five-column
+theme grid, selected-card actions (Edit theme, Export, Duplicate, Delete),
+the snippet list with on/off toggles, New snippet and the Colour tokens (71)
+dialog, and no theme controls in Settings at all.
 
 ## Fixed token rule
 
@@ -418,6 +422,7 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with clear English messages. |
 | `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for any built-in theme or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
 | `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
+| `themes:duplicate` | `duplicateTheme(themeId, name?)` | Copies a built-in or custom theme into a new active custom theme with a unique name (default `<Name> copy`), saves the selection and returns `{ id, name, description, base, active }`. Used by Duplicate and New theme. |
 | `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, the 16 opaque core `values`, the dark/light `baseValues` and raw stored `overrides`. |
 | `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. |
 | `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names, on/off state (`enabled`) and the active file. |
@@ -437,10 +442,9 @@ unknown theme id ... in settings; using Default (dark)` log line, both on
 reading the active theme and when choosing it. `themes:setActive` saves before
 it updates the window and rolls the in-memory choice back when the write fails.
 The app keeps starting and the renderer shows Dark as the selected card.
-Import, export, delete, the accent picker and the theme editor are available
-from the Themes panel. Settings → Appearance keeps only one compact row with
-the active theme name (`appearanceThemeName`) and an `Open Themes panel` button
-(`btnOpenThemesPanel`); Window & startup, Shortcuts and About stay below it.
+Import, export, duplicate, delete, the accent picker and the theme editor are
+available from the Themes page. Settings holds no theme controls at all;
+Window & startup, Shortcuts and About stay below its other sections.
 Pads and collections can also carry optional own colours (Step 13).
 
 ## Accent picker and accent copies
@@ -507,70 +511,77 @@ does not write while a colour is still being dragged. Pads keep their own option
 theme accent drives the app chrome, buttons, focus rings, active selections,
 drop highlight and the on-screen deck navigation and focus tokens.
 
-## Themes panel and compact Appearance row (Steps 10 and 15)
+## Themes page and two fixed tabs (Steps 10, 15 and 16)
 
 The sidebar has its own `Themes` item (`navThemes`, order: Sounds, Deck, Themes,
-Audio routing, Extensions, Settings). It opens the full-page `themesView` panel
-with the same header structure as extension panels (`pageHead`, title, short
-English summary), its own close button (`btnThemesPanelClose`, title and
-`aria-label` `Close themes`) and `themePanelChoices` as the only card list.
-Below the list are three cards in the standard card style: the management card
-(`themeManageTarget`, `Edit theme`, `Import theme`, `Export theme`,
-`Delete theme`, status line), the accent card (`themePanelAccent` with
-`themeAccent`, `themeAccentValue`, `btnThemeAccentReset`, `themeAccentHint` and
-`themeAccentWarning`) and the Custom CSS card. The accent card sits between
-Manage themes and Custom CSS so the panel reads top to bottom as choose theme,
-manage themes, adjust accent, edit custom CSS. It has the same snippet and
-`theme.css` lock rules (`ACCENT_LOCKED_BY_CSS`), `user-...` copy on built-in
-themes, reset to the original accent, optional contrast warning and live
-preview as before; `theme-effective.ts` remains the only source for effective
-colours.
+Audio routing, Extensions, Settings). It opens the full-page `themesView` page
+(`section.themePageView`) with a `pageHead` title and English summary. There is
+no separate close button and no target dropdown: actions apply to the selected
+card, Escape returns to the previous view, and every theme control lives on
+this page. Settings has no Appearance section or theme controls, and
+`viewHooks.settings` is removed.
 
-Settings → Appearance no longer has the theme card list, `Manage themes`
-button or accent picker. It starts with one compact row: the `Appearance`
-heading, the active theme name (`appearanceThemeName`) and an
-`Open Themes panel` button (`btnOpenThemesPanel`) that opens the panel in the
-sidebar. Window & startup, Shortcuts and About stay below it. The old
-`themeChoices`, `themeQuickChoices`, `themeQuickFoot` CSS, `.accentPicker` CSS
-and `visibleThemeHostId()` host switching are removed.
-`src/renderer-theme.ts` draws the cards through `drawThemeCard` into
-`themePanelChoices` only, uses one selection function and one keyboard handler,
-and updates `appearanceThemeName` after every draw and when Settings opens
-(`viewHooks.settings`). There is no duplicate list, state or render path.
+The page header on the Themes tab holds search (`themeSearch`), `Import`
+(`btnThemeImport`) and `New theme` (`btnThemeNew`). Below it the fixed
+`themeTabs` tablist holds two tabs, `Themes` (`themeTabThemes`) and
+`Custom CSS` (`themeTabCss`), with the installed count (`themeInstalledCount`)
+on the right. Clicking a tab or pressing Enter/Space switches tabs; Left/Right
+and Home/End move between them.
 
+- **Themes tab (`themePanelThemes`):** `themePanelChoices` is the only card
+  list, drawn as a five-column grid (`themeChoiceGrid`) with explicit
+  `minmax(0, 1fr)` rows so the twelve built-ins and custom themes fit one
+  screen without scrolling at normal sizes; extra rows scroll inside the grid.
+  Each card has a preview (`themeChoicePreview` with `themePreviewSide`,
+  `themePreviewMain`, `themePreviewBar`, `themePreviewDot`) and a second line
+  `Built-in` or `Custom`. Search filters cards by name and kind. The selected
+  card is highlighted with `aria-pressed` and `.active`.
+- **Selected footer:** `themeSelectedText` reads `<Name> is selected. Open it to
+  edit its colours, export it or delete it.` The accent card (`themePanelAccent`
+  with `themeAccent`, `themeAccentValue`, `btnThemeAccentReset`,
+  `themeAccentHint` and `themeAccentWarning`) stays in the footer with the same
+  `theme.css`/snippet lock rules (`ACCENT_LOCKED_BY_CSS`), `user-...` copy on
+  built-in themes, reset, optional contrast warning and live preview as before.
+  The footer actions are `Edit theme` (`btnThemeEdit`), `Export`
+  (`btnThemeExport`), `Duplicate` (`btnThemeDuplicate`) and `Delete`
+  (`btnThemeDelete`), all acting on the selected card.
 - **Opening and closing:** `openThemesPanel()` stores the previous view and
   opener, then switches to `themes`. Opening from the sidebar keeps focus on
-  `navThemes`, like extension panels; opening from `Open Themes panel` moves
-  focus to the active card in the panel (fallback: the close button). Escape or
-  the close button calls `closeThemesPanel()`, which restores the previous view
-  and the opener if it is still usable and falls back to `navThemes` otherwise.
-  When the theme editor is opening, open or saving, or the delete confirmation
-  or a Custom CSS dialog is open, the panel stays open and the dialog handles
-  Escape first. The global capture-phase Escape handler in `src/renderer.ts`
-  returns early in the `themes` view so it never calls `stopAll` by accident.
-- **Focus and keyboard:** Enter or Space on `navThemes` or `Open Themes panel`
-  opens the panel; Tab reaches the cards, the management card, the accent card,
-  the Custom CSS card and the close button. Arrow keys, Home and End move
-  through the cards and keep focus inside the list after the redraw. Cancel,
-  Escape and Save in the editor return focus to the selected card in the panel.
-  After delete, focus returns to the new active card; import and export restore
-  focus to their button after the action finishes.
-- **Scrolling and small windows:** the panel body scrolls as one vertical
-  flex column: the card list flows at its natural height (`flex: none`) and the
-  management, accent and Custom CSS cards follow below it without overlapping.
-  The active card is
-  brought into view with `scrollIntoView({ block: 'nearest' })` after drawing
-  and when the panel opens (`viewHooks.themes`), so a long list never hides the
-  active theme. At 980 px and narrower the panel header stays on one row with
-  the close button on the right and the body padding shrinks, so 125% scaling
-  and the 940×620 minimum window keep the cards, accent controls and close
-  button reachable by scrolling.
+  `navThemes`, like extension panels; returning to the page focuses the active
+  card (fallback: `themeTabThemes`). Escape or `closeThemesPanel()` restores the
+  previous view and the opener if it is still usable and falls back to
+  `navThemes` otherwise. When the theme editor is opening, open or saving, or
+  the delete confirmation or a Custom CSS dialog is open, the page stays open
+  and the dialog handles Escape first. The global capture-phase Escape handler
+  in `src/renderer.ts` returns early in the `themes` view so it never calls
+  `stopAll` by accident.
+- **Focus and keyboard:** Enter or Space on `navThemes` opens the page; Tab
+  reaches the search field, Import, New theme, the tabs, the cards, the accent
+  picker and the footer actions. Arrow keys, Home and End move through the cards
+  and keep focus inside the list after the redraw. Cancel, Escape and Save in
+  the editor return focus to the selected card; after delete focus returns to
+  the new active card; import, export and duplicate restore focus to their
+  button after the action finishes.
+- **Custom CSS tab (`themeCssTab`):** a left snippet card holds
+  `themeCssSnippetList` rows with a `.themeCssToggleInput` on/off toggle and a
+  `.themeCssSnippetPick` button each, `+ New snippet` (`btnThemeCssNew`), the
+  Rename/Delete tools, the Good to know text and `Colour tokens (71)`
+  (`btnThemeCssTokens`) which opens `themeTokensDialog` (`themeTokensList`,
+  `btnThemeTokensClose`) with all 71 `COLOR_TOKENS`. The right editor card
+  (`themePanelCss`) holds `Use my CSS`, the snippet name, `Save snippet`,
+  `Save and apply`, `Undo changes`, `Insert example`, the code area, status
+  line and the Ctrl+S / Tab hints. The hidden legacy select
+  (`themeCssSnippet`) stays for the existing logic and tests.
+- **Layout and small windows:** at 980 px and narrower the page header wraps
+  with the search and buttons still on one row, the sidebar shrinks and the
+  grid keeps five columns. The Themes tab body scrolls only when the cards
+  exceed the available height; the Custom CSS tab fills the height with the
+  editor card and its textarea. All controls work in the Light theme.
 
-`tests/theme-panel-ui.test.mjs` covers the panel markup, the absence of theme
-controls in Appearance, the compact active-theme row, the accent card in the
-panel, keyboard open/Escape/focus return from both openers, Escape with open
-editor/delete dialogs, active-card scrolling, opening from another view,
-hidden-opener fallback, management actions from the panel and focus after
+`tests/theme-panel-ui.test.mjs` covers the page markup, the two tabs and tab
+keys, the absence of theme controls in Settings, search, the selected footer,
+keyboard open/Escape/focus return, Escape with open editor/delete dialogs,
+import/export/delete, Duplicate and New theme, editor focus and focus after
 delete. `tests/theme-ui.test.mjs`, `tests/theme-accent-ui.test.mjs`,
 `tests/theme-css-ui.test.mjs`, `tests/theme-editor-ui.test.mjs` and
 `tests/theme-manage-ui.test.mjs` use `themePanelChoices` as the card host.
@@ -583,10 +594,12 @@ The rules live in `electron/theme-management.ts` (`createThemeManager` in
 action queue with theme selection and accent edits;
 `src/renderer-theme-manage.ts` binds the panel controls, panel open/close wiring,
 focus return and confirmation dialog with English messages, and
-`src/renderer-theme.ts` calls it after drawing the cards. A target dropdown above
-the action buttons lets you export or delete another theme without activating
-it; the active theme is only changed by clicking a card, and card selection and
-accent edits are ignored while a management action runs.
+`src/renderer-theme.ts` calls it after drawing the cards. The footer actions
+apply to the selected card (the active theme); card selection and accent edits
+are ignored while a management action runs. Duplicate (default `<Name> copy`)
+and New theme (`New theme`, `New theme 2`, ...) copy the selected theme or Dark
+through `duplicateTheme`, select the copy and return it; New theme then opens
+the editor on the new copy.
 
 - **Import:** the file picker accepts version 1 and portable version 2
 `.sbtheme` files, and `ThemeService.importTheme` also accepts a version 2 theme
@@ -639,22 +652,26 @@ that theme actually has snippets (or its active draft is dirty), and deleting
 the active theme while its snippet has unsaved edits first asks Save / Discard /
 Cancel. The export default file name also avoids Windows
 reserved device names such as `CON`.
-- **Messages:** the Themes panel controls, the compact Appearance theme row,
-  confirmation dialog, status line and error messages are English; existing
-  labels from earlier steps stay as they were.
+- **Duplicate and New theme:** Duplicate copies the selected theme into a new
+  active `user-...` custom theme with a unique name (`<Name> copy`, `<Name>
+  copy 2`, ...) and saves that selection. New theme duplicates Dark as `New
+  theme` (or the next free number), selects it and opens the theme editor.
+  Both roll back the new copy when saving the selection fails.
+- **Messages:** the Themes page controls, confirmation dialog, status line and
+  error messages are English; existing labels from earlier steps stay as they
+  were.
 
 ## Theme editor
 
-The Themes panel management card has an **Edit theme** button for the theme
-picked in the target picker (by default the active theme); changing the target
-picker updates the button title and opens the editor for that theme. The
-button is disabled with an English title when editing is unavailable, no theme
-is selected, another theme action is running, or an accent save is in flight.
-The editor opens in a modal `<dialog>` for that theme. Opening it previews the
-target theme immediately; when the target is not the active theme the active
-theme's loose custom CSS snippet layer is hidden during the preview, and Cancel
-restores both the previously active theme and that layer and returns focus to
-its card, while Save switches to the saved result. It shows
+The Themes tab footer has an **Edit theme** button for the selected card. Its
+title follows the selected theme and the button is disabled with an English
+title when editing is unavailable, no theme is selected, another theme action
+is running, or an accent save is in flight. The editor opens in a modal
+`<dialog>` for that theme. Opening it previews the selected theme immediately;
+when the selected theme is not the active theme the active theme's loose custom
+CSS snippet layer is hidden during the preview, and Cancel restores both the
+previously active theme and that layer and returns focus to its card, while
+Save switches to the saved result. It shows
 the 16 required core colour tokens in five labelled blocks: Background
 (`--bg`, `--sidebar`), Panels (`--surface`, `--surface-2`, `--surface-3`),
 Text (`--text`, `--muted`), Accent (`--accent`, `--accent-soft`,
@@ -720,20 +737,24 @@ save rules in `electron/theme-management.ts`, and the dialog logic in
 
 ## Custom CSS (Step 11)
 
-The Themes panel has a **Custom CSS** card below the management card. It shows
-the target theme (`For Dark`), a `Use my CSS` checkbox at the top, a large
-full-width textarea with its own scrollbar and a capped height, the action row
-`Save and apply` (also Ctrl+S anywhere in the card or editor), `Undo changes`
-and `Insert example`, a snippet name field (prefilled with `<name> copy` when a
-snippet is selected) with `Save snippet`, a `Saved snippets` dropdown with
-`Rename` and `Delete`, a hint, an `Unsaved changes.` marker and a status line
-that always starts with the on/off state (`Your CSS is on.` or `Your CSS is
-switched off.`) before any save or error message. The card uses
-the same Sidetone cards, colours and theme tokens; rows wrap on narrow windows
-and work with the Light theme. All controls and messages are English. The
-shared rules live in `src/shared/theme-css.ts`, the main-process file store in
-`electron/theme-css.ts`, the IPC handlers in `electron/ipc-themes.ts` and the
-panel controller in `src/renderer-theme-css.ts`.
+The **Custom CSS** tab has a snippet list card on the left and the editor card
+on the right. The left card shows `Snippets for <Name>` (`themeCssFor`), one
+row per saved snippet with an on/off toggle and a pick button, `+ New snippet`
+(`btnThemeCssNew`), `Rename` and `Delete`, the Good to know text and `Colour
+tokens (71)` (`btnThemeCssTokens`) which opens `themeTokensDialog` with all 71
+allowed tokens. The right card (`themePanelCss`) has a `Use my CSS` checkbox, a
+snippet name field (prefilled with `<name> copy` when a snippet is selected),
+`Save snippet`, `Save and apply` (also Ctrl+S anywhere in the card or editor),
+`Undo changes`, `Insert example`, the large textarea with its own scrollbar,
+a hint, an `Unsaved changes.` marker and a status line that always starts with
+the on/off state (`Your CSS is on.` or `Your CSS is switched off.`) before any
+save or error message. The hidden legacy select (`themeCssSnippet`) stays for
+the existing logic and tests. The cards use the same Sidetone cards, colours
+and theme tokens; rows wrap on narrow windows and work with the Light theme.
+All controls and messages are English. The shared rules live in
+`src/shared/theme-css.ts`, the main-process file store in `electron/theme-css.ts`,
+the IPC handlers in `electron/ipc-themes.ts` and the controller in
+`src/renderer-theme-css.ts`.
 
 - **Files and names:** each snippet is one loose `<name>.css` file directly in
   `userData/themes`, next to the `.sbtheme` files and never inside them. The
@@ -760,9 +781,11 @@ found again on the next Save while the app stays open. Snippet names are
   properties, `//` comments and blocks are rejected with an English
   explanation, both when saving and when loading from disk. Line endings are
   normalized to LF so a CRLF file does not appear dirty after loading.
-- **On/off toggle:** the `Use my CSS` checkbox is the single on/off control
-  and uses the same `enabled` state as the per-snippet toggle through
-  `themes:cssSetEnabled`; there is no second stored flag. Turning off keeps the
+- **On/off toggle:** the `Use my CSS` checkbox controls the active snippet's
+  `enabled` state, and each snippet row in the list has its own on/off toggle
+  through the same `themes:cssSetEnabled`; there is no second stored flag.
+  Toggling a non-selected row saves that snippet's state without changing the
+  selected snippet or the active CSS layer. Turning off keeps the
   file and all CSS text, clears the `<style id="sidetone-theme-custom-css">`
   layer while it is off and shows `Your CSS is switched off.` in the status
   line; turning on applies the CSS again and shows `Your CSS is on.`. For a

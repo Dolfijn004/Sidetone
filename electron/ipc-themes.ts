@@ -22,6 +22,7 @@ import {
   themePayloadFor,
   type ThemeAccentInfo,
   type ThemeDeleteResult,
+  type ThemeDuplicateResult,
   type ThemeExportResult,
   type ThemeImportResult,
   type ThemePayload,
@@ -227,6 +228,12 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
 
   ipcMain.handle('themes:delete', (_event, requested: unknown): Promise<ThemeDeleteResult> =>
     manager.deleteTheme(requested),
+  );
+
+  ipcMain.handle(
+    'themes:duplicate',
+    (_event, requested: unknown, name?: unknown): Promise<ThemeDuplicateResult> =>
+      manager.duplicateTheme(requested, name),
   );
 
   ipcMain.handle('themes:getEditor', async (_event, requested: unknown) =>

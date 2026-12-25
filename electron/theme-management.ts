@@ -39,6 +39,7 @@ import {
   resolveThemeId,
   themePayloadFor,
   type ThemeDeleteResult,
+  type ThemeDuplicateResult,
   type ThemeEditorInfo,
   type ThemeEditorSaveResult,
   type ThemeExportResult,
@@ -47,7 +48,7 @@ import {
 } from '../src/shared/themes.js';
 import { accentCopyName } from '../src/shared/theme-accent.js';
 import { editorColorHex } from '../src/shared/theme-editor.js';
-import { activeThemePayload, listThemeSummaries } from './theme-selection.js';
+import { activeThemePayload, listThemeSummaries, resolveThemeInfo } from './theme-selection.js';
 import {
   ThemeServiceError,
   type ActionQueue,
@@ -96,6 +97,7 @@ export type ThemeManager = {
   importTheme(filePath: unknown): Promise<ThemeImportResult>;
   exportTheme(id: unknown, targetPath: unknown): Promise<ThemeExportResult>;
   deleteTheme(id: unknown): Promise<ThemeDeleteResult>;
+  duplicateTheme(id: unknown, name?: unknown): Promise<ThemeDuplicateResult>;
   getThemeEditor(id: unknown): ThemeEditorInfo;
   saveThemeEditor(requested: unknown): Promise<ThemeEditorSaveResult>;
 };
@@ -474,6 +476,26 @@ function coreColorValues(tokens: Record<string, string>, baseTokens: Record<stri
   return values;
 }
 
+function uniqueCopyName(
+  sourceName: string,
+  existingNames: Iterable<string>,
+  suffix: string,
+): string {
+  const trimmed = sourceName.trim() || 'Theme';
+  const taken = new Set([...existingNames].map((name) => name.trim().toLowerCase()));
+  const max = 60;
+  const base = trimmed.slice(0, max - suffix.length).trimEnd();
+  let candidate = `${base}${suffix}`;
+  let number = 2;
+  while (taken.has(candidate.toLowerCase())) {
+    const tag = ` ${number}`;
+    const room = max - suffix.length - tag.length;
+    candidate = `${base.slice(0, room).trimEnd()}${suffix}${tag}`;
+    number += 1;
+  }
+  return candidate;
+}
+
 function storedThemeDocument(theme: UserTheme): ThemeDocument {
   return validateThemeDocument({
     format: THEME_FORMAT,
@@ -649,6 +671,91 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       const active = activeThemePayload(service, activeId, deps.log);
       deps.log(`[theme] removed custom theme "${existing.name}" (${id})`);
       return { deletedId: id, deletedName: existing.name, fellBack, activeId, active };
+    });
+  }
+
+  function duplicateTheme(id: unknown, nameInput?: unknown): Promise<ThemeDuplicateResult> {
+    return run(async () => {
+      if (typeof id !== 'string' || !id) {
+        throw new ThemeManagementError('INVALID_THEME_ID', 'This is not a valid theme.');
+      }
+      const service = requireService();
+      const source = resolveThemeInfo(service, id);
+      if (!source) {
+        throw new ThemeManagementError('THEME_NOT_FOUND', 'This theme no longer exists.');
+      }
+      const existingNames = service.listThemes().map((theme) => theme.name);
+      let name: string;
+      if (nameInput !== undefined && nameInput !== null && nameInput !== '') {
+        if (typeof nameInput !== 'string' || !nameInput.trim()) {
+          throw new ThemeManagementError('INVALID_THEME', 'Enter a theme name.');
+        }
+        name = uniqueCopyName(nameInput, existingNames, '');
+      } else {
+        name = uniqueCopyName(source.name, existingNames, ' copy');
+      }
+      const builtInId = resolveThemeId(id);
+      let tokens: Record<string, string>;
+      let accentFrom: { themeId: string; accent: string } | undefined;
+      let version: 1 | 2 = THEME_VERSION;
+      let cssOptions: { css: string } | undefined;
+      if (builtInId) {
+        const builtIn = THEMES.find((theme) => theme.id === builtInId)!;
+        tokens = coreColorValues(builtIn.tokens, getTheme(builtIn.base).tokens);
+      } else {
+        const user = source as UserTheme;
+        tokens = { ...user.overrides };
+        if (user.accentFrom) accentFrom = { ...user.accentFrom };
+        if (user.formatVersion === 2) {
+          version = THEME_VERSION_V2;
+          if (user.themeCss !== undefined) cssOptions = { css: user.themeCss };
+        }
+      }
+      let doc: ThemeDocument;
+      try {
+        doc = validateThemeDocument({
+          format: THEME_FORMAT,
+          version,
+          name,
+          description: `Copy of ${source.name}.`,
+          base: source.base,
+          ...(accentFrom ? { accentFrom } : {}),
+          tokens,
+        });
+      } catch (err) {
+        throw translateEditorError(err);
+      }
+      const copyId = await service.uniqueThemeId(name);
+      let stored: UserTheme;
+      try {
+        stored = await service.saveTheme(copyId, doc, cssOptions);
+      } catch (err) {
+        throw translateEditorError(err);
+      }
+      const library = deps.getLibrary();
+      const previousThemeId = library.settings.themeId;
+      if (previousThemeId !== stored.id) {
+        library.settings.themeId = stored.id;
+        try {
+          await deps.persist(false);
+        } catch {
+          library.settings.themeId = previousThemeId;
+          await service.deleteTheme(stored.id).catch(() => false);
+          throw new ThemeManagementError(
+            'PERSIST_FAILED',
+            'The theme could not be created: the theme selection could not be saved. Nothing was changed.',
+          );
+        }
+      }
+      deps.setWindowTheme(stored.id);
+      deps.log(`[theme] duplicated "${source.name}" as "${stored.name}" (${stored.id})`);
+      return {
+        id: stored.id,
+        name: stored.name,
+        description: stored.description,
+        base: stored.base,
+        active: themePayloadFor(stored),
+      };
     });
   }
 
@@ -883,5 +990,5 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
     });
   }
 
-  return { listThemes, importTheme, exportTheme, deleteTheme, getThemeEditor, saveThemeEditor };
+  return { listThemes, importTheme, exportTheme, deleteTheme, duplicateTheme, getThemeEditor, saveThemeEditor };
 }

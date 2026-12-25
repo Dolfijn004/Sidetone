@@ -11,6 +11,7 @@ import type {
 import type {
   ThemeAccentInfo,
   ThemeDeleteResult,
+  ThemeDuplicateResult,
   ThemeEditorInfo,
   ThemeEditorSaveRequest,
   ThemeEditorSaveResult,
@@ -380,6 +381,8 @@ export interface Api {
   exportTheme(themeId: string): Promise<ThemeExportResult | null>;
   /** Deletes a custom theme, falling back to Dark when it was active. */
   deleteTheme(themeId: string): Promise<ThemeDeleteResult>;
+  /** Copies a built-in or custom theme into a new custom theme and makes it active. */
+  duplicateTheme(themeId: string, name?: string): Promise<ThemeDuplicateResult>;
   /** Loads the core colours and metadata for the theme editor. */
   getThemeEditor(themeId: string): Promise<ThemeEditorInfo>;
   /** Saves editor changes through the theme service and makes the result active. */

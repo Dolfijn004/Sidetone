@@ -677,20 +677,22 @@ test('preview keeps a folder theme theme.css over the draft colours and Cancel r
   assert.match(dom.get('sidetone-theme-tokens').textContent, /\/\* Folder CSS \*\//, 'cancel restores theme.css');
 });
 
-test('previewing an inactive theme hides the active loose CSS layer until Cancel restores it', async () => {
+test('editing the active theme keeps its loose CSS layer visible until Cancel restores it', async () => {
   reset();
   await themeUi.initThemeUi();
   const layerCss = ':root {\n  --bg: #151018;\n}\n';
   let layer = dom.document.getElementById('sidetone-theme-custom-css');
   layer.textContent = layerCss;
   try {
-    const select = dom.get('themeManageTarget');
-    select.value = 'user-sunset';
-    select.dispatch('change');
     dom.get('btnThemeEdit').click();
-    await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for inactive target');
-    assert.equal(dom.document.documentElement.dataset.theme, 'user-sunset');
-    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent ?? '', '', 'old theme snippet hidden during preview');
+    await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for the active theme');
+    assert.equal(dom.document.documentElement.dataset.theme, 'dark');
+    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent, layerCss, 'the active loose CSS layer stays visible');
+    const surface = tokenInputs('--surface');
+    surface.hex.value = '#202020';
+    surface.hex.dispatch('input');
+    assert.match(dom.get('sidetone-theme-tokens').textContent, /--surface: #202020;/, 'draft colour is previewed');
+    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent, layerCss);
     dom.get('btnThemeEditorCancel').click();
     await waitFor(
       () => !dom.get('themeEditorDialog').open && dom.document.activeElement === card('dark'),
@@ -699,16 +701,6 @@ test('previewing an inactive theme hides the active loose CSS layer until Cancel
     assert.equal(dom.document.documentElement.dataset.theme, 'dark');
     layer = dom.document.getElementById('sidetone-theme-custom-css');
     assert.equal(layer?.textContent, layerCss, 'Cancel puts the active loose CSS layer back');
-
-    // Editing the active theme keeps its own loose CSS layer visible.
-    select.value = 'dark';
-    select.dispatch('change');
-    dom.get('btnThemeEdit').click();
-    await waitFor(() => dom.get('themeEditorDialog').open, 'editor opens for active theme');
-    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent, layerCss);
-    dom.get('btnThemeEditorCancel').click();
-    await waitFor(() => !dom.get('themeEditorDialog').open, 'active editor cancelled');
-    assert.equal(dom.document.getElementById('sidetone-theme-custom-css')?.textContent, layerCss);
   } finally {
     const leftover = dom.document.getElementById('sidetone-theme-custom-css');
     if (leftover) leftover.textContent = '';

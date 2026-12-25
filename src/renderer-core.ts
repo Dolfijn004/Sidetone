@@ -61,9 +61,7 @@ export const viewHooks = {
   extensions: null as (() => void) | null,
   /** Shows the panel page for an extension id, or hides all panel pages for null. */
   extensionPanel: null as ((id: string | null) => void) | null,
-  /** Scrolls the active theme card into view when Settings opens. */
-  settings: null as (() => void) | null,
-  /** Shows the Themes panel, bringing the active theme card into view. */
+  /** Refreshes the Themes page and brings the active theme card into view. */
   themes: null as (() => void) | null,
   /** Recomputes readable text colours on pads and collection tabs after a theme change. */
   padColors: null as (() => void) | null,
@@ -505,7 +503,6 @@ export function setView(view: ViewName): void {
   if (view === 'extensions') viewHooks.extensions?.();
   if (view === 'settings') {
     settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
-    viewHooks.settings?.();
   }
 }
 

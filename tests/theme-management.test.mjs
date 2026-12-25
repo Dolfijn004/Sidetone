@@ -510,3 +510,57 @@ test('profile preview warns when a profile theme set exceeds a theme limit', () 
   );
 
 });
+
+
+test('duplicate copies a built-in or custom theme into a new active custom theme', async () => {
+  const env = await setup({ files: [['user-sunset', themeDoc()]] });
+  const { manager, persistCalls, windowThemes } = createManager(env);
+  const copy = await manager.duplicateTheme('dark');
+  assert.equal(copy.name, 'Dark copy');
+  assert.equal(copy.id, 'user-dark-copy');
+  assert.equal(copy.base, 'dark');
+  assert.equal(copy.active.id, 'user-dark-copy');
+  assert.equal(env.library.settings.themeId, 'user-dark-copy');
+  assert.deepEqual(windowThemes, ['user-dark-copy']);
+  assert.equal(
+    manager.listThemes().some((theme) => theme.id === 'user-dark-copy' && theme.source === 'user'),
+    true,
+  );
+
+  const second = await manager.duplicateTheme('user-sunset');
+  assert.equal(second.name, 'Sunset copy');
+  assert.equal(second.id, 'user-sunset-copy');
+  assert.equal(second.active.id, 'user-sunset-copy');
+  assert.equal(env.library.settings.themeId, 'user-sunset-copy');
+  const stored = env.service.getTheme('user-sunset-copy');
+  assert.equal(stored.source, 'user');
+  assert.equal(stored.tokens['--accent'], '#d97757');
+
+  const named = await manager.duplicateTheme('dark', 'New theme');
+  assert.equal(named.name, 'New theme');
+  assert.equal(named.id, 'user-new-theme');
+  const namedAgain = await manager.duplicateTheme('dark', 'New theme');
+  assert.equal(namedAgain.name, 'New theme 2');
+  assert.equal(namedAgain.id, 'user-new-theme-2');
+  assert.ok(persistCalls.length >= 4, 'each copy saves the new active selection');
+
+  await assert.rejects(
+    manager.duplicateTheme('user-missing'),
+    isManagementError('THEME_NOT_FOUND', /no longer exists/),
+  );
+  await assert.rejects(
+    manager.duplicateTheme(''),
+    isManagementError('INVALID_THEME_ID', /not a valid theme/),
+  );
+});
+
+test('duplicate rolls back the new copy when the theme selection cannot be saved', async () => {
+  const env = await setup({ files: [] });
+  const { manager } = createManager(env, { persistError: new Error('disk full') });
+  await assert.rejects(
+    manager.duplicateTheme('dark'),
+    isManagementError('PERSIST_FAILED', /Nothing was changed/),
+  );
+  assert.equal(env.library.settings.themeId, 'dark');
+  assert.equal(manager.listThemes().some((theme) => theme.source === 'user'), false);
+});

@@ -117,13 +117,15 @@ test('Themes panel shows custom theme cards with name, description, swatches and
   );
   const sunset = card('user-sunset');
   assert.equal(sunset.querySelector('.themeChoiceName').textContent, 'Sunset');
-  assert.equal(sunset.querySelector('.themeChoiceHint').textContent, 'Warm dark colours.');
-  assert.equal(sunset.querySelectorAll('.themeSwatch').length, 5);
+  assert.equal(sunset.querySelector('.themeChoiceHint').textContent, 'Custom');
   assert.equal(
-    sunset.querySelectorAll('.themeSwatch')[0].getAttribute('style'),
+    sunset.querySelector('.themeChoicePreview').getAttribute('style'),
     'background-color: #101418',
   );
-  assert.equal(sunset.querySelectorAll('.themeSwatch')[2].getAttribute('style'), 'background-color: #d97757');
+  assert.equal(
+    sunset.querySelector('.themePreviewBar').getAttribute('style'),
+    'background-color: #d97757',
+  );
   assert.equal(sunset.getAttribute('aria-checked'), 'false');
   assert.equal(sunset.getAttribute('tabindex'), '-1');
   const dark = card('dark');
@@ -132,7 +134,7 @@ test('Themes panel shows custom theme cards with name, description, swatches and
   assert.ok(dark.querySelector('.themeChoiceCheck'));
   const ocean = card('user-ocean');
   assert.equal(ocean.querySelector('.themeChoiceName').textContent, 'Ocean Breeze');
-  assert.equal(ocean.querySelector('.themeChoiceHint').textContent, 'Cool light colours.');
+  assert.equal(ocean.querySelector('.themeChoiceHint').textContent, 'Custom');
   assert.equal(ocean.getAttribute('role'), 'radio');
   const host = dom.get('themePanelChoices');
   assert.equal(host.children.length, BUILTINS.length + 2, 'one card grid, with no extra section heading');
@@ -150,7 +152,7 @@ test('with no custom themes all built-in cards are shown, with no empty section'
   assert.ok(BUILTINS.length >= 12, 'Dark, Light and at least ten extra built-in themes');
   const host = dom.get('themePanelChoices');
   assert.equal(host.children.length, BUILTINS.length);
-  assert.equal(host.querySelectorAll('.themeSwatch').length, BUILTINS.length * 5);
+  assert.equal(host.querySelectorAll('.themeChoicePreview').length, BUILTINS.length);
   assert.doesNotMatch(host.textContent, /custom/i);
   for (const id of BUILTIN_IDS) {
     const themeCard = card(id);
@@ -159,7 +161,7 @@ test('with no custom themes all built-in cards are shown, with no empty section'
   }
 });
 
-test('Appearance shows the active theme name and opening the panel reveals that card', async () => {
+test('the Themes page reveals the active card and the footer names the selection', async () => {
   reset();
   await themeUi.initThemeUi();
   card('sky').click();
@@ -167,17 +169,17 @@ test('Appearance shows the active theme name and opening the panel reveals that 
     () => core.state.lib.settings.themeId === 'sky' && card('sky')?.getAttribute('aria-checked') === 'true',
     'Sky selected at the end of the list',
   );
-  assert.equal(dom.get('appearanceThemeName').textContent, 'Sky', 'Appearance names the active theme');
+  assert.equal(
+    dom.get('themeSelectedText').textContent,
+    'Sky is selected. Open it to edit its colours, export it or delete it.',
+  );
+  assert.equal(dom.get('themeCssActiveName').textContent, 'Sky', 'the CSS tab pill follows the active theme');
   const active = card('sky');
   const seen = [];
   active.scrollIntoView = (options) => seen.push(options);
-  assert.equal(typeof core.viewHooks.themes, 'function', 'Themes panel has a reveal hook');
+  assert.equal(typeof core.viewHooks.themes, 'function', 'Themes page has a reveal hook');
   core.viewHooks.themes();
   assert.deepEqual(seen, [{ block: 'nearest' }], 'the active card is scrolled into view');
-  core.state.lib.settings.themeId = 'light';
-  assert.equal(typeof core.viewHooks.settings, 'function', 'Settings has a label sync hook');
-  core.viewHooks.settings();
-  assert.equal(dom.get('appearanceThemeName').textContent, 'Light', 'the Appearance label follows the active theme');
 });
 
 test('a built-in extra theme gets a summary card and applies through the built-in layer', async () => {
@@ -185,7 +187,7 @@ test('a built-in extra theme gets a summary card and applies through the built-i
   await themeUi.initThemeUi();
   const midnight = card('midnight');
   assert.equal(midnight.querySelector('.themeChoiceName').textContent, 'Midnight');
-  assert.equal(midnight.querySelector('.themeChoiceHint').textContent, 'Calm dark blue for late-night work.');
+  assert.equal(midnight.querySelector('.themeChoiceHint').textContent, 'Built-in');
   midnight.click();
   await waitFor(() => core.state.lib.settings.themeId === 'midnight', 'Midnight selected');
   assert.equal(dom.document.documentElement.dataset.theme, 'midnight');
@@ -193,7 +195,7 @@ test('a built-in extra theme gets a summary card and applies through the built-i
   assert.match(dom.get('sidetone-theme-tokens').textContent, /color-scheme: dark/);
   await waitFor(() => card('midnight').getAttribute('aria-checked') === 'true', 'Midnight checked');
   assert.equal(dom.get('themePanelChoices').querySelectorAll('.themeChoiceCheck').length, 1);
-  assert.equal(dom.get('appearanceThemeName').textContent, 'Midnight');
+  assert.match(dom.get('themeSelectedText').textContent, /^Midnight is selected\./);
 });
 
 test('clicking a custom theme applies it at once, saves the selection and shows the check', async () => {
@@ -211,7 +213,7 @@ test('clicking a custom theme applies it at once, saves the selection and shows 
   assert.equal(card('dark').getAttribute('aria-checked'), 'false');
   assert.equal(dom.get('themePanelChoices').querySelectorAll('.themeChoiceCheck').length, 1);
   assert.ok(card('user-sunset').querySelector('.themeChoiceCheck'));
-  assert.equal(dom.get('appearanceThemeName').textContent, 'Sunset');
+  assert.match(dom.get('themeSelectedText').textContent, /^Sunset is selected\./);
   assert.match(core.toastsEl.textContent, /Theme set to Sunset\./);
   assert.equal(dom.document.activeElement?.getAttribute('data-theme-id'), 'user-sunset');
 });
@@ -264,7 +266,7 @@ test('a custom theme already chosen at boot is applied from the active payload; 
   assert.equal(core.state.lib.settings.themeId, 'dark');
   assert.equal(buttons().length, BUILTINS.length);
   assert.equal(card('dark').getAttribute('aria-checked'), 'true');
-  assert.equal(dom.get('appearanceThemeName').textContent, 'Dark');
+  assert.match(dom.get('themeSelectedText').textContent, /^Dark is selected\./);
 });
 
 test('a failed save keeps the current theme and shows an error', async () => {

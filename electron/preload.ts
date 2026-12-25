@@ -20,6 +20,10 @@ const api = {
   importTheme: () => ipcRenderer.invoke('themes:import'),
   exportTheme: (themeId: string) => ipcRenderer.invoke('themes:export', themeId),
   deleteTheme: (themeId: string) => ipcRenderer.invoke('themes:delete', themeId),
+  duplicateTheme: (themeId: string, name?: string) =>
+    typeof name === 'string'
+      ? ipcRenderer.invoke('themes:duplicate', themeId, name)
+      : ipcRenderer.invoke('themes:duplicate', themeId),
   getThemeEditor: (themeId: string) => ipcRenderer.invoke('themes:getEditor', themeId),
   saveThemeEditor: (request: unknown) => ipcRenderer.invoke('themes:saveEditor', request),
   listThemeCss: (themeId: string) => ipcRenderer.invoke('themes:cssList', themeId),

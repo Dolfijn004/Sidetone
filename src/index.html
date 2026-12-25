@@ -319,19 +319,6 @@
           <div class="pageScroll">
             <div class="settingsGrid">
               <div class="settingsColumn">
-                <section class="card appearanceRefCard" aria-labelledby="appearanceTitle">
-                  <div class="cardHead appearanceRefRow">
-                    <div class="cardTitle">
-                      <span class="cardIcon" aria-hidden="true">🎨</span>
-                      <h3 id="appearanceTitle">Appearance</h3>
-                    </div>
-                    <div class="appearanceRefActions">
-                      <span class="appearanceThemeSummary">Active theme: <strong id="appearanceThemeName">Dark</strong></span>
-                      <button id="btnOpenThemesPanel" class="btn ghost small" type="button" title="Open the Themes panel in the sidebar">Open Themes panel</button>
-                    </div>
-                  </div>
-                </section>
-
                 <section class="card">
                   <div class="cardHead">
                     <div class="cardTitle"><span class="cardIcon" aria-hidden="true">▭</span><h3>Window &amp; startup</h3></div>
@@ -445,86 +432,108 @@
           </div>
         </section>
 
-        <section class="view themePanelView" id="themesView" hidden aria-labelledby="themesPanelTitle">
-          <header class="pageHead">
+        <section class="view themePageView" id="themesView" hidden aria-labelledby="themesPanelTitle">
+          <header class="pageHead themePageHead">
             <div class="pageHeadCopy">
               <h2 id="themesPanelTitle">Themes</h2>
-              <p>Choose a theme, set its accent, manage themes and add colour-only custom CSS.</p>
+              <p id="themesSubtitle">All your installed themes. Pick one, or open it to change its colours.</p>
             </div>
-            <div class="pageActions">
-              <button id="btnThemesPanelClose" class="iconBtn themePanelClose" type="button" title="Close themes" aria-label="Close themes">✕</button>
+            <div class="pageActions themePageActions">
+              <div id="themeThemesActions" class="themeHeadActions">
+                <div class="searchWrap themeSearchWrap">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4 4"/></svg>
+                  <input id="themeSearch" type="search" placeholder="Search themes" autocomplete="off" aria-label="Search themes" />
+                </div>
+                <button id="btnThemeImport" class="btn ghost" type="button" title="Import a .sbtheme file">Import</button>
+                <button id="btnThemeNew" class="btn primary" type="button" title="Create a new custom theme">＋ New theme</button>
+              </div>
+              <span id="themeCssActivePill" class="themeActivePill" hidden>
+                <span class="dot" aria-hidden="true"></span>
+                <span id="themeCssActiveName">Dark</span>
+              </span>
             </div>
           </header>
-          <div class="themePanelBody">
-            <div id="themePanelChoices" class="themePanelChoices" role="radiogroup" aria-label="Themes"></div>
-            <section class="card themePanelManage" aria-labelledby="themeManageTitle">
-              <div class="cardHead">
-                <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎛</span><h3 id="themeManageTitle">Manage themes</h3></div>
-              </div>
-              <div class="themeManage">
-                <div class="themeManageTargetRow">
-                  <label class="accentLabel" for="themeManageTarget">Theme to export or delete</label>
-                  <select id="themeManageTarget" class="edSelect themeManageTarget" aria-label="Theme to export or delete"></select>
+
+          <div class="themeTabsRow">
+            <div class="themeTabs" id="themeTabs" role="tablist" aria-label="Themes and custom CSS">
+              <button class="themeTab active" id="themeTabThemes" role="tab" type="button" aria-selected="true" aria-controls="themePanelThemes" tabindex="0">
+                <span aria-hidden="true">🎨</span> Themes
+              </button>
+              <button class="themeTab" id="themeTabCss" role="tab" type="button" aria-selected="false" aria-controls="themeCssTab" tabindex="-1">
+                <span aria-hidden="true">‹›</span> Custom CSS
+              </button>
+            </div>
+            <span id="themeInstalledCount" class="themeInstalledCount">11 installed</span>
+          </div>
+
+          <div class="themePageBody">
+            <section id="themePanelThemes" class="themeTabPanel themeThemesPanel" role="tabpanel" aria-labelledby="themeTabThemes">
+              <div id="themePanelChoices" class="themePanelChoices" role="radiogroup" aria-label="Installed themes"></div>
+              <p id="themeEmptyState" class="themeEmptyState hint" hidden>No themes match your search.</p>
+              <div class="themeSelectedBar">
+                <div class="themeSelectedInfo">
+                  <span id="themeSelectedText" class="themeSelectedText">Dark is selected. Open it to edit its colours, export it or delete it.</span>
+                  <div id="themePanelAccent" class="themeAccentInline">
+                    <label class="accentLabel" for="themeAccent">Accent</label>
+                    <input id="themeAccent" class="accentInput" type="color" value="#6f4bf0" aria-describedby="themeAccentHint themeAccentWarning" />
+                    <span id="themeAccentValue" class="accentValue" aria-live="polite">#6F4BF0</span>
+                    <button id="btnThemeAccentReset" class="btn ghost small accentReset" type="button" disabled>Use original accent</button>
+                    <span id="themeAccentHint" class="hint themeAccentHint">Changing the accent saves a copy of the active theme; the original theme stays unchanged.</span>
+                    <span id="themeAccentWarning" class="hint themeAccentWarning" hidden></span>
+                  </div>
                 </div>
-                <div id="themeManageRow" class="themeManageRow">
-                  <button id="btnThemeEdit" class="btn ghost small" type="button" title="Choose a theme first." disabled>✏️ Edit theme</button>
-                  <button id="btnThemeImport" class="btn ghost small" type="button" title="Import a .sbtheme file">📥 Import theme</button>
-                  <button id="btnThemeExport" class="btn ghost small" type="button" title="Choose a theme first." disabled>📤 Export theme</button>
-                  <button id="btnThemeDelete" class="btn danger small" type="button" title="Choose a theme first." disabled>🗑 Delete theme</button>
+                <div id="themeManageRow" class="themeManageRow themeSelectedActions">
+                  <button id="btnThemeEdit" class="btn primary" type="button" title="Choose a theme first." disabled>Edit theme</button>
+                  <button id="btnThemeExport" class="btn ghost" type="button" title="Choose a theme first." disabled>Export</button>
+                  <button id="btnThemeDuplicate" class="btn ghost" type="button" title="Choose a theme first." disabled>Duplicate</button>
+                  <button id="btnThemeDelete" class="btn danger" type="button" title="Choose a theme first." disabled>Delete</button>
                 </div>
-                <span id="themeManageStatus" class="hint" aria-live="polite"></span>
               </div>
+              <span id="themeManageStatus" class="hint themeManageStatus" aria-live="polite"></span>
             </section>
-            <section id="themePanelAccent" class="card themePanelAccent" aria-labelledby="themeAccentTitle">
-              <div class="cardHead">
-                <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3 id="themeAccentTitle">Accent colour</h3></div>
-              </div>
-              <div class="themeAccentBody">
-                <div class="accentRow">
-                  <label class="srOnly" for="themeAccent">Accent colour</label>
-                  <input id="themeAccent" class="accentInput" type="color" value="#6f4bf0" aria-describedby="themeAccentHint themeAccentWarning" />
-                  <span id="themeAccentValue" class="accentValue" aria-live="polite">#6F4BF0</span>
-                  <button id="btnThemeAccentReset" class="btn ghost small accentReset" type="button" disabled>Use original accent</button>
+
+            <div id="themeCssTab" class="themeTabPanel themeCssLayout" role="tabpanel" aria-labelledby="themeTabCss" hidden>
+              <aside class="card themeCssSide" aria-label="Custom CSS snippets">
+                <h3 id="themeCssFor" class="themeCssSideTitle">Snippets for Dark</h3>
+                <div id="themeCssSnippetList" class="themeCssSnippetList" role="group" aria-label="Saved CSS snippets"></div>
+                <select id="themeCssSnippet" class="themeCssSnippetLegacy" hidden aria-hidden="true" tabindex="-1"></select>
+                <button id="btnThemeCssNew" class="btn ghost themeCssNew" type="button">＋ New snippet</button>
+                <div class="themeCssSideTools">
+                  <button id="btnThemeCssRename" class="btn ghost small" type="button" disabled>Rename</button>
+                  <button id="btnThemeCssDelete" class="btn danger small" type="button" disabled>Delete</button>
                 </div>
-                <span id="themeAccentHint" class="hint">Changing the accent saves a copy of the active theme; the original theme stays unchanged.</span>
-                <span id="themeAccentWarning" class="hint themeAccentWarning" hidden></span>
-              </div>
-            </section>
-            <section id="themePanelCss" class="card themePanelCss" aria-labelledby="themeCssTitle">
-              <div class="cardHead">
-                <div class="cardTitle"><span class="cardIcon" aria-hidden="true">🎨</span><h3 id="themeCssTitle">Custom CSS</h3></div>
-                <span id="themeCssFor" class="hint themeCssFor"></span>
-              </div>
-              <div class="themeCss">
-                <label class="check themeCssEnable" for="themeCssEnabled">
-                  <input type="checkbox" id="themeCssEnabled" checked />
-                  <span>Use my CSS</span>
-                </label>
-                <label class="srOnly" for="themeCssText">Custom CSS</label>
-                <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
-                <div class="themeCssActions">
+                <div class="themeCssRule" aria-hidden="true"></div>
+                <h4 class="themeCssGoodTitle">Good to know</h4>
+                <p class="hint themeCssGoodText">CSS can set the same colours as the Themes tab. Only colour tokens work here.</p>
+                <button id="btnThemeCssTokens" class="btn ghost themeCssTokens" type="button" title="Show the 71 colour tokens you can use">Colour tokens (71)</button>
+              </aside>
+
+              <section id="themePanelCss" class="card themeCssEditorCard" aria-labelledby="themeCssTitle">
+                <h3 id="themeCssTitle" class="srOnly">Custom CSS</h3>
+                <div class="themeCssEditorBar">
+                  <label class="check themeCssEnable" for="themeCssEnabled">
+                    <input type="checkbox" id="themeCssEnabled" checked />
+                    <span>Use my CSS</span>
+                  </label>
+                  <label class="srOnly" for="themeCssSnippetName">Snippet name</label>
+                  <input id="themeCssSnippetName" class="edInput themeCssSnippetName" type="text" maxlength="60" placeholder="Snippet name" autocomplete="off" spellcheck="false" />
+                  <button id="btnThemeCssSaveAs" class="btn ghost small" type="button" title="Save this CSS as a new snippet">Save snippet</button>
                   <button id="btnThemeCssSave" class="btn primary small" type="button" title="Save and apply (Ctrl+S)">Save and apply</button>
                   <button id="btnThemeCssUndo" class="btn ghost small" type="button" disabled>Undo changes</button>
                   <button id="btnThemeCssExample" class="btn ghost small" type="button">Insert example</button>
                 </div>
+                <label class="srOnly" for="themeCssText">Custom CSS</label>
+                <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
+                <span id="themeCssHint" class="hint themeCssHint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Up to 64 KB per snippet.</span>
                 <div class="themeCssFoot">
-                  <span id="themeCssHint" class="hint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Up to 64 KB per snippet.</span>
-                  <span id="themeCssDirty" class="hint themeCssDirty" hidden></span>
+                  <span class="themeCssStatusGroup">
+                    <span id="themeCssStatus" class="hint themeCssStatus" role="status" aria-live="polite"></span>
+                    <span id="themeCssDirty" class="hint themeCssDirty" hidden></span>
+                  </span>
+                  <span class="themeCssShortcutHint">Ctrl+S to save · Tab indents</span>
                 </div>
-                <div class="themeCssSnippetRow">
-                  <label class="accentLabel" for="themeCssSnippetName">Snippet name</label>
-                  <input id="themeCssSnippetName" class="edInput themeCssSnippetName" type="text" maxlength="60" placeholder="My custom CSS" autocomplete="off" spellcheck="false" />
-                  <button id="btnThemeCssSaveAs" class="btn ghost small" type="button">Save snippet</button>
-                </div>
-                <div class="themeCssPickerRow">
-                  <label class="accentLabel" for="themeCssSnippet">Saved snippets</label>
-                  <select id="themeCssSnippet" class="edSelect themeCssSnippet" aria-label="Saved custom CSS snippets"></select>
-                  <button id="btnThemeCssRename" class="btn ghost small" type="button" disabled>Rename</button>
-                  <button id="btnThemeCssDelete" class="btn danger small" type="button" disabled>Delete</button>
-                </div>
-                <span id="themeCssStatus" class="hint themeCssStatus" role="status" aria-live="polite"></span>
-              </div>
-            </section>
+              </section>
+            </div>
           </div>
         </section>
 
@@ -817,6 +826,15 @@
           <span class="addChoiceArrow">›</span>
         </button>
         <span class="hint addHint">You can also drag audio files or a .sbpack file onto the window.</span>
+      </div>
+    </dialog>
+
+    <dialog id="themeTokensDialog" class="themeDeleteDialog themeTokensDialog" aria-labelledby="themeTokensTitle">
+      <h2 id="themeTokensTitle">Colour tokens (71)</h2>
+      <p class="hint">Use these token names inside :root { … }. Only colour tokens work in Custom CSS.</p>
+      <div id="themeTokensList" class="themeTokensList"></div>
+      <div class="themeDeleteActions">
+        <button id="btnThemeTokensClose" class="btn primary" type="button">Close</button>
       </div>
     </dialog>
 

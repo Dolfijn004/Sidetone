@@ -161,7 +161,7 @@ test('Custom CSS applies on top of the theme tokens and follows theme switches',
       await s.save({ themeId: 'light', name: 'Daylight', css: CSS_B });
     },
   });
-  assert.equal(dom.get('themeCssFor').textContent, 'For Dark');
+  assert.equal(dom.get('themeCssFor').textContent, 'Snippets for Dark');
   assert.equal(dom.get('themeCssText').value, CSS_A);
   assert.equal(dom.get('themeCssSnippet').value, 'neon.css');
   assert.deepEqual(
@@ -186,7 +186,7 @@ test('Custom CSS applies on top of the theme tokens and follows theme switches',
 
   themeCard('themePanelChoices', 'light').click();
   await waitFor(() => activeId === 'light' && appliedCss() === CSS_B, 'Light snippet applies');
-  assert.equal(dom.get('themeCssFor').textContent, 'For Light');
+  assert.equal(dom.get('themeCssFor').textContent, 'Snippets for Light');
   assert.equal(dom.get('themeCssText').value, CSS_B);
   assert.equal(dom.get('themeCssSnippet').value, 'daylight.css');
 
@@ -197,7 +197,7 @@ test('Custom CSS applies on top of the theme tokens and follows theme switches',
   assert.equal(dom.get('themeCssSnippet').disabled, true);
   assert.equal(dom.get('btnThemeCssRename').disabled, true);
   assert.equal(dom.get('btnThemeCssDelete').disabled, true);
-  assert.equal(dom.get('themeCssFor').textContent, 'For Sunset');
+  assert.equal(dom.get('themeCssFor').textContent, 'Snippets for Sunset');
 
   themeCard('themePanelChoices', 'dark').click();
   await waitFor(() => activeId === 'dark' && appliedCss() === CSS_A, 'Dark snippet returns');
@@ -1123,4 +1123,83 @@ test('cancelling Rename or Delete keeps a pending live preview', async () => {
   await waitFor(() => appliedCss() === secondDraft, 'preview still applies after cancelling delete');
   dom.get('btnThemeCssUndo').click();
   assert.equal(appliedCss(), CSS_A);
+});
+
+
+test('the snippet list has on/off toggles, picks snippets and New snippet starts a draft', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+      await s.save({ themeId: 'dark', name: 'Moss Warm', css: CSS_B, enabled: false });
+    },
+  });
+  const list = dom.get('themeCssSnippetList');
+  const items = [...list.querySelectorAll('.themeCssSnippetItem')];
+  assert.deepEqual(
+    items.map((item) => item.querySelector('.themeCssSnippetPick').textContent),
+    ['Moss Warm', 'Neon'],
+  );
+  const neonRow = items.find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Neon');
+  const mossRow = items.find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Moss Warm');
+  assert.equal(mossRow.classList.contains('active'), true);
+  assert.equal(mossRow.querySelector('.themeCssToggleInput').checked, false);
+  assert.equal(neonRow.querySelector('.themeCssToggleInput').checked, true);
+
+  neonRow.querySelector('.themeCssSnippetPick').click();
+  await waitFor(
+    () => dom.get('themeCssSnippet').value === 'neon.css' && dom.get('themeCssText').value === CSS_A,
+    'picking Neon from the list loads its CSS',
+  );
+  assert.equal(dom.get('themeCssEnabled').checked, true);
+  assert.equal(appliedCss(), CSS_A);
+
+  const mossToggle = [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetItem')]
+    .find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Moss Warm')
+    .querySelector('.themeCssToggleInput');
+  mossToggle.checked = true;
+  mossToggle.dispatch('change');
+  let mossEnabled = false;
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const listed = await store.list('dark');
+    mossEnabled = listed.snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled === true;
+    if (mossEnabled) break;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(mossEnabled, true, 'the list toggle saves the on/off state');
+  assert.equal(dom.get('themeCssSnippet').value, 'neon.css', 'toggling another snippet keeps the selected snippet');
+  assert.equal(appliedCss(), CSS_A, 'the active snippet CSS stays applied');
+
+  dom.get('btnThemeCssNew').click();
+  await waitFor(() => dom.get('themeCssText').value === '' && dom.get('themeCssSnippet').value === '', 'New snippet clears the editor');
+  assert.equal(dom.get('themeCssSnippetName').value, '');
+  assert.equal(dom.get('themeCssEnabled').checked, true);
+  assert.equal(appliedCss(), '');
+  assert.equal(dom.get('btnThemeCssRename').disabled, true);
+  assert.equal(dom.get('btnThemeCssDelete').disabled, true);
+
+  dom.get('themeCssSnippetName').value = 'Fresh';
+  setTextarea(CSS_SAVE);
+  dom.get('btnThemeCssSave').click();
+  await waitFor(
+    () => dom.get('themeCssSnippet').value === 'fresh.css' && dom.get('themeCssDirty').hidden,
+    'Save and apply creates the new snippet',
+  );
+  assert.equal(appliedCss(), CSS_SAVE);
+  assert.deepEqual(
+    [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetPick')].map((item) => item.textContent).sort(),
+    ['Fresh', 'Moss Warm', 'Neon'],
+  );
+});
+
+test('Colour tokens (71) opens a dialog with every allowed colour token', async () => {
+  await reset();
+  dom.get('btnThemeCssTokens').click();
+  assert.equal(dom.get('themeTokensDialog').open, true);
+  const items = [...dom.get('themeTokensList').querySelectorAll('.themeTokenItem')];
+  assert.equal(items.length, 71);
+  assert.equal(items[0].textContent, '--bg');
+  assert.ok(items.some((item) => item.textContent === '--accent'));
+  assert.equal(items.some((item) => item.textContent === '--ink' || item.textContent === '--pad-accent'), false);
+  dom.get('btnThemeTokensClose').click();
+  assert.equal(dom.get('themeTokensDialog').open, false);
 });

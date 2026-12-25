@@ -20,6 +20,7 @@ import {
 import {
   initThemeEditor,
   isThemeEditorOpen,
+  openThemeEditor,
   renderThemeEditorButton,
 } from './renderer-theme-editor.js';
 import {
@@ -38,7 +39,13 @@ import { defaultSettings, type Settings } from './types.js';
 const THEME_STYLE_ID = 'sidetone-theme-tokens';
 const THEME_CARD_HOST_ID = 'themePanelChoices';
 const ACCENT_HEX_RE = /^#[0-9a-f]{6}$/i;
+const THEMES_SUBTITLE = 'All your installed themes. Pick one, or open it to change its colours.';
+const CSS_SUBTITLE = 'Your installed themes and your own CSS, in two places.';
 
+type ThemeTab = 'themes' | 'css';
+let activeThemeTab: ThemeTab = 'themes';
+let searchQuery = '';
+let pageWired = false;
 let themeSummaries: ThemeSummary[] = builtinSummaries();
 let listLoaded = false;
 let listGeneration = 0;
@@ -196,12 +203,102 @@ export function revealActiveThemeCard(): void {
   }
 }
 
-/** Show the active theme name in the compact Settings → Appearance row. */
-function updateAppearanceThemeName(): void {
-  const nameEl = $<HTMLElement>('appearanceThemeName');
-  if (!nameEl) return;
-  const selected = themeSummaries.find((theme) => theme.id === currentThemeId());
-  nameEl.textContent = selected?.name ?? 'Dark';
+function visibleThemes(): ThemeSummary[] {
+  const query = searchQuery.trim().toLowerCase();
+  if (!query) return themeSummaries;
+  return themeSummaries.filter((theme) => {
+    const source = theme.source === 'user' ? 'custom' : 'built-in';
+    return (
+      theme.name.toLowerCase().includes(query) ||
+      source.includes(query) ||
+      theme.description.toLowerCase().includes(query)
+    );
+  });
+}
+
+function updateThemeCount(visibleCount: number): void {
+  const el = $<HTMLElement>('themeInstalledCount');
+  if (!el) return;
+  const total = themeSummaries.length;
+  const query = searchQuery.trim();
+  el.textContent = query ? `${visibleCount} of ${total} installed` : `${total} installed`;
+  el.hidden = activeThemeTab !== 'themes';
+}
+
+function updateThemeFooter(selected: ThemeSummary | null): void {
+  const textEl = $<HTMLElement>('themeSelectedText');
+  if (textEl) {
+    textEl.textContent = selected
+      ? `${selected.name} is selected. Open it to edit its colours, export it or delete it.`
+      : 'No theme selected.';
+  }
+  const activeName = $<HTMLElement>('themeCssActiveName');
+  if (activeName) activeName.textContent = selected?.name ?? 'Dark';
+}
+
+/** Switch the fixed top tabs between Themes and Custom CSS. */
+export function setThemeTab(tab: ThemeTab, focusTab = false): void {
+  activeThemeTab = tab;
+  const isThemes = tab === 'themes';
+  const themesTab = $<HTMLButtonElement>('themeTabThemes');
+  const cssTab = $<HTMLButtonElement>('themeTabCss');
+  themesTab?.classList.toggle('active', isThemes);
+  cssTab?.classList.toggle('active', !isThemes);
+  themesTab?.setAttribute('aria-selected', String(isThemes));
+  cssTab?.setAttribute('aria-selected', String(!isThemes));
+  themesTab?.setAttribute('tabindex', isThemes ? '0' : '-1');
+  cssTab?.setAttribute('tabindex', isThemes ? '-1' : '0');
+  const themesPanel = $<HTMLElement>('themePanelThemes');
+  const cssPanel = $<HTMLElement>('themeCssTab');
+  if (themesPanel) themesPanel.hidden = !isThemes;
+  if (cssPanel) cssPanel.hidden = isThemes;
+  const actions = $<HTMLElement>('themeThemesActions');
+  const pill = $<HTMLElement>('themeCssActivePill');
+  const count = $<HTMLElement>('themeInstalledCount');
+  if (actions) actions.hidden = !isThemes;
+  if (pill) pill.hidden = isThemes;
+  if (count) count.hidden = !isThemes;
+  const subtitle = $<HTMLElement>('themesSubtitle');
+  if (subtitle) subtitle.textContent = isThemes ? THEMES_SUBTITLE : CSS_SUBTITLE;
+  if (!isThemes) renderThemeCssPanel();
+  if (focusTab) (isThemes ? themesTab : cssTab)?.focus();
+}
+
+/** Current top tab for tests and panel refresh. */
+export function activeThemePageTab(): ThemeTab {
+  return activeThemeTab;
+}
+
+function wireThemePage(): void {
+  if (pageWired) return;
+  pageWired = true;
+  $<HTMLButtonElement>('themeTabThemes')?.addEventListener('click', () => setThemeTab('themes'));
+  $<HTMLButtonElement>('themeTabCss')?.addEventListener('click', () => setThemeTab('css'));
+  const tablist = $<HTMLElement>('themeTabs');
+  tablist?.addEventListener('keydown', (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(key)) return;
+    event.preventDefault();
+    let next: ThemeTab = activeThemeTab;
+    if (key === 'ArrowLeft' || key === 'ArrowRight') next = activeThemeTab === 'themes' ? 'css' : 'themes';
+    else if (key === 'Home') next = 'themes';
+    else next = 'css';
+    setThemeTab(next, true);
+  });
+  const search = $<HTMLInputElement>('themeSearch');
+  search?.addEventListener('input', () => {
+    searchQuery = search.value;
+    drawThemeChoices();
+  });
+  search?.addEventListener('keydown', (event) => {
+    if ((event as KeyboardEvent).key === 'Escape' && search.value) {
+      event.preventDefault();
+      event.stopPropagation?.();
+      search.value = '';
+      searchQuery = '';
+      drawThemeChoices();
+    }
+  });
 }
 
 function normalizeAccentInfo(raw: unknown): ThemeAccentInfo | null {
@@ -480,20 +577,27 @@ export async function renderThemeChoices(reload = false): Promise<void> {
   drawThemeChoices();
 }
 
-/** One theme card component, drawn into the Themes panel list. */
+/** One theme card component, drawn into the Themes tab grid. */
 function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
   const active = theme.id === current;
-  const swatches = h(
+  const bg = theme.swatches['--bg'] || 'var(--bg)';
+  const surface = theme.swatches['--surface'] || 'var(--surface)';
+  const accent = theme.swatches['--accent'] || 'var(--accent)';
+  const preview = h(
     'span',
-    { class: 'themeSwatches', 'aria-hidden': 'true' },
-    ...THEME_SWATCH_TOKENS.map((token) =>
-      h('span', {
-        class: 'themeSwatch',
-        style: `background-color: ${theme.swatches[token] || 'var(--bg)'}`,
-      }),
+    { class: 'themeChoicePreview', 'aria-hidden': 'true', style: `background-color: ${bg}` },
+    h('span', {
+      class: 'themePreviewSide',
+      style: `background-color: color-mix(in srgb, ${surface} 70%, ${bg})`,
+    }),
+    h(
+      'span',
+      { class: 'themePreviewMain', style: `background-color: ${surface}` },
+      h('span', { class: 'themePreviewBar', style: `background-color: ${accent}` }),
     ),
+    h('span', { class: 'themePreviewDot', style: `background-color: ${accent}` }),
   );
-  const hint = theme.description || (theme.source === 'user' ? 'Custom theme.' : '');
+  const hint = theme.source === 'user' ? 'Custom' : 'Built-in';
   return h(
     'button',
     {
@@ -503,9 +607,10 @@ function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
       'aria-checked': String(active),
       tabindex: active ? '0' : '-1',
       'data-theme-id': theme.id,
+      title: theme.description || theme.name,
       onclick: () => void chooseTheme(theme.id),
     },
-    swatches,
+    preview,
     h(
       'span',
       { class: 'themeChoiceRow' },
@@ -532,16 +637,28 @@ function drawThemeCards(host: HTMLElement, current: string): void {
     const nextId = buttons[next].getAttribute('data-theme-id');
     if (nextId) void chooseTheme(nextId);
   };
-  host.replaceChildren(...themeSummaries.map((theme) => drawThemeCard(theme, current)));
+  const visible = visibleThemes();
+  const empty = $<HTMLElement>('themeEmptyState');
+  if (empty) {
+    empty.hidden = visible.length > 0;
+    if (!visible.length) {
+      empty.textContent = searchQuery.trim()
+        ? `No themes match "${searchQuery.trim()}".`
+        : 'No themes installed.';
+    }
+  }
+  host.hidden = visible.length === 0;
+  host.replaceChildren(...visible.map((theme) => drawThemeCard(theme, current)));
+  updateThemeCount(visible.length);
 }
 
 function drawThemeChoices(): void {
   const current = currentThemeId();
   const host = themeCardHost();
   if (host) drawThemeCards(host, current);
-  updateAppearanceThemeName();
-  revealActiveThemeCard();
   const selectedSummary = themeSummaries.find((theme) => theme.id === current) ?? null;
+  updateThemeFooter(selectedSummary);
+  revealActiveThemeCard();
   renderThemeManagement(selectedSummary);
   renderThemeEditorButton(selectedSummary);
 }
@@ -549,10 +666,13 @@ function drawThemeChoices(): void {
 /** Boot, Settings changes and profile restores all refresh the active theme. */
 export async function initThemeUi(reload = true): Promise<void> {
   wireAccentUi();
-  viewHooks.settings = updateAppearanceThemeName;
+  wireThemePage();
+  setThemeTab(activeThemeTab);
   viewHooks.themes = () => {
     revealActiveThemeCard();
     const selected = themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null;
+    updateThemeFooter(selected);
+    setThemeTab(activeThemeTab);
     renderThemeManagement(selected);
     renderThemeCssPanel();
   };
@@ -586,6 +706,11 @@ export async function initThemeUi(reload = true): Promise<void> {
       }
       return themeCssDeleteWarning(theme.id, currentThemeId());
     },
+    openEditor: (id) => {
+      const theme = themeSummaries.find((entry) => entry.id === id) ?? null;
+      if (theme) void openThemeEditor(theme);
+    },
+    focusThemeCard: (id) => focusThemeChoice(id),
     refresh: async () => {
       await renderThemeChoices(true);
       await refreshAccentUi();

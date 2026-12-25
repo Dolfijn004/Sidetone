@@ -28,14 +28,16 @@ export type ThemeManageHost = {
   beforeDelete?(theme: ThemeSummary): Promise<boolean>;
   /** Optional extra warning for the delete dialog, such as custom CSS cleanup. */
   deleteCssWarning?(theme: ThemeSummary): string | Promise<string> | null;
+  /** Open the editor for a theme that was just created with New theme. */
+  openEditor?(themeId: string): void;
+  /** Move keyboard focus to one theme card after duplicating it. */
+  focusThemeCard?(id: string): void;
 };
 
 let host: ThemeManageHost | null = null;
 let wired = false;
 let busy = false;
 let statusMessage = '';
-let targetId: string | null = null;
-let lastSelectedId: string | null = null;
 let pendingDelete: ThemeSummary | null = null;
 let panelReturnView: ViewName = 'sounds';
 let panelReturnFocus: HTMLElement | null = null;
@@ -56,7 +58,7 @@ function activeThemeCard(): HTMLButtonElement | null {
 }
 
 function focusActiveThemeCard(): void {
-  (activeThemeCard() ?? $<HTMLElement>('themeManageTarget'))?.focus();
+  (activeThemeCard() ?? $<HTMLElement>('themeTabThemes'))?.focus();
 }
 
 /** Open the Themes panel from the sidebar or the Appearance theme row. */
@@ -73,8 +75,7 @@ export function openThemesPanel(opener?: HTMLElement | null): void {
     return;
   }
   const activeCard = activeThemeCard();
-  const closeBtn = $<HTMLButtonElement>('btnThemesPanelClose');
-  (activeCard ?? closeBtn)?.focus();
+  (activeCard ?? $<HTMLElement>('themeTabThemes'))?.focus();
 }
 
 /** Close the Themes panel with Escape or its close button; false when a theme dialog is open. */
@@ -135,51 +136,18 @@ function selectedTheme(): ThemeSummary | null {
   return host?.getSelectedTheme() ?? null;
 }
 
-/** The theme picked in the management target select, or the selected card. */
+/** The theme card selected in the grid. */
 export function getThemeManagementTarget(): ThemeSummary | null {
-  return targetTheme();
-}
-
-function targetTheme(): ThemeSummary | null {
-  const themes = host?.getThemes() ?? [];
-  if (targetId) {
-    const found = themes.find((theme) => theme.id === targetId);
-    if (found) return found;
-  }
   return selectedTheme();
 }
 
-function drawTargetSelect(selected: ThemeSummary | null, available: boolean): void {
-  const themes = host?.getThemes() ?? [];
-  const select = $<HTMLSelectElement>('themeManageTarget');
-  const valid = targetId && themes.some((theme) => theme.id === targetId) ? targetId : null;
-  targetId = valid ?? selected?.id ?? themes[0]?.id ?? null;
-  if (!select) return;
-  const signature = themes.map((theme) => `${theme.id}\u0000${theme.name}`).join('\u0001');
-  if (select.getAttribute('data-signature') !== signature) {
-    const options = themes.map((theme) => {
-      const option = document.createElement('option');
-      option.value = theme.id;
-      option.textContent = theme.name;
-      return option;
-    });
-    select.replaceChildren(...options);
-    select.setAttribute('data-signature', signature);
-  }
-  if (select.value !== (targetId ?? '')) select.value = targetId ?? '';
-  select.disabled = busy || !available || themes.length === 0;
-}
-
-/** Update button availability, the target picker and status for the cards. */
+/** Update button availability and status for the selected theme card. */
 export function renderThemeManagement(selected: ThemeSummary | null = selectedTheme()): void {
   const available = apiReady();
-  if (selected && selected.id !== lastSelectedId) {
-    if (lastSelectedId !== null || targetId === null) targetId = selected.id;
-    lastSelectedId = selected.id;
-  }
-  drawTargetSelect(selected, available);
-  const target = targetTheme();
+  const canCopy = typeof window.api?.duplicateTheme === 'function';
   const importBtn = $<HTMLButtonElement>('btnThemeImport');
+  const newBtn = $<HTMLButtonElement>('btnThemeNew');
+  const duplicateBtn = $<HTMLButtonElement>('btnThemeDuplicate');
   const exportBtn = $<HTMLButtonElement>('btnThemeExport');
   const deleteBtn = $<HTMLButtonElement>('btnThemeDelete');
   const confirmBtn = $<HTMLButtonElement>('btnThemeDeleteConfirm');
@@ -190,27 +158,41 @@ export function renderThemeManagement(selected: ThemeSummary | null = selectedTh
       ? 'Import a .sbtheme file'
       : 'Theme management is not available right now.';
   }
+  if (newBtn) {
+    newBtn.disabled = busy || !canCopy || !selected;
+    newBtn.title = !canCopy
+      ? 'Creating themes is not available right now.'
+      : `Create a new custom theme based on "${selected?.name ?? 'the selected theme'}"`;
+  }
+  if (duplicateBtn) {
+    duplicateBtn.disabled = busy || !canCopy || !selected;
+    duplicateBtn.title = !canCopy
+      ? 'Duplicating themes is not available right now.'
+      : selected
+        ? `Duplicate "${selected.name}"`
+        : 'Choose a theme first.';
+  }
   if (exportBtn) {
-    exportBtn.disabled = busy || !available || !target;
+    exportBtn.disabled = busy || !available || !selected;
     exportBtn.title = !available
       ? 'Theme management is not available right now.'
-      : target
-        ? `Export "${target.name}" as a .sbtheme file`
+      : selected
+        ? `Export "${selected.name}" as a .sbtheme file`
         : 'Choose a theme first.';
   }
   if (deleteBtn) {
-    const isCustom = target?.source === 'user';
-    deleteBtn.disabled = busy || !available || !target || !isCustom;
+    const isCustom = selected?.source === 'user';
+    deleteBtn.disabled = busy || !available || !selected || !isCustom;
     deleteBtn.title = !available
       ? 'Theme management is not available right now.'
-      : !target
+      : !selected
         ? 'Choose a theme first.'
         : isCustom
-          ? `Delete "${target.name}"`
+          ? `Delete "${selected.name}"`
           : 'Built-in themes cannot be deleted.';
   }
   if (confirmBtn) confirmBtn.disabled = busy;
-  host?.syncEditButton?.(target);
+  host?.syncEditButton?.(selected);
   const statusEl = $<HTMLElement>('themeManageStatus');
   if (statusEl && statusMessage) statusEl.textContent = statusMessage;
 }
@@ -300,7 +282,7 @@ async function importTheme(): Promise<void> {
   );
 }
 
-/** Export a specific theme without changing the active selection. */
+/** Export a specific theme. */
 export async function exportThemeFor(theme: ThemeSummary | null): Promise<void> {
   if (!theme) return;
   await runAction(
@@ -308,6 +290,59 @@ export async function exportThemeFor(theme: ThemeSummary | null): Promise<void> 
     () => window.api.exportTheme(theme.id),
     (result) => `Theme "${result.name}" exported to ${result.path}.`,
   );
+}
+
+async function duplicateSelected(): Promise<void> {
+  const source = selectedTheme();
+  if (!source) return;
+  if (typeof window.api?.duplicateTheme !== 'function') {
+    toast('Duplicating themes is not available right now.', true);
+    return;
+  }
+  let createdId = '';
+  await runAction(
+    'duplicate',
+    async () => {
+      const result = await window.api.duplicateTheme(source.id);
+      createdId = result.id;
+      host?.applyPayload(result.active);
+      await host?.refresh();
+      return result;
+    },
+    (result) => `Theme "${result.name}" created.`,
+    () => {
+      if (createdId && host?.focusThemeCard) host.focusThemeCard(createdId);
+      else focusActiveThemeCard();
+    },
+  );
+}
+
+async function createNewTheme(): Promise<void> {
+  const source = selectedTheme();
+  if (!source || busy || !host) return;
+  if (typeof window.api?.duplicateTheme !== 'function') {
+    toast('Creating themes is not available right now.', true);
+    return;
+  }
+  busy = true;
+  renderThemeManagement();
+  try {
+    const result = await window.api.duplicateTheme(source.id, 'New theme');
+    host.applyPayload(result.active);
+    await host.refresh();
+    const message = `Theme "${result.name}" created.`;
+    setStatus(message);
+    toast(message);
+    busy = false;
+    renderThemeManagement();
+    host.openEditor?.(result.id);
+  } catch (err) {
+    busy = false;
+    const message = `Could not create theme: ${errorText(err)}`;
+    setStatus(message);
+    toast(message, true);
+    renderThemeManagement();
+  }
 }
 
 function openDeleteWithWarning(theme: ThemeSummary): void {
@@ -384,10 +419,6 @@ export function initThemeManagement(nextHost: ThemeManageHost): void {
   }
   wired = true;
   $<HTMLButtonElement>('navThemes')?.addEventListener('click', () => openThemesPanel($<HTMLElement>('navThemes')));
-  $<HTMLButtonElement>('btnOpenThemesPanel')?.addEventListener('click', () =>
-    openThemesPanel($<HTMLElement>('btnOpenThemesPanel')),
-  );
-  $<HTMLButtonElement>('btnThemesPanelClose')?.addEventListener('click', () => closeThemesPanel());
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || state.view !== 'themes') return;
     if (closeThemesPanel()) {
@@ -396,17 +427,14 @@ export function initThemeManagement(nextHost: ThemeManageHost): void {
     }
   });
   $<HTMLButtonElement>('btnThemeImport')?.addEventListener('click', () => void importTheme());
+  $<HTMLButtonElement>('btnThemeNew')?.addEventListener('click', () => void createNewTheme());
+  $<HTMLButtonElement>('btnThemeDuplicate')?.addEventListener('click', () => void duplicateSelected());
   $<HTMLButtonElement>('btnThemeExport')?.addEventListener('click', () =>
-    void exportThemeFor(targetTheme()),
+    void exportThemeFor(selectedTheme()),
   );
   $<HTMLButtonElement>('btnThemeDelete')?.addEventListener('click', () =>
-    requestDeleteTheme(targetTheme()),
+    requestDeleteTheme(selectedTheme()),
   );
-  $<HTMLSelectElement>('themeManageTarget')?.addEventListener('change', (event) => {
-    const value = (event.target as HTMLSelectElement | null)?.value ?? '';
-    targetId = value || null;
-    renderThemeManagement();
-  });
   $<HTMLButtonElement>('btnThemeDeleteCancel')?.addEventListener('click', () => {
     closeDeleteDialog();
     renderThemeManagement();
