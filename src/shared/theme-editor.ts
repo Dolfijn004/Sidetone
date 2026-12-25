@@ -160,6 +160,13 @@ export const THEME_EDITOR_ACCENT_SWATCHES: readonly { hex: string; label: string
   { hex: '#8d97ab', label: 'Grey' },
 ];
 
+/**
+ * Contrast warning threshold for normal text in custom themes. Text around
+ * 2.5:1 still reads fine, so only truly poor contrast warns.
+ */
+export const CONTRAST_WARNING_RATIO = 2;
+
+/** Readability target for the pad ink chooser; this is not a warning. */
 export const CONTRAST_MIN_RATIO = 4.5;
 
 type Rgb = { r: number; g: number; b: number };
@@ -254,11 +261,28 @@ export function contrastRatio(foreground: string, background: string): number | 
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
-/** English warning when text on the accent surface is below 4.5:1; saving stays possible. */
-export function themeContrastWarning(tokens: Record<string, string>): string | null {
+export type ThemeContrastWarningOptions = {
+  /** Built-in themes are designed by us and do not show the contrast warning. */
+  builtIn?: boolean;
+  /**
+   * True when the user changes a built-in's colours, in the editor or through
+   * user CSS overrides. It then warns like a custom copy.
+   */
+  edited?: boolean;
+};
+
+/**
+ * English warning when text on the accent surface is below 2:1; saving stays
+ * possible. Our built-in designs never warn unless the user edits them.
+ */
+export function themeContrastWarning(
+  tokens: Record<string, string>,
+  options: ThemeContrastWarningOptions = {},
+): string | null {
+  if (options.builtIn && !options.edited) return null;
   const ratio = contrastRatio(tokens['--on-accent'] ?? '', tokens['--accent'] ?? '');
-  if (ratio === null || ratio >= CONTRAST_MIN_RATIO) return null;
-  return `Contrast warning: text on the accent colour has ${ratio.toFixed(2)}:1 contrast. Aim for at least 4.5:1. You can still save.`;
+  if (ratio === null || ratio >= CONTRAST_WARNING_RATIO) return null;
+  return `Contrast warning: text on the accent colour has ${ratio.toFixed(2)}:1 contrast. Aim for at least ${CONTRAST_WARNING_RATIO}:1. You can still save.`;
 }
 
 /** Canonical lowercase #rrggbb or #rrggbbaa for the editor, or null for an invalid value. */

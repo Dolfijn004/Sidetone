@@ -420,7 +420,7 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:list` | `listThemes()` | Built-in and custom cards with `id`, `name`, `description`, `base`, `source` and `swatches`; no full token set. |
 | `themes:getActive` | `getActiveTheme()` | The resolved `{ id, css }` for the active selection, including fallback. |
 | `themes:setActive` | `setActiveTheme(themeId)` | Validates the id, saves `settings.themeId` through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
-| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName`, `canReset` and `accentLocked` (plus `accentLockSource: \"snippet\"` when an enabled custom CSS snippet holds the lock, and `contrastWarning` when the effective tokens fail the text-on-accent contrast check). |
+| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName`, `canReset` and `accentLocked` (plus `accentLockSource: \"snippet\"` when an enabled custom CSS snippet holds the lock, and `contrastWarning` when a custom theme's effective tokens fail the 2:1 text-on-accent contrast rule; built-ins never warn). |
 | `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
 | `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
 | `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with clear English messages. |
@@ -504,10 +504,12 @@ whose `theme.css` leaves the accent tokens alone derives accent copies from its
 effective colours and copies `theme.css` into the new copy. The editor contrast
 warning checks the effective colours, including `theme.css` after the draft
 tokens. `themes:getAccent` also compares the effective text and accent colours
-with `themeContrastWarning()`: when text on the accent is below 4.5:1 it sends
-an optional English `contrastWarning`, which the panel shows in
-`themeAccentWarning` below the hint. It is a warning only; the controls stay
-usable unless the accent is locked by CSS.
+with `themeContrastWarning()`: for a custom theme, when text on the accent is
+below the shared `CONTRAST_WARNING_RATIO` of 2:1 it sends an optional English
+`contrastWarning`, which the panel shows in `themeAccentWarning` below the
+hint. Built-in themes never send the warning for their own designed colours;
+custom themes, copies of built-ins and user CSS overrides on a built-in do. It
+is a warning only; the controls stay usable unless the accent is locked by CSS.
 
 The native colour picker commits on `change` (when the picker closes), so it
 does not write while a colour is still being dragged. Pads keep their own optional local
@@ -525,8 +527,9 @@ card, Escape returns to the previous view, and every theme control lives on
 this page. Settings has no Appearance section or theme controls, and
 `viewHooks.settings` is removed.
 
-The page header on the Themes tab holds search (`themeSearch`), `Import`
-(`btnThemeImport`) and `New theme` (`btnThemeNew`). Below it the fixed
+The page header on the Themes tab holds search (`themeSearch` with the shared
+`searchInput` class and `.searchWrap` shell, identical to the Sounds search),
+`Import` (`btnThemeImport`) and `New theme` (`btnThemeNew`). Below it the fixed
 `themeTabs` tablist holds two tabs, `Themes` (`themeTabThemes`) and
 `Custom CSS` (`themeTabCss`), with the installed count (`themeInstalledCount`)
 on the right. Clicking a tab or pressing Enter/Space switches tabs; Left/Right
@@ -772,11 +775,15 @@ removes a newly created copy or restores the previous custom version, and the
 English error says when that compensation also failed instead of claiming
 nothing changed.
 
-The contrast rule matches the existing accent rule: when `--on-accent` on the
-resolved `--accent` is below 4.5:1, an English warning shows the ratio and says
-`You can still save.` Saving is never blocked by this warning. All editor texts
-are English. The shared helpers live in `src/shared/theme-editor.ts`, the save
-rules in `electron/theme-management.ts`, and the page logic in
+The contrast rule is shared with the accent picker through
+`CONTRAST_WARNING_RATIO` (2:1) in `src/shared/theme-editor.ts`: for a custom
+theme, when `--on-accent` on the resolved `--accent` is below 2:1, an English
+warning shows the ratio and says `You can still save.` Untouched built-in
+themes never show the warning; custom themes, copies of built-ins and edits to
+a built-in do. Saving is never blocked by this warning. Pad ink selection uses its own `CONTRAST_MIN_RATIO`
+(4.5:1) readability target and does not warn. All editor texts are English.
+The shared helpers live in `src/shared/theme-editor.ts`, the save rules in
+`electron/theme-management.ts`, and the page logic in
 `src/renderer-theme-editor.ts`; `tests/theme-editor.test.mjs`,
 `tests/theme-editor-management.test.mjs`, `tests/theme-editor-ui.test.mjs`,
 `tests/theme-panel-ui.test.mjs` and `tests/theme-ipc.test.mjs` cover the editor.

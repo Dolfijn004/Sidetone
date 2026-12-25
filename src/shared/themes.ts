@@ -275,7 +275,7 @@ export type ThemeAccentInfo = {
   accentLocked: boolean;
   /** Set only when a loose custom CSS snippet, not theme.css, holds the lock. */
   accentLockSource?: 'snippet';
-  /** English contrast warning from the effective tokens when text on the accent is below 4.5:1. */
+  /** English contrast warning when text on the accent is below 2:1 in a custom theme; built-ins never warn. */
   contrastWarning?: string;
 };
 

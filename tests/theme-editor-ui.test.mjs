@@ -389,7 +389,7 @@ test('Edit theme opens the full-page editor with 71 colours in seven collapsible
   assert.equal(dom.document.activeElement, card('dark'), 'focus returns to the theme card list');
 });
 
-test('the editor previews changes live, warns below 4.5:1, resets per colour and rejects bad hex', async () => {
+test('the editor previews changes live, warns on an edited built-in copy, resets per colour and rejects bad hex', async () => {
   reset();
   await themeUi.initThemeUi();
   await openEditor();
@@ -405,6 +405,11 @@ test('the editor previews changes live, warns below 4.5:1, resets per colour and
   assert.equal(bg.reset.disabled, false);
   assert.equal(dom.get('themeEditorDirty').hidden, false);
   assert.equal(dom.get('themeEditorDirty').textContent, 'Unsaved changes.');
+  assert.equal(
+    dom.get('themeEditorWarning').hidden,
+    true,
+    'an untouched built-in never shows the contrast warning',
+  );
   assert.equal(core.state.lib.settings.themeId, 'dark', 'preview does not change the saved selection');
   assert.equal(calls.save.length, 0, 'preview writes nothing');
 
@@ -424,15 +429,18 @@ test('the editor previews changes live, warns below 4.5:1, resets per colour and
   assert.equal(bg.hex.getAttribute('aria-invalid'), null);
 
   // Hex input is applied while typing when valid.
-  accent.hex.value = '#777777';
+  accent.hex.value = '#bbbbbb';
   accent.hex.dispatch('input');
-  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #777777;/);
-  assert.equal(accent.color.value, '#777777');
-  assert.equal(dom.get('themeEditorWarning').hidden, false);
-  assert.match(dom.get('themeEditorWarning').textContent, /^Contrast warning: text on the accent colour has 4\.4[78]:1 contrast\./);
-  assert.match(dom.get('themeEditorWarning').textContent, /You can still save\.$/);
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #bbbbbb;/);
+  assert.equal(accent.color.value, '#bbbbbb');
+  assert.equal(
+    dom.get('themeEditorWarning').hidden,
+    false,
+    'editing a built-in into a copy shows the contrast warning',
+  );
+  assert.match(dom.get('themeEditorWarning').textContent, /^Contrast warning: text on the accent colour has 1\.9[0-9]:1 contrast\./);
+  assert.match(dom.get('themeEditorWarning').textContent, /Aim for at least 2:1\. You can still save\.$/);
   assert.equal(dom.get('btnThemeEditorSave').disabled, false, 'the contrast warning does not block saving');
-  assert.equal(dom.get('themeEditorWarning').textContent.includes('niet'), false);
 
   // Reset restores the base theme value for any colour.
   bg.reset.click();
@@ -460,6 +468,36 @@ test('the editor previews changes live, warns below 4.5:1, resets per colour and
   dom.get('btnThemeEditorCancel').click();
   await waitFor(() => dom.get('themeEditorPage').hidden);
   assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #0b0d12;/);
+});
+
+test('a custom theme warns below 2:1, stays quiet around 2.5:1 and keeps saving possible', async () => {
+  reset();
+  activeId = 'user-sunset';
+  core.state.lib.settings.themeId = 'user-sunset';
+  await themeUi.initThemeUi();
+  await waitFor(() => card('user-sunset')?.classList.contains('active'));
+  await openEditor();
+  const accent = tokenInputs('--accent');
+  assert.equal(dom.get('themeEditorWarning').hidden, true);
+
+  // About 2.5:1 reads fine and shows no warning.
+  accent.hex.value = '#a5a5a5';
+  accent.hex.dispatch('input');
+  assert.equal(dom.get('themeEditorWarning').hidden, true, 'contrast around 2.5:1 is accepted');
+
+  // Below 2:1 warns in English and never blocks saving.
+  accent.hex.value = '#bbbbbb';
+  accent.hex.dispatch('input');
+  assert.equal(dom.get('themeEditorWarning').hidden, false);
+  assert.match(dom.get('themeEditorWarning').textContent, /^Contrast warning: text on the accent colour has 1\.9[0-9]:1 contrast\./);
+  assert.match(dom.get('themeEditorWarning').textContent, /Aim for at least 2:1\. You can still save\.$/);
+  assert.equal(dom.get('themeEditorWarning').textContent.includes('niet'), false);
+  assert.equal(dom.get('btnThemeEditorSave').disabled, false, 'the contrast warning does not block saving');
+
+  accent.reset.click();
+  assert.equal(dom.get('themeEditorWarning').hidden, true);
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden);
 });
 
 test('opening a built-in keeps its own optional deck colours in the preview', async () => {
@@ -973,7 +1011,7 @@ test('the contrast warning follows theme.css overrides instead of the stored tok
   customData = {
     ...customData,
     tokens: { ...CUSTOM_CORE, '--accent': '#6f4bf0' },
-    themeCss: '/* Folder CSS */\n:root {\n  --accent: #777777;\n}\n',
+    themeCss: '/* Folder CSS */\n:root {\n  --accent: #bbbbbb;\n}\n',
   };
   activeId = 'user-sunset';
   core.state.lib.settings.themeId = 'user-sunset';
@@ -981,8 +1019,8 @@ test('the contrast warning follows theme.css overrides instead of the stored tok
   await waitFor(() => card('user-sunset')?.classList.contains('active'));
   await openEditor();
   assert.equal(dom.get('themeEditorWarning').hidden, false, 'theme.css accent triggers the warning');
-  assert.match(dom.get('themeEditorWarning').textContent, /^Contrast warning: text on the accent colour has 4\.4[78]:1 contrast\./);
-  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #777777;/);
+  assert.match(dom.get('themeEditorWarning').textContent, /^Contrast warning: text on the accent colour has 1\.9[0-9]:1 contrast\./);
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #bbbbbb;/);
   assert.equal(
     dom.get('themeEditorSwatches').querySelector('.themeEditorSwatch[aria-pressed="true"]'),
     null,
@@ -992,7 +1030,7 @@ test('the contrast warning follows theme.css overrides instead of the stored tok
   accent.hex.value = '#000000';
   accent.hex.dispatch('input');
   assert.equal(dom.get('themeEditorWarning').hidden, false, 'theme.css still wins over the edited accent');
-  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #000000;[\s\S]*--accent: #777777;/);
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--accent: #000000;[\s\S]*--accent: #bbbbbb;/);
   dom.get('btnThemeEditorCancel').click();
   await waitFor(
     () => dom.get('themeEditorPage').hidden && dom.document.activeElement === card('user-sunset'),

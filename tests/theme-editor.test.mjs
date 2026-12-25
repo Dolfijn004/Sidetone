@@ -11,6 +11,7 @@ const {
   THEME_EDITOR_TOKEN_LABELS,
   THEME_EDITOR_ACCENT_SWATCHES,
   CONTRAST_MIN_RATIO,
+  CONTRAST_WARNING_RATIO,
   contrastRatio,
   themeContrastWarning,
   normalizeEditorHex,
@@ -51,27 +52,49 @@ test('accent swatches offer six named colours with lowercase hex values', () => 
   assert.equal(new Set(THEME_EDITOR_ACCENT_SWATCHES.map((swatch) => swatch.hex)).size, 6);
 });
 
-test('contrast ratio and warning flag text on the accent colour below 4.5:1 in English', () => {
-  assert.equal(CONTRAST_MIN_RATIO, 4.5);
+test('contrast ratio and warning flag text on the accent colour below 2:1 in English', () => {
+  assert.equal(CONTRAST_WARNING_RATIO, 2);
+  assert.equal(CONTRAST_MIN_RATIO, 4.5, 'pad ink selection keeps its own readability target');
   assert.ok(Math.abs(contrastRatio('#000000', '#ffffff') - 21) < 0.01);
   assert.ok(Math.abs(contrastRatio('#777777', '#ffffff') - 4.48) < 0.02);
   assert.equal(contrastRatio('nonsense', '#ffffff'), null);
 
-  const dark = THEMES.find((theme) => theme.id === 'dark');
-  assert.equal(themeContrastWarning(dark.tokens), null, 'Dark meets the accent contrast rule');
+  // About 2.5:1 still reads fine, so no warning fires above the 2:1 threshold.
+  const mid = { '--accent': '#a5a5a5', '--on-accent': '#ffffff' };
+  const midRatio = contrastRatio(mid['--on-accent'], mid['--accent']);
+  assert.ok(midRatio > 2.4 && midRatio < 2.6, `expected about 2.5:1, got ${midRatio}`);
+  assert.equal(themeContrastWarning(mid), null, 'contrast around 2.5:1 is fine');
 
   const low = themeContrastWarning({
-    '--accent': '#777777',
+    '--accent': '#bbbbbb',
     '--on-accent': '#ffffff',
   });
-  assert.ok(low, 'a white-on-grey accent needs a warning');
-  assert.match(low, /^Contrast warning: text on the accent colour has 4\.4[78]:1 contrast\./);
-  assert.match(low, /Aim for at least 4\.5:1\. You can still save\.$/);
+  assert.ok(low, 'a white-on-light-grey accent needs a warning');
+  assert.match(low, /^Contrast warning: text on the accent colour has 1\.9[0-9]:1 contrast\./);
+  assert.match(low, /Aim for at least 2:1\. You can still save\.$/);
   assert.doesNotMatch(low, /niet|kan|opslaan|contrastwaarschuwing/i);
 
+  // The 12 built-in themes are designed by us and never show the warning.
+  for (const theme of THEMES) {
+    assert.equal(themeContrastWarning(theme.tokens, { builtIn: true }), null, `${theme.id} never warns`);
+  }
+  assert.equal(
+    themeContrastWarning({ '--accent': '#bbbbbb', '--on-accent': '#ffffff' }, { builtIn: true }),
+    null,
+    'an untouched built-in never warns even with poor accent contrast',
+  );
+  assert.ok(
+    themeContrastWarning({ '--accent': '#bbbbbb', '--on-accent': '#ffffff' }, { builtIn: true, edited: true }),
+    'an edited built-in copy warns like a custom theme',
+  );
+  assert.ok(
+    themeContrastWarning({ '--accent': '#bbbbbb', '--on-accent': '#ffffff' }),
+    'a custom theme warns below 2:1',
+  );
+
   // Opaque rgb and 8-digit hex are understood too.
-  assert.ok(contrastRatio('rgba(255, 255, 255, 1)', '#777777') < 4.5);
-  assert.ok(themeContrastWarning({ '--accent': '#777777', '--on-accent': '#ffffffff' }));
+  assert.ok(contrastRatio('rgba(255, 255, 255, 1)', '#bbbbbb') < 2);
+  assert.ok(themeContrastWarning({ '--accent': '#bbbbbb', '--on-accent': '#ffffffff' }));
   assert.equal(
     themeContrastWarning({ '--accent': '#000000', '--on-accent': '#ffffff' }),
     null,

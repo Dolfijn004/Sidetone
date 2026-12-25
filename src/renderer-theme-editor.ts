@@ -232,7 +232,10 @@ function updateWarning(current: EditorSession): void {
   // theme.css applies after the draft tokens, so the warning matches the
   // colours the preview and saved theme actually show.
   const effective = effectiveThemeTokens(previewTokens(current), current.info.themeCss);
-  const warning = themeContrastWarning(effective);
+  // Built-in themes never warn while untouched; custom themes and edited
+  // copies of built-ins do.
+  const builtIn = current.info.source === 'built-in';
+  const warning = themeContrastWarning(effective, { builtIn, edited: builtIn && isDirty(current) });
   el.hidden = !warning;
   el.textContent = warning ?? '';
 }

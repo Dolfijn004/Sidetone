@@ -169,7 +169,14 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     const sourceInfo = source ? resolveThemeInfo(deps.service, source.themeId) : null;
     const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
     const accentLocked = lock !== null;
-    const contrastWarning = themeContrastWarning(effective);
+    const builtIn = active.source === 'built-in';
+    // A built-in's own designed colours never warn; user CSS overrides that
+    // change its accent warn like a custom copy.
+    const edited = builtIn && (
+      effective['--accent'] !== active.tokens['--accent'] ||
+      effective['--on-accent'] !== active.tokens['--on-accent']
+    );
+    const contrastWarning = themeContrastWarning(effective, { builtIn, edited });
     return {
       themeId: active.id,
       themeName: active.name,

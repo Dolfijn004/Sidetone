@@ -448,7 +448,7 @@ test('accent controls show a custom CSS snippet hint when a snippet locks the ac
 test('accent controls show the effective contrast warning and hide it when contrast is fine', async () => {
   reset();
   const original = window.api.getThemeAccent;
-  const warning = 'Contrast warning: text on the accent colour has 4.48:1 contrast. Aim for at least 4.5:1. You can still save.';
+  const warning = 'Contrast warning: text on the accent colour has 1.92:1 contrast. Aim for at least 2:1. You can still save.';
   window.api.getThemeAccent = async () => ({
     ...infoFor(),
     accentLocked: true,

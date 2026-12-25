@@ -304,7 +304,7 @@ test('Settings holds no theme controls and the Themes page has the two tabs from
   const panelHtml = html.slice(html.lastIndexOf('<section', panelStart), html.indexOf('<div class="bottomStack">'));
   assert.match(panelHtml, /<section class="view themePageView" id="themesView" hidden aria-labelledby="themesPanelTitle">/);
   assert.match(panelHtml, /<h2 id="themesPanelTitle">Themes<\/h2>/);
-  assert.match(panelHtml, /id="themeSearch"[^>]*placeholder="Search themes"/);
+  assert.match(panelHtml, /id="themeSearch"[^>]*class="searchInput"[^>]*placeholder="Search themes"/);
   assert.match(panelHtml, /id="btnThemeImport"[^>]*>Import<\/button>/);
   assert.match(panelHtml, /id="btnThemeNew"[^>]*>＋ New theme<\/button>/);
   assert.match(panelHtml, /id="themeTabs" role="tablist"/);

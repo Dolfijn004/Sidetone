@@ -1005,6 +1005,47 @@ test('folder theme without accent overrides copies theme.css on accent change an
   assert.equal(lockedEnv.service.getTheme('user-locked-copy').tokens['--accent'], '#00a86b', 'stored tokens stay unchanged');
 });
 
+test('built-ins do not warn for their own colours, but user CSS overrides and custom copies do', async () => {
+  const env = await setup({ themes: [] });
+  const ipc = attach(env);
+  const pristine = await ipc.invoke('themes:getAccent');
+  assert.equal('contrastWarning' in pristine, false, 'a built-in design never sends the contrast warning');
+  const lowCss = ':root { --accent: #bbbbbb; --on-accent: #ffffff; }';
+  const saved = await ipc.invoke('themes:cssSave', {
+    themeId: 'dark',
+    name: 'Low contrast',
+    css: lowCss,
+  });
+  assert.equal(saved.file, 'low-contrast.css');
+  const overridden = await ipc.invoke('themes:getAccent');
+  assert.equal(overridden.accent, '#bbbbbb');
+  assert.match(
+    overridden.contrastWarning,
+    /^Contrast warning: text on the accent colour has 1\.9[0-9]:1 contrast\./,
+    'a user CSS override on a built-in warns below 2:1',
+  );
+
+  await ipc.invoke('themes:cssSetEnabled', {
+    themeId: 'dark',
+    file: saved.file,
+    enabled: false,
+  });
+  const copy = await ipc.invoke('themes:setAccent', '#6f4bf0');
+  assert.equal(copy.id, 'user-dark-custom');
+  await ipc.invoke('themes:cssSave', {
+    themeId: copy.id,
+    name: 'Low contrast copy',
+    css: lowCss,
+  });
+  const custom = await ipc.invoke('themes:getAccent');
+  assert.equal(custom.accent, '#bbbbbb');
+  assert.match(
+    custom.contrastWarning,
+    /^Contrast warning: text on the accent colour has 1\.9[0-9]:1 contrast\. Aim for at least 2:1\. You can still save\.$/,
+    'a custom copy warns below 2:1',
+  );
+});
+
 test('a custom CSS snippet drives the accent picker and locks accent changes while it is on', async () => {
   const env = await setup({ themes: [] });
   const ipc = attach(env);
@@ -1021,7 +1062,7 @@ test('a custom CSS snippet drives the accent picker and locks accent changes whi
   assert.equal(locked.accentLocked, true);
   assert.equal(locked.accentLockSource, 'snippet');
   assert.equal(locked.canReset, false);
-  assert.match(locked.contrastWarning, /^Contrast warning: text on the accent colour has [\d.]+:1 contrast\./, 'a locked and unreadable accent sends the contrast warning');
+  assert.equal('contrastWarning' in locked, false, 'built-in themes never send the contrast warning');
   await assert.rejects(
     ipc.invoke('themes:setAccent', '#00a86b'),
     (err) =>
@@ -1060,11 +1101,11 @@ test('a custom CSS snippet drives the accent picker and locks accent changes whi
       /sets its accent in a custom CSS snippet/.test(err.message),
   );
 
-  const preview = await ipc.invoke('themes:getAccent', ':root { --accent: #112233; }');
-  assert.equal(preview.accent, '#112233', 'a valid live preview accent reaches the picker');
+  const preview = await ipc.invoke('themes:getAccent', ':root { --accent: #bbbbbb; --on-accent: #ffffff; }');
+  assert.equal(preview.accent, '#bbbbbb', 'a valid live preview accent reaches the picker');
   assert.equal(preview.accentLocked, true);
   assert.equal(preview.accentLockSource, 'snippet');
-  assert.match(preview.contrastWarning, /^Contrast warning: text on the accent colour/, 'live preview updates the contrast warning');
+  assert.match(preview.contrastWarning, /^Contrast warning: text on the accent colour has 1\.9[0-9]:1 contrast\. Aim for at least 2:1\./, 'live preview updates the contrast warning for a custom theme');
   const previewFree = await ipc.invoke('themes:getAccent', ':root { --bg: #101820; }');
   assert.equal(previewFree.accent, '#00a86b', 'preview CSS without an accent falls back to the theme token');
   assert.equal(previewFree.accentLocked, false, 'preview CSS without an accent unlocks the picker');
