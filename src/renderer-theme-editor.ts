@@ -27,6 +27,7 @@ import { normalizeThemeCssText, validateThemeCss } from './shared/theme-css.js';
 import { effectiveThemeTokens } from './shared/theme-effective.js';
 import { errorText, getThemeManagementTarget, isThemeManagementBusy } from './renderer-theme-manage.js';
 import { isSafeModeSession } from './renderer-theme-session.js';
+import { createUnsavedDialog, type UnsavedChoice } from './renderer-unsaved-dialog.js';
 
 export type ThemeEditorSnapshot = {
   id: string;
@@ -77,8 +78,6 @@ type EditorGroup = {
   rows: EditorRow[];
 };
 
-type EditorUnsavedChoice = 'save' | 'discard' | 'cancel';
-
 type EditorSession = {
   info: ThemeEditorInfo;
   values: Record<string, string>;
@@ -106,7 +105,14 @@ let saving = false;
 let restoring = false;
 let switching = false;
 let session: EditorSession | null = null;
-let pendingEditorUnsaved: ((choice: EditorUnsavedChoice) => void) | null = null;
+
+const unsavedDialog = createUnsavedDialog({
+  dialogId: 'themeEditorUnsavedDialog',
+  textId: 'themeEditorUnsavedText',
+  cancelButtonId: 'btnThemeEditorUnsavedCancel',
+  discardButtonId: 'btnThemeEditorUnsavedDiscard',
+  saveButtonId: 'btnThemeEditorUnsavedSave',
+});
 
 const DEFAULT_EXPANDED_GROUPS = ['core', 'surfaces'];
 
@@ -740,29 +746,10 @@ async function rollback(current: EditorSession, options: { focusList?: boolean }
   }
 }
 
-function askEditorUnsaved(current: EditorSession): Promise<EditorUnsavedChoice> {
-  return new Promise((resolve) => {
-    const dialog = $<HTMLDialogElement>('themeEditorUnsavedDialog');
-    if (!dialog) {
-      resolve('cancel');
-      return;
-    }
-    pendingEditorUnsaved = resolve;
-    const text = $<HTMLElement>('themeEditorUnsavedText');
-    if (text) {
-      text.textContent = `Save your unsaved changes to "${current.info.name}" before switching panels?`;
-    }
-    dialog.showModal();
-    $<HTMLButtonElement>('btnThemeEditorUnsavedCancel')?.focus();
-  });
-}
-
-function finishEditorUnsaved(choice: EditorUnsavedChoice): void {
-  const resolve = pendingEditorUnsaved;
-  pendingEditorUnsaved = null;
-  const dialog = $<HTMLDialogElement>('themeEditorUnsavedDialog');
-  if (dialog?.open) dialog.close();
-  resolve?.(choice);
+function askEditorUnsaved(current: EditorSession): Promise<UnsavedChoice> {
+  return unsavedDialog.ask(
+    () => `Save your unsaved changes to "${current.info.name}" before switching panels?`,
+  );
 }
 
 async function cancelEditor(): Promise<void> {
@@ -990,34 +977,13 @@ export function initThemeEditor(nextHost: ThemeEditorHost): void {
     closeResetDialog();
     $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
   });
-  const unsavedDialog = $<HTMLDialogElement>('themeEditorUnsavedDialog');
-  $<HTMLButtonElement>('btnThemeEditorUnsavedSave')?.addEventListener('click', () =>
-    finishEditorUnsaved('save'),
-  );
-  $<HTMLButtonElement>('btnThemeEditorUnsavedDiscard')?.addEventListener('click', () =>
-    finishEditorUnsaved('discard'),
-  );
-  $<HTMLButtonElement>('btnThemeEditorUnsavedCancel')?.addEventListener('click', () =>
-    finishEditorUnsaved('cancel'),
-  );
-  unsavedDialog?.addEventListener('cancel', (event) => {
-    event.preventDefault();
-    event.stopPropagation?.();
-    finishEditorUnsaved('cancel');
-  });
-  unsavedDialog?.addEventListener('close', () => {
-    if (pendingEditorUnsaved) {
-      const resolve = pendingEditorUnsaved;
-      pendingEditorUnsaved = null;
-      resolve('cancel');
-    }
-  });
+  unsavedDialog.wire();
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
-    if (unsavedDialog?.open) {
+    if (unsavedDialog.isOpen()) {
       event.preventDefault();
       event.stopPropagation();
-      finishEditorUnsaved('cancel');
+      unsavedDialog.finish('cancel');
       return;
     }
     if (resetDialog?.open) {

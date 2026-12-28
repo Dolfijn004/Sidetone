@@ -1285,6 +1285,31 @@ test('switching to another panel from Edit theme asks about unsaved changes and 
   assert.ok(card('dark'), 'the theme cards are drawn again');
 });
 
+test('closing the unsaved theme prompt answers Cancel and keeps editing', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#123456';
+  bg.hex.dispatch('input');
+  clickSidebarNav('navSettings', 'settings');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'unsaved theme prompt');
+  const dialog = dom.get('themeEditorUnsavedDialog');
+  dialog.open = false;
+  dialog.dispatch('close');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(core.state.view, 'themes', 'close counts as Cancel');
+  assert.equal(dom.get('themeEditorPage').hidden, false, 'the editor stays open');
+  assert.equal(tokenInputs('--bg').hex.value, '#123456', 'the draft stays intact');
+  assert.equal(calls.save.length, 0);
+
+  clickSidebarNav('navSettings', 'settings');
+  await waitFor(() => dialog.open, 'prompt reopens after a close answer');
+  dom.get('btnThemeEditorUnsavedCancel').click();
+  await waitFor(() => !dialog.open, 'Cancel closes the reopened prompt');
+});
+
 test('Save in the unsaved prompt saves the theme and finishes in the chosen panel', async () => {
   reset();
   await themeUi.initThemeUi();

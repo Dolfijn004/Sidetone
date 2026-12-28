@@ -795,3 +795,36 @@ test('deleting the active theme returns focus to the new active card', async () 
   assert.match(dom.get('themeManageStatus').textContent, /Switched back to Dark\./);
   assert.match(core.toastsEl.textContent, /Switched back to Dark\./);
 });
+
+test('both unsaved prompts keep their titles, labels and button order', () => {
+  const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
+  const dialogBlock = (id) => {
+    const match = new RegExp(`<dialog id="${id}"[\\s\\S]*?</dialog>`).exec(html);
+    assert.ok(match, `${id} exists`);
+    return match[0];
+  };
+  const buttons = (block) =>
+    [...block.matchAll(/<button id="([^"]+)" class="([^"]+)" type="button">([^<]+)<\/button>/g)].map((match) => ({
+      id: match[1],
+      className: match[2],
+      label: match[3],
+    }));
+  const css = dialogBlock('themeCssUnsavedDialog');
+  assert.match(css, /aria-labelledby="themeCssUnsavedTitle"/);
+  assert.match(css, /<h2 id="themeCssUnsavedTitle">Unsaved custom CSS<\/h2>/);
+  assert.match(css, /<p id="themeCssUnsavedText"><\/p>/);
+  assert.deepEqual(buttons(css), [
+    { id: 'btnThemeCssUnsavedCancel', className: 'btn ghost', label: 'Cancel' },
+    { id: 'btnThemeCssUnsavedDiscard', className: 'btn danger', label: 'Discard' },
+    { id: 'btnThemeCssUnsavedSave', className: 'btn primary', label: 'Save' },
+  ]);
+  const editor = dialogBlock('themeEditorUnsavedDialog');
+  assert.match(editor, /aria-labelledby="themeEditorUnsavedTitle"/);
+  assert.match(editor, /<h2 id="themeEditorUnsavedTitle">Unsaved theme changes<\/h2>/);
+  assert.match(editor, /<p id="themeEditorUnsavedText"><\/p>/);
+  assert.deepEqual(buttons(editor), [
+    { id: 'btnThemeEditorUnsavedCancel', className: 'btn ghost', label: 'Cancel' },
+    { id: 'btnThemeEditorUnsavedDiscard', className: 'btn danger', label: 'Discard' },
+    { id: 'btnThemeEditorUnsavedSave', className: 'btn primary', label: 'Save' },
+  ]);
+});

@@ -20,6 +20,7 @@ import {
 import { errorText, isThemeManagementBusy } from './renderer-theme-manage.js';
 import { isThemeEditorOpen } from './renderer-theme-editor.js';
 import { isThemeCssSkipped, themeCssSessionMessage } from './renderer-theme-session.js';
+import { createUnsavedDialog } from './renderer-unsaved-dialog.js';
 
 export type ThemeCssHost = {
   /** The active theme card, or null when none is available. */
@@ -31,8 +32,6 @@ export type ThemeCssHost = {
   /** Refresh theme cards after a snippet is saved, toggled or deleted. */
   cssChanged?: () => unknown;
 };
-
-type UnsavedChoice = 'save' | 'discard' | 'cancel';
 
 const CUSTOM_CSS_STYLE_ID = 'sidetone-theme-custom-css';
 const PREVIEW_DELAY_MS = 180;
@@ -70,7 +69,6 @@ let statusBad = false;
 let loadGeneration = 0;
 let listFocus: { file: string; kind: 'themeCssToggleInput' | 'themeCssSnippetPick' } | null = null;
 let pendingIndent: { value: string; start: number; end: number } | null = null;
-let pendingUnsaved: ((choice: UnsavedChoice) => void) | null = null;
 let pendingName: ((name: string | null) => void) | null = null;
 let pendingDelete: ((ok: boolean) => void) | null = null;
 
@@ -923,33 +921,13 @@ function closeDialog(dialog: HTMLDialogElement | null): void {
   if (dialog?.open) dialog.close();
 }
 
-function askUnsaved(): Promise<UnsavedChoice> {
-  return new Promise((resolve) => {
-    const dialog = $<HTMLDialogElement>('themeCssUnsavedDialog');
-    if (!dialog) {
-      resolve('cancel');
-      return;
-    }
-    pendingUnsaved = resolve;
-    const theme = activeTheme();
-    const name = selected?.name;
-    const text = $<HTMLElement>('themeCssUnsavedText');
-    if (text) {
-      const target = name ? `"${name}"` : 'the new snippet';
-      const themeName = theme?.name ? ` for ${theme.name}` : '';
-      text.textContent = `Save your unsaved changes to ${target}${themeName} before loading another snippet or theme?`;
-    }
-    dialog.showModal();
-    $<HTMLButtonElement>('btnThemeCssUnsavedCancel')?.focus();
-  });
-}
-
-function finishUnsaved(choice: UnsavedChoice): void {
-  const resolve = pendingUnsaved;
-  pendingUnsaved = null;
-  closeDialog($<HTMLDialogElement>('themeCssUnsavedDialog'));
-  resolve?.(choice);
-}
+const unsavedDialog = createUnsavedDialog({
+  dialogId: 'themeCssUnsavedDialog',
+  textId: 'themeCssUnsavedText',
+  cancelButtonId: 'btnThemeCssUnsavedCancel',
+  discardButtonId: 'btnThemeCssUnsavedDiscard',
+  saveButtonId: 'btnThemeCssUnsavedSave',
+});
 
 function updateNameDialogControls(): void {
   const confirmBtn = $<HTMLButtonElement>('btnThemeCssNameConfirm');
@@ -1900,7 +1878,13 @@ function fallbackFromList(file: string, themeId: string): ThemeCssSnippetSummary
 export async function ensureThemeCssReadyForLeave(): Promise<boolean> {
   if (!isDirty()) return true;
   if (busy) return false;
-  const choice = await askUnsaved();
+  const choice = await unsavedDialog.ask(() => {
+    const theme = activeTheme();
+    const name = selected?.name;
+    const target = name ? `"${name}"` : 'the new snippet';
+    const themeName = theme?.name ? ` for ${theme.name}` : '';
+    return `Save your unsaved changes to ${target}${themeName} before loading another snippet or theme?`;
+  });
   if (choice === 'cancel') {
     drawControls();
     return false;
@@ -2132,22 +2116,7 @@ export function initThemeCss(nextHost: ThemeCssHost): void {
   $<HTMLButtonElement>('btnThemeCssFindPrev')?.addEventListener('click', () => stepFind(-1));
   $<HTMLButtonElement>('btnThemeCssFindClose')?.addEventListener('click', () => closeFindBar(true));
 
-  $<HTMLButtonElement>('btnThemeCssUnsavedSave')?.addEventListener('click', () => finishUnsaved('save'));
-  $<HTMLButtonElement>('btnThemeCssUnsavedDiscard')?.addEventListener('click', () => finishUnsaved('discard'));
-  $<HTMLButtonElement>('btnThemeCssUnsavedCancel')?.addEventListener('click', () => finishUnsaved('cancel'));
-  const unsavedDialog = $<HTMLDialogElement>('themeCssUnsavedDialog');
-  unsavedDialog?.addEventListener('cancel', (event) => {
-    event.preventDefault();
-    event.stopPropagation?.();
-    finishUnsaved('cancel');
-  });
-  unsavedDialog?.addEventListener('close', () => {
-    if (pendingUnsaved) {
-      const resolve = pendingUnsaved;
-      pendingUnsaved = null;
-      resolve('cancel');
-    }
-  });
+  unsavedDialog.wire();
 
   $<HTMLButtonElement>('btnThemeCssNameConfirm')?.addEventListener('click', () => confirmNameDialog());
   $<HTMLButtonElement>('btnThemeCssNameCancel')?.addEventListener('click', () => finishNameDialog(null));

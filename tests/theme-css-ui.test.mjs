@@ -411,6 +411,64 @@ test('unsaved CSS asks Save, Discard or Cancel before loading another snippet or
   assert.equal(dom.get('themeCssDirty').hidden, true);
 });
 
+test('unsaved CSS prompt locks wording, Cancel focus and Cancel and close answers', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  await waitFor(() => dom.get('themeCssText').value === CSS_A, 'Neon loaded');
+  const draft = ':root { --accent: #ffffff; }';
+  const dialog = dom.get('themeCssUnsavedDialog');
+  setTextarea(draft);
+  themeCard('themePanelChoices', 'light').click();
+  await waitFor(() => dialog.open, 'theme switch prompt');
+  assert.equal(
+    dom.get('themeCssUnsavedText').textContent,
+    'Save your unsaved changes to "Neon" for Dark before loading another snippet or theme?',
+  );
+  assert.equal(dom.document.activeElement, dom.get('btnThemeCssUnsavedCancel'), 'Cancel starts focused');
+  const cancelEvent = dialog.dispatch('cancel');
+  assert.equal(cancelEvent.defaultPrevented, true, 'cancel is handled');
+  assert.equal(cancelEvent.stopped, true, 'cancel does not bubble');
+  await waitFor(() => !dialog.open, 'cancel event closes the prompt');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(activeId, 'dark', 'cancel keeps the theme');
+  assert.equal(dom.get('themeCssText').value, draft, 'cancel keeps the draft');
+  await waitFor(() => appliedCss() === draft, 'cancel keeps the live preview');
+
+  // A direct close, for example from the browser, also counts as Cancel.
+  themeCard('themePanelChoices', 'light').click();
+  await waitFor(() => dialog.open, 'prompt reopens');
+  dialog.open = false;
+  dialog.dispatch('close');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(activeId, 'dark', 'close counts as Cancel');
+  assert.equal(dom.get('themeCssText').value, draft, 'close keeps the draft');
+
+  // A new draft has no snippet name in the prompt.
+  await reset();
+  setTextarea(draft);
+  themeCard('themePanelChoices', 'light').click();
+  await waitFor(() => dialog.open, 'new draft prompt');
+  assert.equal(
+    dom.get('themeCssUnsavedText').textContent,
+    'Save your unsaved changes to the new snippet for Dark before loading another snippet or theme?',
+  );
+  assert.equal(dom.document.activeElement, dom.get('btnThemeCssUnsavedCancel'), 'Cancel starts focused for a new draft');
+  dom.get('btnThemeCssUnsavedCancel').click();
+  await waitFor(() => !dialog.open, 'Cancel closes the new draft prompt');
+  assert.equal(activeId, 'dark');
+
+  // Discard rolls back the new draft and then switches themes.
+  themeCard('themePanelChoices', 'light').click();
+  await waitFor(() => dialog.open, 'new draft prompt reopens');
+  dom.get('btnThemeCssUnsavedDiscard').click();
+  await waitFor(() => activeId === 'light' && !dialog.open, 'Discard switches theme');
+  assert.equal(dom.get('themeCssDirty').hidden, true, 'Discard clears the dirty state');
+  assert.equal(dom.get('themeCssText').value, '', 'Discard resets the draft');
+});
+
 test('Save on a new unsaved snippet uses the snippet name field before switching themes', async () => {
   await reset();
   const freshCss = ':root { --accent: #445566; }';
