@@ -537,7 +537,10 @@
                   <button id="btnThemeCssFindClose" class="btn ghost small" type="button" title="Close find (Escape)">Close</button>
                 </div>
                 <label class="srOnly" for="themeCssText">Custom CSS</label>
-                <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
+                <div id="themeCssEditorWrap" class="themeCssEditorWrap">
+                  <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
+                  <div id="themeCssFindHighlight" class="themeCssFindHighlight" aria-hidden="true" hidden></div>
+                </div>
                 <span id="themeCssHint" class="hint themeCssHint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Up to 64 KB per snippet.</span>
                 <div class="themeCssFoot">
                   <span class="themeCssStatusGroup">
@@ -980,6 +983,16 @@
         <button id="btnThemeImportCancel" class="btn ghost" type="button">Cancel</button>
         <button id="btnThemeImportCopy" class="btn ghost" type="button">Add as a copy</button>
         <button id="btnThemeImportReplace" class="btn primary" type="button">Replace existing theme</button>
+      </div>
+    </dialog>
+
+    <dialog id="themeEditorUnsavedDialog" class="themeDeleteDialog themeEditorUnsavedDialog" aria-labelledby="themeEditorUnsavedTitle">
+      <h2 id="themeEditorUnsavedTitle">Unsaved theme changes</h2>
+      <p id="themeEditorUnsavedText"></p>
+      <div class="themeDeleteActions themeCssUnsavedActions">
+        <button id="btnThemeEditorUnsavedCancel" class="btn ghost" type="button">Cancel</button>
+        <button id="btnThemeEditorUnsavedDiscard" class="btn danger" type="button">Discard</button>
+        <button id="btnThemeEditorUnsavedSave" class="btn primary" type="button">Save</button>
       </div>
     </dialog>
 

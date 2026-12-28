@@ -546,6 +546,68 @@ function findBarElement(): HTMLElement | null {
   return $<HTMLElement>('themeCssFindBar');
 }
 
+function findHighlightElement(): HTMLElement | null {
+  return $<HTMLElement>('themeCssFindHighlight');
+}
+
+function clearFindHighlight(): void {
+  const overlay = findHighlightElement();
+  if (!overlay) return;
+  overlay.hidden = true;
+  overlay.replaceChildren?.();
+}
+
+function syncFindHighlightScroll(area: HTMLTextAreaElement): void {
+  const overlay = findHighlightElement();
+  if (!overlay || overlay.hidden) return;
+  try {
+    if (typeof overlay.scrollTop === 'number') {
+      overlay.scrollTop = typeof area.scrollTop === 'number' ? area.scrollTop : 0;
+    }
+    if (typeof overlay.scrollLeft === 'number') {
+      overlay.scrollLeft = typeof area.scrollLeft === 'number' ? area.scrollLeft : 0;
+    }
+    if (
+      overlay.style &&
+      typeof area.offsetWidth === 'number' &&
+      area.offsetWidth > 0 &&
+      typeof area.clientWidth === 'number'
+    ) {
+      // Keep the wrapped lines aligned when the textarea shows a scrollbar.
+      const scrollbar = Math.max(0, area.offsetWidth - area.clientWidth - 2);
+      overlay.style.right = scrollbar > 0 ? `${scrollbar}px` : '';
+    }
+  } catch {
+    /* the overlay only mirrors the text for the highlight */
+  }
+}
+
+function paintFindHighlight(area: HTMLTextAreaElement, match: FindMatch | null): void {
+  const overlay = findHighlightElement();
+  if (!overlay) return;
+  if (!findOpen || !match || match.end <= match.start) {
+    clearFindHighlight();
+    return;
+  }
+  const value = area.value;
+  overlay.replaceChildren(
+    h('span', { class: 'themeCssFindBefore', text: value.slice(0, match.start) }),
+    h('mark', { class: 'themeCssFindHit', text: value.slice(match.start, match.end) }),
+    h('span', { class: 'themeCssFindAfter', text: value.slice(match.end) }),
+  );
+  overlay.hidden = false;
+  syncFindHighlightScroll(area);
+}
+
+function selectionFindMatch(area: HTMLTextAreaElement): FindMatch | null {
+  if (!findQuery) return null;
+  const start = area.selectionStart;
+  const end = area.selectionEnd;
+  if (typeof start !== 'number' || typeof end !== 'number' || end <= start) return null;
+  if (area.value.slice(start, end).toLowerCase() !== findQuery.toLowerCase()) return null;
+  return { start, end };
+}
+
 function findMatches(): FindMatch[] {
   const value = textareaValue();
   if (!findQuery || !value) return [];
@@ -583,22 +645,34 @@ function selectFindMatch(matches: FindMatch[], index: number): void {
   area.selectionStart = match.start;
   area.selectionEnd = match.end;
   area.setSelectionRange?.(match.start, match.end);
-  // Keep the highlighted match roughly in the middle of a long CSS file.
+  // The find input keeps focus, so paint a visible overlay highlight first.
+  paintFindHighlight(area, match);
+  // Scroll the painted match into view; the mark gives exact wrapped-line position.
   try {
-    const before = area.value.slice(0, match.start);
-    const line = before.split('\n').length - 1;
-    const computed =
-      typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
-        ? parseFloat(window.getComputedStyle(area).lineHeight)
-        : Number.NaN;
-    const lineHeight = Number.isFinite(computed) && computed > 0 ? computed : 20;
     const height = typeof area.clientHeight === 'number' ? area.clientHeight : 0;
     if (height > 0 && typeof area.scrollTop === 'number') {
-      area.scrollTop = Math.max(0, line * lineHeight - height / 2);
+      const overlay = findHighlightElement();
+      const mark = overlay?.querySelector?.('.themeCssFindHit') as HTMLElement | null;
+      const markTop = mark && typeof mark.offsetTop === 'number' ? mark.offsetTop : Number.NaN;
+      let top = Number.NaN;
+      if (Number.isFinite(markTop)) {
+        top = Math.max(0, markTop - height / 2);
+      } else {
+        const before = area.value.slice(0, match.start);
+        const line = before.split('\n').length - 1;
+        const computed =
+          typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+            ? parseFloat(window.getComputedStyle(area).lineHeight)
+            : Number.NaN;
+        const lineHeight = Number.isFinite(computed) && computed > 0 ? computed : 20;
+        top = Math.max(0, line * lineHeight - height / 2);
+      }
+      if (Number.isFinite(top)) area.scrollTop = top;
     }
   } catch {
     /* scrolling is a convenience only */
   }
+  syncFindHighlightScroll(area);
 }
 
 function refreshFind(select: boolean): FindMatch[] {
@@ -606,7 +680,13 @@ function refreshFind(select: boolean): FindMatch[] {
   if (matches.length === 0) findIndex = 0;
   else if (findIndex >= matches.length) findIndex = matches.length - 1;
   updateFindControls(matches);
-  if (select && matches.length > 0) selectFindMatch(matches, findIndex);
+  if (select && matches.length > 0) {
+    selectFindMatch(matches, findIndex);
+  } else if (findOpen) {
+    const area = textarea();
+    const selection = area ? selectionFindMatch(area) : null;
+    if (area) paintFindHighlight(area, selection);
+  }
   return matches;
 }
 
@@ -634,6 +714,7 @@ function closeFindBar(focusEditor = true): void {
   const bar = findBarElement();
   if (bar) bar.hidden = true;
   findOpen = false;
+  clearFindHighlight();
   if (focusEditor) textarea()?.focus?.();
 }
 
@@ -643,6 +724,7 @@ function resetFindBar(): void {
   findIndex = 0;
   const bar = findBarElement();
   if (bar) bar.hidden = true;
+  clearFindHighlight();
   const input = $<HTMLInputElement>('themeCssFindInput');
   if (input) input.value = '';
   const count = $<HTMLElement>('themeCssFindCount');
@@ -1983,6 +2065,10 @@ export function initThemeCss(nextHost: ThemeCssHost): void {
   const area = textarea();
   area?.addEventListener('input', () => afterEditorChange());
   area?.addEventListener('keydown', (event) => handleEditorKeydown(event as KeyboardEvent));
+  area?.addEventListener('scroll', () => {
+    if (area) syncFindHighlightScroll(area);
+  });
+  clearFindHighlight();
   for (const id of ['themeCssSnippetName', 'themeCssSnippet', 'themeCssEnabled']) {
     $(id)?.addEventListener('keydown', (event) => handleSaveShortcut(event as KeyboardEvent));
   }

@@ -307,6 +307,11 @@ function reset() {
   dom.get('btnThemeEditorResetAll').disabled = false;
   const dialog = dom.get('themeEditorResetDialog');
   dialog.open = false;
+  const unsavedDialog = dom.get('themeEditorUnsavedDialog');
+  unsavedDialog.open = false;
+  dom.get('themeEditorUnsavedText').textContent = '';
+  dom.get('themeCssUnsavedDialog').open = false;
+  core.setView('sounds');
 }
 
 async function waitFor(check, message = 'condition') {
@@ -353,6 +358,17 @@ function pressEscape() {
 async function openEditor() {
   dom.get('btnThemeEdit').click();
   await waitFor(() => !dom.get('themeEditorPage').hidden, 'editor page open');
+}
+
+/** Simulate a click on a sidebar panel item while the editor is open. */
+function clickSidebarNav(id, view) {
+  const nav = dom.get(id);
+  nav.setAttribute('data-view', view);
+  nav.setAttribute('class', 'navItem');
+  const event = dom.window.dispatch('click', {
+    target: { closest: (selector) => (selector === '.sideNav .navItem' ? nav : null) },
+  });
+  return { event, nav };
 }
 
 test('Edit theme opens the full-page editor with 71 colours in seven collapsible groups', async () => {
@@ -1179,4 +1195,201 @@ test('the editor button is disabled with an English title when editing is unavai
     await themeUi.initThemeUi();
   }
   assert.equal(dom.get('btnThemeEdit').disabled, false);
+});
+
+test('switching to another panel from Edit theme asks about unsaved changes and stays on Cancel', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#123456';
+  bg.hex.dispatch('input');
+  assert.equal(dom.get('themeEditorDirty').hidden, false);
+
+  const { event } = clickSidebarNav('navSettings', 'settings');
+  assert.equal(event.defaultPrevented, true, 'the sidebar click is handled by the editor guard');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'unsaved theme prompt');
+  assert.equal(core.state.view, 'themes', 'the panel does not switch before the answer');
+  assert.equal(dom.get('themeEditorPage').hidden, false);
+  assert.equal(
+    dom.get('themeEditorUnsavedText').textContent,
+    'Save your unsaved changes to "Dark" before switching panels?',
+  );
+  assert.equal(dom.document.activeElement, dom.get('btnThemeEditorUnsavedCancel'), 'Cancel starts focused');
+
+  dom.get('btnThemeEditorUnsavedCancel').click();
+  await waitFor(() => !dom.get('themeEditorUnsavedDialog').open, 'Cancel closes the prompt');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(core.state.view, 'themes', 'Cancel stays on Edit theme');
+  assert.equal(dom.get('themeEditorPage').hidden, false, 'the editor page stays open');
+  assert.equal(tokenInputs('--bg').hex.value, '#123456', 'the draft colour stays intact');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #123456;/);
+  assert.equal(calls.save.length, 0, 'Cancel saves nothing');
+
+  // Escape in the prompt also keeps editing instead of closing the editor.
+  clickSidebarNav('navSettings', 'settings');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'prompt reopens');
+  pressEscape();
+  await waitFor(() => !dom.get('themeEditorUnsavedDialog').open, 'Escape closes the prompt');
+  await new Promise((resolve) => setTimeout(resolve, 15));
+  assert.equal(core.state.view, 'themes');
+  assert.equal(dom.get('themeEditorPage').hidden, false, 'Escape in the prompt keeps editing');
+  assert.equal(tokenInputs('--bg').hex.value, '#123456');
+
+  clickSidebarNav('navSettings', 'settings');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'prompt reopens for discard');
+  dom.get('btnThemeEditorUnsavedDiscard').click();
+  await waitFor(
+    () =>
+      core.state.view === 'settings' &&
+      dom.get('themeEditorPage').hidden &&
+      dom.get('themePageMain').hidden === false,
+    'Discard closes the editor and switches panel',
+  );
+  assert.equal(calls.save.length, 0, 'Discard saves nothing');
+  assert.equal(core.state.lib.settings.themeId, 'dark', 'the active theme stays');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #0b0d12;/, 'the preview rolls back');
+  assert.equal(dom.get('sidetone-theme-tokens').textContent.includes('#123456'), false);
+  assert.equal(dom.document.activeElement, dom.get('navSettings'), 'focus lands on the chosen panel item');
+
+  // Coming back to Themes shows the normal Themes page, not the old editor session.
+  dom.get('navThemes').click();
+  assert.equal(core.state.view, 'themes');
+  assert.equal(dom.get('themeEditorPage').hidden, true, 'the editor stays closed on return');
+  assert.equal(dom.get('themePageMain').hidden, false);
+  assert.equal(dom.get('themeEditorUnsavedDialog').open, false);
+  assert.ok(card('dark'), 'the theme cards are drawn again');
+});
+
+test('Save in the unsaved prompt saves the theme and finishes in the chosen panel', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#112233';
+  bg.hex.dispatch('input');
+
+  clickSidebarNav('navDeck', 'deck');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'unsaved prompt before switching to Deck');
+  dom.get('btnThemeEditorUnsavedSave').click();
+  await waitFor(
+    () =>
+      core.state.view === 'deck' &&
+      dom.get('themeEditorPage').hidden &&
+      calls.save.length === 1,
+    'Save writes the theme and switches to Deck',
+  );
+  assert.equal(dom.get('themeEditorUnsavedDialog').open, false);
+  assert.equal(core.state.lib.settings.themeId, 'user-dark-custom');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #112233;/, 'saved theme stays applied');
+  assert.equal(dom.get('themePageMain').hidden, false);
+  assert.match(core.toastsEl.textContent, /Theme "Dark custom" created\./);
+  assert.equal(dom.document.activeElement, dom.get('navDeck'), 'focus lands on the chosen panel item');
+
+  dom.get('navThemes').click();
+  assert.equal(core.state.view, 'themes');
+  assert.equal(dom.get('themeEditorPage').hidden, true, 'the editor does not reopen on return');
+  assert.ok(card('user-dark-custom'), 'the refreshed card list shows the saved copy');
+  assert.match(dom.get('themeSelectedText').textContent, /^Dark custom is selected\./);
+});
+
+test('switching from Edit theme without edits closes the editor and switches directly', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+
+  const { event } = clickSidebarNav('navSounds', 'sounds');
+  assert.equal(event.defaultPrevented, true);
+  await waitFor(
+    () => core.state.view === 'sounds' && dom.get('themeEditorPage').hidden,
+    'direct switch without a prompt',
+  );
+  assert.equal(dom.get('themeEditorUnsavedDialog').open, false, 'no unsaved prompt for a clean editor');
+  assert.equal(calls.save.length, 0);
+  assert.equal(core.state.lib.settings.themeId, 'dark');
+  assert.equal(dom.get('themePageMain').hidden, false);
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #0b0d12;/);
+  assert.equal(dom.document.activeElement, dom.get('navSounds'));
+});
+
+test('a failed save from the unsaved prompt stays on Edit theme with the draft intact', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#334455';
+  bg.hex.dispatch('input');
+  nextSaveError = new Error(
+    "Error invoking remote method 'themes:saveEditor': ThemeManagementError: disk full",
+  );
+
+  clickSidebarNav('navRouting', 'routing');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'prompt before switching to routing');
+  dom.get('btnThemeEditorUnsavedSave').click();
+  await waitFor(
+    () => /Could not save theme: disk full/.test(dom.get('themeEditorStatus').textContent),
+    'save error shown',
+  );
+  assert.equal(dom.get('themeEditorUnsavedDialog').open, false);
+  assert.equal(core.state.view, 'themes', 'a failed save keeps the editor open');
+  assert.equal(dom.get('themeEditorPage').hidden, false);
+  assert.equal(tokenInputs('--bg').hex.value, '#334455', 'the draft stays intact');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #334455;/);
+  assert.equal(calls.save.length, 1);
+
+  nextSaveError = null;
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(
+    () => dom.get('themeEditorPage').hidden && dom.document.activeElement === card('dark'),
+    'cancel after failed save finishes',
+  );
+});
+
+test('switching from Edit theme to an extension panel uses the same unsaved check', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#224466';
+  bg.hex.dispatch('input');
+
+  const { event, nav } = clickSidebarNav('extPanelCamera', 'extension:sidetone-camera-fx');
+  assert.equal(event.defaultPrevented, true, 'the extension sidebar click is handled by the guard');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'unsaved prompt for an extension panel');
+  dom.get('btnThemeEditorUnsavedDiscard').click();
+  await waitFor(
+    () =>
+      core.state.view === 'extension:sidetone-camera-fx' &&
+      dom.get('themeEditorPage').hidden &&
+      dom.get('themePageMain').hidden === false,
+    'Discard switches to the extension panel',
+  );
+  assert.equal(calls.save.length, 0);
+  assert.equal(core.state.lib.settings.themeId, 'dark');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #0b0d12;/);
+  assert.equal(dom.document.activeElement, nav, 'focus lands on the extension panel item');
+});
+
+test('Escape in an open Custom CSS prompt keeps the Edit theme draft open', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#445566';
+  bg.hex.dispatch('input');
+  const cssDialog = dom.get('themeCssUnsavedDialog');
+  cssDialog.open = true;
+  pressEscape();
+  assert.equal(dom.get('themeEditorPage').hidden, false, 'the editor stays open behind the CSS prompt');
+  assert.equal(tokenInputs('--bg').hex.value, '#445566', 'the draft stays intact');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #445566;/);
+  cssDialog.open = false;
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closes after the prompt closes');
 });

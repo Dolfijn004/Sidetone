@@ -2109,6 +2109,46 @@ button {
   white-space: nowrap;
 }
 
+.themeCssEditorWrap {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 120px;
+  min-width: 0;
+}
+
+.themeCssFindHighlight {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  box-sizing: border-box;
+  padding: 9px 11px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  color: transparent;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: break-word;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  tab-size: 2;
+}
+
+.themeCssFindHighlight[hidden] {
+  display: none;
+}
+
+.themeCssFindHit {
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  box-shadow: 0 0 0 1px var(--accent);
+  color: transparent;
+}
+
 .themeCssText {
   box-sizing: border-box;
   flex: 1 1 auto;

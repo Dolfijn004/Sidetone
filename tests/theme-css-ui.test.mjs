@@ -971,10 +971,18 @@ test('Card F find bar highlights matches, steps with next and previous, and clos
   const highlight = () => css.slice(area.selectionStart, area.selectionEnd);
   assert.equal(highlight(), 'red', 'the match is highlighted in the editor');
   assert.equal(area.selectionStart, css.indexOf('red'));
+  const overlay = dom.get('themeCssFindHighlight');
+  const hit = () => overlay.querySelector('.themeCssFindHit');
+  assert.equal(overlay.hidden, false, 'the visible find highlight is shown while searching');
+  assert.equal(hit().textContent, 'red', 'the overlay highlights the selected match');
+  assert.equal(overlay.children[0].textContent, css.slice(0, area.selectionStart));
+  assert.equal(overlay.children[2].textContent, css.slice(area.selectionEnd));
 
   dom.get('btnThemeCssFindNext').click();
   assert.equal(dom.get('themeCssFindCount').textContent, '2 of 3');
   assert.equal(area.selectionStart, css.indexOf('red', css.indexOf('red') + 1));
+  assert.equal(hit().textContent, 'red', 'the overlay follows the next match');
+  assert.equal(overlay.children[0].textContent, css.slice(0, area.selectionStart));
   dom.get('btnThemeCssFindNext').click();
   assert.equal(dom.get('themeCssFindCount').textContent, '3 of 3');
   assert.equal(area.selectionStart, css.lastIndexOf('red'));
@@ -993,9 +1001,11 @@ test('Card F find bar highlights matches, steps with next and previous, and clos
   assert.equal(dom.get('themeCssFindCount').textContent, 'No matches');
   assert.equal(dom.get('btnThemeCssFindNext').disabled, true);
   assert.equal(dom.get('btnThemeCssFindPrev').disabled, true);
+  assert.equal(overlay.hidden, true, 'no highlight is shown without a match');
 
   input.dispatch('keydown', { key: 'Escape' });
   assert.equal(dom.get('themeCssFindBar').hidden, true, 'Escape closes the find bar');
+  assert.equal(overlay.hidden, true, 'closing the find bar hides the overlay highlight');
   assert.equal(dom.document.activeElement, area, 'Escape returns focus to the CSS editor');
 
   // Escape in the editor still leaves the field and closes the find bar; Close does too.
@@ -1019,6 +1029,8 @@ test('Card F find bar highlights matches, steps with next and previous, and clos
   assert.equal(appliedCss(), CSS_A);
   assert.equal(dom.get('themeCssFindCount').textContent, '1 of 1', 'Undo refreshes the find count');
   assert.equal(area.value.slice(area.selectionStart, area.selectionEnd), 'accent');
+  assert.equal(overlay.hidden, false, 'Undo refreshes the overlay highlight');
+  assert.equal(hit().textContent, 'accent');
 });
 
 test('turning another snippet on asks to save or discard unsaved CSS before switching', async () => {

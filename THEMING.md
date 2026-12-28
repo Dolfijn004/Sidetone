@@ -635,8 +635,12 @@ and Home/End move between them.
   indent inserted by a caret Tab; Escape and Ctrl+Tab keep leaving the field. Ctrl+F in the code area
   opens `themeCssFindBar` (`themeCssFindInput`, `themeCssFindCount`,
   `btnThemeCssFindPrev`, `btnThemeCssFindNext`, `btnThemeCssFindClose`) with
-  case-insensitive match highlight through the textarea selection, `1 of N` or
-  `No matches`, Enter/Shift+Enter stepping and Escape closing it. The Edit theme
+  case-insensitive match selection, `1 of N` or `No matches`, Enter/Shift+Enter
+  stepping and Escape closing it. Because the find input keeps focus, the
+  selected match is also painted in `themeCssFindHighlight`, a transparent text
+  overlay above the textarea that marks the match and follows the textarea
+  scroll, and the textarea scrolls the match into view while typing the query
+  or stepping. The Edit theme
   page shows `themeEditorCssNotice` while an active or draft snippet overrides
   the colours, naming the snippet. Theme cards list swatches from the effective
   colours, including an active snippet, and refresh after CSS changes.
@@ -839,7 +843,15 @@ built-in) gets initial focus. The colour list and preview card scroll inside
 the page, with a two-column token grid that becomes one column below 1180 px
 and a stacked single-column layout below 840 px, so the page stays usable at
 940×620 and 125% scaling without horizontal overflow. A click on another
-sidebar item is held while the editor page is open.
+sidebar item while the editor page is open runs the unsaved-changes check:
+with edits it opens `themeEditorUnsavedDialog` (`Cancel`, `Discard`, `Save`)
+and with no edits it switches directly. Cancel (or Escape in the dialog) keeps
+the editor page and draft intact; Discard rolls back the preview and closes
+the editor before the switch; Save writes the theme, closes the editor and
+switches, and a failed save stays on the editor with its error. The chosen
+panel opens normally, the target sidebar item gets focus, and returning to
+Themes shows the normal Themes page with no old editor session. A click on
+Themes itself keeps the editor open.
 
 Saving a built-in creates a unique `user-...` copy (for example `Dark custom`,
 or `Dark custom 2` when that name exists) with description `Custom theme based

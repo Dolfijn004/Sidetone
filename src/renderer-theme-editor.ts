@@ -6,7 +6,7 @@
  * Save writes through the theme service in main. Cancel, Back and Escape
  * restore the previously active theme.
  */
-import { $, h, toast } from './renderer-core.js';
+import { $, h, setView, toast, type ViewName } from './renderer-core.js';
 import {
   COLOR_TOKENS,
   CORE_COLOR_TOKENS,
@@ -77,6 +77,8 @@ type EditorGroup = {
   rows: EditorRow[];
 };
 
+type EditorUnsavedChoice = 'save' | 'discard' | 'cancel';
+
 type EditorSession = {
   info: ThemeEditorInfo;
   values: Record<string, string>;
@@ -102,7 +104,9 @@ let wired = false;
 let opening = false;
 let saving = false;
 let restoring = false;
+let switching = false;
 let session: EditorSession | null = null;
+let pendingEditorUnsaved: ((choice: EditorUnsavedChoice) => void) | null = null;
 
 const DEFAULT_EXPANDED_GROUPS = ['core', 'surfaces'];
 
@@ -716,7 +720,7 @@ function confirmResetAll(): void {
   $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
 }
 
-async function rollback(current: EditorSession): Promise<void> {
+async function rollback(current: EditorSession, options: { focusList?: boolean } = {}): Promise<void> {
   session = null;
   restoring = true;
   closeResetDialog();
@@ -729,8 +733,33 @@ async function rollback(current: EditorSession): Promise<void> {
   } finally {
     restoring = false;
     renderButton(buttonTheme());
-    host?.focusThemeList(current.previousThemeId);
+    if (options.focusList !== false) host?.focusThemeList(current.previousThemeId);
   }
+}
+
+function askEditorUnsaved(current: EditorSession): Promise<EditorUnsavedChoice> {
+  return new Promise((resolve) => {
+    const dialog = $<HTMLDialogElement>('themeEditorUnsavedDialog');
+    if (!dialog) {
+      resolve('cancel');
+      return;
+    }
+    pendingEditorUnsaved = resolve;
+    const text = $<HTMLElement>('themeEditorUnsavedText');
+    if (text) {
+      text.textContent = `Save your unsaved changes to "${current.info.name}" before switching panels?`;
+    }
+    dialog.showModal();
+    $<HTMLButtonElement>('btnThemeEditorUnsavedCancel')?.focus();
+  });
+}
+
+function finishEditorUnsaved(choice: EditorUnsavedChoice): void {
+  const resolve = pendingEditorUnsaved;
+  pendingEditorUnsaved = null;
+  const dialog = $<HTMLDialogElement>('themeEditorUnsavedDialog');
+  if (dialog?.open) dialog.close();
+  resolve?.(choice);
 }
 
 async function cancelEditor(): Promise<void> {
@@ -744,14 +773,14 @@ async function cancelEditor(): Promise<void> {
   await rollback(current);
 }
 
-async function saveEditor(): Promise<void> {
+async function saveEditor(options: { focusList?: boolean } = {}): Promise<boolean> {
   if (isSafeModeSession()) {
     setStatus('Theme editing is off in safe mode.', true);
-    return;
+    return false;
   }
-  if (saving || opening) return;
+  if (saving || opening) return false;
   const current = session;
-  if (!current) return;
+  if (!current) return false;
   for (const token of COLOR_TOKENS) {
     const row = current.rows.get(token);
     if (!row) continue;
@@ -773,22 +802,22 @@ async function saveEditor(): Promise<void> {
     } else {
       setStatus('Fix the highlighted colours before saving.', true);
     }
-    return;
+    return false;
   }
   const nameInput = $<HTMLInputElement>('themeEditorName');
   const descriptionInput = $<HTMLInputElement>('themeEditorDescription');
   if (current.info.source === 'user' && nameInput && !nameInput.value.trim()) {
     setStatus('Enter a theme name.', true);
     nameInput.focus();
-    return;
+    return false;
   }
   if (!apiReady()) {
     setStatus('Theme editing is not available right now.', true);
-    return;
+    return false;
   }
   if (host?.beforeSave) {
     const allowed = await host.beforeSave();
-    if (!allowed) return;
+    if (!allowed) return false;
   }
   saving = true;
   setStatus('');
@@ -812,8 +841,9 @@ async function saveEditor(): Promise<void> {
     closeResetDialog();
     closeEditorPage();
     renderButton(buttonTheme());
-    host?.focusThemeList(result.id);
+    if (options.focusList !== false) host?.focusThemeList(result.id);
     toast(result.created ? `Theme "${result.name}" created.` : `Theme "${result.name}" saved.`);
+    return true;
   } catch (err) {
     saving = false;
     const message = `Could not save theme: ${errorText(err)}`;
@@ -821,6 +851,33 @@ async function saveEditor(): Promise<void> {
     toast(message, true);
     updateControls(current);
     $<HTMLButtonElement>('btnThemeEditorSave')?.focus();
+    return false;
+  }
+}
+
+/** Switch to another sidebar panel, closing the editor cleanly after the unsaved check. */
+async function leaveEditorToView(view: ViewName, nav: HTMLElement | null): Promise<void> {
+  if (switching) return;
+  const current = session;
+  if (!current || saving || opening || restoring) return;
+  switching = true;
+  try {
+    if (isDirty(current)) {
+      const choice = await askEditorUnsaved(current);
+      if (choice === 'cancel') return;
+      if (choice === 'save') {
+        const saved = await saveEditor({ focusList: false });
+        if (!saved) return;
+      } else {
+        await rollback(current, { focusList: false });
+      }
+    } else {
+      await rollback(current, { focusList: false });
+    }
+    setView(view);
+    nav?.focus?.();
+  } finally {
+    switching = false;
   }
 }
 
@@ -930,8 +987,36 @@ export function initThemeEditor(nextHost: ThemeEditorHost): void {
     closeResetDialog();
     $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
   });
+  const unsavedDialog = $<HTMLDialogElement>('themeEditorUnsavedDialog');
+  $<HTMLButtonElement>('btnThemeEditorUnsavedSave')?.addEventListener('click', () =>
+    finishEditorUnsaved('save'),
+  );
+  $<HTMLButtonElement>('btnThemeEditorUnsavedDiscard')?.addEventListener('click', () =>
+    finishEditorUnsaved('discard'),
+  );
+  $<HTMLButtonElement>('btnThemeEditorUnsavedCancel')?.addEventListener('click', () =>
+    finishEditorUnsaved('cancel'),
+  );
+  unsavedDialog?.addEventListener('cancel', (event) => {
+    event.preventDefault();
+    event.stopPropagation?.();
+    finishEditorUnsaved('cancel');
+  });
+  unsavedDialog?.addEventListener('close', () => {
+    if (pendingEditorUnsaved) {
+      const resolve = pendingEditorUnsaved;
+      pendingEditorUnsaved = null;
+      resolve('cancel');
+    }
+  });
   window.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
+    if (unsavedDialog?.open) {
+      event.preventDefault();
+      event.stopPropagation();
+      finishEditorUnsaved('cancel');
+      return;
+    }
     if (resetDialog?.open) {
       event.preventDefault();
       event.stopPropagation();
@@ -939,6 +1024,8 @@ export function initThemeEditor(nextHost: ThemeEditorHost): void {
       $<HTMLButtonElement>('btnThemeEditorResetAll')?.focus();
       return;
     }
+    // A Custom CSS prompt raised during Save handles its own Escape; keep the theme draft.
+    if ($<HTMLDialogElement>('themeCssUnsavedDialog')?.open) return;
     if (!session || saving || opening || restoring) return;
     event.preventDefault();
     event.stopPropagation();
@@ -950,10 +1037,12 @@ export function initThemeEditor(nextHost: ThemeEditorHost): void {
       if (!isThemeEditorOpen()) return;
       const target = event.target as HTMLElement | null;
       const nav = target?.closest?.('.sideNav .navItem') as HTMLElement | null;
-      if (nav && nav.id !== 'navThemes') {
-        event.preventDefault();
-        event.stopPropagation();
-      }
+      if (!nav || nav.id === 'navThemes') return;
+      const view = nav.getAttribute('data-view');
+      if (!view || view === 'themes') return;
+      event.preventDefault();
+      event.stopPropagation();
+      void leaveEditorToView(view as ViewName, nav);
     },
     true,
   );
