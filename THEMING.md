@@ -61,6 +61,16 @@ content and `Use my CSS` (enabled) state. Import asks `Replace existing theme`
 or `Add as a copy` only when a custom theme has the same name or source id,
 imports a new name directly, keeps the whole theme and snippet update atomic,
 and still reads older version 1 or version 2 files without snippets.
+Step 19 adds theme polish: search matches theme names only; per-colour Reset and
+Reset all restore a built-in's own values or a custom theme's built-in base
+values; export starts in Downloads; only one custom CSS snippet can be active
+per theme (older profiles, imports and exports normalise to one enabled while
+keeping every snippet's CSS text); CSS editor Tab aligns and indents blocks and
+Shift+Tab outdents; Ctrl+F opens a find bar with match highlight, count and
+next/previous; the Edit theme page shows an override notice while an active
+snippet changes the colours; the accent picker previews live while it is open
+and still commits only on `change`; and theme card swatches include the active
+snippet's colours.
 
 ## Safe mode
 
@@ -530,8 +540,12 @@ hint. Built-in themes never send the warning for their own designed colours;
 custom themes, copies of built-ins and user CSS overrides on a built-in do. It
 is a warning only; the controls stay usable unless the accent is locked by CSS.
 
-The native colour picker commits on `change` (when the picker closes), so it
-does not write while a colour is still being dragged. Pads keep their own optional local
+While the native colour picker is open, each `input` event previews the picked
+accent live on the token layer using the same readable-accent derivation and
+contrast warning as saving, without writing to disk or changing the selected
+theme. `change` commits through `themes:setAccent`; closing the picker without a
+change restores the saved layer, and locked or unavailable controls still ignore
+input events. Pads keep their own optional local
 `--pad-accent` colour (Step 13); without one they follow the theme accent. The
 theme accent drives the app chrome, buttons, focus rings, active selections,
 drop highlight and the on-screen deck navigation and focus tokens.
@@ -607,7 +621,23 @@ and Home/End move between them.
   (`themePanelCss`) holds `Use my CSS`, the snippet name, `Save snippet`,
   `Save and apply`, `Undo changes`, `Insert example`, the code area, status
   line and the Ctrl+S / Tab hints. The hidden legacy select
-  (`themeCssSnippet`) stays for the existing logic and tests.
+  (`themeCssSnippet`) stays for the existing logic and tests. Only one snippet
+  per theme is active: turning another snippet on first runs the unsaved-CSS
+  prompt when the editor is dirty, then turns the current snippet off and the
+  chosen one on; off snippets keep their CSS text and the editor shows
+  `This snippet is off. "X" is on.` while another snippet is active. Existing
+  profiles, restores, imports and exports with several enabled snippets keep
+  the first enabled snippet (sorted by name for files) and turn the rest off.
+  Tab aligns a single caret to the next two-space stop and indents single-line
+  selections or multi-line blocks by two spaces; Shift+Tab outdents touched
+  lines; Escape and Ctrl+Tab keep leaving the field. Ctrl+F in the code area
+  opens `themeCssFindBar` (`themeCssFindInput`, `themeCssFindCount`,
+  `btnThemeCssFindPrev`, `btnThemeCssFindNext`, `btnThemeCssFindClose`) with
+  case-insensitive match highlight through the textarea selection, `1 of N` or
+  `No matches`, Enter/Shift+Enter stepping and Escape closing it. The Edit theme
+  page shows `themeEditorCssNotice` while an active or draft snippet overrides
+  the colours, naming the snippet. Theme cards list swatches from the effective
+  colours, including an active snippet, and refresh after CSS changes.
 - **Layout and small windows:** at 980 px and narrower the page header wraps
   with the search and buttons still on one row, the sidebar shrinks and each
   group grid keeps five columns. All 15 cards (three custom plus twelve
@@ -679,7 +709,10 @@ files and limit errors become clear English messages and write nothing.
   theme and its snippets exactly as they were.
 - **Export:** all themes (built-in, version 1 custom and version 2 folder)
   export through the save dialog as one complete `.sbtheme` file in existing
-  format version 2. It contains the complete colour tokens (never fonts), the
+  format version 2. The save dialog starts in the system Downloads folder
+  (`app.getPath('downloads')`) and the user can browse elsewhere. Multiple
+  enabled snippets in a theme export with only the first enabled, so imports
+  stay single-active. It contains the complete colour tokens (never fonts), the
   optional `accentFrom`, the theme's `theme.css` as `css` when present, a
   top-level `id` with the source theme id, and a `snippets` array with every
   loose CSS snippet of that theme (`{ name, css, enabled }`), sorted by name.
@@ -1446,8 +1479,10 @@ omitted when empty):
   reports the 5 MB total including backups and CSS snippets.
 - **Code and tests:** the format fields and validation live in
   `src/shared/theme-format.ts` (`ThemePortableSnippet`, `parseThemePortableText`,
-  `serializeThemeFile`), complete import/export and atomic snippet handling in
-  `electron/theme-service.ts`, conflict resolution and measurements in
+  `serializeThemeFile`, `freeThemeCopyName` for free copy names), complete
+  import/export, conflict resolution and atomic snippet handling in
+  `electron/theme-service.ts` (`importThemeOutcome` reports the chosen action and
+  snippet count), English error translation and active-theme refresh in
   `electron/theme-management.ts`, IPC and preload in `electron/ipc-themes.ts` and
   `electron/preload.ts`, and the conflict dialog in `src/index.html` and
   `src/renderer-theme-manage.ts`. `tests/theme-complete-file.test.mjs` covers
