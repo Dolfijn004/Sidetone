@@ -257,7 +257,11 @@ test('save validates CSS, keeps the existing snippet on errors, and saves copies
   assert.equal((await store.list('dark')).snippets.length, 2);
   assert.equal((await store.load('dark', 'neon.css')).css, cssNew);
   assert.equal((await store.load('dark', 'mint.css')).css, cssAs);
-  assert.equal(appliedCss(), cssAs);
+  // A valid draft resumes its live preview after the duplicate save error.
+  await waitFor(
+    () => appliedCss() === ':root { --warn: #123456; }',
+    'duplicate save error resumes the live preview',
+  );
   assert.equal(dom.get('themeCssText').value, ':root { --warn: #123456; }');
 
   const draft = ':root { --warn: #abcdef; }';
