@@ -105,6 +105,18 @@ function setTextarea(value) {
   area.dispatch('input');
 }
 
+/** Simulate typing over the current selection, as the browser does. */
+function typeOverSelection(text) {
+  const area = dom.get('themeCssText');
+  const start = area.selectionStart;
+  const end = area.selectionEnd;
+  area.value = `${area.value.slice(0, start)}${text}${area.value.slice(end)}`;
+  const caret = start + text.length;
+  area.selectionStart = caret;
+  area.selectionEnd = caret;
+  area.dispatch('input');
+}
+
 async function cleanDraftForReset() {
   const dirty = dom.get('themeCssDirty');
   if (!dirty || dirty.hidden || dom.get('themePanelChoices').children.length === 0) {
@@ -1077,9 +1089,13 @@ test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
   event = area.dispatch('keydown', { key: 'Tab' });
   assert.equal(event.defaultPrevented, true);
   assert.equal(area.value, '  a {\n    b: 1;\n  }');
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, area.value.length);
   event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
   assert.equal(event.defaultPrevented, true);
   assert.equal(area.value, block, 'Shift+Tab outdents the block back');
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, block.length);
 
   // Ctrl+Tab keeps its normal meaning (leave the field) and is not consumed.
   const ctrlTab = area.dispatch('keydown', { key: 'Tab', ctrlKey: true });
@@ -1103,6 +1119,143 @@ test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
   dom.get('btnThemeCssUndo').click();
   assert.equal(area.value, CSS_A);
   assert.equal(appliedCss(), CSS_A);
+});
+
+test('multi-line Tab and Shift+Tab edit every selected line and keep the block selected', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  const area = dom.get('themeCssText');
+
+  // Whole lines: Tab adds two spaces to every line, including the first.
+  const block = 'a {\n  b: 1;\n}';
+  area.value = block;
+  area.selectionStart = 0;
+  area.selectionEnd = block.length;
+  let event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  a {\n    b: 1;\n  }');
+  assert.equal(area.selectionStart, 0, 'the first line stays in the block selection');
+  assert.equal(area.selectionEnd, area.value.length);
+  const once = area.value;
+
+  // Pressing Tab again indents the selected block further.
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '    a {\n      b: 1;\n    }');
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, area.value.length);
+
+  // Shift+Tab outdents every selected line, one level at a time.
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, once);
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, once.length);
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, block);
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, block.length);
+
+  // Partial selection across lines: every touched line is indented and the
+  // selection still spans the same first and last lines.
+  area.value = block;
+  area.selectionStart = 2;
+  area.selectionEnd = 11;
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  a {\n    b: 1;\n}');
+  assert.equal(area.selectionStart, 4, 'the partial selection keeps its text');
+  assert.equal(area.selectionEnd, 15);
+  assert.ok(area.value.slice(area.selectionStart, area.selectionEnd).includes('\n'));
+  const partiallyIndented = area.value;
+
+  // The partial block can be indented again and then outdented twice.
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '    a {\n      b: 1;\n}');
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, partiallyIndented);
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, block);
+  assert.equal(area.selectionStart, 2);
+  assert.equal(area.selectionEnd, 11);
+
+  // Shift+Tab removes leading spaces or a leading tab, and leaves lines
+  // without indentation alone.
+  const mixed = ' one\n   two\n\tthree\nnone';
+  area.value = mixed;
+  area.selectionStart = 0;
+  area.selectionEnd = mixed.length;
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, 'one\n two\nthree\nnone');
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, area.value.length);
+
+  // A leading newline must not skip the first line.
+  const leadingBlank = '\n:root {\n  --accent: #fff;\n}';
+  area.value = leadingBlank;
+  area.selectionStart = 0;
+  area.selectionEnd = leadingBlank.length;
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  \n  :root {\n    --accent: #fff;\n  }');
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, leadingBlank);
+  area.selectionStart = 0;
+  area.selectionEnd = 0;
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, `  ${leadingBlank}`, 'a cursor at the start of leading-blank CSS gets two spaces');
+
+  // Shift+Tab first on an indented block, then Tab, works in the other order.
+  const indented = '  a {\n    b: 1;\n  }';
+  area.value = indented;
+  area.selectionStart = 0;
+  area.selectionEnd = indented.length;
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, block);
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, block.length);
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, indented);
+
+  // A selection that ends at the start of the next line does not indent that
+  // next line, and the trailing newline stays selected.
+  area.value = 'a\nb\nc';
+  area.selectionStart = 0;
+  area.selectionEnd = 2;
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  a\nb\nc');
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, 4);
+  assert.equal(area.value.slice(area.selectionStart, area.selectionEnd), '  a\n');
+
+  // Typing replaces the selected block after Tab and after Shift+Tab.
+  area.value = block;
+  area.selectionStart = 0;
+  area.selectionEnd = block.length;
+  area.dispatch('keydown', { key: 'Tab' });
+  typeOverSelection('Z');
+  assert.equal(area.value, 'Z');
+  assert.equal(area.selectionStart, 1);
+  area.value = indented;
+  area.selectionStart = 0;
+  area.selectionEnd = indented.length;
+  area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  typeOverSelection('Y');
+  assert.equal(area.value, 'Y');
+  assert.equal(area.selectionStart, 1);
 });
 
 test('typing and Tab keep focus in the CSS editor after choosing a snippet', async () => {

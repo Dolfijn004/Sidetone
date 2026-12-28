@@ -398,10 +398,16 @@ function insertAtSelection(area: HTMLTextAreaElement, text: string): void {
   area.setSelectionRange?.(caret, caret);
 }
 
+/** Start index of the line that contains pos. */
+function lineStartAt(value: string, pos: number): number {
+  if (pos <= 0) return 0;
+  return value.lastIndexOf('\n', pos - 1) + 1;
+}
+
 function indentCurrentLine(area: HTMLTextAreaElement): string {
   const value = area.value;
   const pos = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
-  const lineStart = value.lastIndexOf('\n', pos - 1) + 1;
+  const lineStart = lineStartAt(value, pos);
   const lineEndRaw = value.indexOf('\n', pos);
   const line = value.slice(lineStart, lineEndRaw === -1 ? value.length : lineEndRaw);
   const match = /^[ \t]*/.exec(line);
@@ -426,7 +432,7 @@ function selectedLineRange(
   start: number,
   end: number,
 ): { firstLineStart: number; segmentEnd: number } {
-  const firstLineStart = value.lastIndexOf('\n', start - 1) + 1;
+  const firstLineStart = lineStartAt(value, start);
   const lastPos = end > start && value[end - 1] === '\n' ? end - 1 : end;
   const segmentEndRaw = value.indexOf('\n', lastPos);
   const segmentEnd = segmentEndRaw === -1 ? value.length : segmentEndRaw;
@@ -437,7 +443,7 @@ function selectedLineRange(
 function insertIndentAtCaret(area: HTMLTextAreaElement): void {
   const value = area.value;
   const { start } = selectionBounds(area);
-  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+  const lineStart = lineStartAt(value, start);
   const column = start - lineStart;
   const spaces = INDENT_SIZE - (column % INDENT_SIZE);
   insertAtSelection(area, ' '.repeat(spaces));
