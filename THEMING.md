@@ -65,8 +65,8 @@ Step 19 adds theme polish: search matches theme names only; per-colour Reset and
 Reset all restore a built-in's own values or a custom theme's built-in base
 values; export starts in Downloads; only one custom CSS snippet can be active
 per theme (older profiles, imports and exports normalise to one enabled while
-keeping every snippet's CSS text); CSS editor Tab aligns and indents blocks and
-Shift+Tab outdents; Ctrl+F opens a find bar with match highlight, count and
+keeping every snippet's CSS text); CSS editor Tab aligns and indents blocks,
+Shift+Tab outdents, and Backspace removes one indent unit; Ctrl+F opens a find bar with match highlight, count and
 next/previous; the Edit theme page shows an override notice while an active
 snippet changes the colours; the accent picker previews live while it is open
 and still commits only on `change`; and theme card swatches include the active
@@ -630,7 +630,9 @@ and Home/End move between them.
   the first enabled snippet (sorted by name for files) and turn the rest off.
   Tab aligns a single caret to the next two-space stop and indents single-line
   selections or multi-line blocks by two spaces; Shift+Tab outdents touched
-  lines; Escape and Ctrl+Tab keep leaving the field. Ctrl+F in the code area
+  lines; at leading indentation Backspace removes one indent unit (one tab or
+  spaces back to the previous two-space stop), and one Backspace undoes the
+  indent inserted by a caret Tab; Escape and Ctrl+Tab keep leaving the field. Ctrl+F in the code area
   opens `themeCssFindBar` (`themeCssFindInput`, `themeCssFindCount`,
   `btnThemeCssFindPrev`, `btnThemeCssFindNext`, `btnThemeCssFindClose`) with
   case-insensitive match highlight through the textarea selection, `1 of N` or
@@ -966,8 +968,11 @@ found again on the next Save while the app stays open. Snippet names are
   layer, and `Insert example` inserts a valid example block at the cursor.
 - **Keyboard in the editor:** Tab inserts two spaces at the cursor or replaces
   the selection. Shift+Tab removes up to two leading spaces from the selected
-  line or lines. Enter inserts a newline and keeps the leading indentation of
-  the line above. Escape leaves the textarea (`blur`) and keeps the Themes panel
+  line or lines. At leading indentation Backspace removes one indent unit, or
+  one tab character; one Backspace after a caret Tab removes that inserted
+  indent. Enter inserts a newline and keeps the leading indentation of
+  the line above. Editor edits use the browser edit command so native undo and
+  redo still work. Escape leaves the textarea (`blur`) and keeps the Themes panel
   open; Ctrl+S (or Cmd+S) runs `Save and apply` from the editor, the snippet
   name field or anywhere in the card.
 - **Unsaved safety:** the textarea is dirty when its text differs from the
@@ -1009,7 +1014,7 @@ found again on the next Save while the app stays open. Snippet names are
   existing snippet, unsaved Save/Discard/Cancel flows, busy-state theme
   guards, deleting the active theme with unsaved CSS, applying/removing the CSS
   layer on theme switches, deleting snippets and themes, live preview with a
-  short pause and error rollback, Tab/Shift+Tab/Enter/Escape and Ctrl+S, the
+  short pause and error rollback, Tab/Shift+Tab/Backspace/Enter/Escape and Ctrl+S, the
   `Use my CSS` checkbox and status line, `Undo changes`, `Insert example`,
   saving with the snippet name field, and profile restore preservation and
   pruning. The toggle, accent lock, profile/backup snippet round trip and

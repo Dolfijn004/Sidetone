@@ -117,6 +117,27 @@ function typeOverSelection(text) {
   area.dispatch('input');
 }
 
+/** Simulate a Backspace key, including the browser default when the editor does not consume it. */
+function pressBackspace(area = dom.get('themeCssText')) {
+  const event = area.dispatch('keydown', { key: 'Backspace' });
+  if (!event.defaultPrevented) {
+    const start = area.selectionStart;
+    const end = area.selectionEnd;
+    if (end > start) {
+      area.value = area.value.slice(0, start) + area.value.slice(end);
+      area.selectionStart = start;
+      area.selectionEnd = start;
+      area.dispatch('input');
+    } else if (start > 0) {
+      area.value = area.value.slice(0, start - 1) + area.value.slice(start);
+      area.selectionStart = start - 1;
+      area.selectionEnd = start - 1;
+      area.dispatch('input');
+    }
+  }
+  return event;
+}
+
 async function cleanDraftForReset() {
   const dirty = dom.get('themeCssDirty');
   if (!dirty || dirty.hidden || dom.get('themePanelChoices').children.length === 0) {
@@ -1256,6 +1277,144 @@ test('multi-line Tab and Shift+Tab edit every selected line and keep the block s
   typeOverSelection('Y');
   assert.equal(area.value, 'Y');
   assert.equal(area.selectionStart, 1);
+});
+
+test('Backspace treats one indent as one unit and undoes a caret Tab in one press', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  const area = dom.get('themeCssText');
+  const place = (value, start, end = start) => {
+    area.value = value;
+    area.selectionStart = start;
+    area.selectionEnd = end;
+  };
+
+  // Tab with no selection, then one Backspace removes the whole inserted indent.
+  place('body {\n  color: red;\n}', 0);
+  let event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  body {\n  color: red;\n}');
+  assert.equal(area.selectionStart, 2);
+  event = pressBackspace(area);
+  assert.equal(event.defaultPrevented, true, 'the editor consumes indent Backspace');
+  assert.equal(area.value, 'body {\n  color: red;\n}');
+  assert.equal(area.selectionStart, 0, 'Backspace returns the caret to its place before Tab');
+  assert.equal(area.selectionEnd, 0);
+
+  // The same holds in the middle of a line and at an odd column.
+  place('abcd', 2);
+  area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(area.value, 'ab  cd');
+  assert.equal(area.selectionStart, 4);
+  pressBackspace(area);
+  assert.equal(area.value, 'abcd');
+  assert.equal(area.selectionStart, 2);
+
+  place('ab', 1);
+  area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(area.value, 'a b');
+  assert.equal(area.selectionStart, 2);
+  pressBackspace(area);
+  assert.equal(area.value, 'ab');
+  assert.equal(area.selectionStart, 1);
+
+  // Two Tabs put in two units; one Backspace removes only the last unit.
+  place('x', 0);
+  area.dispatch('keydown', { key: 'Tab' });
+  area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(area.value, '    x');
+  assert.equal(area.selectionStart, 4);
+  pressBackspace(area);
+  assert.equal(area.value, '  x');
+  assert.equal(area.selectionStart, 2);
+
+  // At leading indentation, Backspace removes spaces back to the previous
+  // two-space stop or removes one tab character, never more.
+  place('    a', 4);
+  pressBackspace(area);
+  assert.equal(area.value, '  a');
+  assert.equal(area.selectionStart, 2);
+  pressBackspace(area);
+  assert.equal(area.value, 'a');
+  assert.equal(area.selectionStart, 0);
+
+  place('   a', 3);
+  pressBackspace(area);
+  assert.equal(area.value, '  a');
+  assert.equal(area.selectionStart, 2);
+
+  place('\t\ta', 2);
+  pressBackspace(area);
+  assert.equal(area.value, '\ta');
+  assert.equal(area.selectionStart, 1);
+  pressBackspace(area);
+  assert.equal(area.value, 'a');
+  assert.equal(area.selectionStart, 0);
+
+  place('\t  a', 3);
+  pressBackspace(area);
+  assert.equal(area.value, '\ta');
+  assert.equal(area.selectionStart, 1);
+
+  // Indentation after a newline follows the same rule.
+  place('a\n  b', 4);
+  pressBackspace(area);
+  assert.equal(area.value, 'a\nb');
+  assert.equal(area.selectionStart, 2);
+
+  // Shift+Tab outdent leaves the caret after the remaining indent; one
+  // Backspace removes that remaining unit in one press.
+  place('    a', 4);
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  a');
+  assert.equal(area.selectionStart, 2);
+  event = pressBackspace(area);
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, 'a');
+  assert.equal(area.selectionStart, 0);
+
+  // In normal text, Backspace still deletes one character.
+  place('abcdef', 3);
+  event = pressBackspace(area);
+  assert.equal(event.defaultPrevented, false, 'normal Backspace keeps the browser default');
+  assert.equal(area.value, 'abdef');
+  assert.equal(area.selectionStart, 2);
+
+  // A typed non-indent character is removed by one Backspace, not the indent.
+  place('x', 0);
+  area.dispatch('keydown', { key: 'Tab' });
+  typeOverSelection('y');
+  assert.equal(area.value, '  yx');
+  assert.equal(area.selectionStart, 3);
+  event = pressBackspace(area);
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(area.value, '  x');
+  assert.equal(area.selectionStart, 2);
+
+  // A space typed after an indent is still part of the indentation run.
+  place('', 0);
+  area.dispatch('keydown', { key: 'Tab' });
+  typeOverSelection(' ');
+  assert.equal(area.value, '   ');
+  assert.equal(area.selectionStart, 3);
+  pressBackspace(area);
+  assert.equal(area.value, '  ');
+  assert.equal(area.selectionStart, 2);
+
+  // Block Tab keeps the block selected, so Backspace deletes that selection
+  // through the browser default in one press instead of removing one indent.
+  const block = 'a {\n  b: 1;\n}';
+  place(block, 0, block.length);
+  area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(area.value, '  a {\n    b: 1;\n  }');
+  event = pressBackspace(area);
+  assert.equal(event.defaultPrevented, false);
+  assert.equal(area.value, '');
+  assert.equal(area.selectionStart, 0);
 });
 
 test('typing and Tab keep focus in the CSS editor after choosing a snippet', async () => {

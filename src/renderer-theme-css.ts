@@ -69,6 +69,7 @@ let statusMessage = '';
 let statusBad = false;
 let loadGeneration = 0;
 let listFocus: { file: string; kind: 'themeCssToggleInput' | 'themeCssSnippetPick' } | null = null;
+let pendingIndent: { value: string; start: number; end: number } | null = null;
 let pendingUnsaved: ((choice: UnsavedChoice) => void) | null = null;
 let pendingName: ((name: string | null) => void) | null = null;
 let pendingDelete: ((ok: boolean) => void) | null = null;
@@ -386,16 +387,31 @@ function setEditorValue(value: string): void {
   if (area && area.value !== value) area.value = value;
 }
 
-function insertAtSelection(area: HTMLTextAreaElement, text: string): void {
+/** Replace a range through the browser edit command so native undo keeps the edit as one step. */
+function replaceRange(area: HTMLTextAreaElement, start: number, end: number, text: string): void {
   const value = area.value;
-  const start = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
-  const end = typeof area.selectionEnd === 'number' ? area.selectionEnd : start;
-  const next = value.slice(0, start) + text + value.slice(end);
-  area.value = next;
+  if (start === end && text.length === 0) return;
+  const expected = value.slice(0, start) + text + value.slice(end);
+  setAreaSelection(area, start, end);
+  let handled = false;
+  if (typeof document !== 'undefined' && typeof document.execCommand === 'function') {
+    try {
+      handled =
+        text.length > 0
+          ? document.execCommand('insertText', false, text)
+          : document.execCommand('delete');
+    } catch {
+      handled = false;
+    }
+  }
+  if (!handled || area.value !== expected) area.value = expected;
   const caret = start + text.length;
-  area.selectionStart = caret;
-  area.selectionEnd = caret;
-  area.setSelectionRange?.(caret, caret);
+  setAreaSelection(area, caret, caret);
+}
+
+function insertAtSelection(area: HTMLTextAreaElement, text: string): void {
+  const { start, end } = selectionBounds(area);
+  replaceRange(area, start, end, text);
 }
 
 /** Start index of the line that contains pos. */
@@ -440,13 +456,14 @@ function selectedLineRange(
 }
 
 /** Tab at a caret aligns to the next two-space stop on the line. */
-function insertIndentAtCaret(area: HTMLTextAreaElement): void {
+function insertIndentAtCaret(area: HTMLTextAreaElement): number {
   const value = area.value;
   const { start } = selectionBounds(area);
   const lineStart = lineStartAt(value, start);
   const column = start - lineStart;
   const spaces = INDENT_SIZE - (column % INDENT_SIZE);
   insertAtSelection(area, ' '.repeat(spaces));
+  return spaces;
 }
 
 /** Indent every line touched by a multi-line selection, keeping the selection. */
@@ -456,8 +473,7 @@ function indentSelectedLines(area: HTMLTextAreaElement): boolean {
   const { firstLineStart, segmentEnd } = selectedLineRange(value, start, end);
   const lines = value.slice(firstLineStart, segmentEnd).split('\n');
   const indented = lines.map((line) => `${INDENT}${line}`).join('\n');
-  const next = value.slice(0, firstLineStart) + indented + value.slice(segmentEnd);
-  area.value = next;
+  replaceRange(area, firstLineStart, segmentEnd, indented);
   const caretStart = start === firstLineStart ? start : start + INDENT_SIZE;
   const caretEnd = end + lines.length * INDENT_SIZE;
   setAreaSelection(area, caretStart, Math.max(caretStart, caretEnd));
@@ -486,11 +502,39 @@ function outdentSelection(area: HTMLTextAreaElement): boolean {
     })
     .join('\n');
   if (removedTotal === 0) return false;
-  const next = value.slice(0, firstLineStart) + outdented + value.slice(segmentEnd);
-  area.value = next;
+  replaceRange(area, firstLineStart, segmentEnd, outdented);
   const caretStart = Math.max(firstLineStart, start - removedFirst);
   const caretEnd = Math.max(caretStart, end - removedTotal);
   setAreaSelection(area, caretStart, caretEnd);
+  return true;
+}
+
+/** Backspace at indentation removes one unit: one tab, or spaces back to the previous 2-space stop. */
+function backspaceIndent(area: HTMLTextAreaElement): boolean {
+  const pending = pendingIndent;
+  pendingIndent = null;
+  const value = area.value;
+  const { start, end } = selectionBounds(area);
+  if (start !== end) return false;
+  if (pending && value === pending.value && start === pending.end && pending.start < start) {
+    replaceRange(area, pending.start, start, '');
+    setAreaSelection(area, pending.start, pending.start);
+    return true;
+  }
+  const lineStart = lineStartAt(value, start);
+  if (start <= lineStart) return false;
+  if (!/^[ \t]+$/.test(value.slice(lineStart, start))) return false;
+  let removeStart = start - 1;
+  if (value[start - 1] !== '\t') {
+    let runStart = start;
+    while (runStart > lineStart && value[runStart - 1] === ' ') runStart -= 1;
+    const spaces = start - runStart;
+    if (spaces === 0) return false;
+    const removal = spaces % INDENT_SIZE === 0 ? INDENT_SIZE : spaces % INDENT_SIZE;
+    removeStart = start - Math.min(removal, spaces);
+  }
+  replaceRange(area, removeStart, start, '');
+  setAreaSelection(area, removeStart, removeStart);
   return true;
 }
 
@@ -624,6 +668,7 @@ function stepFind(delta: number): void {
 }
 
 function afterEditorChange(): void {
+  pendingIndent = null;
   drawControls();
   schedulePreview();
   if (findOpen) refreshFind(false);
@@ -651,12 +696,27 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation?.();
+    pendingIndent = null;
     // Escape always leaves the CSS field; an open find bar closes too.
     if (findOpen) closeFindBar(false);
     area.blur();
     return;
   }
-  if (event.altKey || event.ctrlKey || event.metaKey) return;
+  if (event.altKey || event.ctrlKey || event.metaKey) {
+    pendingIndent = null;
+    return;
+  }
+  if (event.key === 'Backspace') {
+    if (!event.shiftKey && backspaceIndent(area)) {
+      event.preventDefault();
+      event.stopPropagation?.();
+      afterEditorChange();
+    } else {
+      pendingIndent = null;
+    }
+    return;
+  }
+  pendingIndent = null;
   if (event.key === 'Tab') {
     event.preventDefault();
     if (event.shiftKey) {
@@ -670,9 +730,14 @@ function handleEditorKeydown(event: KeyboardEvent): void {
       afterEditorChange();
       return;
     }
-    if (end > start) insertAtSelection(area, INDENT);
-    else insertIndentAtCaret(area);
+    if (end > start) {
+      insertAtSelection(area, INDENT);
+      afterEditorChange();
+      return;
+    }
+    const spaces = insertIndentAtCaret(area);
     afterEditorChange();
+    pendingIndent = { value: area.value, start, end: start + spaces };
     return;
   }
   if (event.key === 'Enter' && !event.shiftKey) {
