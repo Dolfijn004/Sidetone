@@ -7,6 +7,7 @@
  */
 import { COLOR_TOKENS } from './themes.js';
 import { MAX_THEME_NAME_LENGTH, freeThemeCopyName, normalizeThemeColor } from './theme-format.js';
+import { composite, luminance, parseColor, type Rgb, type Rgba } from './theme-color.js';
 
 export const ACCENT_DERIVED_TOKENS = [
   '--accent',
@@ -39,32 +40,8 @@ export class ThemeAccentError extends Error {
   }
 }
 
-type Rgb = { r: number; g: number; b: number };
-type Rgba = Rgb & { a: number };
-
 const WHITE: Rgba = { r: 255, g: 255, b: 255, a: 1 };
 const BLACK: Rgba = { r: 0, g: 0, b: 0, a: 1 };
-
-function parseColor(value: string): Rgba | null {
-  const normalized = normalizeThemeColor(value);
-  if (!normalized) return null;
-  if (normalized.startsWith('#')) {
-    const hex = normalized.slice(1);
-    const r = Number.parseInt(hex.slice(0, 2), 16);
-    const g = Number.parseInt(hex.slice(2, 4), 16);
-    const b = Number.parseInt(hex.slice(4, 6), 16);
-    const a = hex.length === 8 ? Number.parseInt(hex.slice(6, 8), 16) / 255 : 1;
-    return { r, g, b, a };
-  }
-  const match = /^rgba?\((\d+), (\d+), (\d+)(?:, ([0-9.]+))?\)$/.exec(normalized);
-  if (!match) return null;
-  return {
-    r: Number(match[1]),
-    g: Number(match[2]),
-    b: Number(match[3]),
-    a: match[4] === undefined ? 1 : Number(match[4]),
-  };
-}
 
 function clampChannel(channel: number): number {
   return Math.max(0, Math.min(255, Math.round(channel)));
@@ -79,16 +56,6 @@ function toHex(color: Rgb): string {
   return `#${part(color.r)}${part(color.g)}${part(color.b)}`;
 }
 
-function composite(foreground: Rgba, background: Rgb): Rgb {
-  if (foreground.a >= 1) return foreground;
-  const t = foreground.a;
-  return {
-    r: foreground.r * t + background.r * (1 - t),
-    g: foreground.g * t + background.g * (1 - t),
-    b: foreground.b * t + background.b * (1 - t),
-  };
-}
-
 function mixColors(a: Rgb, b: Rgb, t: number): Rgba {
   return {
     r: a.r + (b.r - a.r) * t,
@@ -96,14 +63,6 @@ function mixColors(a: Rgb, b: Rgb, t: number): Rgba {
     b: a.b + (b.b - a.b) * t,
     a: 1,
   };
-}
-
-function luminance(color: Rgb): number {
-  const channels = [color.r, color.g, color.b].map((channel) => {
-    const srgb = channel / 255;
-    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
-  });
-  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
 }
 
 function contrast(fg: Rgba, bg: Rgba): number {

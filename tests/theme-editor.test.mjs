@@ -131,3 +131,55 @@ test('editor values keep alpha and the picker composites it over a surface', () 
   assert.equal(editorPickerHex('#abcdef', '#000000'), '#abcdef');
   assert.equal(editorPickerHex('bad', '#171b25'), '#171b25');
 });
+
+test('colour helpers keep exact alpha, unsupported-syntax and compositing results', () => {
+  for (const [input, value, color, picker] of [
+    ['#102030', '#102030', '#102030', '#102030'],
+    ['#102030ff', '#102030', '#102030', '#102030'],
+    ['#10203080', '#10203080', 'FALLBACK', '#878f97'],
+    ['#00000000', '#00000000', 'FALLBACK', '#ffffff'],
+    ['#ffffff01', '#ffffff01', 'FALLBACK', '#ffffff'],
+    ['rgb(16, 32, 48)', '#102030', '#102030', '#102030'],
+    ['rgba(16, 32, 48, 1)', '#102030', '#102030', '#102030'],
+    ['rgba(16, 32, 48, 0.5)', '#10203080', 'FALLBACK', '#889098'],
+    ['rgba(16, 32, 48, 0.09)', '#10203017', 'FALLBACK', '#e9ebec'],
+    ['rgba(255, 255, 255, 0.5)', '#ffffff80', 'FALLBACK', '#ffffff'],
+  ]) {
+    assert.equal(editorValueHex(input, 'FALLBACK'), value, `${input} editor value`);
+    assert.equal(editorColorHex(input, 'FALLBACK'), color, `${input} colour input`);
+    assert.equal(editorPickerHex(input, '#ffffff'), picker, `${input} picker`);
+  }
+  for (const invalid of [
+    'oklch(0.7 0.1 200)',
+    'red',
+    'color-mix(in srgb, red 50%, blue)',
+    'rgb(from #102030 r g b)',
+    '#abc',
+    'transparent',
+  ]) {
+    assert.equal(editorValueHex(invalid, 'FALLBACK'), 'FALLBACK', `${invalid} editor value`);
+    assert.equal(editorColorHex(invalid, 'FALLBACK'), 'FALLBACK', `${invalid} colour input`);
+    assert.equal(editorPickerHex(invalid, '#171b25'), '#171b25', `${invalid} picker`);
+    assert.equal(contrastRatio(invalid, '#ffffff'), null, `${invalid} contrast`);
+    assert.equal(
+      themeContrastWarning({ '--accent': invalid, '--on-accent': '#ffffff' }),
+      null,
+      `${invalid} warning`,
+    );
+  }
+  assert.equal(editorPickerHex('#00000000', '#ffffff'), '#ffffff');
+  assert.equal(editorPickerHex('#ff000080', 'rgba(0, 0, 0, 0.5)'), '#c04040');
+  assert.equal(editorPickerHex('#ff0000cc', 'rgba(0, 0, 0, 0.5)'), '#e61919');
+  assert.equal(editorPickerHex('#ff000080', 'rgba(0, 0, 0, 0)'), '#ff7f7f');
+  assert.equal(editorPickerHex('oklch(0.7 0.1 200)', '#171b25'), '#171b25');
+
+  const near = (actual, expected, label) =>
+    assert.ok(Math.abs(actual - expected) < 1e-12, `${label}: ${actual} != ${expected}`);
+  near(contrastRatio('rgba(255, 255, 255, 0.5)', '#000000'), 5.280822809644651, 'half text on black');
+  near(contrastRatio('#ffffff', 'rgba(0, 0, 0, 0.5)'), 3.976653024912438, 'white on half-black over white');
+  near(contrastRatio('rgba(255, 255, 255, 0.5)', 'rgba(0, 0, 0, 0.5)'), 2.168304351824739, 'both half transparent');
+  near(contrastRatio('#ffffff', '#00000080'), 4.0041069566148515, '8-digit background alpha');
+  assert.equal(contrastRatio('#000000', 'rgba(0, 0, 0, 0)'), 21, 'zero-alpha background is composited over white');
+  assert.equal(contrastRatio('rgba(0, 0, 0, 0)', '#ffffff'), 1);
+  assert.equal(contrastRatio('rgba(255, 255, 255, 0)', '#000000'), 1);
+});

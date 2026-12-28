@@ -288,3 +288,79 @@ test('accentFrom is an optional validated provenance field that round-trips in t
   assert.equal(badColor.code, 'INVALID_COLOR');
   assert.equal(errorOf(() => format.validateThemeDocument(validDoc({ accentFrom: 'dark' }))).code, 'INVALID_FIELD');
 });
+
+test('accent parsing and derivation keep exact alpha and unsupported-syntax results', () => {
+  assert.equal(accent.normalizeAccentColor('#102030ff'), '#102030');
+  assert.equal(accent.normalizeAccentColor('rgba(16, 32, 48, 1)'), '#102030');
+  assert.equal(accent.opaqueColorToHex('#102030'), '#102030');
+  assert.equal(accent.opaqueColorToHex('#102030ff'), '#102030');
+  assert.equal(accent.opaqueColorToHex('rgba(16, 32, 48, 1)'), '#102030');
+  assert.equal(accent.opaqueColorToHex('rgb(16, 32, 48)'), '#102030');
+  assert.equal(accent.opaqueColorToHex(undefined), null);
+  for (const invalid of [
+    'oklch(0.7 0.1 200)',
+    'red',
+    'color-mix(in srgb, red 50%, blue)',
+    'rgb(from #102030 r g b)',
+    'transparent',
+    '#abc',
+  ]) {
+    const err = errorOf(() => accent.normalizeAccentColor(invalid));
+    assert.equal(err.code, 'INVALID_ACCENT', invalid);
+    assert.match(err.message, /accent must be a colour/i, invalid);
+    assert.equal(accent.opaqueColorToHex(invalid), null, invalid);
+  }
+  for (const translucent of [
+    '#10203080',
+    '#00000000',
+    '#ffffff01',
+    'rgba(16, 32, 48, 0.5)',
+    'rgba(16, 32, 48, 0.999)',
+  ]) {
+    const err = errorOf(() => accent.normalizeAccentColor(translucent));
+    assert.equal(err.code, 'INVALID_ACCENT', translucent);
+    assert.match(err.message, /fully opaque/i, translucent);
+    assert.equal(accent.opaqueColorToHex(translucent), null, translucent);
+  }
+
+  const dark = accent.colorTokensFrom(themes.themeTokens('dark'));
+  const opaque = accent.deriveAccentTokens(
+    {
+      ...dark,
+      '--surface': '#1b222a',
+      '--deck-ink': '#ffffff',
+      '--deck-board': '#000000',
+      '--deck-panel': '#303a47',
+    },
+    '#6f4bf0',
+  );
+  const translucent = accent.deriveAccentTokens(
+    {
+      ...dark,
+      '--surface': 'rgba(27, 34, 42, 0.5)',
+      '--deck-ink': 'rgba(255, 255, 255, 0.5)',
+      '--deck-board': 'rgba(0, 0, 0, 0.5)',
+      '--deck-panel': 'rgba(48, 58, 71, 0.5)',
+    },
+    '#6f4bf0',
+  );
+  for (const token of accent.ACCENT_DERIVED_TOKENS) {
+    assert.equal(translucent[token], opaque[token], `${token} keeps its accent alpha handling`);
+  }
+  assert.equal(translucent['--surface'], 'rgba(27, 34, 42, 0.5)', 'input translucent surface is kept');
+  assert.deepEqual(
+    Object.fromEntries(accent.ACCENT_DERIVED_TOKENS.map((token) => [token, translucent[token]])),
+    {
+      '--accent': '#6f4bf0',
+      '--accent-soft': '#2a294e',
+      '--accent-text': '#a088f5',
+      '--on-accent': '#ffffff',
+      '--accent-hover': '#5f41ce',
+      '--accent-text-bright': '#b3a0f7',
+      '--focus-ring': '#9a81f5',
+      '--deck-focus': '#9a81f5',
+      '--deck-nav': '#6f4bf0',
+      '--deck-menu-hover': 'rgba(111, 75, 240, 0.18)',
+    },
+  );
+});
