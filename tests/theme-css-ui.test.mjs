@@ -977,6 +977,9 @@ test('Card F find bar highlights matches, steps with next and previous, and clos
   assert.equal(hit().textContent, 'red', 'the overlay highlights the selected match');
   assert.equal(overlay.children[0].textContent, css.slice(0, area.selectionStart));
   assert.equal(overlay.children[2].textContent, css.slice(area.selectionEnd));
+  area.scrollTop = 42;
+  dom.window.dispatch('resize', {});
+  assert.equal(overlay.scrollTop, 42, 'the overlay follows the textarea scroll after a window resize');
 
   dom.get('btnThemeCssFindNext').click();
   assert.equal(dom.get('themeCssFindCount').textContent, '2 of 3');

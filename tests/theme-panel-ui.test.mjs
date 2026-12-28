@@ -1,6 +1,6 @@
-// Themes panel in the sidebar: theme cards, accent block and management, the
-// compact Appearance row, panel open/close with keyboard and focus return,
-// Escape, and one theme state for the whole panel.
+// Themes panel in the sidebar: theme cards, accent block and management,
+// panel open/close with keyboard and focus return, Escape, and one theme state
+// for the whole panel.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -693,6 +693,53 @@ test('Edit theme edits the selected custom theme and Cancel keeps it active', as
   cardIn('themePanelChoices', 'dark').click();
   await waitFor(() => core.state.lib.settings.themeId === 'dark', 'Dark selected');
   assert.match(dom.get('btnThemeEdit').title, /Edit "Dark" \(saves a custom copy\)/);
+});
+
+test('Escape keeps the Themes page open while a theme dialog is open', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  dom.get('navThemes').click();
+  const tokensDialog = dom.get('themeTokensDialog');
+  tokensDialog.open = true;
+  assert.equal(manage.closeThemesPanel(), false, 'page cannot close behind the tokens dialog');
+  dom.window.dispatch('keydown', { key: 'Escape' });
+  assert.equal(core.state.view, 'themes', 'Escape keeps the page open for the tokens dialog');
+  tokensDialog.open = false;
+  const unsavedDialog = dom.get('themeEditorUnsavedDialog');
+  unsavedDialog.open = true;
+  assert.equal(manage.closeThemesPanel(), false, 'page cannot close behind the editor prompt');
+  dom.window.dispatch('keydown', { key: 'Escape' });
+  assert.equal(core.state.view, 'themes', 'Escape keeps the page open for the editor prompt');
+  unsavedDialog.open = false;
+  assert.equal(manage.closeThemesPanel(), true, 'page closes after the dialogs close');
+  assert.equal(core.state.view, 'sounds');
+});
+
+test('Duplicate and New theme ask about unsaved custom CSS before switching the active theme', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  dom.get('navThemes').click();
+  const area = dom.get('themeCssText');
+  area.value = ':root { --accent: #ff0000; }';
+  const unsavedDialog = dom.get('themeCssUnsavedDialog');
+
+  const duplicatesBefore = calls.duplicate.length;
+  dom.get('btnThemeDuplicate').click();
+  await waitFor(() => unsavedDialog.open, 'Duplicate asks before discarding custom CSS');
+  assert.equal(calls.duplicate.length, duplicatesBefore, 'Duplicate does not start while the prompt is open');
+  dom.get('btnThemeCssUnsavedCancel').click();
+  assert.equal(unsavedDialog.open, false);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.duplicate.length, duplicatesBefore, 'Cancel keeps the current theme and starts no copy');
+
+  dom.get('btnThemeNew').click();
+  await waitFor(() => unsavedDialog.open, 'New theme asks before discarding custom CSS');
+  assert.equal(calls.duplicate.length, duplicatesBefore, 'New theme does not start while the prompt is open');
+  dom.get('btnThemeCssUnsavedCancel').click();
+  assert.equal(unsavedDialog.open, false);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(calls.duplicate.length, duplicatesBefore, 'Cancel keeps New theme closed');
+  area.value = '';
 });
 
 test('the Themes page stays open while the editor is still opening', async () => {

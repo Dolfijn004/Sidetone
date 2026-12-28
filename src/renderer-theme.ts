@@ -318,7 +318,9 @@ function updateThemeFooter(selected: ThemeSummary | null): void {
   const textEl = $<HTMLElement>('themeSelectedText');
   if (textEl) {
     textEl.textContent = selected
-      ? `${selected.name} is selected. Open it to edit its colours, export it or delete it.`
+      ? selected.source === 'user'
+        ? `${selected.name} is selected. Open it to edit its colours, export it or delete it.`
+        : `${selected.name} is selected. Open it to edit its colours or export it.`
       : 'No theme selected.';
   }
   const activeName = $<HTMLElement>('themeCssActiveName');
@@ -740,7 +742,7 @@ async function chooseTheme(id: string): Promise<void> {
     focusThemeChoice(applied);
   } catch (err) {
     if (generation !== chooseGeneration) return;
-    toast(`Could not set theme: ${(err as Error).message}`, true);
+    toast(`Could not set theme: ${errorText(err)}`, true);
     await initThemeUi(true);
   } finally {
     if (generation === chooseGeneration) {
@@ -835,7 +837,7 @@ function drawThemeCard(theme: ThemeSummary, current: string): HTMLElement {
       'span',
       { class: 'themeChoiceRow' },
       h('span', { class: 'themeChoiceName', text: theme.name }),
-      active ? h('span', { class: 'themeChoiceCheck', text: '✓' }) : null,
+      active ? h('span', { class: 'themeChoiceCheck', text: '✓', 'aria-hidden': 'true' }) : null,
     ),
     h('span', { class: 'themeChoiceHint', text: hint }),
   );
@@ -859,7 +861,7 @@ function groupIsOpen(id: ThemeGroupId, hasMatches: boolean): boolean {
   return themeGroupOpen[id];
 }
 
-/** Sync fold state and search visibility for both groups without rebuilding cards. */
+/** Keep one tab stop per open theme group: the active card or the first card. */
 function syncThemeGroupTabStops(host: HTMLElement): void {
   for (const card of host.querySelectorAll<HTMLButtonElement>('.themeChoice')) {
     card.setAttribute('tabindex', '-1');
@@ -1106,6 +1108,14 @@ export async function initThemeUi(reload = true): Promise<void> {
         toast('Wait for the custom CSS action to finish, then replace the theme.', true);
         return false;
       }
+      return ensureThemeCssReadyForLeave();
+    },
+    beforeNewActiveTheme: async () => {
+      if (isThemeCssBusy()) {
+        toast('Wait for the custom CSS action to finish, then create the theme.', true);
+        return false;
+      }
+      if (!isThemeCssDirty()) return true;
       return ensureThemeCssReadyForLeave();
     },
     deleteCssWarning: (theme) => {

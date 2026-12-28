@@ -2068,6 +2068,16 @@ export function initThemeCss(nextHost: ThemeCssHost): void {
   area?.addEventListener('scroll', () => {
     if (area) syncFindHighlightScroll(area);
   });
+  // Keep the highlight overlay aligned when the window or textarea resizes.
+  const syncOverlay = (): void => {
+    if (!findOpen) return;
+    const current = textarea();
+    if (current) syncFindHighlightScroll(current);
+  };
+  window.addEventListener?.('resize', syncOverlay);
+  if (typeof ResizeObserver === 'function' && area) {
+    new ResizeObserver(syncOverlay).observe(area);
+  }
   clearFindHighlight();
   for (const id of ['themeCssSnippetName', 'themeCssSnippet', 'themeCssEnabled']) {
     $(id)?.addEventListener('keydown', (event) => handleSaveShortcut(event as KeyboardEvent));

@@ -515,6 +515,29 @@ test('the editor previews changes live, warns on an edited built-in copy, resets
   assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #0b0d12;/);
 });
 
+test('an invalid hex keeps the editor dirty and asks before a panel switch discards it', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  assert.equal(dom.get('themeEditorDirty').hidden, true);
+  bg.hex.value = '#zzzzzz';
+  bg.hex.dispatch('input');
+  assert.equal(dom.get('themeEditorDirty').hidden, false, 'an invalid hex counts as unsaved work');
+  // Click a sidebar panel item the way the capture-phase guard receives it.
+  clickSidebarNav('navDeck', 'deck');
+  await waitFor(() => dom.get('themeEditorUnsavedDialog').open, 'panel switch asks before discarding invalid text');
+  assert.equal(dom.get('themeEditorPage').hidden, false, 'editor stays open behind the prompt');
+  dom.get('btnThemeEditorUnsavedCancel').click();
+  await waitFor(() => !dom.get('themeEditorUnsavedDialog').open, 'Cancel closes the prompt');
+  assert.equal(dom.get('themeEditorPage').hidden, false);
+  bg.hex.dispatch('change');
+  assert.equal(dom.get('themeEditorDirty').hidden, true, 'restoring the valid value clears the dirty mark');
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'a clean editor closes without a prompt');
+  assert.equal(dom.get('themeEditorUnsavedDialog').open, false);
+});
+
 test('a custom theme warns below 2:1, stays quiet around 2.5:1 and keeps saving possible', async () => {
   reset();
   activeId = 'user-sunset';

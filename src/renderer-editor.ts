@@ -53,7 +53,7 @@ import {
   type WaveHit,
   type WaveView,
 } from './editor-wave.js';
-import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, uiThemeAccent, undoState, updatePadDuration } from './renderer-core.js';
+import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, uiThemeAccent, uiThemeColors, undoState, updatePadDuration } from './renderer-core.js';
 import { normalizePadColor } from './shared/pad-color.js';
 import { fillDuration, measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
@@ -539,28 +539,30 @@ function drawOverview(canvas: HTMLCanvasElement, sound: Sound): void {
   const data = viewPeaksFor(viewSound, { start: 0, end: 1 });
   const trimStart = clamp01(viewSound.trimStart);
   const trimEnd = Math.max(trimStart, clamp01(viewSound.trimEnd));
+  const colors = waveColors();
+  const accent = viewSound.color || colors.accent;
 
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
+  ctx.fillStyle = waveAlpha(colors.text, 0.05);
   ctx.fillRect(width * trimStart, 0, Math.max(1, width * (trimEnd - trimStart)), height);
 
   if (data) {
     const barWidth = area / data.length;
-    ctx.fillStyle = 'rgba(255,255,255,0.24)';
+    ctx.fillStyle = waveAlpha(colors.text, 0.24);
     for (let i = 0; i < data.length; i += 1) {
       const barHeight = Math.max(1, data[i] * usable);
       ctx.fillRect(pad + i * barWidth, mid - barHeight / 2, Math.max(0.8, barWidth - 0.2), barHeight);
     }
   }
 
-  ctx.fillStyle = 'rgba(111,75,240,0.9)';
+  ctx.fillStyle = waveAlpha(accent, 0.9);
   ctx.fillRect(pad + trimStart * area - 0.5, 0, 1, height);
   ctx.fillRect(pad + trimEnd * area - 0.5, 0, 1, height);
 
   const winStart = pad + wave.waveView.start * area;
   const winWidth = Math.max(4, (wave.waveView.end - wave.waveView.start) * area);
-  ctx.fillStyle = 'rgba(167,139,250,0.16)';
+  ctx.fillStyle = waveAlpha(accent, 0.16);
   ctx.fillRect(winStart, 0, winWidth, height);
-  ctx.strokeStyle = 'rgba(167,139,250,0.95)';
+  ctx.strokeStyle = waveAlpha(accent, 0.95);
   ctx.lineWidth = 1.5;
   ctx.strokeRect(winStart + 0.75, 0.75, Math.max(2, winWidth - 1.5), height - 1.5);
 }
@@ -1184,7 +1186,7 @@ export function renderEditor(): void {
     class: 'peColorInput',
     type: 'color',
     value: initialPadColor || uiThemeAccent(),
-    'aria-label': 'Pad color',
+    'aria-label': 'Pad colour',
   }) as HTMLInputElement;
   const applyPadColor = (color: string): void => {
     const next = normalizePadColor(color);
@@ -1498,7 +1500,7 @@ export function renderEditor(): void {
       colorValue,
       colorReset,
     ),
-    h('span', { class: 'peHint', text: 'Pad color and emoji show in the grid.' }),
+    h('span', { class: 'peHint', text: 'Pad colour and emoji show in the grid.' }),
   );
 
   const deleteBtn = deleteButton(sound, '✕ Delete sound');
@@ -1663,6 +1665,32 @@ export async function computePeaks(sound: Sound): Promise<void> {
   if (!sound.duration) sound.duration = buffer.duration;
 }
 
+function waveColors(): { accent: string; text: string; ok: string; surface: string } {
+  const colors = uiThemeColors();
+  let ok = '';
+  try {
+    const style = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
+    const raw = style?.getPropertyValue?.('--ok')?.trim() ?? '';
+    ok = /^#[0-9a-f]{6}$/i.test(raw) ? raw : '';
+  } catch {
+    ok = '';
+  }
+  return {
+    accent: colors?.accent ?? '#6f4bf0',
+    text: colors?.text ?? '#e9edf6',
+    ok: ok || '#3ddc97',
+    surface: colors?.surface ?? '#11141c',
+  };
+}
+
+function waveAlpha(hex: string, alpha: number): string {
+  const value = /^#[0-9a-f]{6}$/i.test(hex) ? hex : '#e9edf6';
+  const r = Number.parseInt(value.slice(1, 3), 16);
+  const g = Number.parseInt(value.slice(3, 5), 16);
+  const b = Number.parseInt(value.slice(5, 7), 16);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
@@ -1674,7 +1702,9 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, width, height);
 
+  const colors = waveColors();
   const viewSound = displaySoundFor(sound);
+  const accent = viewSound.color || colors.accent;
   const view = clampView(wave.waveView);
   const geo = waveGeometry(viewSound, view, width, height);
   const mid = height / 2;
@@ -1682,11 +1712,11 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   const data = viewPeaksFor(sound, view);
 
   // A faint centre line keeps an empty region readable even when the clip is quiet.
-  ctx.fillStyle = 'rgba(255,255,255,0.06)';
+  ctx.fillStyle = waveAlpha(colors.text, 0.06);
   ctx.fillRect(pad, mid, width - pad * 2, 1);
 
   if (!data) {
-    ctx.fillStyle = 'rgba(255,255,255,0.3)';
+    ctx.fillStyle = waveAlpha(colors.text, 0.3);
     ctx.font = '11px "Segoe UI", system-ui';
     const fullView = view.start <= 0 && view.end >= 1;
     ctx.fillText(fullView ? 'waveform unavailable' : 'loading waveform…', 14, mid + 4);
@@ -1703,7 +1733,7 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
     const x = pad + i * barWidth;
     const inside = fraction >= trimStart && fraction <= trimEnd;
     const barHeight = Math.max(1, data[i] * usable);
-    ctx.fillStyle = inside ? viewSound.color || '#8b74ff' : 'rgba(255,255,255,0.18)';
+    ctx.fillStyle = inside ? accent : waveAlpha(colors.text, 0.18);
     ctx.fillRect(x, mid - barHeight / 2, Math.max(0.8, barWidth - 0.2), barHeight);
   }
 
@@ -1711,7 +1741,7 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   const region = Math.max(1, endX - startX);
   const fadeInPx = Math.min(region, fadeInX - startX);
   const fadeOutPx = Math.min(region, endX - fadeOutX);
-  ctx.strokeStyle = 'rgba(233,237,246,0.5)';
+  ctx.strokeStyle = waveAlpha(colors.text, 0.5);
   ctx.lineWidth = 1.5;
   if (fadeInPx > 1) {
     ctx.beginPath();
@@ -1726,7 +1756,7 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
     ctx.stroke();
   }
 
-  ctx.fillStyle = viewSound.color || '#8b74ff';
+  ctx.fillStyle = accent;
   ctx.fillRect(startX - 1, top, 2, usable);
   ctx.fillRect(endX - 1, top, 2, usable);
 
@@ -1736,14 +1766,14 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
     if (handleX < -FADE_HANDLE_RADIUS || handleX > width + FADE_HANDLE_RADIUS) continue;
     ctx.beginPath();
     ctx.arc(handleX, fadeY, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#e9edf6';
+    ctx.fillStyle = colors.text;
     ctx.fill();
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = viewSound.color || '#8b74ff';
+    ctx.strokeStyle = accent;
     ctx.stroke();
   }
 
-  ctx.fillStyle = 'rgba(61,220,151,0.95)';
+  ctx.fillStyle = waveAlpha(colors.ok, 0.95);
   ctx.font = '600 9px "Segoe UI", system-ui';
   if (startX >= 0 && startX <= width) {
     ctx.fillText('IN', Math.min(width - 16, Math.max(pad, startX + 4)), height - 3);
@@ -1755,14 +1785,14 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
   const fraction = playheadFractionFor(viewSound.id);
   if (fraction !== null && fraction >= view.start && fraction <= view.end) {
     const fractionX = playheadX(fraction, view, geo);
-    ctx.fillStyle = 'rgba(255,255,255,0.92)';
+    ctx.fillStyle = waveAlpha(colors.text, 0.92);
     ctx.fillRect(fractionX - 1, top, 2, usable);
     ctx.beginPath();
     ctx.arc(fractionX, top + 10, 4.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = colors.text;
     ctx.fill();
     ctx.lineWidth = 1.5;
-    ctx.strokeStyle = 'rgba(17,20,28,0.7)';
+    ctx.strokeStyle = waveAlpha(colors.surface, 0.7);
     ctx.stroke();
     if (preview.scrubFraction !== null) {
       const duration = Math.max(0, Number.isFinite(viewSound.duration) ? viewSound.duration : 0);
@@ -1784,12 +1814,12 @@ export function drawWave(canvas: HTMLCanvasElement, sound: Sound): void {
       ctx.lineTo(labelX, labelY + radius);
       ctx.quadraticCurveTo(labelX, labelY, labelX + radius, labelY);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(18,21,30,0.94)';
+      ctx.fillStyle = waveAlpha(colors.surface, 0.94);
       ctx.fill();
       ctx.lineWidth = 1;
-      ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+      ctx.strokeStyle = waveAlpha(colors.text, 0.35);
       ctx.stroke();
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = colors.text;
       ctx.textBaseline = 'middle';
       ctx.fillText(label, labelX + 7, labelY + labelHeight / 2 + 0.5);
       ctx.textBaseline = 'alphabetic';

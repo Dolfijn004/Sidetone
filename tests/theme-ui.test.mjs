@@ -65,7 +65,7 @@ const dom = installAppDom({
       calls.set.push(id);
       if (failNextSet) {
         failNextSet = false;
-        throw new Error('disk full');
+        throw new Error("Error invoking remote method 'themes:setActive': Error: disk full");
       }
       const found = listResult.find((theme) => theme.id === id);
       activeId = found ? id : 'dark';
@@ -205,7 +205,7 @@ test('the Themes page reveals the active card and the footer names the selection
   );
   assert.equal(
     dom.get('themeSelectedText').textContent,
-    'Sky is selected. Open it to edit its colours, export it or delete it.',
+    'Sky is selected. Open it to edit its colours or export it.',
   );
   assert.equal(dom.get('themeCssActiveName').textContent, 'Sky', 'the CSS tab pill follows the active theme');
   const active = card('sky');

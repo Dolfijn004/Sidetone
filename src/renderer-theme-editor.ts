@@ -287,6 +287,7 @@ function currentDescriptionValue(current: EditorSession): string {
 }
 
 function isDirty(current: EditorSession): boolean {
+  if (current.invalidTokens.size > 0) return true;
   if (current.info.source === 'user') {
     if (currentNameValue(current) !== current.initialName) return true;
     if (currentDescriptionValue(current) !== current.initialDescription) return true;
@@ -415,6 +416,7 @@ function markInvalidHex(current: EditorSession, token: string, row: EditorRow): 
   row.hex.setAttribute('aria-invalid', 'true');
   row.error.hidden = false;
   row.error.textContent = 'Use a colour like #6f4bf0 or #6f4bf080.';
+  updateDirty(current);
 }
 
 function clearHexError(row: EditorRow): void {
@@ -566,6 +568,7 @@ function buildTokenRow(
       hex.value = current.values[entry.token];
       current.invalidTokens.delete(entry.token);
       clearHexError(row);
+      updateDirty(current);
     }
   });
   reset.addEventListener('click', () => {

@@ -21,6 +21,8 @@ export type ThemeManageHost = {
   refresh(options?: { reloadCss?: boolean }): Promise<void>;
   /** Optional guard before replacing the active theme while custom CSS has unsaved edits. */
   beforeImportReplace?(themeId: string): Promise<boolean>;
+  /** Optional guard before Duplicate or New theme switches away from the active theme. */
+  beforeNewActiveTheme?(): Promise<boolean>;
   /** Update the Edit button for the theme selected in the target picker. */
   syncEditButton?(target: ThemeSummary | null): void;
   /** True while the theme editor is opening, open or saving. */
@@ -75,7 +77,7 @@ function focusActiveThemeCard(): void {
   $<HTMLButtonElement>('themeTabThemes')?.focus();
 }
 
-/** Open the Themes panel from the sidebar or the Appearance theme row. */
+/** Open the Themes panel from the sidebar. */
 export function openThemesPanel(opener?: HTMLElement | null): void {
   if (state.view === 'themes') return;
   const nav = $<HTMLElement>('navThemes');
@@ -98,6 +100,8 @@ export function closeThemesPanel(): boolean {
   const cssUnsavedDialog = $<HTMLDialogElement>('themeCssUnsavedDialog');
   const cssNameDialog = $<HTMLDialogElement>('themeCssNameDialog');
   const cssDeleteDialog = $<HTMLDialogElement>('themeCssDeleteDialog');
+  const tokensDialog = $<HTMLDialogElement>('themeTokensDialog');
+  const editorUnsavedDialog = $<HTMLDialogElement>('themeEditorUnsavedDialog');
   const importConflictDialog = $<HTMLDialogElement>('themeImportConflictDialog');
   if (
     host?.isEditorBusy?.() === true ||
@@ -105,6 +109,8 @@ export function closeThemesPanel(): boolean {
     cssUnsavedDialog?.open ||
     cssNameDialog?.open ||
     cssDeleteDialog?.open ||
+    tokensDialog?.open ||
+    editorUnsavedDialog?.open ||
     importConflictDialog?.open
   ) {
     return false;
@@ -415,6 +421,10 @@ async function duplicateSelected(): Promise<void> {
     toast('Duplicating themes is not available right now.', true);
     return;
   }
+  if (host?.beforeNewActiveTheme) {
+    const allowed = await host.beforeNewActiveTheme();
+    if (!allowed) return;
+  }
   let createdId = '';
   await runAction(
     'duplicate',
@@ -444,6 +454,11 @@ async function createNewTheme(): Promise<void> {
     toast('Creating themes is not available right now.', true);
     return;
   }
+  if (host.beforeNewActiveTheme) {
+    const allowed = await host.beforeNewActiveTheme();
+    if (!allowed) return;
+  }
+  if (busy) return;
   busy = true;
   renderThemeManagement();
   try {
