@@ -39,6 +39,36 @@ export const MAX_TOTAL_THEME_BYTES = 5 * 1024 * 1024;
 export const MAX_THEME_NAME_LENGTH = 60;
 export const MAX_THEME_DESCRIPTION_LENGTH = 200;
 
+export type ThemeCopyNameOptions = {
+  /** Fixed suffix placed after the base name, for example " copy" or " custom". */
+  suffix?: string;
+  /** Numbering when the name is taken: "Name (2)" or "Name 2". */
+  numbering?: 'space' | 'parentheses';
+};
+
+/** A free theme name: the base (plus optional suffix), then numbered variants such as Harbor (2) or Harbor copy 2. */
+export function freeThemeCopyName(
+  sourceName: string,
+  existingNames: Iterable<string>,
+  options: ThemeCopyNameOptions = {},
+): string {
+  const trimmed = sourceName.trim() || 'Theme';
+  const suffix = options.suffix ?? '';
+  const numbering = options.numbering ?? 'space';
+  const taken = new Set([...existingNames].map((name) => name.trim().toLowerCase()));
+  const max = MAX_THEME_NAME_LENGTH;
+  const base = trimmed.slice(0, max - suffix.length).trimEnd();
+  let candidate = `${base}${suffix}`;
+  let number = 2;
+  while (taken.has(candidate.toLowerCase())) {
+    const tag = numbering === 'parentheses' ? ` (${number})` : ` ${number}`;
+    const room = max - suffix.length - tag.length;
+    candidate = `${base.slice(0, room).trimEnd()}${suffix}${tag}`;
+    number += 1;
+  }
+  return candidate;
+}
+
 export type ThemeBase = 'dark' | 'light';
 
 export type ThemeAccentSource = {

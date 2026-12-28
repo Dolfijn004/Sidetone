@@ -72,6 +72,7 @@ const SUNSET = themeDoc({
 const roots = [];
 let userData = '';
 let documents = '';
+let downloads = '';
 const handlers = new Map();
 const invoked = [];
 const exposed = {};
@@ -85,6 +86,7 @@ const electronMock = {
     getPath(name) {
       if (name === 'userData') return userData;
       if (name === 'documents') return documents;
+      if (name === 'downloads') return downloads;
       if (name === 'temp') return os.tmpdir();
       return userData;
     },
@@ -172,6 +174,8 @@ async function setup({ themes = [['user-ocean', OCEAN], ['user-sunset', SUNSET]]
   const root = tempRoot();
   userData = path.join(root, 'userData');
   documents = path.join(root, 'documents');
+  downloads = path.join(root, 'downloads');
+  await fsp.mkdir(downloads, { recursive: true });
   await fsp.mkdir(path.join(userData, 'themes'), { recursive: true });
   for (const [id, doc] of themes) await writeThemeFile(path.join(userData, 'themes'), id, doc);
   for (const [id, folder] of folders) {
@@ -190,7 +194,7 @@ async function setup({ themes = [['user-ocean', OCEAN], ['user-sunset', SUNSET]]
     tags: [],
     settings: { ...defaultSettings(), ...settings },
   };
-  return { root, userData, documents, logs, service, library };
+  return { root, userData, documents, downloads, logs, service, library };
 }
 
 function attach({ service, library, logs }, { persistError = null } = {}) {
@@ -420,6 +424,7 @@ test('startup keeps a present custom theme and falls back when its file disappea
   const root = tempRoot();
   userData = path.join(root, 'userData');
   documents = path.join(root, 'documents');
+  downloads = path.join(root, 'downloads');
   await writeThemeFile(path.join(userData, 'themes'), 'user-ocean', OCEAN);
   const first = createThemeService({ userData });
   await first.start();
@@ -827,7 +832,7 @@ test('themes:export opens a save dialog and writes built-ins and custom themes a
   assert.equal(dialogCalls.length, 1);
   assert.equal(dialogCalls[0].win, fakeWindow);
   assert.equal(dialogCalls[0].options.title, 'Export theme');
-  assert.equal(dialogCalls[0].options.defaultPath, path.join(env.documents, 'Dark.sbtheme'));
+  assert.equal(dialogCalls[0].options.defaultPath, path.join(env.downloads, 'Dark.sbtheme'));
   assert.deepEqual(dialogCalls[0].options.filters, [{ name: 'Sidetone theme', extensions: ['sbtheme'] }]);
 
   const darkTarget = path.join(exportsDir, 'dark-copy');
@@ -848,7 +853,7 @@ test('themes:export opens a save dialog and writes built-ins and custom themes a
   const custom = await ipc.invoke('themes:export', 'user-ocean');
   assert.equal(custom.id, 'user-ocean');
   assert.equal(custom.name, 'Ocean Breeze');
-  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.documents, 'Ocean Breeze.sbtheme'));
+  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.downloads, 'Ocean Breeze.sbtheme'));
   const customDoc = JSON.parse(await fsp.readFile(custom.path, 'utf8'));
   assert.equal(customDoc.name, 'Ocean Breeze');
   assert.equal(customDoc.base, 'light');
@@ -950,7 +955,7 @@ test('themes:export avoids Windows reserved device names in the default file nam
   const ipc = attach(env);
   saveDialogResult = { canceled: true, filePath: '' };
   assert.equal(await ipc.invoke('themes:export', 'user-con'), null);
-  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.documents, 'CON-theme.sbtheme'));
+  assert.equal(dialogCalls.at(-1).options.defaultPath, path.join(env.downloads, 'CON-theme.sbtheme'));
 });
 
 test('folder theme.css drives the accent picker and window background and locks accent changes', async () => {
@@ -981,6 +986,38 @@ test('folder theme.css drives the accent picker and window background and locks 
   assert.deepEqual(ipc.persistCalls, []);
   assert.deepEqual((await ipc.invoke('themes:list')).map((theme) => theme.id), [...BUILTIN_IDS, 'user-folder']);
   assert.equal(env.service.getTheme('user-folder').tokens['--accent'], '#d97757', 'theme.json is untouched');
+});
+
+test('theme card swatches show the colours an active custom CSS snippet applies on screen', async () => {
+  const env = await setup({ themes: [['user-ocean', OCEAN]], settings: { themeId: 'user-ocean' } });
+  const ipc = attach(env);
+  await ipc.invoke('themes:cssSave', {
+    themeId: 'user-ocean',
+    name: 'Harbor Glow',
+    css: ':root { --accent: #00aa88; --bg: #010203; --surface: #111213; }',
+  });
+  let list = await ipc.invoke('themes:list');
+  let card = list.find((theme) => theme.id === 'user-ocean');
+  assert.equal(card.swatches['--accent'], '#00aa88', 'swatch shows the active snippet colour');
+  assert.equal(card.swatches['--bg'], '#010203');
+  assert.equal(card.swatches['--surface'], '#111213');
+
+  // Turning the snippet off restores the Edit theme / theme.css colours on the card.
+  await ipc.invoke('themes:cssSetEnabled', { themeId: 'user-ocean', file: 'harbor-glow.css', enabled: false });
+  list = await ipc.invoke('themes:list');
+  card = list.find((theme) => theme.id === 'user-ocean');
+  assert.equal(card.swatches['--accent'], '#0077cc');
+  assert.notEqual(card.swatches['--bg'], '#010203');
+
+  // Built-in cards use the same snippet-aware swatches.
+  await ipc.invoke('themes:cssSave', {
+    themeId: 'dark',
+    name: 'Violet',
+    css: ':root { --accent: #aa00ff; }',
+  });
+  list = await ipc.invoke('themes:list');
+  card = list.find((theme) => theme.id === 'dark');
+  assert.equal(card.swatches['--accent'], '#aa00ff');
 });
 
 test('folder theme without accent overrides copies theme.css on accent change and reset refuses locked copies', async () => {

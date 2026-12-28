@@ -16,12 +16,14 @@ const exposed = {};
 const fakeWindow = { id: 'main-window' };
 let userData = '';
 let documents = '';
+let downloads = '';
 
 const electronMock = {
   app: {
     getPath(name) {
       if (name === 'userData') return userData;
       if (name === 'documents') return documents;
+      if (name === 'downloads') return downloads;
       if (name === 'temp') return os.tmpdir();
       return userData;
     },
@@ -121,6 +123,7 @@ async function setup() {
   roots.push(root);
   userData = path.join(root, 'userData');
   documents = path.join(root, 'documents');
+  downloads = path.join(root, 'downloads');
   const dir = path.join(userData, 'themes');
   await fsp.mkdir(dir, { recursive: true });
   await fsp.writeFile(path.join(dir, 'user-sunset.sbtheme'), JSON.stringify(themeDoc()), 'utf8');

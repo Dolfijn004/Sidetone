@@ -425,6 +425,22 @@ export function normalizeThemeCssText(css: string): string {
 }
 
 /**
+ * Only one snippet can be active per theme. Keep the first enabled snippet of
+ * each theme and turn the other enabled ones off; every snippet keeps its CSS.
+ */
+export function keepOneEnabledPerTheme<T extends { themeId: string; enabled: boolean }>(
+  snippets: readonly T[],
+): T[] {
+  const activeThemes = new Set<string>();
+  return snippets.map((snippet) => {
+    if (!snippet.enabled) return snippet;
+    if (activeThemes.has(snippet.themeId)) return { ...snippet, enabled: false };
+    activeThemes.add(snippet.themeId);
+    return snippet;
+  });
+}
+
+/**
  * Read the colour declarations from validated theme CSS, last declaration wins.
  * Used by the theme cards so swatches show the same colours the active theme uses.
  */

@@ -6,7 +6,7 @@
  * text, focus rings and active states stay readable on the theme's surfaces.
  */
 import { COLOR_TOKENS } from './themes.js';
-import { normalizeThemeColor } from './theme-format.js';
+import { MAX_THEME_NAME_LENGTH, freeThemeCopyName, normalizeThemeColor } from './theme-format.js';
 
 export const ACCENT_DERIVED_TOKENS = [
   '--accent',
@@ -21,7 +21,7 @@ export const ACCENT_DERIVED_TOKENS = [
   '--deck-menu-hover',
 ] as const;
 
-export const ACCENT_COPY_NAME_MAX = 60;
+export const ACCENT_COPY_NAME_MAX = MAX_THEME_NAME_LENGTH;
 
 export type ThemeAccentErrorCode =
   | 'INVALID_ACCENT'
@@ -310,17 +310,5 @@ export function colorTokensFrom(tokens: Record<string, string>): Record<string, 
 
 /** A clear copy name such as "Dark custom", unique among the given names. */
 export function accentCopyName(sourceName: string, existingNames: Iterable<string>): string {
-  const suffix = ' custom';
-  const trimmed = sourceName.trim() || 'Theme';
-  const base = trimmed.slice(0, ACCENT_COPY_NAME_MAX - suffix.length).trimEnd();
-  const taken = new Set([...existingNames].map((name) => name.trim().toLowerCase()));
-  let candidate = `${base}${suffix}`;
-  let number = 2;
-  while (taken.has(candidate.toLowerCase())) {
-    const tag = ` ${number}`;
-    const room = ACCENT_COPY_NAME_MAX - suffix.length - tag.length;
-    candidate = `${base.slice(0, room).trimEnd()}${suffix}${tag}`;
-    number += 1;
-  }
-  return candidate;
+  return freeThemeCopyName(sourceName, existingNames, { suffix: ' custom' });
 }

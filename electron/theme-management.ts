@@ -16,6 +16,7 @@ import {
   THEME_VERSION,
   THEME_VERSION_V2,
   ThemeFormatError,
+  freeThemeCopyName,
   isUserThemeId,
   serializeThemeDocument,
   validateThemeDocument,
@@ -26,6 +27,7 @@ import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   isSnippetFileName,
+  keepOneEnabledPerTheme,
   normalizeThemeCssText,
   validateSnippetName,
   validateThemeCss,
@@ -216,7 +218,9 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
     perTheme.set(themeId, count + 1);
     snippets.push({ file, name, themeId, enabled: record.enabled !== false, css });
   }
-  return { present: true, snippets, skipped };
+  // Older profiles or edits can mark several snippets of one theme as on.
+  // Keep the first enabled snippet per theme and turn the others off.
+  return { present: true, snippets: keepOneEnabledPerTheme(snippets), skipped };
 }
 
 /** Validate the optional themes list in a profile without failing the profile. */
@@ -412,7 +416,7 @@ function translateImportError(err: unknown): ThemeManagementError {
         const name = err.details?.existingName ?? 'this theme';
         return new ThemeManagementError(
           'DUPLICATE_THEME',
-          `This theme is a duplicate: a theme named "${name}" already exists. Nothing was imported and the existing theme was not overwritten.`,
+          `This theme clashes with a theme named "${name}". Nothing was imported and the existing theme was not overwritten.`,
         );
       }
       case 'TOO_MANY_THEMES':
@@ -522,26 +526,6 @@ function allColorValues(tokens: Record<string, string>, baseTokens: Record<strin
   return colorValuesFor(tokens, baseTokens, COLOR_TOKENS);
 }
 
-function uniqueCopyName(
-  sourceName: string,
-  existingNames: Iterable<string>,
-  suffix: string,
-): string {
-  const trimmed = sourceName.trim() || 'Theme';
-  const taken = new Set([...existingNames].map((name) => name.trim().toLowerCase()));
-  const max = 60;
-  const base = trimmed.slice(0, max - suffix.length).trimEnd();
-  let candidate = `${base}${suffix}`;
-  let number = 2;
-  while (taken.has(candidate.toLowerCase())) {
-    const tag = ` ${number}`;
-    const room = max - suffix.length - tag.length;
-    candidate = `${base.slice(0, room).trimEnd()}${suffix}${tag}`;
-    number += 1;
-  }
-  return candidate;
-}
-
 function storedThemeDocument(theme: UserTheme): ThemeDocument {
   return validateThemeDocument({
     format: THEME_FORMAT,
@@ -641,21 +625,12 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       }
       const service = requireService();
       try {
-        const preview = await service.inspectImport(filePath);
-        if (preview.conflict && resolution === undefined) {
-          throw new ThemeManagementError(
-            'DUPLICATE_THEME',
-            `This theme clashes with a theme named "${preview.conflict.existingName}". Nothing was imported and the existing theme was not overwritten.`,
-          );
-        }
-        const stored = await service.importTheme(
+        const outcome = await service.importThemeOutcome(
           filePath,
           resolution === undefined ? { rejectDuplicate: true } : { resolution },
         );
-        if (
-          resolution === 'replace' &&
-          deps.getLibrary().settings.themeId === stored.id
-        ) {
+        const stored = outcome.theme;
+        if (outcome.action === 'replaced' && deps.getLibrary().settings.themeId === stored.id) {
           deps.setWindowTheme(stored.id);
         }
         return {
@@ -663,13 +638,8 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
           name: stored.name,
           description: stored.description,
           base: stored.base,
-          snippetCount: preview.snippetCount,
-          resolution:
-            resolution === 'replace'
-              ? 'replaced'
-              : resolution === 'copy'
-                ? 'copied'
-                : 'added',
+          snippetCount: outcome.snippetCount,
+          resolution: outcome.action,
         };
       } catch (err) {
         throw translateImportError(err);
@@ -783,9 +753,9 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
         if (typeof nameInput !== 'string' || !nameInput.trim()) {
           throw new ThemeManagementError('INVALID_THEME', 'Enter a theme name.');
         }
-        name = uniqueCopyName(nameInput, existingNames, '');
+        name = freeThemeCopyName(nameInput, existingNames);
       } else {
-        name = uniqueCopyName(source.name, existingNames, ' copy');
+        name = freeThemeCopyName(source.name, existingNames, { suffix: ' copy' });
       }
       const builtInId = resolveThemeId(id);
       let tokens: Record<string, string>;

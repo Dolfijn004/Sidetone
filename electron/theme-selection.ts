@@ -26,6 +26,8 @@ export type ThemeResolveOptions = {
   safeMode?: boolean;
   /** Session-only CSS skip: keep the theme but ignore its theme.css. */
   disableThemeCss?: boolean;
+  /** CSS of the active custom snippet per theme id, so cards show the real screen colours. */
+  snippetCss?: Record<string, string>;
 };
 
 function builtinInfo(id: ThemeId): ThemeInfo {
@@ -138,8 +140,10 @@ export function listThemeSummaries(
       }));
   return themes.map((theme) => {
     const summary = themeSummaryFor(theme);
-    if (theme.themeCss && !options.disableThemeCss) {
-      summary.swatches = themeSwatchesWithCss(theme.tokens, theme.themeCss);
+    const themeCss = options.disableThemeCss ? undefined : theme.themeCss;
+    const snippetCss = options.disableThemeCss ? undefined : options.snippetCss?.[theme.id];
+    if (themeCss || snippetCss) {
+      summary.swatches = themeSwatchesWithCss(theme.tokens, themeCss, snippetCss);
     }
     return summary;
   });

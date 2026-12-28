@@ -630,7 +630,8 @@ test('twenty snippets of exactly 64 KB with escaped newlines round-trip export a
   assert.equal(files.length, 20);
   for (const [index, file] of files.entries()) {
     assert.equal(file.name, `Max Snippet ${String(index + 1).padStart(2, '0')}`);
-    assert.equal(file.enabled, index % 2 === 0);
+    // Import and export normalise multiple enabled snippets to one active.
+    assert.equal(file.enabled, index === 0);
     assert.equal(Buffer.byteLength(file.css), 64 * 1024);
     assert.equal(file.css, maxCss);
   }

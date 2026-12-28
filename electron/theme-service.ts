@@ -20,6 +20,7 @@ import {
   THEME_VERSION,
   THEME_VERSION_V2,
   ThemeFormatError,
+  freeThemeCopyName,
   isUserThemeId,
   parseThemePortableText,
   resolveThemeTokens,
@@ -40,6 +41,7 @@ import {
   THEMES,
   resolveThemeId,
   type ThemeExportResult,
+  type ThemeImportAction,
   type ThemeImportConflict,
   type ThemeImportResolution,
 } from '../src/shared/themes.js';
@@ -91,6 +93,13 @@ export type ThemeImportOptions = {
   resolution?: ThemeImportResolution;
 };
 
+export type ThemeImportOutcome = {
+  theme: UserTheme;
+  /** Added under a new name, added as a free copy, or replaced the clashing theme. */
+  action: ThemeImportAction;
+  snippetCount: number;
+};
+
 export type ThemeImportInspection = {
   sourceKind: 'folder' | 'file';
   name: string;
@@ -110,6 +119,8 @@ export type ThemeService = {
   uniqueThemeId(name: string): Promise<string>;
   inspectImport(filePath: string): Promise<ThemeImportInspection>;
   importTheme(filePath: string, options?: ThemeImportOptions): Promise<UserTheme>;
+  /** Import and report which action was taken, so callers do not decide conflicts themselves. */
+  importThemeOutcome(filePath: string, options?: ThemeImportOptions): Promise<ThemeImportOutcome>;
   exportTheme(id: string, targetPath: string): Promise<ThemeExportResult>;
   deleteTheme(id: string): Promise<boolean>;
   /** Snapshot every stored custom theme with its id, for profiles and backups. */
@@ -241,22 +252,6 @@ function slugifyThemeName(name: string): string {
     .slice(0, 32)
     .replace(/-+$/g, '');
   return slug || 'theme';
-}
-
-/** A free theme name for Add as a copy: the same name when free, else Harbor (2), Harbor (3), ... */
-function importCopyName(sourceName: string, existingNames: Iterable<string>): string {
-  const trimmed = sourceName.trim() || 'Theme';
-  const taken = new Set([...existingNames].map((name) => name.trim().toLowerCase()));
-  if (!taken.has(trimmed.toLowerCase())) return trimmed;
-  const max = 60;
-  let number = 2;
-  for (;;) {
-    const suffix = ` (${number})`;
-    const base = trimmed.slice(0, max - suffix.length).trimEnd();
-    const candidate = `${base}${suffix}`;
-    if (!taken.has(candidate.toLowerCase())) return candidate;
-    number += 1;
-  }
 }
 
 function toUserTheme(record: StoredTheme): UserTheme {
@@ -1220,7 +1215,11 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       existingName: existing.doc.name,
       idConflict: Boolean(idRecord),
       nameConflict: Boolean(nameRecord),
-      suggestedName: importCopyName(doc.name, [...records.values()].map((record) => record.doc.name)),
+      suggestedName: freeThemeCopyName(
+        doc.name,
+        [...records.values()].map((record) => record.doc.name),
+        { numbering: 'parentheses' },
+      ),
       snippetCount: 0,
     };
   }
@@ -1285,6 +1284,9 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     const sorted = [...snippets].sort(
       (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.name.localeCompare(b.name),
     );
+    // A portable file can mark several snippets of one theme as on. Keep one
+    // active snippet (the first by name) and turn the other ones off.
+    let activeChosen = false;
     const planned: NewSnippetFile[] = [];
     for (const snippet of sorted) {
       let css: string;
@@ -1296,8 +1298,10 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           `CSS snippet "${snippet.name}" is not valid: ${errorMessage(err)}`,
         );
       }
+      const enabled = snippet.enabled && !activeChosen;
+      if (enabled) activeChosen = true;
       const file = snippetFileNameFor(snippet.name, occupied);
-      const data = Buffer.from(serializeThemeCssFile(snippet.name, themeId, css, snippet.enabled), 'utf8');
+      const data = Buffer.from(serializeThemeCssFile(snippet.name, themeId, css, enabled), 'utf8');
       if (data.byteLength > MAX_THEME_CSS_BYTES + 1024) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
@@ -1423,71 +1427,89 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     });
   }
 
-  function importTheme(filePath: string, options: ThemeImportOptions = {}): Promise<UserTheme> {
+  /** Decide what an import does with a clash: replace, add a free copy, reject, or add under a free id. */
+  async function resolveImportTarget(
+    prepared: PreparedThemeImport,
+    options: ThemeImportOptions,
+  ): Promise<{ id: string; doc: ThemeDocument; action: ThemeImportAction }> {
+    const conflict = findImportConflict(prepared.doc, prepared.portableId);
+    if (conflict && options.resolution === 'replace') {
+      return { id: conflict.existingId, doc: prepared.doc, action: 'replaced' };
+    }
+    if (conflict && options.resolution === 'copy') {
+      const freeName = freeThemeCopyName(
+        prepared.doc.name,
+        [...records.values()].map((record) => record.doc.name),
+        { numbering: 'parentheses' },
+      );
+      return {
+        id: await uniqueUserId(freeName),
+        doc: validateThemeDocument({ ...prepared.doc, name: freeName }),
+        action: 'copied',
+      };
+    }
+    if (conflict && options.rejectDuplicate) {
+      throw new ThemeServiceError(
+        'DUPLICATE_THEME',
+        `A custom theme named "${conflict.existingName}" already exists with the same name or id. Choose Replace existing theme or Add as a copy.`,
+        { existingName: conflict.existingName },
+      );
+    }
+    const copied = options.resolution === 'copy' || (conflict && options.resolution === undefined);
+    return {
+      id: await uniqueUserId(prepared.doc.name),
+      doc: prepared.doc,
+      action: copied ? 'copied' : 'added',
+    };
+  }
+
+  async function runImport(filePath: string, options: ThemeImportOptions): Promise<ThemeImportOutcome> {
+    if (options.resolution !== undefined && options.resolution !== 'replace' && options.resolution !== 'copy') {
+      throw new ThemeServiceError('THEME_IO', 'Choose Replace existing theme or Add as a copy.');
+    }
+    const prepared = await prepareImport(filePath);
+    const target = await resolveImportTarget(prepared, options);
+    const existing = records.get(target.id);
+    if (!existing && records.size >= maxThemes) {
+      throw new ThemeServiceError(
+        'TOO_MANY_THEMES',
+        `Theme limit reached: Sidetone can store at most ${maxThemes} custom themes.`,
+      );
+    }
+    const oldRaw = await readRawSnippetsForTheme(target.id);
+    const newFiles = await planSnippetFiles(target.id, prepared.snippets, oldRaw);
+    await assertImportFits(target.id, existing, target.doc, prepared.css, oldRaw, newFiles);
+    await writeSnippetFiles(oldRaw, newFiles);
+    let stored: UserTheme;
+    try {
+      stored = await saveRecord(
+        target.id,
+        target.doc,
+        { cssProvided: true, css: prepared.css },
+        { allowUpgrade: true },
+      );
+    } catch (err) {
+      await restoreSnippetFiles(oldRaw, newFiles);
+      throw err;
+    }
+    const snippetLabel = `${prepared.snippets.length} CSS snippet${prepared.snippets.length === 1 ? '' : 's'}`;
+    log(
+      target.action === 'replaced'
+        ? `[theme] replaced "${stored.name}" (${target.id}) from ${prepared.sourceKind} ${path.basename(prepared.source)} with ${snippetLabel}`
+        : `[theme] imported "${stored.name}" from ${prepared.sourceKind} ${path.basename(prepared.source)} as ${target.id}${target.doc.version === 2 ? ' (version 2 folder)' : ''} with ${snippetLabel}`,
+    );
+    return { theme: stored, action: target.action, snippetCount: prepared.snippets.length };
+  }
+
+  function importThemeOutcome(filePath: string, options: ThemeImportOptions = {}): Promise<ThemeImportOutcome> {
     return enqueue(async () => {
       assertActive();
-      if (options.resolution !== undefined && options.resolution !== 'replace' && options.resolution !== 'copy') {
-        throw new ThemeServiceError('THEME_IO', 'Choose Replace existing theme or Add as a copy.');
-      }
-      const prepared = await prepareImport(filePath);
-      const conflict = findImportConflict(prepared.doc, prepared.portableId);
-      let targetId: string;
-      let targetDoc: ThemeDocument = prepared.doc;
-      let action: 'added' | 'copied' | 'replaced' = 'added';
-      if (conflict && options.resolution === 'replace') {
-        targetId = conflict.existingId;
-        action = 'replaced';
-      } else if (conflict && options.resolution === 'copy') {
-        const freeName = importCopyName(
-          prepared.doc.name,
-          [...records.values()].map((record) => record.doc.name),
-        );
-        targetDoc = validateThemeDocument({ ...prepared.doc, name: freeName });
-        targetId = await uniqueUserId(freeName);
-        action = 'copied';
-      } else if (conflict && options.rejectDuplicate) {
-        throw new ThemeServiceError(
-          'DUPLICATE_THEME',
-          `A custom theme named "${conflict.existingName}" already exists with the same name or id. Choose Replace existing theme or Add as a copy.`,
-          { existingName: conflict.existingName },
-        );
-      } else {
-        // Legacy direct service import keeps the unique-id copy behavior.
-        if (conflict && options.resolution === undefined) action = 'copied';
-        if (options.resolution === 'copy') action = 'copied';
-        targetId = await uniqueUserId(prepared.doc.name);
-      }
-      const existing = records.get(targetId);
-      if (!existing && records.size >= maxThemes) {
-        throw new ThemeServiceError(
-          'TOO_MANY_THEMES',
-          `Theme limit reached: Sidetone can store at most ${maxThemes} custom themes.`,
-        );
-      }
-      const oldRaw = await readRawSnippetsForTheme(targetId);
-      const newFiles = await planSnippetFiles(targetId, prepared.snippets, oldRaw);
-      await assertImportFits(targetId, existing, targetDoc, prepared.css, oldRaw, newFiles);
-      await writeSnippetFiles(oldRaw, newFiles);
-      let stored: UserTheme;
-      try {
-        stored = await saveRecord(
-          targetId,
-          targetDoc,
-          { cssProvided: true, css: prepared.css },
-          { allowUpgrade: true },
-        );
-      } catch (err) {
-        await restoreSnippetFiles(oldRaw, newFiles);
-        throw err;
-      }
-      const snippetLabel = `${prepared.snippets.length} CSS snippet${prepared.snippets.length === 1 ? '' : 's'}`;
-      log(
-        action === 'replaced'
-          ? `[theme] replaced "${stored.name}" (${targetId}) from ${prepared.sourceKind} ${path.basename(prepared.source)} with ${snippetLabel}`
-          : `[theme] imported "${stored.name}" from ${prepared.sourceKind} ${path.basename(prepared.source)} as ${targetId}${targetDoc.version === 2 ? ' (version 2 folder)' : ''} with ${snippetLabel}`,
-      );
-      return stored;
+      return runImport(filePath, options);
     });
+  }
+
+  function importTheme(filePath: string, options: ThemeImportOptions = {}): Promise<UserTheme> {
+    return importThemeOutcome(filePath, options).then((outcome) => outcome.theme);
   }
 
   function exportTheme(id: string, targetPath: string): Promise<ThemeExportResult> {
@@ -1549,6 +1571,13 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       exportSnippets.sort(
         (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) || a.name.localeCompare(b.name),
       );
+      // An export carries at most one enabled snippet per theme.
+      let activeExported = false;
+      for (const snippet of exportSnippets) {
+        if (!snippet.enabled) continue;
+        if (activeExported) snippet.enabled = false;
+        else activeExported = true;
+      }
       const text = serializeThemeFile(doc, exportCss, { id: exportId, snippets: exportSnippets });
       const data = Buffer.from(text, 'utf8');
       if (data.byteLength > MAX_THEME_PORTABLE_BYTES) {
@@ -1721,6 +1750,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       // Validate a profile snippet set before staging anything, so a bad
       // snippet cannot half-replace the themes folder.
       const stagedSnippets: { file: string; data: Buffer }[] = [];
+      const activeSnippetThemes = new Set<string>();
       if (snippets !== undefined) {
         const seenFiles = new Set<string>();
         const seenNames = new Set<string>();
@@ -1776,7 +1806,10 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           if (snippet.enabled !== undefined && typeof snippet.enabled !== 'boolean') {
             throw new ThemeServiceError('THEME_IO', `Custom CSS snippet "${name}" in the profile has an invalid on/off state.`);
           }
-          const enabled = snippet.enabled !== false;
+          const wantsEnabled = snippet.enabled !== false;
+          // At most one enabled snippet per theme survives a profile restore.
+          const enabled = wantsEnabled && !activeSnippetThemes.has(themeId);
+          if (enabled) activeSnippetThemes.add(themeId);
           const cssBytes = Buffer.byteLength(css, 'utf8');
           const itemBytes = Buffer.byteLength(serializeThemeCssFile(name, themeId, css, enabled), 'utf8');
           total += itemBytes;
@@ -1937,6 +1970,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     uniqueThemeId,
     inspectImport,
     importTheme,
+    importThemeOutcome,
     exportTheme,
     deleteTheme,
     snapshotThemes,

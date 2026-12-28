@@ -33,6 +33,7 @@ const BUILTIN_IDS = THEMES.map((theme) => theme.id);
 const roots = [];
 let userData = '';
 let documents = '';
+let downloads = '';
 const handlers = new Map();
 const invoked = [];
 const exposed = {};
@@ -44,6 +45,7 @@ const electronMock = {
     getPath(name) {
       if (name === 'userData') return userData;
       if (name === 'documents') return documents;
+      if (name === 'downloads') return downloads;
       if (name === 'temp') return os.tmpdir();
       return userData;
     },
@@ -180,6 +182,7 @@ async function setupProfile() {
   const root = tempRoot();
   userData = path.join(root, 'userData');
   documents = path.join(root, 'documents');
+  downloads = path.join(root, 'downloads');
   const themesDir = path.join(userData, 'themes');
   const harborDir = path.join(themesDir, 'user-harbor');
   await fsp.mkdir(harborDir, { recursive: true });
@@ -571,8 +574,10 @@ test('safe-mode profile load never rewrites a malformed saved theme id', async (
   const root = tempRoot();
   userData = path.join(root, 'userData');
   documents = path.join(root, 'documents');
+  downloads = path.join(root, 'downloads');
   await fsp.mkdir(userData, { recursive: true });
   await fsp.mkdir(documents, { recursive: true });
+  await fsp.mkdir(downloads, { recursive: true });
   await fsp.writeFile(
     path.join(userData, 'library.json'),
     JSON.stringify({

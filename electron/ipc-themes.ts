@@ -243,12 +243,24 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     };
   };
 
-  ipcMain.handle('themes:list', (): ThemeSummary[] =>
-    listThemeSummaries(deps.service, {
-      safeMode: isSafeMode(),
-      disableThemeCss: isCssSkipped(),
-    }),
-  );
+  ipcMain.handle('themes:list', async (): Promise<ThemeSummary[]> => {
+    const options = { safeMode: isSafeMode(), disableThemeCss: isCssSkipped() };
+    const summaries = listThemeSummaries(deps.service, options);
+    if (isCssSkipped()) return summaries;
+    // Card swatches must show the colours the theme really shows on screen,
+    // including the active custom CSS snippet of each theme.
+    let snippetCss: Record<string, string>;
+    try {
+      snippetCss = await cssStore.activeCssByTheme();
+    } catch (err) {
+      deps.log(
+        `[theme] could not read active custom CSS for the theme cards: ${err instanceof Error ? err.message : String(err)}`,
+      );
+      return summaries;
+    }
+    if (Object.keys(snippetCss).length === 0) return summaries;
+    return listThemeSummaries(deps.service, { ...options, snippetCss });
+  });
   ipcMain.handle('themes:getActive', (): ThemePayload => currentPayload());
   ipcMain.handle('themes:getAccent', (_event, previewCss?: unknown): Promise<ThemeAccentInfo> => {
     const preview =
@@ -311,7 +323,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     const picked = await dialog.showSaveDialog(win, {
       title: 'Export theme',
       buttonLabel: 'Export',
-      defaultPath: path.join(app.getPath('documents'), `${safeExportName(theme.name)}.${THEME_EXTENSION}`),
+      defaultPath: path.join(app.getPath('downloads'), `${safeExportName(theme.name)}.${THEME_EXTENSION}`),
       filters: [{ name: 'Sidetone theme', extensions: [THEME_EXTENSION] }],
     });
     if (picked.canceled || !picked.filePath) return null;

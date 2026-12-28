@@ -368,6 +368,40 @@ test('replaceThemes prunes snippets for removed custom themes and keeps built-in
   assert.equal((await cssStore.list('dark')).snippets.length, 1);
 });
 
+test('only one snippet is active per theme, and existing multi-enabled files normalise on read', async () => {
+  const { dir, store } = await tempStore();
+  const cssA = ':root { --accent: #e0a84f; }';
+  const cssB = ':root { --accent: #00a86b; }';
+  await store.save({ themeId: 'dark', name: 'Amber', css: cssA });
+  const glow = await store.save({ themeId: 'dark', name: 'Glow', css: cssB });
+  assert.equal(glow.enabled, true);
+  const afterSave = await store.list('dark');
+  assert.equal(afterSave.snippets.find((snippet) => snippet.name === 'Amber')?.enabled, false, 'saving a new on snippet turns the old one off');
+  assert.equal(afterSave.snippets.find((snippet) => snippet.name === 'Glow')?.enabled, true);
+  assert.equal((await store.load('dark', 'amber.css')).css, cssA, 'the old snippet keeps its text');
+  assert.equal(await store.activeCss('dark'), cssB);
+
+  // An older profile or file pair with two enabled snippets normalises to one.
+  await fsp.mkdir(dir, { recursive: true });
+  await fsp.writeFile(path.join(dir, 'alpha.css'), serializeThemeCssFile('Alpha', 'dark', cssA), 'utf8');
+  await fsp.writeFile(path.join(dir, 'beta.css'), serializeThemeCssFile('Beta', 'dark', cssB), 'utf8');
+  const fresh = createThemeCssStore({ userData: path.dirname(dir) });
+  const listed = await fresh.list('dark');
+  assert.equal(listed.snippets.find((snippet) => snippet.file === 'alpha.css')?.enabled, true);
+  assert.equal(listed.snippets.find((snippet) => snippet.file === 'beta.css')?.enabled, false, 'extra enabled snippets normalise off');
+  assert.equal(await fresh.activeCss('dark'), cssA);
+  assert.equal((await fresh.load('dark', 'beta.css')).css, cssB, 'normalising keeps every snippet text');
+  assert.match(await fsp.readFile(path.join(dir, 'beta.css'), 'utf8'), /"enabled":false/);
+  const again = createThemeCssStore({ userData: path.dirname(dir) });
+  assert.equal((await again.list('dark')).snippets.filter((snippet) => snippet.enabled).length, 1);
+  const switched = await again.setEnabled({ themeId: 'dark', file: 'beta.css', enabled: true });
+  assert.equal(switched.enabled, true);
+  assert.equal(await again.activeCss('dark'), cssB);
+  const afterSwitch = await again.list('dark');
+  assert.equal(afterSwitch.snippets.find((snippet) => snippet.file === 'alpha.css')?.enabled, false, 'setEnabled turns other snippets off');
+  assert.equal((await again.load('dark', 'alpha.css')).css, cssA, 'alpha keeps its text');
+});
+
 test('snippets can be turned off without losing text and save or rename keeps that state', async () => {
   const { dir, store } = await tempStore();
   const css = ':root { --accent: #e0a84f; }';
@@ -416,6 +450,34 @@ test('snippets can be turned off without losing text and save or rename keeps th
   );
   await store.setEnabled({ themeId: 'dark', file: 'warm-amber.css', enabled: false });
   assert.equal((await store.snapshotAll())[0].enabled, false);
+});
+
+test('replaceThemes normalises several enabled snippets for one theme to one active and keeps all CSS', async () => {
+  const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sidetone-theme-snippets-multi-'));
+  roots.push(root);
+  const service = createThemeService({ userData: root });
+  await service.start();
+  const cssA = ':root { --accent: #e0a84f; }';
+  const cssB = ':root { --accent: #00a86b; }';
+  const result = await service.replaceThemes(
+    [],
+    [
+      { file: 'alpha.css', name: 'Alpha', themeId: 'dark', enabled: true, css: cssA },
+      { file: 'beta.css', name: 'Beta', themeId: 'dark', enabled: true, css: cssB },
+    ],
+  );
+  await result.swap.commit();
+  await service.stop();
+  const store = createThemeCssStore({ userData: root });
+  const listed = await store.list('dark');
+  assert.equal(listed.snippets.filter((snippet) => snippet.enabled).length, 1, 'only one stays enabled');
+  assert.equal(listed.snippets.find((snippet) => snippet.file === 'alpha.css')?.enabled, true);
+  assert.equal(listed.snippets.find((snippet) => snippet.file === 'beta.css')?.enabled, false);
+  assert.equal((await store.load('dark', 'alpha.css')).css, cssA);
+  assert.equal((await store.load('dark', 'beta.css')).css, cssB, 'the extra snippet keeps its CSS text');
+  const snapshot = await store.snapshotAll();
+  assert.equal(snapshot.filter((snippet) => snippet.themeId === 'dark' && snippet.enabled).length, 1);
+  assert.deepEqual(await store.activeCssByTheme(), { dark: cssA });
 });
 
 test('replaceThemes writes profile snippets including off state and replaces old loose snippets', async () => {
