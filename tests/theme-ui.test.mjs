@@ -388,6 +388,33 @@ test('group headers fold on click and Enter or Space and remember the state acro
   assert.equal(groupBody('builtin').hidden, false);
 });
 
+test('theme search matches the theme name only, not descriptions or source labels', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  const search = dom.get('themeSearch');
+
+  // "for" appears in Midnight's and Forest's descriptions, but only Forest is named for it.
+  search.value = 'for';
+  search.dispatch('input');
+  assert.deepEqual(buttons().map((button) => button.getAttribute('data-theme-id')), ['forest']);
+
+  search.value = 'gr';
+  search.dispatch('input');
+  assert.deepEqual(buttons().map((button) => button.getAttribute('data-theme-id')), ['graphite']);
+
+  search.value = 'built-in';
+  search.dispatch('input');
+  assert.equal(buttons().length, 0);
+  assert.equal(dom.get('themeEmptyState').hidden, false);
+
+  search.value = 'Sun';
+  search.dispatch('input');
+  assert.deepEqual(buttons().map((button) => button.getAttribute('data-theme-id')), ['user-sunset']);
+
+  search.value = '';
+  search.dispatch('input');
+});
+
 test('search opens matching folded groups and brings the saved fold state back after clearing', async () => {
   reset();
   await themeUi.initThemeUi();

@@ -315,6 +315,12 @@ test('Settings holds no theme controls and the Themes page has the two tabs from
   assert.match(panelHtml, /id="themePanelChoices" class="themePanelChoices" role="group"/);
   assert.match(panelHtml, /id="themeSelectedText"/);
   assert.match(panelHtml, /id="themePanelAccent"/);
+  assert.match(
+    panelHtml,
+    /id="themeCssFindBar"[\s\S]*?id="themeCssFindInput"[^>]*placeholder="Find in CSS"[\s\S]*?id="btnThemeCssFindPrev"[\s\S]*?id="btnThemeCssFindNext"[\s\S]*?id="btnThemeCssFindClose"/,
+  );
+  assert.match(panelHtml, /Ctrl\+S to save · Tab indents · Ctrl\+F to find/);
+  assert.match(panelHtml, /id="themeEditorCssNotice"/);
   assert.match(panelHtml, /id="btnThemeEdit"[^>]*>Edit theme<\/button>/);
   assert.match(panelHtml, /id="btnThemeExport"[^>]*>Export<\/button>/);
   assert.match(panelHtml, /id="btnThemeDuplicate"[^>]*>Duplicate<\/button>/);

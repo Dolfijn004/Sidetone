@@ -368,8 +368,9 @@ test('unsaved CSS asks Save, Discard or Cancel before loading another snippet or
   select.dispatch('change');
   await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'picker prompt again');
   dom.get('btnThemeCssUnsavedDiscard').click();
-  await waitFor(() => select.value === 'second.css' && appliedCss() === CSS_B, 'picker Discard loads Second');
-  assert.equal(dom.get('themeCssText').value, CSS_B);
+  await waitFor(() => select.value === 'second.css' && dom.get('themeCssText').value === CSS_B, 'picker Discard loads Second');
+  assert.equal(appliedCss(), CSS_SAVE, 'Neon stays the only active snippet');
+  assert.equal(dom.get('themeCssStatus').textContent, 'This snippet is off. "Neon" is on.');
   assert.equal(dom.get('themeCssDirty').hidden, true);
 });
 
@@ -461,10 +462,20 @@ test('deleting the active snippet clears its CSS or loads the next snippet', asy
   dom.get('btnThemeCssDelete').click();
   await waitFor(() => dom.get('themeCssDeleteDialog').open, 'delete confirm again');
   dom.get('btnThemeCssDeleteConfirm').click();
-  await waitFor(() => appliedCss() === CSS_B && dom.get('themeCssSnippet').value === 'beta.css', 'next snippet loads');
-  assert.equal(dom.get('themeCssText').value, CSS_B);
+  await waitFor(() => dom.get('themeCssSnippet').value === 'beta.css' && dom.get('themeCssText').value === CSS_B, 'next snippet loads');
+  assert.equal(appliedCss(), '', 'Beta was off, so deleting the active Alpha clears the layer');
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is switched off. Deleted custom CSS "Alpha". Loaded "Beta" (off).');
   assert.deepEqual(await cssFiles(), ['beta.css']);
-  assert.match(dom.get('themeCssStatus').textContent, /Deleted custom CSS "Alpha"/);
+
+  const betaToggle = [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetItem')]
+    .find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Beta')
+    .querySelector('.themeCssToggleInput');
+  betaToggle.checked = true;
+  betaToggle.dispatch('change');
+  await waitFor(
+    () => appliedCss() === CSS_B && dom.get('themeCssStatus').textContent === 'Your CSS is on.',
+    'turning Beta on applies its CSS',
+  );
 
   dom.get('btnThemeCssDelete').click();
   await waitFor(() => dom.get('themeCssDeleteDialog').open, 'delete last snippet confirm');
@@ -900,6 +911,128 @@ test('a failed save keeps the error visible and resumes a valid live preview', a
   assert.equal((await store.load('dark', 'neon.css')).css, CSS_A);
 });
 
+test('Card F find bar highlights matches, steps with next and previous, and closes with Escape', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  const area = dom.get('themeCssText');
+  const css = 'a { color: red; }\n.b { background: red; }\n/* red */';
+  setTextarea(css);
+  area.selectionStart = 0;
+  area.selectionEnd = 0;
+  const open = area.dispatch('keydown', { key: 'f', ctrlKey: true });
+  assert.equal(open.defaultPrevented, true);
+  assert.equal(dom.get('themeCssFindBar').hidden, false, 'Ctrl+F opens the find bar');
+  const input = dom.get('themeCssFindInput');
+  assert.equal(dom.get('themeCssFindCount').textContent, '');
+
+  input.value = 'red';
+  input.dispatch('input');
+  assert.equal(dom.get('themeCssFindCount').textContent, '1 of 3');
+  const highlight = () => css.slice(area.selectionStart, area.selectionEnd);
+  assert.equal(highlight(), 'red', 'the match is highlighted in the editor');
+  assert.equal(area.selectionStart, css.indexOf('red'));
+
+  dom.get('btnThemeCssFindNext').click();
+  assert.equal(dom.get('themeCssFindCount').textContent, '2 of 3');
+  assert.equal(area.selectionStart, css.indexOf('red', css.indexOf('red') + 1));
+  dom.get('btnThemeCssFindNext').click();
+  assert.equal(dom.get('themeCssFindCount').textContent, '3 of 3');
+  assert.equal(area.selectionStart, css.lastIndexOf('red'));
+  dom.get('btnThemeCssFindNext').click();
+  assert.equal(dom.get('themeCssFindCount').textContent, '1 of 3', 'next wraps to the first match');
+  dom.get('btnThemeCssFindPrev').click();
+  assert.equal(dom.get('themeCssFindCount').textContent, '3 of 3', 'previous wraps to the last match');
+
+  input.dispatch('keydown', { key: 'Enter' });
+  assert.equal(dom.get('themeCssFindCount').textContent, '1 of 3');
+  input.dispatch('keydown', { key: 'Enter', shiftKey: true });
+  assert.equal(dom.get('themeCssFindCount').textContent, '3 of 3');
+
+  input.value = 'zzz';
+  input.dispatch('input');
+  assert.equal(dom.get('themeCssFindCount').textContent, 'No matches');
+  assert.equal(dom.get('btnThemeCssFindNext').disabled, true);
+  assert.equal(dom.get('btnThemeCssFindPrev').disabled, true);
+
+  input.dispatch('keydown', { key: 'Escape' });
+  assert.equal(dom.get('themeCssFindBar').hidden, true, 'Escape closes the find bar');
+  assert.equal(dom.document.activeElement, area, 'Escape returns focus to the CSS editor');
+
+  // Escape in the editor still leaves the field and closes the find bar; Close does too.
+  area.dispatch('keydown', { key: 'f', ctrlKey: true });
+  assert.equal(dom.get('themeCssFindBar').hidden, false);
+  area.focus();
+  area.dispatch('keydown', { key: 'Escape' });
+  assert.equal(dom.get('themeCssFindBar').hidden, true);
+  assert.notEqual(dom.document.activeElement, area, 'Escape with the find bar open leaves the field');
+  area.dispatch('keydown', { key: 'f', ctrlKey: true });
+  dom.get('btnThemeCssFindClose').click();
+  assert.equal(dom.get('themeCssFindBar').hidden, true);
+
+  // Undo changes with the find bar open refreshes the count and highlight.
+  area.dispatch('keydown', { key: 'f', ctrlKey: true });
+  assert.equal(dom.get('themeCssFindBar').hidden, false);
+  input.value = 'accent';
+  input.dispatch('input');
+  assert.equal(dom.get('themeCssFindCount').textContent, 'No matches');
+  dom.get('btnThemeCssUndo').click();
+  assert.equal(appliedCss(), CSS_A);
+  assert.equal(dom.get('themeCssFindCount').textContent, '1 of 1', 'Undo refreshes the find count');
+  assert.equal(area.value.slice(area.selectionStart, area.selectionEnd), 'accent');
+});
+
+test('turning another snippet on asks to save or discard unsaved CSS before switching', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+      await s.save({ themeId: 'dark', name: 'Moss Warm', css: CSS_B, enabled: false });
+    },
+  });
+  await waitFor(() => dom.get('themeCssText').value === CSS_A, 'Neon loaded');
+  const draft = ':root { --accent: #abcdef; }';
+  setTextarea(draft);
+  await waitFor(() => appliedCss() === draft, 'draft previews');
+  const mossToggle = () =>
+    [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetItem')]
+      .find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Moss Warm')
+      .querySelector('.themeCssToggleInput');
+  let toggle = mossToggle();
+  toggle.checked = true;
+  toggle.dispatch('change');
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt before switching snippets');
+  assert.match(dom.get('themeCssUnsavedText').textContent, /Neon/);
+  dom.get('btnThemeCssUnsavedCancel').click();
+  await waitFor(() => !dom.get('themeCssUnsavedDialog').open, 'Cancel closes the prompt');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  const listedAfterCancel = await store.list('dark');
+  assert.equal(listedAfterCancel.snippets.find((snippet) => snippet.name === 'Neon')?.enabled, true);
+  assert.equal(listedAfterCancel.snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled, false);
+  assert.equal(dom.get('themeCssText').value, draft, 'the draft stays');
+  assert.equal(appliedCss(), draft, 'the preview stays');
+
+  toggle = mossToggle();
+  toggle.checked = true;
+  toggle.dispatch('change');
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt again');
+  dom.get('btnThemeCssUnsavedDiscard').click();
+  await waitFor(
+    () =>
+      appliedCss() === CSS_B &&
+      dom.get('themeCssSnippet').value === 'moss-warm.css' &&
+      dom.get('themeCssText').value === CSS_B &&
+      dom.get('themeCssEnabled').checked,
+    'Discard turns Neon off and Moss Warm on',
+  );
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
+  const listed = await store.list('dark');
+  assert.equal(listed.snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled, true);
+  assert.equal(listed.snippets.find((snippet) => snippet.name === 'Neon')?.enabled, false);
+  assert.equal((await store.load('dark', 'neon.css')).css, CSS_A, 'Neon keeps its CSS text');
+});
+
 test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
   await reset({
     seed: async (s) => {
@@ -912,8 +1045,8 @@ test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
   area.selectionEnd = 1;
   let event = area.dispatch('keydown', { key: 'Tab' });
   assert.equal(event.defaultPrevented, true);
-  assert.equal(area.value, 'a  b');
-  assert.equal(area.selectionStart, 3);
+  assert.equal(area.value, 'a b', 'Tab aligns to the next two-space stop');
+  assert.equal(area.selectionStart, 2);
   assert.equal(dom.get('themeCssDirty').hidden, false);
 
   area.value = 'abcdef';
@@ -931,6 +1064,22 @@ test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
   assert.equal(event.defaultPrevented, true);
   assert.equal(area.value, '  --accent: #ffffff;', 'Shift+Tab removes two leading spaces');
   assert.equal(area.selectionStart, 2);
+
+  // Multi-line selection indents and outdents as a block.
+  const block = 'a {\n  b: 1;\n}';
+  area.value = block;
+  area.selectionStart = 0;
+  area.selectionEnd = block.length;
+  event = area.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  a {\n    b: 1;\n  }');
+  event = area.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, block, 'Shift+Tab outdents the block back');
+
+  // Ctrl+Tab keeps its normal meaning (leave the field) and is not consumed.
+  const ctrlTab = area.dispatch('keydown', { key: 'Tab', ctrlKey: true });
+  assert.equal(ctrlTab.defaultPrevented, false);
 
   const beforeEnter = '  --accent: #ffffff;';
   area.value = beforeEnter;
@@ -1142,9 +1291,11 @@ test('the snippet list has on/off toggles, picks snippets and New snippet starts
   );
   const neonRow = items.find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Neon');
   const mossRow = items.find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Moss Warm');
-  assert.equal(mossRow.classList.contains('active'), true);
+  assert.equal(neonRow.classList.contains('active'), true, 'the one enabled snippet is selected');
+  assert.equal(mossRow.classList.contains('active'), false);
   assert.equal(mossRow.querySelector('.themeCssToggleInput').checked, false);
   assert.equal(neonRow.querySelector('.themeCssToggleInput').checked, true);
+  assert.equal(appliedCss(), CSS_A);
 
   neonRow.querySelector('.themeCssSnippetPick').click();
   await waitFor(
@@ -1154,32 +1305,52 @@ test('the snippet list has on/off toggles, picks snippets and New snippet starts
   assert.equal(dom.get('themeCssEnabled').checked, true);
   assert.equal(appliedCss(), CSS_A);
 
+  // Picking an off snippet keeps Neon's CSS active and says so.
+  mossRow.querySelector('.themeCssSnippetPick').click();
+  await waitFor(
+    () => dom.get('themeCssSnippet').value === 'moss-warm.css' && dom.get('themeCssText').value === CSS_B,
+    'picking Moss Warm loads its CSS text',
+  );
+  assert.equal(dom.get('themeCssEnabled').checked, false);
+  assert.equal(appliedCss(), CSS_A, 'off snippet does not replace the active CSS');
+  assert.equal(dom.get('themeCssStatus').textContent, 'This snippet is off. "Neon" is on.');
+
+  // Turning another snippet on switches Neon off and selects the new active one.
   const mossToggle = [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetItem')]
     .find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Moss Warm')
     .querySelector('.themeCssToggleInput');
   mossToggle.checked = true;
   mossToggle.dispatch('change');
-  let mossEnabled = false;
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const listed = await store.list('dark');
-    mossEnabled = listed.snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled === true;
-    if (mossEnabled) break;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.equal(mossEnabled, true, 'the list toggle saves the on/off state');
-  assert.equal(dom.get('themeCssSnippet').value, 'neon.css', 'toggling another snippet keeps the selected snippet');
-  assert.equal(appliedCss(), CSS_A, 'the active snippet CSS stays applied');
+  await waitFor(
+    () => appliedCss() === CSS_B && dom.get('themeCssSnippet').value === 'moss-warm.css' && dom.get('themeCssEnabled').checked,
+    'turning Moss Warm on makes it the only active snippet',
+  );
+  assert.equal(dom.get('themeCssStatus').textContent, 'Your CSS is on.');
+  const listed = await store.list('dark');
+  assert.equal(listed.snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled, true);
+  assert.equal(listed.snippets.find((snippet) => snippet.name === 'Neon')?.enabled, false, 'Neon was turned off');
+  assert.equal((await store.load('dark', 'neon.css')).css, CSS_A, 'Neon keeps its CSS text');
+  const updatedItems = [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetItem')];
+  assert.equal(
+    updatedItems.find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Neon').querySelector('.themeCssToggleInput').checked,
+    false,
+  );
 
   dom.get('btnThemeCssNew').click();
   await waitFor(() => dom.get('themeCssText').value === '' && dom.get('themeCssSnippet').value === '', 'New snippet clears the editor');
   assert.equal(dom.get('themeCssSnippetName').value, '');
-  assert.equal(dom.get('themeCssEnabled').checked, true);
-  assert.equal(appliedCss(), '');
+  assert.equal(dom.get('themeCssEnabled').checked, false, 'a new draft starts off while Moss Warm is on');
+  assert.equal(dom.get('themeCssStatus').textContent, 'This snippet is off. "Moss Warm" is on.');
+  assert.equal(appliedCss(), CSS_B, 'the active snippet stays visible while the new draft is empty');
   assert.equal(dom.get('btnThemeCssRename').disabled, true);
   assert.equal(dom.get('btnThemeCssDelete').disabled, true);
 
   dom.get('themeCssSnippetName').value = 'Fresh';
   setTextarea(CSS_SAVE);
+  const freshEnable = dom.get('themeCssEnabled');
+  freshEnable.checked = true;
+  freshEnable.dispatch('change');
+  await waitFor(() => appliedCss() === CSS_SAVE, 'Use my CSS previews the new draft');
   dom.get('btnThemeCssSave').click();
   await waitFor(
     () => dom.get('themeCssSnippet').value === 'fresh.css' && dom.get('themeCssDirty').hidden,
@@ -1190,6 +1361,10 @@ test('the snippet list has on/off toggles, picks snippets and New snippet starts
     [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetPick')].map((item) => item.textContent).sort(),
     ['Fresh', 'Moss Warm', 'Neon'],
   );
+  const afterFresh = await store.list('dark');
+  assert.equal(afterFresh.snippets.filter((snippet) => snippet.enabled).length, 1, 'only Fresh is on');
+  assert.equal(afterFresh.snippets.find((snippet) => snippet.name === 'Fresh')?.enabled, true);
+  assert.equal(afterFresh.snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled, false);
 });
 
 test('Colour tokens (71) opens a dialog with every allowed colour token', async () => {

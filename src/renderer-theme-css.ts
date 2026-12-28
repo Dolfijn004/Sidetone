@@ -9,6 +9,7 @@
 import { $, h, toast, viewHooks } from './renderer-core.js';
 import { COLOR_TOKENS } from './shared/themes.js';
 import {
+  extractThemeCssDeclarations,
   normalizeThemeCssText,
   validateSnippetName,
   validateThemeCss,
@@ -27,12 +28,16 @@ export type ThemeCssHost = {
   hasTheme?(id: string): boolean;
   /** Refresh accent state; pass preview CSS while a live preview replaces the saved snippet. */
   accentChanged?: (previewCss?: string) => unknown;
+  /** Refresh theme cards after a snippet is saved, toggled or deleted. */
+  cssChanged?: () => unknown;
 };
 
 type UnsavedChoice = 'save' | 'discard' | 'cancel';
 
 const CUSTOM_CSS_STYLE_ID = 'sidetone-theme-custom-css';
 const PREVIEW_DELAY_MS = 180;
+const INDENT = '  ';
+const INDENT_SIZE = INDENT.length;
 const EXAMPLE_CSS = [
   '/* Example: warm accent for this theme */',
   ':root {',
@@ -53,6 +58,11 @@ let selected: ThemeCssSnippetSummary | null = null;
 let baseCss: string | null = '';
 /** On/off state for a draft that has no snippet file yet; saved snippets use selected.enabled. */
 let draftEnabled = true;
+/** The enabled snippet whose saved CSS is the active custom layer. */
+let activeSnippet: { file: string; name: string; css: string } | null = null;
+let findOpen = false;
+let findQuery = '';
+let findIndex = 0;
 let previewTimer: ReturnType<typeof setTimeout> | null = null;
 let loadError = false;
 let statusMessage = '';
@@ -97,7 +107,47 @@ function checkboxEnabled(): boolean {
 
 function stateStatusText(): string {
   if (isThemeCssSkipped()) return themeCssSessionMessage();
-  return checkboxEnabled() ? 'Your CSS is on.' : 'Your CSS is switched off.';
+  if (checkboxEnabled()) return 'Your CSS is on.';
+  const other = snippets.find((snippet) => snippet.enabled && snippet.file !== selected?.file);
+  if (other) return `This snippet is off. "${other.name}" is on.`;
+  return 'Your CSS is switched off.';
+}
+
+/** Name of the snippet or draft CSS that currently overrides the active theme colours. */
+export function activeCssOverride(): { name: string } | null {
+  if (isThemeCssSkipped() || loadError) return null;
+  let raw: string;
+  let name: string;
+  if (selected) {
+    if (selected.enabled) {
+      raw = textareaValue();
+      name = selected.name;
+    } else if (activeSnippet) {
+      raw = activeSnippet.css;
+      name = activeSnippet.name;
+    } else {
+      return null;
+    }
+  } else if (draftEnabled && textareaValue().trim()) {
+    raw = textareaValue();
+    name = '';
+  } else if (activeSnippet) {
+    raw = activeSnippet.css;
+    name = activeSnippet.name;
+  } else {
+    return null;
+  }
+  try {
+    validateThemeCss(raw);
+    if (Object.keys(extractThemeCssDeclarations(raw)).length === 0) return null;
+  } catch {
+    return null;
+  }
+  return { name };
+}
+
+function notifyCssChanged(): void {
+  void host?.cssChanged?.();
 }
 
 /** True while custom CSS has textarea edits that are not saved to disk. */
@@ -243,7 +293,7 @@ function applyPreviewNow(): void {
     return;
   }
   if (!checkboxEnabled()) {
-    clearCustomCssLayer();
+    applySavedLayer();
     setStatus('', false);
     return;
   }
@@ -300,13 +350,34 @@ function applySnippetCss(css: string): void {
   writeCustomCssLayer(css);
 }
 
-/** Apply the layer only while the snippet is on; an off snippet clears it. */
-function applySnippetState(snippet: Pick<ThemeCssSnippet, 'css' | 'enabled'>): void {
+/** Apply the layer only while the snippet is on; an off snippet never clears another active snippet. */
+function applySnippetState(
+  snippet: Pick<ThemeCssSnippet, 'file' | 'name' | 'css' | 'enabled'>,
+): void {
   if (isThemeCssSkipped()) {
+    activeSnippet = null;
     clearCustomCssLayer();
     return;
   }
-  if (snippet.enabled) applySnippetCss(snippet.css);
+  if (snippet.enabled) {
+    activeSnippet = { file: snippet.file, name: snippet.name, css: snippet.css };
+    applySnippetCss(snippet.css);
+    return;
+  }
+  if (activeSnippet?.file === snippet.file) {
+    activeSnippet = null;
+    clearCustomCssLayer();
+  }
+}
+
+/** Repaint the saved active snippet layer, or clear it when no snippet is on. */
+function applySavedLayer(): void {
+  if (isThemeCssSkipped()) {
+    activeSnippet = null;
+    clearCustomCssLayer();
+    return;
+  }
+  if (activeSnippet) applySnippetCss(activeSnippet.css);
   else clearCustomCssLayer();
 }
 
@@ -337,21 +408,72 @@ function indentCurrentLine(area: HTMLTextAreaElement): string {
   return match ? match[0] : '';
 }
 
-function outdentSelection(area: HTMLTextAreaElement): boolean {
+function selectionBounds(area: HTMLTextAreaElement): { start: number; end: number } {
   const value = area.value;
   const start = typeof area.selectionStart === 'number' ? area.selectionStart : value.length;
   const end = typeof area.selectionEnd === 'number' ? area.selectionEnd : start;
+  return { start, end: Math.max(start, end) };
+}
+
+function setAreaSelection(area: HTMLTextAreaElement, start: number, end: number): void {
+  area.selectionStart = start;
+  area.selectionEnd = end;
+  area.setSelectionRange?.(start, end);
+}
+
+function selectedLineRange(
+  value: string,
+  start: number,
+  end: number,
+): { firstLineStart: number; segmentEnd: number } {
   const firstLineStart = value.lastIndexOf('\n', start - 1) + 1;
   const lastPos = end > start && value[end - 1] === '\n' ? end - 1 : end;
   const segmentEndRaw = value.indexOf('\n', lastPos);
   const segmentEnd = segmentEndRaw === -1 ? value.length : segmentEndRaw;
+  return { firstLineStart, segmentEnd };
+}
+
+/** Tab at a caret aligns to the next two-space stop on the line. */
+function insertIndentAtCaret(area: HTMLTextAreaElement): void {
+  const value = area.value;
+  const { start } = selectionBounds(area);
+  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+  const column = start - lineStart;
+  const spaces = INDENT_SIZE - (column % INDENT_SIZE);
+  insertAtSelection(area, ' '.repeat(spaces));
+}
+
+/** Indent every line touched by a multi-line selection, keeping the selection. */
+function indentSelectedLines(area: HTMLTextAreaElement): boolean {
+  const value = area.value;
+  const { start, end } = selectionBounds(area);
+  const { firstLineStart, segmentEnd } = selectedLineRange(value, start, end);
+  const lines = value.slice(firstLineStart, segmentEnd).split('\n');
+  const indented = lines.map((line) => `${INDENT}${line}`).join('\n');
+  const next = value.slice(0, firstLineStart) + indented + value.slice(segmentEnd);
+  area.value = next;
+  const caretStart = start === firstLineStart ? start : start + INDENT_SIZE;
+  const caretEnd = end + lines.length * INDENT_SIZE;
+  setAreaSelection(area, caretStart, Math.max(caretStart, caretEnd));
+  return true;
+}
+
+/** Shift+Tab removes one tab or up to two leading spaces from each touched line. */
+function outdentSelection(area: HTMLTextAreaElement): boolean {
+  const value = area.value;
+  const { start, end } = selectionBounds(area);
+  const { firstLineStart, segmentEnd } = selectedLineRange(value, start, end);
   const lines = value.slice(firstLineStart, segmentEnd).split('\n');
   let removedFirst = 0;
   let removedTotal = 0;
   const outdented = lines
     .map((line, index) => {
-      const match = /^ {1,2}/.exec(line);
-      const count = match ? match[0].length : 0;
+      let count = 0;
+      if (line.startsWith('\t')) count = 1;
+      else {
+        const match = /^ {1,2}/.exec(line);
+        count = match ? match[0].length : 0;
+      }
       if (index === 0) removedFirst = count;
       removedTotal += count;
       return line.slice(count);
@@ -362,15 +484,143 @@ function outdentSelection(area: HTMLTextAreaElement): boolean {
   area.value = next;
   const caretStart = Math.max(firstLineStart, start - removedFirst);
   const caretEnd = Math.max(caretStart, end - removedTotal);
-  area.selectionStart = caretStart;
-  area.selectionEnd = caretEnd;
-  area.setSelectionRange?.(caretStart, caretEnd);
+  setAreaSelection(area, caretStart, caretEnd);
   return true;
+}
+
+/* --------------------------------------------------------------- find bar */
+
+type FindMatch = { start: number; end: number };
+
+function findBarElement(): HTMLElement | null {
+  return $<HTMLElement>('themeCssFindBar');
+}
+
+function findMatches(): FindMatch[] {
+  const value = textareaValue();
+  if (!findQuery || !value) return [];
+  const needle = findQuery.toLowerCase();
+  const haystack = value.toLowerCase();
+  const matches: FindMatch[] = [];
+  let from = 0;
+  while (from <= haystack.length - needle.length) {
+    const at = haystack.indexOf(needle, from);
+    if (at < 0) break;
+    matches.push({ start: at, end: at + needle.length });
+    from = at + Math.max(1, needle.length);
+  }
+  return matches;
+}
+
+function updateFindControls(matches: FindMatch[]): void {
+  const count = $<HTMLElement>('themeCssFindCount');
+  if (count) {
+    if (!findQuery) count.textContent = '';
+    else if (matches.length === 0) count.textContent = 'No matches';
+    else count.textContent = `${findIndex + 1} of ${matches.length}`;
+  }
+  const prev = $<HTMLButtonElement>('btnThemeCssFindPrev');
+  const next = $<HTMLButtonElement>('btnThemeCssFindNext');
+  if (prev) prev.disabled = matches.length === 0;
+  if (next) next.disabled = matches.length === 0;
+}
+
+function selectFindMatch(matches: FindMatch[], index: number): void {
+  const area = textarea();
+  if (!area || matches.length === 0) return;
+  findIndex = ((index % matches.length) + matches.length) % matches.length;
+  const match = matches[findIndex];
+  area.selectionStart = match.start;
+  area.selectionEnd = match.end;
+  area.setSelectionRange?.(match.start, match.end);
+  // Keep the highlighted match roughly in the middle of a long CSS file.
+  try {
+    const before = area.value.slice(0, match.start);
+    const line = before.split('\n').length - 1;
+    const computed =
+      typeof window !== 'undefined' && typeof window.getComputedStyle === 'function'
+        ? parseFloat(window.getComputedStyle(area).lineHeight)
+        : Number.NaN;
+    const lineHeight = Number.isFinite(computed) && computed > 0 ? computed : 20;
+    const height = typeof area.clientHeight === 'number' ? area.clientHeight : 0;
+    if (height > 0 && typeof area.scrollTop === 'number') {
+      area.scrollTop = Math.max(0, line * lineHeight - height / 2);
+    }
+  } catch {
+    /* scrolling is a convenience only */
+  }
+}
+
+function refreshFind(select: boolean): FindMatch[] {
+  const matches = findMatches();
+  if (matches.length === 0) findIndex = 0;
+  else if (findIndex >= matches.length) findIndex = matches.length - 1;
+  updateFindControls(matches);
+  if (select && matches.length > 0) selectFindMatch(matches, findIndex);
+  return matches;
+}
+
+function openFindBar(): void {
+  const bar = findBarElement();
+  if (!bar) return;
+  const area = textarea();
+  const input = $<HTMLInputElement>('themeCssFindInput');
+  if (area && typeof area.selectionStart === 'number' && area.selectionEnd > area.selectionStart) {
+    const selection = area.value.slice(area.selectionStart, area.selectionEnd);
+    if (selection && !selection.includes('\n')) findQuery = selection;
+  }
+  findOpen = true;
+  findIndex = 0;
+  bar.hidden = false;
+  if (input) {
+    input.value = findQuery;
+    input.focus?.();
+    input.select?.();
+  }
+  refreshFind(true);
+}
+
+function closeFindBar(focusEditor = true): void {
+  const bar = findBarElement();
+  if (bar) bar.hidden = true;
+  findOpen = false;
+  if (focusEditor) textarea()?.focus?.();
+}
+
+function resetFindBar(): void {
+  findOpen = false;
+  findQuery = '';
+  findIndex = 0;
+  const bar = findBarElement();
+  if (bar) bar.hidden = true;
+  const input = $<HTMLInputElement>('themeCssFindInput');
+  if (input) input.value = '';
+  const count = $<HTMLElement>('themeCssFindCount');
+  if (count) count.textContent = '';
+  const prev = $<HTMLButtonElement>('btnThemeCssFindPrev');
+  const next = $<HTMLButtonElement>('btnThemeCssFindNext');
+  if (prev) prev.disabled = true;
+  if (next) next.disabled = true;
+}
+
+function stepFind(delta: number): void {
+  if (!findOpen) {
+    openFindBar();
+    return;
+  }
+  const matches = findMatches();
+  if (matches.length === 0) {
+    updateFindControls(matches);
+    return;
+  }
+  selectFindMatch(matches, findIndex + delta);
+  updateFindControls(matches);
 }
 
 function afterEditorChange(): void {
   drawControls();
   schedulePreview();
+  if (findOpen) refreshFind(false);
 }
 
 function handleSaveShortcut(event: KeyboardEvent): boolean {
@@ -386,9 +636,17 @@ function handleEditorKeydown(event: KeyboardEvent): void {
   const area = textarea();
   if (!area) return;
   if (handleSaveShortcut(event)) return;
+  if ((event.ctrlKey || event.metaKey) && event.key?.toLowerCase() === 'f') {
+    event.preventDefault();
+    event.stopPropagation?.();
+    openFindBar();
+    return;
+  }
   if (event.key === 'Escape') {
     event.preventDefault();
     event.stopPropagation?.();
+    // Escape always leaves the CSS field; an open find bar closes too.
+    if (findOpen) closeFindBar(false);
     area.blur();
     return;
   }
@@ -399,7 +657,15 @@ function handleEditorKeydown(event: KeyboardEvent): void {
       if (outdentSelection(area)) afterEditorChange();
       return;
     }
-    insertAtSelection(area, '  ');
+    const value = area.value;
+    const { start, end } = selectionBounds(area);
+    if (end > start && value.slice(start, end).includes('\n')) {
+      indentSelectedLines(area);
+      afterEditorChange();
+      return;
+    }
+    if (end > start) insertAtSelection(area, INDENT);
+    else insertIndentAtCaret(area);
     afterEditorChange();
     return;
   }
@@ -816,6 +1082,7 @@ function drawControls(): void {
     dirtyEl.hidden = !dirty;
     dirtyEl.textContent = dirty ? 'Unsaved changes.' : '';
   }
+  if (findOpen) updateFindControls(findMatches());
   syncStatus();
   const confirmBtn = $<HTMLButtonElement>('btnThemeCssDeleteConfirm');
   if (confirmBtn) confirmBtn.disabled = busy;
@@ -833,8 +1100,10 @@ function resetDraftToBaseline(): void {
   }
   setEditorValue(baseCss ?? '');
   if (selected && baseCss !== null) applySnippetState({ ...selected, css: baseCss });
-  else clearCustomCssLayer();
+  else applySavedLayer();
   setStatus('', false);
+  // Undo changes replaces the text, so refresh an open find bar's count and highlight.
+  if (findOpen) refreshFind(true);
   drawControls();
 }
 
@@ -889,6 +1158,7 @@ async function saveExisting(): Promise<boolean> {
       : `Saved custom CSS "${snippet.name}" (off).`;
     setStatus(message, false);
     toast(message);
+    notifyCssChanged();
     return true;
   } catch (err) {
     if (activeTheme()?.id !== theme.id) return false;
@@ -964,6 +1234,7 @@ async function saveNewSnippet(): Promise<boolean> {
       : `Saved custom CSS "${snippet.name}" (off).`;
     setStatus(message, false);
     toast(message);
+    notifyCssChanged();
     return true;
   } catch (err) {
     if (activeTheme()?.id !== theme.id) return false;
@@ -1090,66 +1361,101 @@ async function setSnippetEnabled(file: string, nextEnabled: boolean): Promise<vo
     drawControls();
     return;
   }
-  const isSelected = selected?.file === file;
-  cancelPreview();
-  if (!isSelected) {
-    busy = true;
-    drawControls();
-    try {
-      const raw = await window.api.setThemeCssEnabled({
-        themeId: theme.id,
-        file: target.file,
-        enabled: nextEnabled,
-      });
-      if (activeTheme()?.id !== theme.id) return;
-      const snippet = normalizeSnippet(raw, theme.id, target.file, target.name);
-      validateThemeCss(snippet.css);
-      snippets = snippets.map((entry) =>
-        entry.file === snippet.file ? summaryFromSnippet(snippet) : entry,
-      );
-      setStatus('', false);
-    } catch (err) {
-      if (activeTheme()?.id !== theme.id) return;
-      const message = `Could not turn custom CSS ${nextEnabled ? 'on' : 'off'}: ${errorText(err)}`;
-      showError(message);
-    } finally {
-      busy = false;
-      drawControls();
+  // Switching another snippet on turns the current active snippet off. Ask
+  // about unsaved CSS first, so the draft is saved or discarded on purpose.
+  if (nextEnabled && !target.enabled) {
+    const anotherOn = snippets.some((snippet) => snippet.enabled && snippet.file !== file);
+    if (anotherOn && isDirty()) {
+      const ready = await ensureThemeCssReadyForLeave();
+      if (!ready) {
+        drawControls();
+        return;
+      }
+      if (activeTheme()?.id !== theme.id || busy || loadError) {
+        drawControls();
+        return;
+      }
     }
+  }
+  const freshTarget = snippets.find((snippet) => snippet.file === file) ?? target;
+  if (nextEnabled === freshTarget.enabled) {
+    drawControls();
     return;
   }
+  const wasSelected = selected?.file === file;
+  cancelPreview();
   busy = true;
   drawControls();
   try {
     const raw = await window.api.setThemeCssEnabled({
       themeId: theme.id,
-      file: target.file,
+      file: freshTarget.file,
       enabled: nextEnabled,
     });
     if (activeTheme()?.id !== theme.id) return;
-    const snippet = normalizeSnippet(raw, theme.id, target.file, target.name);
+    const snippet = normalizeSnippet(raw, theme.id, freshTarget.file, freshTarget.name);
     validateThemeCss(snippet.css);
-    // Keep any unsaved textarea edits; only the on/off state and saved baseline change.
-    const keepDraft = isDirty();
-    selected = summaryFromSnippet(snippet);
-    snippets = snippets.map((entry) =>
-      entry.file === snippet.file ? summaryFromSnippet(snippet) : entry,
-    );
-    baseCss = snippet.css;
-    draftEnabled = snippet.enabled;
-    loadError = false;
-    if (!keepDraft) setEditorValue(snippet.css);
-    applySnippetState(snippet);
-    if (snippet.enabled && keepDraft) {
-      const draftCss = textareaValue();
-      try {
-        validateThemeCss(draftCss);
-        writeCustomCssLayer(draftCss, draftCss);
-      } catch {
-        // Keep the saved snippet layer when the unsaved draft is invalid.
-      }
+    let listedSnippets: ThemeCssSnippetSummary[] | null = null;
+    try {
+      const listed = normalizeList(await window.api.listThemeCss(theme.id), theme.id);
+      if (activeTheme()?.id !== theme.id) return;
+      listedSnippets = listed.snippets;
+    } catch {
+      if (activeTheme()?.id !== theme.id) return;
     }
-    setStatus('', false);
+    if (listedSnippets) {
+      snippets = listedSnippets;
+      if (!snippets.some((entry) => entry.file === snippet.file)) {
+        snippets = [...snippets, summaryFromSnippet(snippet)];
+      } else {
+        snippets = snippets.map((entry) =>
+          entry.file === snippet.file ? summaryFromSnippet(snippet) : entry,
+        );
+      }
+    } else {
+      snippets = snippets.map((entry) => {
+        if (entry.file === snippet.file) return summaryFromSnippet(snippet);
+        if (nextEnabled && snippet.enabled && entry.enabled) return { ...entry, enabled: false };
+        return entry;
+      });
+    }
+    if (nextEnabled) {
+      const keepDraft = wasSelected && isDirty();
+      selected = summaryFromSnippet(snippet);
+      baseCss = snippet.css;
+      draftEnabled = snippet.enabled;
+      loadError = false;
+      if (!keepDraft) setEditorValue(snippet.css);
+      if (!wasSelected) {
+        setNameField(copyName(snippet.name));
+        resetFindBar();
+      }
+      applySnippetState(snippet);
+      if (keepDraft) {
+        const draftCss = textareaValue();
+        try {
+          validateThemeCss(draftCss);
+          writeCustomCssLayer(draftCss, draftCss);
+        } catch {
+          // Keep the saved snippet layer when the unsaved draft is invalid.
+        }
+      }
+      setStatus('', false);
+      notifyCssChanged();
+    } else {
+      if (wasSelected) {
+        // Keep any unsaved textarea edits; only the on/off state and saved baseline change.
+        const keepDraft = isDirty();
+        selected = summaryFromSnippet(snippet);
+        baseCss = snippet.css;
+        draftEnabled = snippet.enabled;
+        loadError = false;
+        if (!keepDraft) setEditorValue(snippet.css);
+      }
+      applySnippetState(snippet);
+      setStatus('', false);
+      notifyCssChanged();
+    }
   } catch (err) {
     if (activeTheme()?.id !== theme.id) return;
     const message = `Could not turn custom CSS ${nextEnabled ? 'on' : 'off'}: ${errorText(err)}`;
@@ -1180,7 +1486,7 @@ async function toggleSelectedSnippet(): Promise<void> {
     draftEnabled = nextEnabled;
     if (draftEnabled) applyPreviewNow();
     else {
-      clearCustomCssLayer();
+      applySavedLayer();
       setStatus('', false);
     }
     drawControls();
@@ -1206,11 +1512,15 @@ async function newSnippet(): Promise<void> {
   cancelPreview();
   selected = null;
   baseCss = '';
-  draftEnabled = true;
+  // A new snippet starts off when another snippet is already on, so Use my CSS
+  // and the status line match the CSS layer that is actually shown.
+  draftEnabled = !snippets.some((snippet) => snippet.enabled);
   loadError = false;
   setEditorValue('');
   setNameField('');
-  clearCustomCssLayer();
+  resetFindBar();
+  // An enabled snippet of this theme stays visible while the new draft is empty.
+  applySavedLayer();
   setStatus('', false);
   drawControls();
   textarea()?.focus();
@@ -1284,6 +1594,7 @@ async function loadSnippetFromPicker(file: string): Promise<void> {
     baseCss = snippet.css;
     draftEnabled = snippet.enabled;
     loadError = false;
+    resetFindBar();
     setEditorValue(snippet.css);
     setNameField(copyName(snippet.name));
     applySnippetState(snippet);
@@ -1327,6 +1638,10 @@ async function deleteSelectedSnippet(): Promise<boolean> {
   try {
     const result = await window.api.deleteThemeCss({ themeId: theme.id, file: target.file });
     if (activeTheme()?.id !== theme.id) return true;
+    if (activeSnippet?.file === target.file) {
+      activeSnippet = null;
+      clearCustomCssLayer();
+    }
     const nextActive =
       result && typeof result === 'object' && typeof (result as { activeFile?: unknown }).activeFile === 'string'
         ? (result as { activeFile: string }).activeFile
@@ -1350,6 +1665,7 @@ async function deleteSelectedSnippet(): Promise<boolean> {
         baseCss = snippet.css;
         draftEnabled = snippet.enabled;
         loadError = false;
+        resetFindBar();
         setEditorValue(snippet.css);
         setNameField(copyName(snippet.name));
         applySnippetState(snippet);
@@ -1358,6 +1674,7 @@ async function deleteSelectedSnippet(): Promise<boolean> {
           : `Deleted custom CSS "${target.name}". Loaded "${snippet.name}" (off).`;
         setStatus(message, false);
         toast(message);
+        notifyCssChanged();
         return true;
       } catch (err) {
         if (activeTheme()?.id !== theme.id) return true;
@@ -1367,11 +1684,14 @@ async function deleteSelectedSnippet(): Promise<boolean> {
         draftEnabled = selected.enabled;
         baseCss = null;
         loadError = true;
+        resetFindBar();
         setEditorValue('');
         setNameField(copyName(selected.name));
+        activeSnippet = null;
         clearCustomCssLayer();
         const message = `Deleted custom CSS "${target.name}", but could not load the next snippet: ${errorText(err)}`;
         showError(message);
+        notifyCssChanged();
         return true;
       }
     }
@@ -1379,12 +1699,15 @@ async function deleteSelectedSnippet(): Promise<boolean> {
     baseCss = '';
     draftEnabled = true;
     loadError = false;
+    resetFindBar();
     setEditorValue('');
     setNameField('');
+    activeSnippet = null;
     clearCustomCssLayer();
     const message = `Deleted custom CSS "${target.name}".`;
     setStatus(message, false);
     toast(message);
+    notifyCssChanged();
     return true;
   } catch (err) {
     if (activeTheme()?.id !== theme.id) return false;
@@ -1441,6 +1764,8 @@ export async function syncThemeCssForTheme(
   if (isThemeCssSkipped()) {
     ++loadGeneration;
     cancelPreview();
+    activeSnippet = null;
+    resetFindBar();
     clearCustomCssLayer();
     initialized = true;
     loadedThemeId = null;
@@ -1489,6 +1814,8 @@ export async function syncThemeCssForTheme(
   }
   const generation = ++loadGeneration;
   cancelPreview();
+  activeSnippet = null;
+  resetFindBar();
   clearCustomCssLayer();
   initialized = true;
   loadedThemeId = themeId;
@@ -1539,6 +1866,7 @@ export async function syncThemeCssForTheme(
       loadError = true;
       setEditorValue('');
       setNameField(copyName(selected.name));
+      activeSnippet = null;
       clearCustomCssLayer();
       setStatus(`Could not load custom CSS: ${errorText(err)}`, true);
       drawControls();
@@ -1603,6 +1931,30 @@ export function initThemeCss(nextHost: ThemeCssHost): void {
   });
   $<HTMLButtonElement>('btnThemeCssRename')?.addEventListener('click', () => void renameSnippet());
   $<HTMLButtonElement>('btnThemeCssDelete')?.addEventListener('click', () => void deleteSelectedSnippet());
+
+  const findInput = $<HTMLInputElement>('themeCssFindInput');
+  findInput?.addEventListener('input', () => {
+    findQuery = findInput.value;
+    findIndex = 0;
+    refreshFind(true);
+  });
+  findInput?.addEventListener('keydown', (event) => {
+    const key = (event as KeyboardEvent).key;
+    if (key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation?.();
+      closeFindBar(true);
+      return;
+    }
+    if (key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation?.();
+      stepFind((event as KeyboardEvent).shiftKey ? -1 : 1);
+    }
+  });
+  $<HTMLButtonElement>('btnThemeCssFindNext')?.addEventListener('click', () => stepFind(1));
+  $<HTMLButtonElement>('btnThemeCssFindPrev')?.addEventListener('click', () => stepFind(-1));
+  $<HTMLButtonElement>('btnThemeCssFindClose')?.addEventListener('click', () => closeFindBar(true));
 
   $<HTMLButtonElement>('btnThemeCssUnsavedSave')?.addEventListener('click', () => finishUnsaved('save'));
   $<HTMLButtonElement>('btnThemeCssUnsavedDiscard')?.addEventListener('click', () => finishUnsaved('discard'));

@@ -67,6 +67,7 @@ let customData = {
 };
 let nextSaveError = null;
 let saveGate = null;
+let cssSnippet = null;
 const calls = { list: 0, getActive: 0, getEditor: [], save: [] };
 
 function allValuesFor(tokens, baseTokens) {
@@ -223,6 +224,30 @@ const dom = installAppDom({
         },
       };
     },
+    listThemeCss: async (themeId) => {
+      const active = cssSnippet && cssSnippet.themeId === themeId ? cssSnippet : null;
+      return {
+        themeId,
+        snippets: active ? [{ file: active.file, name: active.name, themeId, enabled: active.enabled }] : [],
+        activeFile: active ? active.file : null,
+      };
+    },
+    loadThemeCss: async (themeId, file) => {
+      if (!cssSnippet || cssSnippet.file !== file) throw new Error('Snippet not found.');
+      return { ...cssSnippet, themeId };
+    },
+    saveThemeCss: async () => {
+      throw new Error('Not available in this test.');
+    },
+    renameThemeCss: async () => {
+      throw new Error('Not available in this test.');
+    },
+    setThemeCssEnabled: async () => {
+      throw new Error('Not available in this test.');
+    },
+    deleteThemeCss: async () => {
+      throw new Error('Not available in this test.');
+    },
   },
 });
 
@@ -232,6 +257,7 @@ const core = await import('../dist/renderer/renderer-core.js');
 function reset() {
   listResult = [...BUILTINS, CUSTOM];
   activeId = 'dark';
+  cssSnippet = null;
   customData = {
     id: CUSTOM.id,
     name: CUSTOM.name,
@@ -260,6 +286,8 @@ function reset() {
   dom.get('themeEditorStatus').textContent = '';
   dom.get('themeEditorWarning').textContent = '';
   dom.get('themeEditorWarning').hidden = true;
+  dom.get('themeEditorCssNotice').textContent = '';
+  dom.get('themeEditorCssNotice').hidden = true;
   dom.get('themeEditorDirty').hidden = true;
   dom.get('themeEditorNote').textContent = '';
   dom.get('themeEditorTitle').textContent = '';
@@ -511,10 +539,14 @@ test('opening a built-in keeps its own optional deck colours in the preview', as
   const midnight = THEMES.find((theme) => theme.id === 'midnight');
   assert.match(dom.get('sidetone-theme-tokens').textContent, /--deck-nav: #3d6fe0;/, 'built-in optional colour is kept');
   assert.equal(tokenInputs('--deck-nav').hex.value, midnight.tokens['--deck-nav']);
-  assert.equal(tokenInputs('--deck-nav').reset.disabled, false, 'Reset goes back to the Dark base value');
+  assert.equal(tokenInputs('--deck-nav').reset.disabled, true, 'Midnight starts at its own original value');
+  tokenInputs('--deck-nav').hex.value = '#112233';
+  tokenInputs('--deck-nav').hex.dispatch('change');
+  assert.equal(tokenInputs('--deck-nav').reset.disabled, false);
+  assert.match(tokenInputs('--deck-nav').reset.title, /Reset Deck navigation to the Midnight value/);
   tokenInputs('--deck-nav').reset.click();
-  assert.equal(tokenInputs('--deck-nav').hex.value, DARK.tokens['--deck-nav']);
-  assert.match(dom.get('sidetone-theme-tokens').textContent, /--deck-nav: #7c5cff;/);
+  assert.equal(tokenInputs('--deck-nav').hex.value, midnight.tokens['--deck-nav'], 'Reset goes back to Midnight\'s own value');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--deck-nav: #3d6fe0;/);
   dom.get('btnThemeEditorCancel').click();
   await waitFor(() => dom.get('themeEditorPage').hidden);
   assert.match(dom.get('sidetone-theme-tokens').textContent, /--deck-nav: #3d6fe0;/, 'Cancel restores the built-in deck colour');
@@ -568,6 +600,98 @@ test('search filters by token name and by hex value and shows an empty state', a
   assert.equal(dom.get('themeColourEmpty').hidden, true);
   assert.equal(GROUP_LABELS.filter((_, index) => !groupElement(index).hidden).length, 7);
 
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden);
+});
+
+test('Reset and Reset all restore a built-in theme\'s own values and a custom theme\'s base values', async () => {
+  reset();
+  await themeUi.initThemeUi();
+  card('midnight').click();
+  await waitFor(
+    () => activeId === 'midnight' && card('midnight').classList.contains('active') && !dom.get('btnThemeEdit').disabled,
+    'Midnight chosen',
+  );
+  await openEditor();
+  const midnight = editorInfoFor('midnight');
+  const midBg = tokenInputs('--bg');
+  const midDeck = tokenInputs('--deck-nav');
+  assert.equal(midDeck.hex.value, midnight.values['--deck-nav']);
+  assert.notEqual(midnight.values['--deck-nav'], DARK.tokens['--deck-nav']);
+  midBg.hex.value = '#123456';
+  midBg.hex.dispatch('input');
+  midDeck.hex.value = '#223344';
+  midDeck.hex.dispatch('input');
+  dom.get('btnThemeEditorResetAll').click();
+  assert.match(dom.get('themeEditorResetText').textContent, /resets all 71 colours to the Midnight values/);
+  dom.get('btnThemeEditorResetConfirm').click();
+  assert.equal(midBg.hex.value, midnight.values['--bg']);
+  assert.equal(midDeck.hex.value, midnight.values['--deck-nav'], 'Midnight keeps its own Deck colour');
+  assert.notEqual(midDeck.hex.value, DARK.tokens['--deck-nav']);
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden);
+
+  reset();
+  await themeUi.initThemeUi();
+  card('user-sunset').click();
+  await waitFor(
+    () => activeId === 'user-sunset' && card('user-sunset').classList.contains('active') && !dom.get('btnThemeEdit').disabled,
+    'Sunset chosen',
+  );
+  await openEditor();
+  const base = editorInfoFor('user-sunset').baseValues;
+  const custom = editorInfoFor('user-sunset').values;
+  const bg = tokenInputs('--bg');
+  const accent = tokenInputs('--accent');
+  assert.equal(bg.hex.value, custom['--bg']);
+  accent.hex.value = '#445566';
+  accent.hex.dispatch('input');
+  accent.reset.click();
+  assert.equal(accent.hex.value, base['--accent'], 'Reset uses the Dark base value, not the custom value');
+  bg.hex.value = '#123456';
+  bg.hex.dispatch('input');
+  dom.get('btnThemeEditorResetAll').click();
+  assert.match(dom.get('themeEditorResetText').textContent, /resets all 71 colours to the Dark values/);
+  dom.get('btnThemeEditorResetConfirm').click();
+  assert.equal(bg.hex.value, base['--bg'], 'Reset all uses the base theme values');
+  assert.notEqual(bg.hex.value, custom['--bg']);
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden);
+});
+
+test('Edit theme shows a notice when an active Custom CSS snippet overrides its colours', async () => {
+  reset();
+  cssSnippet = {
+    file: 'aurora.css',
+    name: 'Aurora Harbor',
+    themeId: 'dark',
+    enabled: true,
+    css: ':root { --accent: #00aaff; }',
+  };
+  await themeUi.initThemeUi();
+  await waitFor(() => dom.get('themeCssText').value === cssSnippet.css, 'snippet loads');
+  await openEditor();
+  const notice = dom.get('themeEditorCssNotice');
+  assert.equal(notice.hidden, false);
+  assert.equal(
+    notice.textContent,
+    'Custom CSS snippet "Aurora Harbor" is on and overrides these colours. Turn it off or edit the snippet to see the colours you edit here.',
+  );
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden);
+
+  reset();
+  cssSnippet = {
+    file: 'aurora.css',
+    name: 'Aurora Harbor',
+    themeId: 'dark',
+    enabled: false,
+    css: ':root { --accent: #00aaff; }',
+  };
+  await themeUi.initThemeUi();
+  await waitFor(() => dom.get('themeCssText').value === cssSnippet.css, 'off snippet loads');
+  await openEditor();
+  assert.equal(notice.hidden, true, 'an off snippet does not show the override notice');
   dom.get('btnThemeEditorCancel').click();
   await waitFor(() => dom.get('themeEditorPage').hidden);
 });

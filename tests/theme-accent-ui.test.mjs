@@ -330,10 +330,27 @@ test('selecting Light or a custom theme card updates the picker; Light also make
   );
 });
 
-test('the native picker commits on change and ignores intermediate input events', async () => {
+test('the native picker previews the accent live and commits on change', async () => {
   reset();
   await themeUi.initThemeUi();
   const input = dom.get('themeAccent');
+  const layer = () => dom.get('sidetone-theme-tokens').textContent;
+  const initialLayer = layer();
+  const initialValue = dom.get('themeAccentValue').textContent;
+
+  input.value = '#ff8800';
+  input.dispatch('input');
+  assert.deepEqual(calls.setAccent, [], 'input while the picker is open writes nothing');
+  assert.equal(core.state.lib.settings.themeId, 'dark', 'selection does not change while previewing');
+  assert.match(layer(), /--accent: #ff8800;/, 'accent updates on screen while the picker is open');
+  assert.equal(dom.get('themeAccentValue').textContent, '#FF8800');
+
+  // Closing the native picker with Cancel restores the saved accent and label.
+  input.dispatch('cancel');
+  assert.equal(layer(), initialLayer, 'Cancel restores the saved theme layer');
+  assert.equal(dom.get('themeAccentValue').textContent, initialValue);
+  assert.deepEqual(calls.setAccent, []);
+
   input.value = '#ff8800';
   input.dispatch('input');
   await new Promise((resolve) => setTimeout(resolve, 180));

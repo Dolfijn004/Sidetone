@@ -5,11 +5,16 @@ import {
   THEME_SWATCH_TOKENS,
   resolveThemeId,
   themeCss,
+  themeCssFor,
   themeSummaryFor,
   type ThemeAccentInfo,
   type ThemeSummary,
 } from './shared/themes.js';
 import { isUserThemeId } from './shared/theme-format.js';
+import { deriveAccentTokens } from './shared/theme-accent.js';
+import { themeContrastWarning } from './shared/theme-editor.js';
+import { effectiveThemeTokens } from './shared/theme-effective.js';
+import { extractThemeCssDeclarations } from './shared/theme-css.js';
 import {
   errorText,
   getThemeManagementTarget,
@@ -24,6 +29,7 @@ import {
   renderThemeEditorButton,
 } from './renderer-theme-editor.js';
 import {
+  activeCssOverride,
   ensureThemeCssReadyForLeave,
   initThemeCss,
   isThemeCssBusy,
@@ -54,6 +60,14 @@ let applyGeneration = 0;
 let chooseGeneration = 0;
 let accentInfo: ThemeAccentInfo | null = null;
 let accentPreviewActive = false;
+let accentPreview: {
+  themeId: string;
+  base: 'dark' | 'light';
+  themeLayerCss: string;
+  baseTokens: Record<string, string>;
+  originalTokens: Record<string, string>;
+  builtIn: boolean;
+} | null = null;
 let accentRefreshGeneration = 0;
 let accentUiWired = false;
 let accentBusy = false;
@@ -287,14 +301,8 @@ export function revealActiveThemeCard(): void {
 function visibleThemes(): ThemeSummary[] {
   const query = searchQuery.trim().toLowerCase();
   if (!query) return themeSummaries;
-  return themeSummaries.filter((theme) => {
-    const source = theme.source === 'user' ? 'custom' : 'built-in';
-    return (
-      theme.name.toLowerCase().includes(query) ||
-      source.includes(query) ||
-      theme.description.toLowerCase().includes(query)
-    );
-  });
+  // Search matches the theme name only, not the description or source label.
+  return themeSummaries.filter((theme) => theme.name.toLowerCase().includes(query));
 }
 
 function updateThemeCount(visibleCount: number): void {
@@ -490,6 +498,7 @@ function drawAccentUi(): void {
 }
 
 function applyThemeResult(payload: unknown): void {
+  accentPreview = null;
   if (isSafeModeSession()) {
     writeThemeLayer(themeCss(DEFAULT_THEME_ID), DEFAULT_THEME_ID);
     return;
@@ -503,18 +512,104 @@ function applyThemeResult(payload: unknown): void {
   state.lib.settings.themeId = applied;
 }
 
+function accentInputBlocked(): boolean {
+  return (
+    isSafeModeSession() ||
+    accentBusy ||
+    cardBusy ||
+    accentPreviewActive ||
+    accentInfo?.accentLocked === true ||
+    isThemeManagementBusy() ||
+    isThemeEditorOpen() ||
+    isThemeCssBusy()
+  );
+}
+
+/**
+ * Preview the picked accent live while the native colour picker is open.
+ * Uses the same readable-accent derivation and contrast warning as saving,
+ * but writes nothing to disk until the change event commits.
+ */
+function startAccentPreview(hex: string): void {
+  if (typeof document === 'undefined' || accentInputBlocked()) return;
+  const theme = themeSummaries.find((entry) => entry.id === currentThemeId()) ?? null;
+  if (!theme) return;
+  if (!accentPreview || accentPreview.themeId !== theme.id) {
+    const layerCss = document.getElementById(THEME_STYLE_ID)?.textContent ?? '';
+    if (!layerCss) return;
+    const layerTokens = extractThemeCssDeclarations(layerCss);
+    let baseTokens = layerTokens;
+    const customCss = readCustomCssLayer();
+    try {
+      // Resolve theme.css and snippet var() references even with no snippet layer.
+      baseTokens = effectiveThemeTokens(layerTokens, undefined, customCss || undefined);
+    } catch {
+      baseTokens = layerTokens;
+    }
+    accentPreview = {
+      themeId: theme.id,
+      base: theme.base,
+      themeLayerCss: layerCss,
+      baseTokens,
+      originalTokens: layerTokens,
+      builtIn: theme.source === 'built-in',
+    };
+  }
+  let derived: Record<string, string>;
+  try {
+    derived = deriveAccentTokens(accentPreview.baseTokens, hex);
+  } catch {
+    // Keep the last readable preview; saving reports the guard message.
+    return;
+  }
+  writeThemeLayer(themeCssFor(accentPreview.base, derived), accentPreview.themeId);
+  const valueEl = $<HTMLElement>('themeAccentValue');
+  if (valueEl) valueEl.textContent = hex.toUpperCase();
+  const warningEl = $<HTMLElement>('themeAccentWarning');
+  if (warningEl) {
+    const edited =
+      accentPreview.builtIn &&
+      (derived['--accent'] !== accentPreview.originalTokens['--accent'] ||
+        derived['--on-accent'] !== accentPreview.originalTokens['--on-accent']);
+    const warning = themeContrastWarning(derived, {
+      builtIn: accentPreview.builtIn,
+      edited,
+    });
+    warningEl.hidden = !warning;
+    warningEl.textContent = warning ?? '';
+  }
+}
+
+/** Put the saved theme layer back when an accent preview is cancelled or fails. */
+function restoreAccentPreview(): void {
+  if (!accentPreview) return;
+  const preview = accentPreview;
+  accentPreview = null;
+  if (preview.themeId === currentThemeId()) {
+    writeThemeLayer(preview.themeLayerCss, preview.themeId);
+  }
+}
+
 async function saveAccent(requested: string): Promise<void> {
   if (isSafeModeSession()) return;
-  if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
+  if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) {
+    restoreAccentPreview();
+    drawAccentUi();
+    return;
+  }
   if (typeof window.api?.setThemeAccent !== 'function') {
+    restoreAccentPreview();
     toast('Could not save accent: accent controls are not available.', true);
+    drawAccentUi();
     return;
   }
   if (isThemeCssDirty() && !(await ensureThemeCssReadyForLeave())) {
+    restoreAccentPreview();
     drawAccentUi();
     return;
   }
   if (isThemeCssBusy()) {
+    restoreAccentPreview();
     drawAccentUi();
     return;
   }
@@ -529,6 +624,7 @@ async function saveAccent(requested: string): Promise<void> {
     toast(`Accent saved in ${info?.themeName ?? 'the theme copy'}.`);
   } catch (err) {
     accentBusy = false;
+    accentPreview = null;
     toast(`Could not save accent: ${errorText(err)}`, true);
     await initThemeUi(true);
     return;
@@ -539,11 +635,18 @@ async function saveAccent(requested: string): Promise<void> {
 
 async function resetAccent(): Promise<void> {
   if (isSafeModeSession()) return;
-  if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
-  if (typeof window.api?.resetThemeAccent !== 'function') {
-    toast('Could not restore original accent: accent controls are not available.', true);
+  if (accentInfo?.accentLocked || accentBusy || cardBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) {
+    restoreAccentPreview();
+    drawAccentUi();
     return;
   }
+  if (typeof window.api?.resetThemeAccent !== 'function') {
+    restoreAccentPreview();
+    toast('Could not restore original accent: accent controls are not available.', true);
+    drawAccentUi();
+    return;
+  }
+  accentPreview = null;
   accentBusy = true;
   drawAccentUi();
   try {
@@ -555,6 +658,7 @@ async function resetAccent(): Promise<void> {
     toast(`Original accent restored${source}.`);
   } catch (err) {
     accentBusy = false;
+    accentPreview = null;
     toast(`Could not restore original accent: ${errorText(err)}`, true);
     await initThemeUi(true);
     return;
@@ -568,14 +672,24 @@ function wireAccentUi(): void {
   accentUiWired = true;
   const input = $<HTMLInputElement>('themeAccent');
   const resetBtn = $<HTMLButtonElement>('btnThemeAccentReset');
+  input?.addEventListener('input', () => {
+    const value = input.value.trim();
+    if (!ACCENT_HEX_RE.test(value)) return;
+    startAccentPreview(value.toLowerCase());
+  });
   input?.addEventListener('change', () => {
     const value = input.value.trim();
     if (!ACCENT_HEX_RE.test(value)) {
+      restoreAccentPreview();
       toast('Could not save accent: accent must be a #rrggbb colour.', true);
       drawAccentUi();
       return;
     }
     void saveAccent(value);
+  });
+  input?.addEventListener('cancel', () => {
+    restoreAccentPreview();
+    drawAccentUi();
   });
   resetBtn?.addEventListener('click', () => {
     void resetAccent();
@@ -585,6 +699,7 @@ function wireAccentUi(): void {
 async function chooseTheme(id: string): Promise<void> {
   if (isSafeModeSession()) return;
   if (accentBusy || isThemeManagementBusy() || isThemeEditorOpen() || isThemeCssBusy()) return;
+  if (accentPreview) restoreAccentPreview();
   const choice = themeSummaries.find((theme) => theme.id === id);
   if (!choice) return;
   if (currentThemeId() === id && currentDomThemeId() === id) {
@@ -964,6 +1079,9 @@ export async function initThemeUi(reload = true): Promise<void> {
     getActiveTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
     hasTheme: (id) => themeSummaries.some((theme) => theme.id === id),
     accentChanged: (previewCss?: string) => refreshAccentUi(previewCss),
+    cssChanged: () => {
+      void renderThemeChoices(true);
+    },
   });
   initThemeManagement({
     getSelectedTheme: () => themeSummaries.find((theme) => theme.id === currentThemeId()) ?? null,
@@ -1036,6 +1154,7 @@ export async function initThemeUi(reload = true): Promise<void> {
       await refreshAccentUi();
     },
     applyPayload: (payload) => applyThemeResult(payload),
+    getCssOverride: () => activeCssOverride(),
     beforeSave: async () => {
       const active = themeSummaries.find((theme) => theme.id === currentThemeId());
       const target = getThemeManagementTarget() ?? active;

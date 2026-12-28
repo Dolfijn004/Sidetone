@@ -528,6 +528,14 @@
                   <button id="btnThemeCssUndo" class="btn ghost small" type="button" disabled>Undo changes</button>
                   <button id="btnThemeCssExample" class="btn ghost small" type="button">Insert example</button>
                 </div>
+                <div id="themeCssFindBar" class="themeCssFindBar" role="search" hidden>
+                  <label class="srOnly" for="themeCssFindInput">Find in custom CSS</label>
+                  <input id="themeCssFindInput" class="edInput themeCssFindInput" type="text" placeholder="Find in CSS" autocomplete="off" spellcheck="false" />
+                  <span id="themeCssFindCount" class="hint themeCssFindCount" aria-live="polite"></span>
+                  <button id="btnThemeCssFindPrev" class="btn ghost small" type="button" title="Previous match (Shift+Enter)" disabled>Previous</button>
+                  <button id="btnThemeCssFindNext" class="btn ghost small" type="button" title="Next match (Enter)" disabled>Next</button>
+                  <button id="btnThemeCssFindClose" class="btn ghost small" type="button" title="Close find (Escape)">Close</button>
+                </div>
                 <label class="srOnly" for="themeCssText">Custom CSS</label>
                 <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
                 <span id="themeCssHint" class="hint themeCssHint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Up to 64 KB per snippet.</span>
@@ -536,7 +544,7 @@
                     <span id="themeCssStatus" class="hint themeCssStatus" role="status" aria-live="polite"></span>
                     <span id="themeCssDirty" class="hint themeCssDirty" hidden></span>
                   </span>
-                  <span class="themeCssShortcutHint">Ctrl+S to save · Tab indents</span>
+                  <span class="themeCssShortcutHint">Ctrl+S to save · Tab indents · Ctrl+F to find</span>
                 </div>
               </section>
             </div>
@@ -608,6 +616,7 @@
                     <input id="themeColourSearch" type="search" placeholder="Search colours or hex" autocomplete="off" aria-label="Search colours by token name or hex value" />
                   </div>
                 </div>
+                <p id="themeEditorCssNotice" class="themeEditorCssNotice" role="status" hidden></p>
                 <p id="themeEditorWarning" class="themeEditorWarning" role="status" hidden></p>
                 <div id="themeEditorGroups" class="themeEditorGroups"></div>
                 <p id="themeColourEmpty" class="themeEmptyState hint" hidden>No colours match your search.</p>

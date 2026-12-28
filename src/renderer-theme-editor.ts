@@ -49,6 +49,8 @@ export type ThemeEditorHost = {
   restoreTheme(snapshot: ThemeEditorSnapshot): Promise<void> | void;
   /** Apply the saved theme payload returned by main. */
   applyPayload(payload: unknown): void;
+  /** Name of the active custom CSS snippet that overrides the colours, or null. */
+  getCssOverride?(): { name: string } | null;
   /** Optional guard that lets custom CSS save or discard before a theme changes. */
   beforeSave?(): Promise<boolean>;
   /** Reload cards and accent controls after saving. */
@@ -79,6 +81,9 @@ type EditorSession = {
   info: ThemeEditorInfo;
   values: Record<string, string>;
   initialValues: Record<string, string>;
+  /** Reset targets: the built-in's own colours, or the base colours of a custom theme. */
+  resetValues: Record<string, string>;
+  resetLabel: string;
   changedTokens: Set<string>;
   previousThemeId: string;
   previousSnapshot: ThemeEditorSnapshot;
@@ -245,6 +250,21 @@ function updateWarning(current: EditorSession): void {
   el.textContent = warning ?? '';
 }
 
+/** Warn when an enabled custom CSS snippet overrides the colours edited here. */
+function updateCssNotice(): void {
+  const el = $<HTMLElement>('themeEditorCssNotice');
+  if (!el) return;
+  const override = host?.getCssOverride?.() ?? null;
+  el.hidden = !override;
+  if (!override) {
+    el.textContent = '';
+    return;
+  }
+  el.textContent = override.name
+    ? `Custom CSS snippet "${override.name}" is on and overrides these colours. Turn it off or edit the snippet to see the colours you edit here.`
+    : 'Your custom CSS is on and overrides these colours. Turn it off or edit your CSS to see the colours you edit here.';
+}
+
 function setStatus(message: string, bad = false): void {
   const el = $<HTMLElement>('themeEditorStatus');
   if (!el) return;
@@ -281,10 +301,10 @@ function updateRowReset(current: EditorSession, token: string): void {
   const row = current.rows.get(token);
   if (!row) return;
   const name = row.entry.label;
-  const atBase = current.values[token].toLowerCase() === current.info.baseValues[token].toLowerCase();
+  const atBase = current.values[token].toLowerCase() === current.resetValues[token].toLowerCase();
   row.reset.disabled = saving || atBase;
-  row.reset.title = `Reset ${name} to the ${current.info.baseName} value`;
-  row.reset.setAttribute('aria-label', `Reset ${name} to the ${current.info.baseName} value`);
+  row.reset.title = `Reset ${name} to the ${current.resetLabel} value`;
+  row.reset.setAttribute('aria-label', `Reset ${name} to the ${current.resetLabel} value`);
 }
 
 function updateSwatches(effective: Record<string, string>): void {
@@ -546,7 +566,7 @@ function buildTokenRow(
   });
   reset.addEventListener('click', () => {
     if (saving) return;
-    setTokenValue(current, entry.token, current.info.baseValues[entry.token], 'reset');
+    setTokenValue(current, entry.token, current.resetValues[entry.token], 'reset');
   });
   return row;
 }
@@ -610,6 +630,8 @@ function renderSession(current: EditorSession): void {
   const builtIn = current.info.source === 'built-in';
   const title = $<HTMLElement>('themeEditorTitle');
   if (title) title.textContent = `Edit ${current.info.name}`;
+  const resetAll = $<HTMLButtonElement>('btnThemeEditorResetAll');
+  if (resetAll) resetAll.title = `Reset all colours to the ${current.resetLabel} values`;
   const subtitle = $<HTMLElement>('themeEditorSubtitle');
   if (subtitle) {
     subtitle.textContent =
@@ -628,6 +650,7 @@ function renderSession(current: EditorSession): void {
   renderGroups(current);
   updatePreviewCard(current);
   updateWarning(current);
+  updateCssNotice();
   updateControls(current);
 }
 
@@ -657,7 +680,7 @@ function openResetDialog(): void {
   if (!dialog) return;
   const text = $<HTMLElement>('themeEditorResetText');
   if (text) {
-    text.textContent = `This resets all ${COLOR_TOKENS.length} colours to the ${current.info.baseName} values. Your saved theme stays unchanged until you click Save.`;
+    text.textContent = `This resets all ${COLOR_TOKENS.length} colours to the ${current.resetLabel} values. Your saved theme stays unchanged until you click Save.`;
   }
   updateControls(current);
   if (!dialog.open) dialog.showModal();
@@ -670,11 +693,13 @@ function confirmResetAll(): void {
   closeResetDialog();
   current.invalidTokens.clear();
   for (const token of COLOR_TOKENS) {
-    const value = current.info.baseValues[token];
-    current.values[token] = value;
+    current.values[token] = current.resetValues[token];
+  }
+  for (const token of COLOR_TOKENS) {
+    const value = current.resetValues[token];
     const row = current.rows.get(token);
     if (!row) continue;
-    row.color.value = value;
+    row.color.value = editorPickerHex(value, current.values['--surface'] ?? '#000000');
     row.hex.value = value;
     clearHexError(row);
     updateRowReset(current, token);
@@ -824,10 +849,15 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
     const page = $<HTMLElement>('themeEditorPage');
     const groupsEl = $<HTMLElement>('themeEditorGroups');
     if (!page || !groupsEl) throw new Error('The theme editor page is missing.');
+    const resetValues =
+      info.source === 'built-in' ? { ...info.values } : { ...info.baseValues };
+    const resetLabel = info.source === 'built-in' ? info.name : info.baseName;
     const next: EditorSession = {
       info,
       values: { ...info.values },
       initialValues: { ...info.values },
+      resetValues,
+      resetLabel,
       changedTokens: new Set(),
       previousThemeId,
       previousSnapshot,
