@@ -900,17 +900,24 @@ function snippetsSignature(): string {
 function drawSnippetList(blocked: boolean): void {
   const listEl = $<HTMLElement>('themeCssSnippetList');
   if (!listEl) return;
-  const activeEl = (typeof document === 'undefined' ? null : document.activeElement) as HTMLElement | null;
+  const doc = typeof document === 'undefined' ? null : document;
+  const activeEl = (doc?.activeElement ?? null) as HTMLElement | null;
   const activeFile = activeEl && listEl.contains(activeEl) ? activeEl.getAttribute('data-file') : null;
-  const focus =
-    activeEl && activeFile
-      ? {
-          file: activeFile,
-          kind: activeEl.classList.contains('themeCssToggleInput')
-            ? ('themeCssToggleInput' as const)
-            : ('themeCssSnippetPick' as const),
-        }
-      : listFocus;
+  const activeFocus = activeEl && activeFile
+    ? {
+        file: activeFile,
+        kind: activeEl.classList.contains('themeCssToggleInput')
+          ? ('themeCssToggleInput' as const)
+          : ('themeCssSnippetPick' as const),
+      }
+    : null;
+  // A redraw inside the list keeps focus on the matching row. A pending
+  // restore is only for a row that was detached while the list was blocked.
+  // Never pull focus out of the CSS editor or another control when the list redraws.
+  const focusIsNowhere =
+    !activeEl || (!!doc && (activeEl === doc.body || activeEl === doc.documentElement));
+  const focus = activeFocus ?? (focusIsNowhere ? listFocus : null);
+  if (!activeFocus && !focusIsNowhere) listFocus = null;
   if (!snippets.length) {
     listEl.replaceChildren(h('span', { class: 'hint themeCssSnippetsEmpty', text: 'No snippets yet.' }));
     listFocus = null;
@@ -970,10 +977,12 @@ function drawSnippetList(blocked: boolean): void {
     const next = [...listEl.querySelectorAll(`.${focus.kind}`)].find(
       (el) => el.getAttribute('data-file') === focus.file,
     ) as HTMLElement | undefined;
-    if (next) {
-      next.focus?.();
-      if (listFocus && listFocus.file === focus.file) listFocus = null;
-    }
+    if (next) next.focus?.();
+    listFocus = null;
+  } else if (focus) {
+    listFocus = focus;
+  } else {
+    listFocus = null;
   }
 }
 

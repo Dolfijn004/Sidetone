@@ -1105,6 +1105,104 @@ test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
   assert.equal(appliedCss(), CSS_A);
 });
 
+test('typing and Tab keep focus in the CSS editor after choosing a snippet', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  await waitFor(() => dom.get('themeCssText').value === CSS_A, 'Neon loaded');
+  const area = dom.get('themeCssText');
+  const pick = dom.get('themeCssSnippetList').querySelector('.themeCssSnippetPick');
+  assert.ok(pick, 'the saved snippet row is shown');
+  // Clicking the selected row requests list focus; the user then clicks in the editor.
+  pick.click();
+  area.focus();
+  assert.equal(dom.document.activeElement, area);
+
+  // Typing redraws the snippet card; it must not pull focus to the snippet row.
+  area.value = 'a {';
+  area.selectionStart = 2;
+  area.selectionEnd = 2;
+  area.dispatch('input');
+  assert.equal(dom.document.activeElement, area, 'typing keeps focus in the CSS editor');
+
+  // A Tab key on the focused control must indent instead of moving focus.
+  let event = dom.document.activeElement.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, 'a   {', 'Tab indents at the cursor');
+  assert.equal(area.selectionStart, 4);
+  assert.equal(area.selectionEnd, 4);
+  assert.equal(dom.document.activeElement, area, 'Tab stays in the CSS editor');
+
+  // Typing straight after Tab keeps the caret and focus.
+  area.value = `${area.value.slice(0, 4)}x${area.value.slice(4)}`;
+  area.selectionStart = 5;
+  area.selectionEnd = 5;
+  area.dispatch('input');
+  assert.equal(dom.document.activeElement, area, 'typing after Tab stays in the CSS editor');
+
+  // A multi-line selection still indents and outdents without leaving the field.
+  area.value = 'a {\n  b: 1;\n}';
+  area.selectionStart = 0;
+  area.selectionEnd = area.value.length;
+  event = dom.document.activeElement.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, '  a {\n    b: 1;\n  }');
+  assert.equal(dom.document.activeElement, area, 'block indent stays in the CSS editor');
+  assert.equal(area.selectionStart, 0);
+  assert.equal(area.selectionEnd, area.value.length);
+  event = dom.document.activeElement.dispatch('keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, 'a {\n  b: 1;\n}');
+  assert.equal(dom.document.activeElement, area, 'block outdent stays in the CSS editor');
+});
+
+test('a late snippet load keeps focus in the CSS editor after the user returns to it', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+      await s.save({ themeId: 'dark', name: 'Moss Warm', css: CSS_B, enabled: false });
+    },
+  });
+  await waitFor(() => dom.get('themeCssText').value === CSS_A, 'Neon loaded');
+  const area = dom.get('themeCssText');
+  const mossPick = () =>
+    [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetPick')].find(
+      (pick) => pick.textContent === 'Moss Warm',
+    );
+  let releaseLoad = null;
+  let markStarted = () => {};
+  const loadStarted = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  const storeLoad = store.load.bind(store);
+  apiHooks.load = (themeId, file) => {
+    markStarted();
+    return new Promise((resolve, reject) => {
+      releaseLoad = () => storeLoad(themeId, file).then(resolve, reject);
+    });
+  };
+  const pick = mossPick();
+  pick.focus();
+  pick.click();
+  await loadStarted;
+  area.focus();
+  assert.equal(dom.document.activeElement, area);
+  releaseLoad();
+  await waitFor(
+    () => dom.get('themeCssSnippet').value === 'moss-warm.css' && area.value === CSS_B,
+    'Moss Warm loaded',
+  );
+  assert.equal(dom.document.activeElement, area, 'late snippet load keeps focus in the CSS editor');
+  area.selectionStart = CSS_B.length;
+  area.selectionEnd = CSS_B.length;
+  const event = dom.document.activeElement.dispatch('keydown', { key: 'Tab' });
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(area.value, `${CSS_B} `, 'Tab still indents after the late load');
+  assert.equal(dom.document.activeElement, area);
+});
+
 test('Use my CSS, Undo changes, Insert example and Save snippet work with the status line', async () => {
   const html = await fsp.readFile(new URL('../src/index.html', import.meta.url), 'utf8');
   assert.match(html, /for="themeCssEnabled"[\s\S]*?<span>Use my CSS<\/span>/);
