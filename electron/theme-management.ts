@@ -17,18 +17,19 @@ import {
   THEME_VERSION_V2,
   ThemeFormatError,
   freeThemeCopyName,
-  isUserThemeId,
   serializeThemeDocument,
   validateThemeDocument,
   type ThemeDocument,
   type ThemeDocumentRecord,
 } from '../src/shared/theme-format.js';
+import { isUserThemeId } from '../src/shared/theme-id.js';
 import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   isSnippetFileName,
   keepOneEnabledPerTheme,
   normalizeThemeCssText,
+  serializeThemeCssFile,
   validateSnippetName,
   validateThemeCss,
   type ThemeCssSnippetRecord,
@@ -55,6 +56,7 @@ import { editorValueHex } from '../src/shared/theme-editor.js';
 import { activeThemePayload, listThemeSummaries, resolveThemeInfo } from './theme-selection.js';
 import {
   ThemeServiceError,
+  limitBytesLabel,
   type ActionQueue,
   type ThemeImportInspection,
   type ThemeService,
@@ -284,13 +286,11 @@ export function parseProfileThemes(raw: unknown): ParsedProfileThemes {
   return { present: true, themes, skipped };
 }
 
-function limitBytesLabel(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${Number.isInteger(bytes / (1024 * 1024)) ? bytes / (1024 * 1024) : (bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
-}
-
 /** Warn in the profile preview when restoring its themes would hit a limit. */
-export function profileThemeLimitWarning(entries: ThemeDocumentRecord[]): string | null {
+export function profileThemeLimitWarning(
+  entries: ThemeDocumentRecord[],
+  snippets: ThemeCssSnippetRecord[] = [],
+): string | null {
   const refused = 'Restoring this profile is refused and your current library stays unchanged.';
   if (entries.length > MAX_THEMES) {
     return `This profile contains too many custom themes: at most ${MAX_THEMES} custom themes can be restored. ${refused}`;
@@ -313,7 +313,24 @@ export function profileThemeLimitWarning(entries: ThemeDocumentRecord[]): string
     if (total > MAX_TOTAL_THEME_BYTES) {
       return `The themes in this profile are too large together: at most ${limitBytesLabel(
         MAX_TOTAL_THEME_BYTES,
-      )} including backups. ${refused}`;
+      )} including backups and CSS snippets. ${refused}`;
+    }
+  }
+  for (const snippet of snippets) {
+    const snippetBytes = Buffer.byteLength(
+      serializeThemeCssFile(snippet.name, snippet.themeId, snippet.css, snippet.enabled),
+      'utf8',
+    );
+    if (Buffer.byteLength(snippet.css, 'utf8') > MAX_THEME_CSS_BYTES) {
+      return `The custom CSS snippet "${snippet.name}" in this profile is too large: at most ${limitBytesLabel(
+        MAX_THEME_CSS_BYTES,
+      )} per snippet. ${refused}`;
+    }
+    total += snippetBytes;
+    if (total > MAX_TOTAL_THEME_BYTES) {
+      return `The themes in this profile are too large together: at most ${limitBytesLabel(
+        MAX_TOTAL_THEME_BYTES,
+      )} including backups and CSS snippets. ${refused}`;
     }
   }
   return null;
@@ -364,7 +381,7 @@ export async function restoreProfileThemes(
         case 'TOTAL_TOO_LARGE':
           throw new ThemeManagementError(
             'THEME_LIMIT',
-            `The themes in this profile are too large together: at most ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} including backups. Nothing was changed.`,
+            `The themes in this profile are too large together: at most ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} including backups and CSS snippets. Nothing was changed.`,
           );
         case 'THEME_TOO_LARGE': {
           const name = err.details?.themeName ?? 'a theme';
@@ -518,10 +535,6 @@ function colorValuesFor(
   return values;
 }
 
-function coreColorValues(tokens: Record<string, string>, baseTokens: Record<string, string>): Record<string, string> {
-  return colorValuesFor(tokens, baseTokens, CORE_COLOR_TOKENS);
-}
-
 function allColorValues(tokens: Record<string, string>, baseTokens: Record<string, string>): Record<string, string> {
   return colorValuesFor(tokens, baseTokens, COLOR_TOKENS);
 }
@@ -555,7 +568,7 @@ function translateEditorError(err: unknown): ThemeManagementError {
       case 'TOTAL_TOO_LARGE':
         return new ThemeManagementError(
           'THEME_LIMIT',
-          `Theme storage is full: custom themes can use at most ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} together, including backups. Nothing was changed.`,
+          `Theme storage is full: custom themes can use at most ${limitBytesLabel(MAX_TOTAL_THEME_BYTES)} together, including backups and CSS snippets. Nothing was changed.`,
         );
       default:
         return new ThemeManagementError(
@@ -764,9 +777,9 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
       let cssOptions: { css: string } | undefined;
       if (builtInId) {
         const builtIn = THEMES.find((theme) => theme.id === builtInId)!;
-        // Duplicate keeps the existing copy shape: core colours only; optional
-        // tokens inherit from the base theme. The editor copy stores all 71.
-        tokens = coreColorValues(builtIn.tokens, getTheme(builtIn.base).tokens);
+        // A copy keeps every colour of the built-in, including deck and
+        // semantic tokens, so it matches the selected theme exactly.
+        tokens = allColorValues(builtIn.tokens, getTheme(builtIn.base).tokens);
       } else {
         const user = source as UserTheme;
         tokens = { ...user.overrides };
@@ -805,10 +818,12 @@ export function createThemeManager(deps: ThemeManagerDeps): ThemeManager {
           await deps.persist(false);
         } catch {
           library.settings.themeId = previousThemeId;
-          await service.deleteTheme(stored.id).catch(() => false);
+          const rolledBack = await service.deleteTheme(stored.id).catch(() => false);
           throw new ThemeManagementError(
             'PERSIST_FAILED',
-            'The theme could not be created: the theme selection could not be saved. Nothing was changed.',
+            rolledBack
+              ? 'The theme could not be created: the theme selection could not be saved. Nothing was changed.'
+              : 'The theme could not be created: the theme selection could not be saved, and the new custom theme could not be removed. Check the theme list.',
           );
         }
       }

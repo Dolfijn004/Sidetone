@@ -28,15 +28,19 @@ import {
   type ThemeCssSnippetRecord,
   type ThemeCssSnippetSummary,
 } from '../src/shared/theme-css.js';
+import { MAX_TOTAL_THEME_BYTES } from '../src/shared/theme-format.js';
 import { resolveThemeId } from '../src/shared/themes.js';
-import { isUserThemeId } from '../src/shared/theme-format.js';
+import { isUserThemeId } from '../src/shared/theme-id.js';
 import { createActionQueue } from './theme-service.js';
+import { themesFolderBytes } from './theme-budget.js';
 
 export type ThemeCssStoreOptions = {
   userData: string;
   log?: (message: string) => void;
   maxSnippets?: number;
   maxBytes?: number;
+  /** Combined theme and snippet budget shared with the theme service. */
+  maxTotalBytes?: number;
 };
 
 export type ThemeCssStore = {
@@ -60,6 +64,10 @@ const MAX_STORED_OVERHEAD = 1024;
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+function maxBytesLabel(maxBytes: number): string {
+  return maxBytes % 1024 === 0 ? `${maxBytes / 1024} KB` : `${maxBytes} bytes`;
 }
 
 function cleanThemeId(raw: unknown): string {
@@ -86,6 +94,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
   const log = options.log ?? (() => undefined);
   const maxSnippets = options.maxSnippets ?? MAX_THEME_CSS_SNIPPETS;
   const maxBytes = options.maxBytes ?? MAX_THEME_CSS_BYTES;
+  const maxTotalBytes = options.maxTotalBytes ?? MAX_TOTAL_THEME_BYTES;
   const enqueue = createActionQueue();
   /** Last known metadata per file, used if a file loses its header after an external edit. */
   const known = new Map<string, { name: string; themeId: string; enabled: boolean }>();
@@ -117,6 +126,33 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       return buffer.subarray(0, bytesRead).toString('utf8');
     } finally {
       await handle.close();
+    }
+  }
+
+  /** Throw when writing data over oldBytes would exceed the combined theme budget. */
+  async function assertTotalBudget(oldBytes: number, newBytes: number): Promise<void> {
+    let folderBytes = 0;
+    try {
+      folderBytes = await themesFolderBytes(dir);
+    } catch (err) {
+      throw new ThemeCssError(
+        'THEME_CSS_IO',
+        `Could not check the themes folder size: ${errorMessage(err)}. Nothing was changed.`,
+      );
+    }
+    if (folderBytes - oldBytes + newBytes > maxTotalBytes) {
+      throw new ThemeCssError(
+        'CSS_TOO_LARGE',
+        `Theme storage is full: custom themes and CSS snippets can use at most ${maxTotalBytes / (1024 * 1024)} MB together. Nothing was changed.`,
+      );
+    }
+  }
+
+  async function statSize(target: string): Promise<number> {
+    try {
+      return (await fsp.stat(target)).size;
+    } catch {
+      return 0;
     }
   }
 
@@ -219,7 +255,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     if (stat.size > maxBytes + MAX_STORED_OVERHEAD) {
       throw new ThemeCssError(
         'CSS_TOO_LARGE',
-        `Custom CSS snippet "${file}" is too large (${stat.size} bytes). The maximum is 64 KB per snippet.`,
+        `Custom CSS snippet "${file}" is too large (${stat.size} bytes). The maximum is ${maxBytesLabel(maxBytes)} per snippet.`,
       );
     }
     let data: Buffer;
@@ -231,7 +267,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
       throw new ThemeCssError(
         'CSS_TOO_LARGE',
-        `Custom CSS snippet "${file}" is too large (${data.byteLength} bytes). The maximum is 64 KB per snippet.`,
+        `Custom CSS snippet "${file}" is too large (${data.byteLength} bytes). The maximum is ${maxBytesLabel(maxBytes)} per snippet.`,
       );
     }
     const text = data.toString('utf8');
@@ -465,7 +501,6 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       const room = 100 - suffixText.length;
       const candidate = `${stem.slice(0, room)}${suffixText}.${THEME_CSS_EXTENSION}`;
       if (currentFile && candidate.toLowerCase() === currentFile.toLowerCase()) return currentFile;
-      if (candidate.toLowerCase() === currentFile?.toLowerCase()) return currentFile;
       if (!(await exists(path.join(dir, candidate)))) return candidate;
       suffix += 1;
     }
@@ -634,10 +669,11 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
           throw new ThemeCssError(
             'CSS_TOO_LARGE',
-            `Custom CSS is too large (${Buffer.byteLength(cssInput, 'utf8')} bytes). The maximum is 64 KB per snippet. The existing snippet was left unchanged.`,
+            `Custom CSS is too large (${Buffer.byteLength(cssInput, 'utf8')} bytes). The maximum is ${maxBytesLabel(maxBytes)} per snippet. The existing snippet was left unchanged.`,
           );
         }
         const target = snippetPath(requestedFile);
+        await assertTotalBudget(await statSize(target), data.byteLength);
         // Editing an on snippet keeps it the only active snippet of this theme.
         let disabled: { file: string; name: string; css: string }[] = [];
         if (existing.enabled) {
@@ -695,9 +731,10 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
         throw new ThemeCssError(
           'CSS_TOO_LARGE',
-          `Custom CSS is too large (${Buffer.byteLength(cssInput, 'utf8')} bytes). The maximum is 64 KB per snippet. Nothing was changed.`,
+          `Custom CSS is too large (${Buffer.byteLength(cssInput, 'utf8')} bytes). The maximum is ${maxBytesLabel(maxBytes)} per snippet. Nothing was changed.`,
         );
       }
+      await assertTotalBudget(0, data.byteLength);
       // A new on snippet becomes the only active snippet of this theme.
       let disabled: { file: string; name: string; css: string }[] = [];
       if (enabled) {
@@ -753,25 +790,25 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
         throw new ThemeCssError(
           'CSS_TOO_LARGE',
-          `Custom CSS is too large (${Buffer.byteLength(existing.css, 'utf8')} bytes). The maximum is 64 KB per snippet. The existing snippet was left unchanged.`,
+          `Custom CSS is too large (${Buffer.byteLength(existing.css, 'utf8')} bytes). The maximum is ${maxBytesLabel(maxBytes)} per snippet. The existing snippet was left unchanged.`,
         );
       }
       if (targetFile.toLowerCase() === oldFile.toLowerCase()) {
         // Same slug: only the metadata name changes; keep the actual file name.
-        const sameFile = targetFile === oldFile ? oldFile : oldFile;
+        await assertTotalBudget(await statSize(snippetPath(oldFile)), data.byteLength);
         try {
-          await stageAndReplace(snippetPath(sameFile), data);
+          await stageAndReplace(snippetPath(oldFile), data);
         } catch (err) {
           throw new ThemeCssError(
             'THEME_CSS_IO',
             `Could not rename custom CSS snippet "${existing.name}": ${errorMessage(err)}. The existing snippet was left unchanged.`,
           );
         }
-        remember(sameFile, nextName, themeId, existing.enabled);
-        if (active.get(themeId) === oldFile) active.set(themeId, sameFile);
-        log(`[theme] renamed custom CSS "${existing.name}" to "${nextName}" for ${themeId} (${sameFile})`);
+        remember(oldFile, nextName, themeId, existing.enabled);
+        if (active.get(themeId) === oldFile) active.set(themeId, oldFile);
+        log(`[theme] renamed custom CSS "${existing.name}" to "${nextName}" for ${themeId} (${oldFile})`);
         return {
-          file: sameFile,
+          file: oldFile,
           name: nextName,
           themeId,
           enabled: existing.enabled,
@@ -784,6 +821,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
           `A custom CSS file named "${targetFile}" already exists. Choose another name. Nothing was changed.`,
         );
       }
+      await assertTotalBudget(await statSize(snippetPath(oldFile)), data.byteLength);
       try {
         await stageAndReplace(snippetPath(targetFile), data);
       } catch (err) {
@@ -826,6 +864,14 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       const enabled = request.enabled;
       file = await resolveMovedFile(themeId, file);
       const existing = await readSnippet(themeId, file);
+      // Check the combined budget before any side effect, including turning
+      // the previously active snippet off.
+      const currentBytes = await statSize(snippetPath(file));
+      const nextBytes = Buffer.byteLength(
+        serializeThemeCssFile(existing.name, themeId, existing.css, enabled),
+        'utf8',
+      );
+      await assertTotalBudget(currentBytes, nextBytes);
       // Turning a snippet on turns the currently active snippet of this theme
       // off first, so at most one snippet is on. Both keep their CSS text.
       let disabled: { file: string; name: string; css: string }[] = [];

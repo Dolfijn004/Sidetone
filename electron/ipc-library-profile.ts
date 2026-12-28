@@ -32,6 +32,7 @@ import { profileSoundFrom, uniqueCollections } from './ipc-library-shared.js';
 import type { StoreIpcContext } from './ipc-library-store.js';
 import type { ThemeService, ActionQueue } from './theme-service.js';
 import type { ThemeCssStore } from './theme-css.js';
+import { SAFE_MODE_RESTORE_BLOCK_MESSAGE } from '../src/shared/safe-mode.js';
 import {
   parseProfileSnippets,
   parseProfileThemes,
@@ -142,7 +143,10 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
       (message) => ctx.log(message),
       inspectThemeOptions,
     );
-    const limitWarning = parsed.themesPresent ? profileThemeLimitWarning(parsed.themes) : null;
+    const limitWarning =
+      parsed.themesPresent || parsed.snippetsPresent
+        ? profileThemeLimitWarning(parsed.themes, parsed.snippets)
+        : null;
     return {
       path: filePath,
       name: path.basename(filePath),
@@ -392,7 +396,7 @@ export function registerProfileIpc(ctx: ProfileIpcContext): void {
 
   async function restoreParsedProfileExclusive(parsed: ParsedProfile, source: string) {
     if (ctx.isSafeMode?.()) {
-      throw new Error('Profile restore is not available in safe mode. Restart normally to restore a profile.');
+      throw new Error(SAFE_MODE_RESTORE_BLOCK_MESSAGE);
     }
     const previous = ctx.getLibrary();
     const previousRevision = getLibraryRevision();

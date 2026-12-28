@@ -138,6 +138,57 @@ const ALLOWED_COLOR_FUNCTIONS = new Set([
   'light-dark',
   'var',
 ]);
+const COLOR_ARGUMENT_WORDS = new Set([
+  ...COLOR_NAMES,
+  'from',
+  'none',
+  'in',
+  'r',
+  'g',
+  'b',
+  'h',
+  's',
+  'l',
+  'c',
+  'w',
+  'x',
+  'y',
+  'z',
+  'alpha',
+  'deg',
+  'grad',
+  'rad',
+  'turn',
+  'srgb',
+  'srgb-linear',
+  'display-p3',
+  'a98-rgb',
+  'prophoto-rgb',
+  'rec2020',
+  'xyz',
+  'xyz-d50',
+  'xyz-d65',
+  'rgb',
+  'rgba',
+  'hsl',
+  'hsla',
+  'hwb',
+  'lab',
+  'lch',
+  'oklab',
+  'oklch',
+  'shorter',
+  'longer',
+  'increasing',
+  'decreasing',
+  'hue',
+]);
+
+/** Text that looks like a URL or markup, refused in names and descriptions. */
+export const URL_LIKE_TEXT_RE =
+  /(?:https?|ftp|data|javascript|file|vbscript):|\burl\s*\(|(?:^|[\s(])(?:www\.|\/\/)|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|edu|gov|info|biz|me|co|uk|de|nl|be|fr)\b/i;
+
+const MAX_THEME_CSS_LABEL = `${MAX_THEME_CSS_BYTES / 1024} KB`;
 
 function cssError(message: string): ThemeCssError {
   return new ThemeCssError('INVALID_CSS', message);
@@ -161,9 +212,7 @@ export function validateSnippetName(raw: unknown): string {
       `A snippet name can have at most ${MAX_THEME_CSS_NAME_LENGTH} characters.`,
     );
   }
-  const urlLike =
-    /(?:https?|ftp|data|javascript|file|vbscript):|\burl\s*\(|(?:^|[\s(])(?:www\.|\/\/)|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|edu|gov|info|biz|me|co|uk|de|nl|be|fr)\b/i;
-  if (/[<>{}`\\]/.test(value) || value.includes('*/') || urlLike.test(value)) {
+  if (/[<>{}`\\]/.test(value) || value.includes('*/') || URL_LIKE_TEXT_RE.test(value)) {
     throw new ThemeCssError(
       'INVALID_NAME',
       'A snippet name must be plain text without markup, scripts or URLs.',
@@ -340,6 +389,12 @@ function validateColorArguments(inner: string, token: string): void {
   let i = 0;
   while (i < inner.length) {
     const ch = inner[i];
+    if (ch === '#') {
+      const hex = /^#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9a-f])/i.exec(inner.slice(i));
+      if (!hex) throw cssError(`The colour value in "${token}" contains an invalid hex colour.`);
+      i += hex[0].length;
+      continue;
+    }
     if (/[a-z-]/i.test(ch)) {
       let end = i + 1;
       while (end < inner.length && /[a-z0-9-]/i.test(inner[end])) end += 1;
@@ -364,6 +419,9 @@ function validateColorArguments(inner: string, token: string): void {
       const lower = word.toLowerCase();
       if (lower === 'url' || lower === 'expression' || lower === 'content' || lower === 'important') {
         throw cssError(`"${word}" is not allowed in custom CSS.`);
+      }
+      if (!COLOR_ARGUMENT_WORDS.has(lower)) {
+        throw cssError(`The colour value in "${token}" contains an unknown word "${word}".`);
       }
       i = end;
       continue;
@@ -471,7 +529,7 @@ export function validateThemeCss(css: unknown): string {
   if (bytes > MAX_THEME_CSS_BYTES) {
     throw new ThemeCssError(
       'CSS_TOO_LARGE',
-      `Custom CSS is too large (${bytes} bytes). The maximum is 64 KB per snippet.`,
+      `Custom CSS is too large (${bytes} bytes). The maximum is ${MAX_THEME_CSS_LABEL} per snippet.`,
     );
   }
   const clean = stripCssComments(css);

@@ -754,9 +754,13 @@ Cancel. The export default file name also avoids Windows
 reserved device names such as `CON`.
 - **Duplicate and New theme:** Duplicate copies the selected theme into a new
   active `user-...` custom theme with a unique name (`<Name> copy`, `<Name>
-  copy 2`, ...) and saves that selection. New theme duplicates Dark as `New
-  theme` (or the next free number), selects it and opens the theme editor.
-  Both roll back the new copy when saving the selection fails.
+  copy 2`, ...) and saves that selection. A copy of a built-in keeps all 71
+  colour tokens, including deck and semantic colours, so it matches the source
+  exactly. New theme duplicates Dark as `New theme` (or the next free number),
+  selects it and opens the theme editor. Both ask about unsaved custom CSS
+  before the active theme changes, and roll back the new copy when saving the
+  selection fails. If the copy cannot be removed during rollback, the error
+  says so instead of claiming nothing changed.
 - **Messages:** the Themes page controls, confirmation dialog, status line and
   error messages are English; existing labels from earlier steps stay as they
   were.
@@ -1214,7 +1218,9 @@ Limits for custom themes:
 
 - At most 64 KB per theme file.
 - At most 200 custom themes.
-- At most 5 MB in total for the stored theme files, including each `.bak` backup.
+- At most 5 MB in total for stored theme files, each `.bak` backup and loose
+  CSS snippets. Theme saves and snippet saves, renames and on/off changes all
+  check this combined budget before writing.
 
 Built-in themes keep their fixed ids from the table above (`dark`, `light`,
 `midnight`, `graphite`, `forest`, `amber`, `ember`, `lagoon`, `aurora`,
@@ -1318,10 +1324,16 @@ saved look.
 - **Limits and safety:** 64 KB per `theme.json` or version 1 file, 64 KB per
 `theme.css`, 64 KB per CSS snippet, at most 20 snippets per theme, 200 custom
 themes and 5 MB total including all `.bak` files and loose snippets (a
-folder's managed size is `theme.json` + `theme.css` + their backups). Import
+folder's managed size is `theme.json` + `theme.css` + their backups). A folder
+with only `theme.json.bak` still loads and recovers from that backup. Import
 name/id clashes are resolved by Replace existing theme or Add as a copy instead
-of content-based duplicate rejection. Folder writes clean up temporary files
-and restore the old state when a later rename fails.
+of content-based duplicate rejection; a legacy clash without a chosen
+resolution also gets a free copy name, not only a new id. Folder writes,
+including a loose-to-folder upgrade over an ignored same-id folder, clear
+stale managed files, clean up temporary files and restore the old state when a
+later write fails. At startup, an interrupted profile restore puts the
+previous themes folder back and removes staged copies, and an interrupted
+loose-to-folder upgrade puts the moved loose file back.
 - **Import and export:** every export is a complete portable version 2
 `.sbtheme` JSON with `"version": 2`, the source `id`, an optional top-level
 `"css"` field, and an optional `snippets` array of `{ name, css, enabled }`
@@ -1490,10 +1502,14 @@ omitted when empty):
   temporary files are removed. Invalid files and limit failures write nothing.
 - **Limits:** 64 KB per snippet CSS, at most 20 snippets per theme, 64 KB per
   `theme.json` or version 1 file, 64 KB for `theme.css`, 200 custom themes, and
-  5 MB total for stored themes, backups and snippets together. Clear English
-  errors name the limit; for example too many snippets reports the 20-snippet
-  limit, an oversized snippet reports the 64 KB limit, and storage overflow
-  reports the 5 MB total including backups and CSS snippets.
+  5 MB total for stored themes, backups and snippets together. The profile
+  preview warning and the restore check both count theme files, backups and
+  CSS snippets. Clear English errors name the limit; for example too many snippets reports the 20-snippet
+  limit, an oversized snippet reports the 64 KB limit (or the configured
+  `maxBytes` value), and storage overflow reports the 5 MB total including
+  backups and CSS snippets. Custom CSS validation rejects unknown bare words
+  inside colour functions such as `rgb(foo)`, while allowing colour keywords,
+  hex colours and relative colour syntax.
 - **Code and tests:** the format fields and validation live in
   `src/shared/theme-format.ts` (`ThemePortableSnippet`, `parseThemePortableText`,
   `serializeThemeFile`, `freeThemeCopyName` for free copy names), complete

@@ -10,6 +10,7 @@ import { COLOR_TOKENS, CORE_COLOR_TOKENS, FONT_TOKENS, getTheme, resolveThemeId 
 import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
+  URL_LIKE_TEXT_RE,
   normalizeThemeCssText,
   validateSnippetName,
   validateThemeCss,
@@ -225,9 +226,7 @@ function validatePlainText(
       `Theme "${field}" is ${value.length} characters; the maximum is ${maxLength}.`,
     );
   }
-  const urlLike =
-    /(?:https?|ftp|data|javascript|file|vbscript):|\burl\s*\(|(?:^|[\s(])(?:www\.|\/\/)|\b(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|edu|gov|info|biz|me|co|uk|de|nl|be|fr)\b/i;
-  if (/[<>{}`\\]/.test(value) || urlLike.test(value)) {
+  if (/[<>{}`\\]/.test(value) || URL_LIKE_TEXT_RE.test(value)) {
     throw new ThemeFormatError(
       'INVALID_FIELD',
       `Theme "${field}" must be plain text without markup, scripts or URLs.`,

@@ -71,12 +71,6 @@ export function themeCssDeclarations(themeCss?: string): Record<string, string> 
   }
 }
 
-/** The colour tokens a folder theme's theme.css overrides. */
-export function themeCssTokenOverrides(themeCss?: string): string[] {
-  const declarations = themeCssDeclarations(themeCss);
-  return Object.keys(declarations);
-}
-
 /** True when theme.css sets any token that the accent picker derives or changes. */
 export function themeCssLocksAccent(themeCss?: string): boolean {
   if (!themeCss) return false;

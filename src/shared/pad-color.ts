@@ -8,7 +8,6 @@
  */
 import { CONTRAST_MIN_RATIO, contrastRatio, editorColorHex } from './theme-editor.js';
 
-export const PAD_ACCENT_FALLBACK = 'var(--accent)';
 export const PAD_COLOR_MAX_NAME_LENGTH = 24;
 /** Tint of the own colour in the pad background, matching styles.css. */
 export const PAD_ACCENT_TINT = 0.17;

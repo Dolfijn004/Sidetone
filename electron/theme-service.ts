@@ -45,6 +45,7 @@ import {
   type ThemeImportConflict,
   type ThemeImportResolution,
 } from '../src/shared/themes.js';
+import { looseCssBytes } from './theme-budget.js';
 import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
@@ -214,7 +215,7 @@ type StoredTheme = {
 
 type LoadCandidate =
   | { kind: 'loose'; primary?: string; backup?: string }
-  | { kind: 'folder'; folder: string }; 
+  | { kind: 'folder'; folder: string };
 
 const exists = (file: string): Promise<boolean> =>
   fsp.access(file).then(
@@ -224,6 +225,13 @@ const exists = (file: string): Promise<boolean> =>
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
+}
+
+export function limitBytesLabel(bytes: number): string {
+  if (bytes >= 1024 * 1024) {
+    return `${Number.isInteger(bytes / (1024 * 1024)) ? bytes / (1024 * 1024) : (bytes / (1024 * 1024)).toFixed(1)} MB`;
+  }
+  return `${Math.round(bytes / 1024)} KB`;
 }
 
 function formatBytes(bytes: number): string {
@@ -236,6 +244,16 @@ function formatBytes(bytes: number): string {
     return `${Number.isInteger(kb) ? kb : kb.toFixed(1)} KB`;
   }
   return `${bytes} bytes`;
+}
+
+async function writeSyncedFile(file: string, data: Buffer): Promise<void> {
+  const handle = await fsp.open(file, 'w');
+  try {
+    await handle.writeFile(data);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
 }
 
 function fileLimitLabel(maxFileBytes: number): string {
@@ -583,7 +601,10 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     const suffix = `.${THEME_EXTENSION}`;
     for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
       if (entry.isDirectory()) {
-        if (isUserThemeId(entry.name) && (await exists(folderJson(entry.name)))) {
+        if (
+          isUserThemeId(entry.name) &&
+          ((await exists(folderJson(entry.name))) || (await exists(folderJsonBackup(entry.name))))
+        ) {
           const previous = candidates.get(entry.name);
           if (previous?.kind === 'loose') {
             log(
@@ -834,6 +855,12 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     const folderExisted = await exists(folder);
     const looseFiles = [themeFile(id), backupFile(id)];
     const states = await snapshotRawFiles(looseFiles);
+    // A same-id folder may exist but be ignored while the loose file loads.
+    // Snapshot its managed files so stale ones are cleared and can be restored.
+    const staleFiles = folderExisted
+      ? [folderJson(id), folderJsonBackup(id), folderCss(id), folderCssBackup(id)]
+      : [];
+    const staleStates = await snapshotRawFiles(staleFiles);
     const moved: { original: string; temp: string }[] = [];
     try {
       for (const [original, state] of states) {
@@ -842,6 +869,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         await fsp.rename(original, temp);
         moved.push({ original, temp });
       }
+      for (const file of staleFiles) await fsp.rm(file, { force: true }).catch(() => undefined);
       const stored = await saveFolderRecord(id, doc, css, undefined, true);
       for (const entry of moved) await fsp.rm(entry.temp, { force: true }).catch(() => undefined);
       return stored;
@@ -851,6 +879,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         await fsp.rename(entry.temp, entry.original).catch(() => undefined);
       }
       await restoreRawFiles(states);
+      await restoreRawFiles(staleStates);
       if (err instanceof ThemeServiceError || err instanceof ThemeFormatError) throw err;
       throw new ThemeServiceError('THEME_IO', `Could not store theme "${id}": ${errorMessage(err)}`);
     }
@@ -870,10 +899,11 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       );
     }
     const backupData = existing ? Buffer.from(serializeThemeDocument(existing.doc), 'utf8') : Buffer.alloc(0);
-    if (totalBytes(id) + data.byteLength + backupData.byteLength > maxTotalBytes) {
+    const snippetsBytes = await looseCssBytes(dir);
+    if (totalBytes(id) + snippetsBytes + data.byteLength + backupData.byteLength > maxTotalBytes) {
       throw new ThemeServiceError(
         'TOTAL_TOO_LARGE',
-        `Theme storage limit reached: stored themes may use at most ${formatBytes(maxTotalBytes)} in total.`,
+        `Theme storage limit reached: stored themes and CSS snippets may use at most ${formatBytes(maxTotalBytes)} in total.`,
       );
     }
     try {
@@ -956,10 +986,11 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       previousJsonData.byteLength +
       (cssProvided ? cssData?.byteLength ?? 0 : preservedCssBytes) +
       (cssProvided ? nextCssBackupBytes : 0);
-    if (totalBytes(id) + nextBytes > maxTotalBytes) {
+    const snippetsBytes = await looseCssBytes(dir);
+    if (totalBytes(id) + snippetsBytes + nextBytes > maxTotalBytes) {
       throw new ThemeServiceError(
         'TOTAL_TOO_LARGE',
-        `Theme storage limit reached: stored themes may use at most ${formatBytes(maxTotalBytes)} in total.`,
+        `Theme storage limit reached: stored themes and CSS snippets may use at most ${formatBytes(maxTotalBytes)} in total.`,
       );
     }
     const folder = folderPath(id);
@@ -1024,11 +1055,68 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     return toUserTheme(record);
   }
 
+  async function cleanupInterruptedWork(): Promise<void> {
+    let entries: string[];
+    try {
+      entries = await fsp.readdir(userData);
+    } catch {
+      return;
+    }
+    // A crash between moving the themes folder aside and moving the staged
+    // restore into place leaves no themes folder. Put the previous folder back
+    // before touching anything else; it is the user's last complete theme set.
+    if (!(await exists(dir))) {
+      const before = entries.filter((name) => name.startsWith('.themes-before-')).sort();
+      const newest = before[before.length - 1];
+      if (newest) {
+        try {
+          await fsp.rename(path.join(userData, newest), dir);
+          entries = entries.filter((name) => name !== newest);
+          log('[theme] restored the themes folder from an interrupted profile restore');
+        } catch (err) {
+          log(`[theme] could not restore the themes folder from ${newest}: ${errorMessage(err)}`);
+        }
+      }
+    }
+    for (const name of entries) {
+      const source = path.join(userData, name);
+      if (name.startsWith('.themes-restore-')) {
+        await fsp.rm(source, { recursive: true, force: true }).catch((err) => {
+          log(`[theme] could not clean interrupted restore ${name}: ${errorMessage(err)}`);
+        });
+        continue;
+      }
+      const upgrade =
+        /^\.theme-upgrade-(.+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.exec(
+          name,
+        );
+      if (!upgrade) continue;
+      const id = upgrade[1];
+      const target = path.join(dir, `${id}.${THEME_EXTENSION}`);
+      const backup = `${target}.bak`;
+      const looseExists = (await exists(target)) || (await exists(backup));
+      if (!looseExists && isUserThemeId(id)) {
+        try {
+          await fsp.mkdir(dir, { recursive: true });
+          await fsp.rename(source, target);
+          log(`[theme] restored loose theme "${id}" from an interrupted upgrade`);
+        } catch (err) {
+          log(`[theme] could not restore loose theme "${id}" from ${name}: ${errorMessage(err)}`);
+        }
+      } else {
+        await fsp.rm(source, { force: true }).catch((err) => {
+          log(`[theme] could not clean interrupted upgrade ${name}: ${errorMessage(err)}`);
+        });
+      }
+    }
+  }
+
   async function start(): Promise<void> {
     if (active) return;
     if (startPromise) return startPromise;
     startPromise = enqueue(async () => {
       records.clear();
+      await cleanupInterruptedWork();
       try {
         await fsp.mkdir(dir, { recursive: true });
       } catch (err) {
@@ -1455,11 +1543,22 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         { existingName: conflict.existingName },
       );
     }
-    const copied = options.resolution === 'copy' || (conflict && options.resolution === undefined);
+    if (conflict) {
+      const freeName = freeThemeCopyName(
+        prepared.doc.name,
+        [...records.values()].map((record) => record.doc.name),
+        { numbering: 'parentheses' },
+      );
+      return {
+        id: await uniqueUserId(freeName),
+        doc: validateThemeDocument({ ...prepared.doc, name: freeName }),
+        action: 'copied',
+      };
+    }
     return {
       id: await uniqueUserId(prepared.doc.name),
       doc: prepared.doc,
-      action: copied ? 'copied' : 'added',
+      action: options.resolution === 'copy' ? 'copied' : 'added',
     };
   }
 
@@ -1835,25 +1934,58 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         }
       }
 
+      if (snippets === undefined && (await exists(dir))) {
+        // Old profiles carry no snippets, so local snippets stay. Count the
+        // ones kept by this restore against the combined budget first.
+        let keptSnippetBytes = 0;
+        try {
+          const entries = await fsp.readdir(dir, { withFileTypes: true });
+          for (const entry of entries) {
+            if (!entry.isFile() || !entry.name.toLowerCase().endsWith('.css')) continue;
+            const source = path.join(dir, entry.name);
+            let keep = true;
+            try {
+              const parsed = parseThemeCssFile(await fsp.readFile(source, 'utf8'));
+              if (parsed && resolveThemeId(parsed.themeId) === null && !seen.has(parsed.themeId)) {
+                keep = false;
+              }
+            } catch {
+              // A file that cannot be read is left to the staging step and counted.
+            }
+            if (keep) keptSnippetBytes += await fileSize(source);
+          }
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
+            throw new ThemeServiceError('THEME_IO', `Could not read the themes folder: ${errorMessage(err)}`);
+          }
+        }
+        if (total + keptSnippetBytes > maxTotalBytes) {
+          throw new ThemeServiceError(
+            'TOTAL_TOO_LARGE',
+            `Theme storage limit reached: stored themes and CSS snippets may use at most ${formatBytes(maxTotalBytes)} in total.`,
+          );
+        }
+      }
+
       const stage = path.join(userData, `.themes-restore-${randomUUID()}.tmp`);
       try {
         await fsp.mkdir(stage, { recursive: true });
         for (const item of prepared) {
           if (item.kind === 1) {
-            await fsp.writeFile(path.join(stage, `${item.id}.${THEME_EXTENSION}`), item.data);
+            await writeSyncedFile(path.join(stage, `${item.id}.${THEME_EXTENSION}`), item.data);
           } else {
             const folder = path.join(stage, item.id);
             await fsp.mkdir(folder, { recursive: true });
-            await fsp.writeFile(path.join(folder, THEME_FOLDER_FILE), item.data);
+            await writeSyncedFile(path.join(folder, THEME_FOLDER_FILE), item.data);
             if (item.cssData !== null) {
-              await fsp.writeFile(path.join(folder, THEME_CSS_FILE), item.cssData);
+              await writeSyncedFile(path.join(folder, THEME_CSS_FILE), item.cssData);
             }
           }
         }
         if (snippets !== undefined) {
           // The profile's snippet list, including off snippets, is authoritative.
           for (const snippet of stagedSnippets) {
-            await fsp.writeFile(path.join(stage, snippet.file), snippet.data);
+            await writeSyncedFile(path.join(stage, snippet.file), snippet.data);
           }
         } else if (await exists(dir)) {
           // Old profiles carry no snippets: keep local snippets for built-in

@@ -47,8 +47,12 @@ export async function bundleCurrentProfile(
   // The pages and folders of the deck travel with the profile, so a board
   // comes back on another PC with the same keys, names and folders.
   const deck = ctx.getDeck()?.profile() ?? null;
-  const themes = await snapshotThemesForProfile(ctx.getThemeService());
-  const snippets = await snapshotSnippetsForProfile(ctx.getThemeCssStore?.() ?? null);
+  // Capture the services once: in safe mode a getter may return null and the
+  // profile must then omit themes and snippets instead of writing empty lists.
+  const themeService = ctx.getThemeService();
+  const cssStore = ctx.getThemeCssStore?.() ?? null;
+  const themes = themeService ? await snapshotThemesForProfile(themeService) : null;
+  const snippets = cssStore ? await snapshotSnippetsForProfile(cssStore) : null;
   let missing = 0;
   for (const sound of snapshot) {
     if (!sound.file) {
@@ -77,8 +81,8 @@ export async function bundleCurrentProfile(
       tags: libraryTagList(library.tags, snapshot),
       sounds,
       deck,
-      themes,
-      ...(ctx.getThemeCssStore ? { snippets } : {}),
+      ...(themes ? { themes } : {}),
+      ...(snippets ? { snippets } : {}),
     },
     audio,
     covers,
