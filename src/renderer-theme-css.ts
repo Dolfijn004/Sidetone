@@ -2,14 +2,15 @@
  * Custom CSS controls in the Themes panel.
  *
  * The module owns the snippet textarea, picker, save/rename/delete flows and
- * the extra style layer that applies validated colour-only CSS on top of the
- * theme token layer. Main validates and stores every snippet; this layer keeps
+ * the extra style layer that applies validated CSS on top of the theme token
+ * layer. Main validates and stores every snippet; this layer keeps
  * unsaved text safe with an explicit Save / Discard / Cancel prompt.
  */
 import { $, h, toast, viewHooks } from './renderer-core.js';
 import { COLOR_TOKENS } from './shared/themes.js';
 import {
   THEME_ELEMENTS,
+  THEME_ELEMENT_COLOR_PROPERTIES,
   THEME_ELEMENT_PROPERTIES,
   extractThemeCssDeclarations,
   getThemeElement,
@@ -1303,7 +1304,9 @@ function drawControls(): void {
   const tokensBtn = $<HTMLButtonElement>('btnThemeCssTokens');
   if (tokensBtn) {
     tokensBtn.disabled = false;
-    tokensBtn.title = `Show the ${COLOR_TOKENS.length} colour tokens you can use`;
+    tokensBtn.title = activeElement
+      ? `Show the ${COLOR_TOKENS.length} colour tokens you can use for ${activeElement.label}`
+      : `Show the ${COLOR_TOKENS.length} colour tokens you can use in a colour snippet`;
   }
   const elementsBtn = $<HTMLButtonElement>('btnThemeCssElements');
   if (elementsBtn) {
@@ -1793,12 +1796,28 @@ async function newSnippet(): Promise<void> {
   textarea()?.focus();
 }
 
+function tokensHintText(element: ReturnType<typeof getThemeElement>): string {
+  if (!element) {
+    return `Use these ${COLOR_TOKENS.length} colour tokens inside :root { --token: value; } in a colour snippet, for example --accent: #6f4bf0;. In an element snippet, use them with var() in a colour property, for example color: var(--text);.`;
+  }
+  return `Use these ${COLOR_TOKENS.length} colour tokens as var(--token) in an element snippet for ${element.label}, for example color: var(--text);. The validator accepts var() in any safe property, but colour tokens only take effect in the colour part of: ${THEME_ELEMENT_COLOR_PROPERTIES.join(', ')}. Other safe properties need normal values. Font tokens and new tokens are not allowed.`;
+}
+
 function drawTokensList(): void {
+  const element = getThemeElement(draftElement);
   const list = $<HTMLElement>('themeTokensList');
-  if (!list || list.children.length > 0) return;
-  list.replaceChildren(
-    ...COLOR_TOKENS.map((token) => h('code', { class: 'themeTokenItem', text: token })),
-  );
+  if (list) {
+    list.replaceChildren(
+      ...COLOR_TOKENS.map((token) =>
+        h('code', {
+          class: 'themeTokenItem',
+          text: element ? `var(${token})` : token,
+        }),
+      ),
+    );
+  }
+  const hint = $<HTMLElement>('themeTokensHint');
+  if (hint) hint.textContent = tokensHintText(element);
 }
 
 function openTokensDialog(): void {

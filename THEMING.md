@@ -648,8 +648,9 @@ and Home/End move between them.
   `themeCssSnippetList` rows with a `.themeCssToggleInput` on/off toggle and a
   `.themeCssSnippetPick` button each, `+ New snippet` (`btnThemeCssNew`), the
   Rename/Delete tools, the Good to know text and `Colour tokens (71)`
-  (`btnThemeCssTokens`) which opens `themeTokensDialog` (`themeTokensList`,
-  `btnThemeTokensClose`) with all 71 `COLOR_TOKENS`. The right editor card
+  (`btnThemeCssTokens`) which opens `themeTokensDialog` (`themeTokensHint`,
+  `themeTokensList`, `btnThemeTokensClose`) with all 71 `COLOR_TOKENS` and a
+  hint that matches the current target. The right editor card
   (`themePanelCss`) holds `Use my CSS`, the snippet name, `Save snippet`,
   `Save and apply`, `Undo changes`, `Insert example`, the code area, status
   line and the Ctrl+S / Tab hints. The hidden legacy select
@@ -940,7 +941,8 @@ on the right. The left card shows `Snippets for <Name>` (`themeCssFor`), one
 row per saved snippet with an on/off toggle and a pick button, `+ New snippet`
 (`btnThemeCssNew`), `Rename` and `Delete`, the Good to know text and two
 buttons: `Colour tokens (71)` (`btnThemeCssTokens`), which opens
-`themeTokensDialog` with all 71 allowed tokens, and `UI elements`
+`themeTokensDialog` with all 71 allowed tokens, a target-aware hint
+(`themeTokensHint`) and `var(--token)` item names for element snippets, and `UI elements`
 (`btnThemeCssElements`), which opens `themeElementsDialog` with the fixed
 `THEME_ELEMENTS` list and the safe properties. The right card (`themePanelCss`)
 has a `Use my CSS` checkbox, an `Applies to` dropdown (`themeCssElement`) with
@@ -997,8 +999,18 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   and more). Layout properties such as `display`, `position` and `grid`, plus
   `content`, `url()`, `expression()`, `!important`, quotes, at-rules, unknown
   functions and unknown `var()` tokens are rejected with an English reason.
-  `var()` may reference the 71 colour tokens, and   `calc()`, `min()`, `max()`,
-  `clamp()`, colour functions and gradients are allowed. At render time the
+  `var()` may reference any of the 71 colour tokens, and `calc()`, `min()`,
+  `max()`, `clamp()`, colour functions and gradients are allowed. The element
+  validator accepts `var()` tokens in any safe property value, but the tokens
+  hold colours, so they take effect only in the colour part of colour
+  properties. Those properties are listed in `THEME_ELEMENT_COLOR_PROPERTIES`:
+  `background`, `background-color`, `border`, `border-color`, `box-shadow`,
+  `color`, `outline`, `outline-color`, `text-decoration` and `text-shadow`.
+  Other safe properties need normal values. Font tokens such as `--font-ui`
+  and new token names are rejected. The token dialog follows the current
+  `Applies to` target: colour snippets show `--token` names with `:root` rules,
+  and element snippets show `var(--token)` names with the element label and the
+  colour properties listed above. At render time the
   declarations are wrapped in the fixed selector for that element
   (`snippetCssForLayer`), for example `.btn { ... }`. Line endings are
   normalized to LF so a CRLF file does not appear dirty after loading.

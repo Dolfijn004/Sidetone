@@ -9,8 +9,10 @@ import { createRequire } from 'node:module';
 import test, { after } from 'node:test';
 
 const require = createRequire(import.meta.url);
+const { COLOR_TOKENS } = require('../dist/src/shared/themes.js');
 const {
   THEME_ELEMENTS,
+  THEME_ELEMENT_COLOR_PROPERTIES,
   THEME_ELEMENT_PROPERTIES,
   ThemeCssError,
   parseThemeCssFile,
@@ -78,6 +80,30 @@ test('element list and safe property list are fixed and wrapped in one selector'
   assert.ok(ids.includes('buttons'));
   assert.ok(THEME_ELEMENT_PROPERTIES.includes('background-color'));
   assert.ok(THEME_ELEMENT_PROPERTIES.includes('border-radius'));
+  assert.deepEqual(
+    THEME_ELEMENT_COLOR_PROPERTIES,
+    [
+      'background',
+      'background-color',
+      'border',
+      'border-color',
+      'box-shadow',
+      'color',
+      'outline',
+      'outline-color',
+      'text-decoration',
+      'text-shadow',
+    ],
+    'the token reference lists exactly the safe colour properties',
+  );
+  for (const property of THEME_ELEMENT_COLOR_PROPERTIES) {
+    assert.ok(THEME_ELEMENT_PROPERTIES.includes(property), `${property} is a safe property`);
+    assert.equal(validateElementCss(`${property}: var(--accent);`), `${property}: var(--accent);`);
+  }
+  for (const token of COLOR_TOKENS) {
+    assert.equal(validateElementCss(`color: var(${token});`), `color: var(${token});`, token);
+  }
+  assert.throws(() => validateElementCss('color: var(--font-ui);'), /colour token/i);
   assert.equal(THEME_ELEMENT_PROPERTIES.includes('display'), false);
   assert.equal(THEME_ELEMENT_PROPERTIES.includes('position'), false);
   assert.equal(THEME_ELEMENT_PROPERTIES.includes('content'), false);

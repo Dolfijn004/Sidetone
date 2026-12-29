@@ -2272,6 +2272,7 @@ button {
   color: var(--accent-text);
   font-family: var(--font-mono);
   font-size: 10.5px;
+  overflow-wrap: anywhere;
 }
 
 .themeCssEnable {

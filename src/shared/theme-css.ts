@@ -65,6 +65,20 @@ export const THEME_ELEMENT_PROPERTIES = [
   'text-transform',
 ] as const;
 
+/** Safe element properties that accept a colour value, so colour tokens work there. */
+export const THEME_ELEMENT_COLOR_PROPERTIES = [
+  'background',
+  'background-color',
+  'border',
+  'border-color',
+  'box-shadow',
+  'color',
+  'outline',
+  'outline-color',
+  'text-decoration',
+  'text-shadow',
+] as const;
+
 export type ThemeCssSnippetSummary = {
   /** Actual file name in the themes folder, without a folder path. */
   file: string;

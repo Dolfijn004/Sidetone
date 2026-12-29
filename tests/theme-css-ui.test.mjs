@@ -1934,6 +1934,8 @@ test('Colour tokens (71) opens a dialog with every allowed colour token', async 
   const items = [...dom.get('themeTokensList').querySelectorAll('.themeTokenItem')];
   assert.equal(items.length, 71);
   assert.equal(items[0].textContent, '--bg');
+  assert.match(dom.get('themeTokensHint').textContent, /:root/);
+  assert.match(dom.get('themeTokensHint').textContent, /var\(--text\)/);
   assert.ok(items.some((item) => item.textContent === '--accent'));
   assert.equal(items.some((item) => item.textContent === '--ink' || item.textContent === '--pad-accent'), false);
   dom.get('btnThemeTokensClose').click();
@@ -2014,4 +2016,16 @@ test('element snippets preview in their selector, reject unsafe CSS and save the
     'Undo restores the saved target and layer',
   );
   assert.equal(elementSelect.value, 'buttons');
+
+  // The token reference follows the element target: var() names and colour properties only.
+  dom.get('btnThemeCssTokens').click();
+  assert.equal(dom.get('themeTokensDialog').open, true);
+  const elementTokens = [...dom.get('themeTokensList').querySelectorAll('.themeTokenItem')];
+  assert.equal(elementTokens.length, 71);
+  assert.equal(elementTokens[0].textContent, 'var(--bg)');
+  assert.match(dom.get('themeTokensHint').textContent, /Buttons/);
+  assert.match(dom.get('themeTokensHint').textContent, /background-color/);
+  assert.match(dom.get('themeTokensHint').textContent, /Font tokens and new tokens are not allowed/);
+  dom.get('btnThemeTokensClose').click();
+  assert.equal(dom.get('themeTokensDialog').open, false);
 });

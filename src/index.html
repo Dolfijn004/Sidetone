@@ -510,9 +510,9 @@
                 </div>
                 <div class="themeCssRule" aria-hidden="true"></div>
                 <h4 class="themeCssGoodTitle">Good to know</h4>
-                <p class="hint themeCssGoodText">Colour snippets change colours with :root tokens. Element snippets style one UI element with safe properties only.</p>
+                <p class="hint themeCssGoodText">Colour snippets set :root tokens. Element snippets style one UI element with safe properties and can use colour tokens with var() in colour properties.</p>
                 <div class="themeCssSideButtons">
-                  <button id="btnThemeCssTokens" class="btn ghost themeCssTokens" type="button" title="Show the 71 colour tokens you can use">Colour tokens (71)</button>
+                  <button id="btnThemeCssTokens" class="btn ghost themeCssTokens" type="button" title="Show the 71 colour tokens and how to use them">Colour tokens (71)</button>
                   <button id="btnThemeCssElements" class="btn ghost themeCssElements" type="button" title="Show the UI elements you can style and the safe properties">UI elements</button>
                 </div>
               </aside>
@@ -931,7 +931,7 @@
 
     <dialog id="themeTokensDialog" class="themeDeleteDialog themeTokensDialog" aria-labelledby="themeTokensTitle">
       <h2 id="themeTokensTitle">Colour tokens (71)</h2>
-      <p class="hint">Use these token names inside :root { … } in a colour snippet or with var() in an element snippet.</p>
+      <p id="themeTokensHint" class="hint">Colour tokens you can use in this snippet.</p>
       <div id="themeTokensList" class="themeTokensList"></div>
       <div class="themeDeleteActions">
         <button id="btnThemeTokensClose" class="btn primary" type="button">Close</button>
