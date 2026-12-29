@@ -1143,6 +1143,79 @@ test('turning another snippet on asks to save or discard unsaved CSS before swit
   assert.equal((await store.load('dark', 'neon.css')).css, CSS_A, 'Neon keeps its CSS text');
 });
 
+test('turning another off snippet on asks before replacing a draft in an off snippet', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+      await s.save({ themeId: 'dark', name: 'Moss Warm', css: CSS_B, enabled: false });
+    },
+  });
+  await waitFor(() => dom.get('themeCssText').value === CSS_A, 'Neon loaded');
+  const draft = ':root { --accent: #abcdef; }';
+  setTextarea(draft);
+  const box = dom.get('themeCssEnabled');
+  box.checked = false;
+  box.dispatch('change');
+  await waitFor(() => appliedCss() === '' && !box.checked, 'Neon turns off and keeps the draft');
+  assert.equal(dom.get('themeCssText').value, draft);
+  const mossToggle = () =>
+    [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetItem')]
+      .find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Moss Warm')
+      .querySelector('.themeCssToggleInput');
+  let toggle = mossToggle();
+  toggle.checked = true;
+  toggle.dispatch('change');
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt before replacing the draft');
+  assert.match(dom.get('themeCssUnsavedText').textContent, /Neon/);
+  dom.get('btnThemeCssUnsavedCancel').click();
+  await waitFor(() => !dom.get('themeCssUnsavedDialog').open, 'Cancel closes the prompt');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(dom.get('themeCssText').value, draft, 'the draft stays in the off snippet');
+  assert.equal(appliedCss(), '');
+  assert.equal((await store.list('dark')).snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled, false);
+  toggle = mossToggle();
+  toggle.checked = true;
+  toggle.dispatch('change');
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt again');
+  dom.get('btnThemeCssUnsavedDiscard').click();
+  await waitFor(
+    () => appliedCss() === CSS_B && dom.get('themeCssSnippet').value === 'moss-warm.css',
+    'Discard loads Moss Warm',
+  );
+  assert.equal(dom.get('themeCssText').value, CSS_B);
+});
+
+test('turning an off snippet on asks before replacing a new unsaved draft', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Moss Warm', css: CSS_B, enabled: false });
+    },
+  });
+  await waitFor(() => dom.get('themeCssText').value === CSS_B, 'off snippet loaded');
+  dom.get('btnThemeCssNew').click();
+  await waitFor(
+    () => dom.get('themeCssSnippet').value === '' && dom.get('themeCssText').value === '',
+    'New snippet starts a clean draft',
+  );
+  const draft = ':root { --accent: #abcdef; }';
+  setTextarea(draft);
+  await waitFor(() => appliedCss() === draft, 'new draft previews');
+  const toggle = [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetItem')]
+    .find((item) => item.querySelector('.themeCssSnippetPick').textContent === 'Moss Warm')
+    .querySelector('.themeCssToggleInput');
+  toggle.checked = true;
+  toggle.dispatch('change');
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'unsaved prompt before switching to Moss Warm');
+  assert.match(dom.get('themeCssUnsavedText').textContent, /new snippet/);
+  dom.get('btnThemeCssUnsavedCancel').click();
+  await waitFor(() => !dom.get('themeCssUnsavedDialog').open, 'Cancel closes the prompt');
+  await new Promise((resolve) => setTimeout(resolve, 25));
+  assert.equal(dom.get('themeCssText').value, draft, 'the new draft stays');
+  assert.equal(dom.get('themeCssSnippet').value, '');
+  await waitFor(() => appliedCss() === draft, 'the new draft keeps previewing');
+  assert.equal((await store.list('dark')).snippets.find((snippet) => snippet.name === 'Moss Warm')?.enabled, false);
+});
+
 test('Tab, Shift+Tab, Enter and Escape work in the CSS editor', async () => {
   await reset({
     seed: async (s) => {

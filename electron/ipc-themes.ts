@@ -22,7 +22,6 @@ import {
   DEFAULT_THEME_ID,
   THEMES,
   themePayload,
-  themePayloadFor,
   type ThemeAccentInfo,
   type ThemeDeleteResult,
   type ThemeDuplicateResult,
@@ -165,6 +164,13 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       disableThemeCss: mode.themeCssDisabled,
     });
   };
+  /** Strip skipped theme.css from a returned active payload while CSS is disabled. */
+  const payloadForId = (themeId: string): ThemePayload =>
+    activeThemePayload(deps.service, themeId, deps.log, { disableThemeCss: isCssSkipped() });
+  const stripSkippedCss = <T extends { active?: ThemePayload }>(result: T): T => {
+    if (!result || !result.active || !isCssSkipped()) return result;
+    return { ...result, active: payloadForId(result.active.id) };
+  };
 
   function accentLockedMessage(
     active: { name: string },
@@ -208,7 +214,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     const active = activeThemeInfo(deps.service, library.settings.themeId, deps.log);
     const cssOff = isCssSkipped();
     const savedSnippetCss = cssOff ? null : await activeSnippetCss(active.id);
-    const snippetCss = previewCss === undefined ? savedSnippetCss : previewCss;
+    const snippetCss = cssOff ? null : previewCss === undefined ? savedSnippetCss : previewCss;
     const effective = effectiveThemeTokens(
       active.tokens,
       cssOff ? undefined : active.themeCss,
@@ -330,16 +336,16 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     return manager.exportTheme(theme.id, picked.filePath);
   });
 
-  ipcMain.handle('themes:delete', (_event, requested: unknown): Promise<ThemeDeleteResult> => {
+  ipcMain.handle('themes:delete', async (_event, requested: unknown): Promise<ThemeDeleteResult> => {
     assertThemeWritable();
-    return manager.deleteTheme(requested);
+    return stripSkippedCss(await manager.deleteTheme(requested));
   });
 
   ipcMain.handle(
     'themes:duplicate',
-    (_event, requested: unknown, name?: unknown): Promise<ThemeDuplicateResult> => {
+    async (_event, requested: unknown, name?: unknown): Promise<ThemeDuplicateResult> => {
       assertThemeWritable();
-      return manager.duplicateTheme(requested, name);
+      return stripSkippedCss(await manager.duplicateTheme(requested, name));
     },
   );
 
@@ -347,9 +353,9 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
     assertThemeWritable();
     return manager.getThemeEditor(requested);
   });
-  ipcMain.handle('themes:saveEditor', (_event, requested: unknown) => {
+  ipcMain.handle('themes:saveEditor', async (_event, requested: unknown) => {
     assertThemeWritable();
-    return manager.saveThemeEditor(requested);
+    return stripSkippedCss(await manager.saveThemeEditor(requested));
   });
 
   ipcMain.handle('themes:cssList', (_event, themeId: unknown): Promise<ThemeCssList> =>
@@ -416,7 +422,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
         }
       }
       deps.setWindowTheme(next.id);
-      return themePayloadFor(next);
+      return payloadForId(next.id);
     }),
   );
 
@@ -429,12 +435,17 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       const accent = normalizeAccentColor(requested);
       const library = deps.getLibrary();
       const active = activeThemeInfo(service, library.settings.themeId, deps.log);
-      const snippetCss = await activeSnippetCss(active.id);
-      const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
+      const cssOff = isCssSkipped();
+      const snippetCss = cssOff ? null : await activeSnippetCss(active.id);
+      const lock = cssOff ? null : resolveAccentLock(active.themeCss, snippetCss ?? undefined);
       if (lock) {
         throw new ThemeAccentError('ACCENT_LOCKED_BY_CSS', accentLockedMessage(active, 'changed', lock));
       }
-      const effectiveActive = effectiveThemeTokens(active.tokens, active.themeCss, snippetCss ?? undefined);
+      const effectiveActive = effectiveThemeTokens(
+        active.tokens,
+        cssOff ? undefined : active.themeCss,
+        snippetCss ?? undefined,
+      );
       const activeColors = colorTokensFrom(effectiveActive);
       const existingCopy = Boolean(active.accentFrom);
       const sourceThemeId = active.accentFrom?.themeId ?? active.id;
@@ -467,7 +478,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
           version: active.formatVersion === 2 ? 2 : 1,
         });
         copyId = await service.uniqueThemeId(copyName);
-        if (active.themeCss !== undefined) copyCss = { css: active.themeCss };
+        if (!cssOff && active.themeCss !== undefined) copyCss = { css: active.themeCss };
       }
 
       const stored = await service.saveTheme(copyId, doc, copyCss);
@@ -487,7 +498,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
           ? `[theme] accent ${accent} saved in ${copyId}`
           : `[theme] created ${copyId} from ${sourceThemeId} with accent ${accent}`,
       );
-      return themePayloadFor(stored);
+      return payloadForId(stored.id);
     }),
   );
 
@@ -501,21 +512,26 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       if (!active.accentFrom) {
         throw new ThemeAccentError('NO_ORIGINAL_ACCENT', 'The active theme is not a custom accent copy.');
       }
-      const snippetCss = await activeSnippetCss(active.id);
-      const lock = resolveAccentLock(active.themeCss, snippetCss ?? undefined);
+      const cssOff = isCssSkipped();
+      const snippetCss = cssOff ? null : await activeSnippetCss(active.id);
+      const lock = cssOff ? null : resolveAccentLock(active.themeCss, snippetCss ?? undefined);
       if (lock) {
         throw new ThemeAccentError('ACCENT_LOCKED_BY_CSS', accentLockedMessage(active, 'restored', lock));
       }
-      const effectiveActive = effectiveThemeTokens(active.tokens, active.themeCss, snippetCss ?? undefined);
+      const effectiveActive = effectiveThemeTokens(
+        active.tokens,
+        cssOff ? undefined : active.themeCss,
+        snippetCss ?? undefined,
+      );
       const copyTokens = colorTokensFrom(active.tokens);
       const source = resolveThemeInfo(service, active.accentFrom.themeId);
       let nextTokens: Record<string, string>;
       let nextAccentFrom: ThemeAccentSource = { ...active.accentFrom };
       if (source) {
-        const sourceSnippetCss = await activeSnippetCss(source.id);
+        const sourceSnippetCss = cssOff ? null : await activeSnippetCss(source.id);
         const effectiveSource = effectiveThemeTokens(
           source.tokens,
-          source.themeCss,
+          cssOff ? undefined : source.themeCss,
           sourceSnippetCss ?? undefined,
         );
         nextTokens = { ...copyTokens };
@@ -540,7 +556,7 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
       );
       deps.setWindowTheme(stored.id);
       deps.log(`[theme] restored the original accent in ${active.id}`);
-      return themePayloadFor(stored);
+      return payloadForId(stored.id);
     }),
   );
 }

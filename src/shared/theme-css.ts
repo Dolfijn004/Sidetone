@@ -146,6 +146,7 @@ const COLOR_ARGUMENT_WORDS = new Set([
   'r',
   'g',
   'b',
+  'a',
   'h',
   's',
   'l',
@@ -393,6 +394,11 @@ function validateColorArguments(inner: string, token: string): void {
       const hex = /^#(?:[0-9a-f]{8}|[0-9a-f]{6}|[0-9a-f]{4}|[0-9a-f]{3})(?![0-9a-f])/i.exec(inner.slice(i));
       if (!hex) throw cssError(`The colour value in "${token}" contains an invalid hex colour.`);
       i += hex[0].length;
+      continue;
+    }
+    const number = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?/i.exec(inner.slice(i));
+    if (number) {
+      i += number[0].length;
       continue;
     }
     if (/[a-z-]/i.test(ch)) {

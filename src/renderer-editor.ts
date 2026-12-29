@@ -55,6 +55,8 @@ import {
 } from './editor-wave.js';
 import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, uiThemeAccent, uiThemeColors, undoState, updatePadDuration } from './renderer-core.js';
 import { normalizePadColor } from './shared/pad-color.js';
+import { parseColor } from './shared/theme-color.js';
+import { editorPickerHex } from './shared/theme-editor.js';
 import { fillDuration, measureLoudness, renderAll, renderGrid, renderScenes, resetLibraryInteraction, resetLibraryTransient, resetNewCollection } from './renderer-library.js';
 import { closeLink } from './renderer-link.js';
 import { closeRecord } from './renderer-recording.js';
@@ -1665,21 +1667,42 @@ export async function computePeaks(sound: Sound): Promise<void> {
   if (!sound.duration) sound.duration = buffer.duration;
 }
 
-function waveColors(): { accent: string; text: string; ok: string; surface: string } {
-  const colors = uiThemeColors();
-  let ok = '';
+function computedThemeToken(token: string): string {
   try {
     const style = typeof getComputedStyle === 'function' ? getComputedStyle(document.documentElement) : null;
-    const raw = style?.getPropertyValue?.('--ok')?.trim() ?? '';
-    ok = /^#[0-9a-f]{6}$/i.test(raw) ? raw : '';
+    return style?.getPropertyValue?.(token)?.trim() ?? '';
   } catch {
-    ok = '';
+    return '';
   }
+}
+
+/** Resolve one theme token on its own, so one odd token does not force dark fallbacks. */
+function themeWaveColor(raw: string, fallback: string, under: string): string {
+  if (!raw) return fallback;
+  const opaque = normalizePadColor(raw);
+  if (opaque) return opaque;
+  if (parseColor(raw)) return editorPickerHex(raw, under);
+  try {
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') return fallback;
+    const probe = document.createElement('span');
+    probe.style.cssText = `position:absolute;visibility:hidden;color:${raw}`;
+    document.body?.appendChild(probe);
+    const resolved = typeof getComputedStyle === 'function' ? getComputedStyle(probe).color : '';
+    probe.remove();
+    return resolved && parseColor(resolved) ? editorPickerHex(resolved, under) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export function waveColors(): { accent: string; text: string; ok: string; surface: string } {
+  const colors = uiThemeColors();
+  const surface = colors?.surface ?? themeWaveColor(computedThemeToken('--surface'), '#11141c', '#11141c');
   return {
-    accent: colors?.accent ?? '#6f4bf0',
-    text: colors?.text ?? '#e9edf6',
-    ok: ok || '#3ddc97',
-    surface: colors?.surface ?? '#11141c',
+    accent: colors?.accent ?? themeWaveColor(computedThemeToken('--accent'), '#6f4bf0', surface),
+    text: colors?.text ?? themeWaveColor(computedThemeToken('--text'), '#e9edf6', surface),
+    ok: themeWaveColor(computedThemeToken('--ok'), '#3ddc97', surface),
+    surface,
   };
 }
 

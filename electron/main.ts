@@ -250,6 +250,15 @@ function restartExtensionsAfterFailedUpdate(): void {
   void manager.restart().catch((err) => log(`[extensions] could not restart: ${(err as Error).message}`));
 }
 
+/** Start the theme service again after a failed update so theme writes keep working. */
+function restartThemeServiceAfterFailedUpdate(): void {
+  const current = themeService;
+  if (!current) return;
+  themeShutdownDone = false;
+  themeShutdownPromise = null;
+  void current.start().catch((err) => log(`[theme] could not restart the theme service: ${(err as Error).message}`));
+}
+
 function showWindow(): void {
   const win = getWin();
   if (!win || win.isDestroyed()) {
@@ -1088,6 +1097,7 @@ if (!app.requestSingleInstanceLock()) {
         quitting = false;
         installingUpdate = false;
         restartExtensionsAfterFailedUpdate();
+        restartThemeServiceAfterFailedUpdate();
       },
     });
     updaterStateReader = updater.getState;

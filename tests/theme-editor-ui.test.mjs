@@ -1423,6 +1423,124 @@ test('switching from Edit theme to an extension panel uses the same unsaved chec
   assert.equal(dom.document.activeElement, nav, 'focus lands on the extension panel item');
 });
 
+test('external settings keep the open editor, and a theme reset closes it without restoring', async () => {
+  reset();
+  activeId = 'dark';
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#445566';
+  bg.hex.dispatch('input');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #445566;/);
+
+  // Another setting changes: the editor and its live preview stay in place.
+  const kept = await themeUi.applyExternalSettings({
+    ...core.state.lib.settings,
+    themeId: 'dark',
+    masterVolume: 0.5,
+  });
+  assert.equal(kept, true);
+  assert.equal(dom.get('themeEditorPage').hidden, false, 'the editor stays open');
+  assert.equal(tokenInputs('--bg').hex.value, '#445566', 'the draft stays');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #445566;/, 'the live preview stays');
+  assert.equal(core.state.lib.settings.masterVolume, 0.5);
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closes after Cancel');
+
+  // Main resets a custom theme to Dark: the open editor closes without writing it back.
+  activeId = 'user-sunset';
+  core.state.lib.settings.themeId = 'user-sunset';
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const customBg = tokenInputs('--bg');
+  customBg.hex.value = '#445566';
+  customBg.hex.dispatch('input');
+  assert.match(dom.get('sidetone-theme-tokens').textContent, /--bg: #445566;/);
+  activeId = 'dark';
+  const accepted = await themeUi.applyExternalSettings({
+    ...core.state.lib.settings,
+    themeId: 'dark',
+  });
+  assert.equal(accepted, true);
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closes on an external theme reset');
+  assert.equal(core.state.lib.settings.themeId, 'dark');
+  assert.equal(activeId, 'dark', 'the old theme is not selected again');
+  assert.equal(dom.document.documentElement.dataset.theme, 'dark');
+  assert.doesNotMatch(dom.get('sidetone-theme-tokens').textContent, /--bg: #445566;/);
+});
+
+test('cancelling the CSS prompt on an external reset keeps the open theme editor', async () => {
+  reset();
+  activeId = 'user-sunset';
+  cssSnippet = {
+    file: 'sunset.css',
+    name: 'Sunset CSS',
+    themeId: 'user-sunset',
+    enabled: true,
+    css: ':root { --accent: #ff0000; }',
+  };
+  core.state.lib.settings.themeId = 'user-sunset';
+  await themeUi.initThemeUi();
+  await waitFor(() => dom.get('themeCssText').value.includes('#ff0000'), 'custom CSS loaded');
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#445566';
+  bg.hex.dispatch('input');
+  const area = dom.get('themeCssText');
+  area.value = ':root { --accent: #123456; }';
+  area.dispatch('input');
+  activeId = 'dark';
+  const cancelled = themeUi.applyExternalSettings({
+    ...core.state.lib.settings,
+    themeId: 'dark',
+  });
+  await waitFor(() => dom.get('themeCssUnsavedDialog').open, 'CSS prompt opens before the external reset');
+  dom.get('btnThemeCssUnsavedCancel').click();
+  assert.equal(await cancelled, false, 'Cancel keeps the previous theme');
+  await waitFor(() => core.state.lib.settings.themeId === 'user-sunset', 'selection restored');
+  assert.equal(dom.get('themeEditorPage').hidden, false, 'the editor stays open after Cancel');
+  assert.equal(tokenInputs('--bg').hex.value, '#445566', 'the editor draft stays');
+  dom.get('btnThemeEditorCancel').click();
+  await waitFor(() => dom.get('themeEditorPage').hidden, 'editor closes after cleanup');
+  area.value = cssSnippet.css;
+  area.dispatch('input');
+  await waitFor(() => dom.get('themeCssDirty').hidden, 'CSS draft cleared after cleanup');
+});
+
+test('a tray appearance reset during a theme save stops the old save from applying', async () => {
+  reset();
+  activeId = 'user-sunset';
+  core.state.lib.settings.themeId = 'user-sunset';
+  await themeUi.initThemeUi();
+  core.setView('themes');
+  await openEditor();
+  const bg = tokenInputs('--bg');
+  bg.hex.value = '#445566';
+  bg.hex.dispatch('input');
+  let releaseSave;
+  saveGate = new Promise((resolve) => {
+    releaseSave = resolve;
+  });
+  dom.get('btnThemeEditorSave').click();
+  await waitFor(() => calls.save.length === 1, 'theme save started');
+  activeId = 'dark';
+  const accepted = await themeUi.applyExternalSettings({
+    ...core.state.lib.settings,
+    themeId: 'dark',
+  });
+  assert.equal(accepted, true);
+  assert.equal(dom.get('themeEditorPage').hidden, true, 'the editor closes on the reset');
+  releaseSave();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(core.state.lib.settings.themeId, 'dark');
+  assert.equal(dom.document.documentElement.dataset.theme, 'dark', 'the finished save does not apply over the reset');
+  assert.doesNotMatch(dom.get('sidetone-theme-tokens').textContent, /--bg: #445566;/);
+  assert.equal(dom.get('themeEditorPage').hidden, true);
+});
+
 test('Escape in an open Custom CSS prompt keeps the Edit theme draft open', async () => {
   reset();
   await themeUi.initThemeUi();

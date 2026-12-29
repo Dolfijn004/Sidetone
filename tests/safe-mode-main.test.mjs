@@ -524,6 +524,61 @@ test('--disable-theme-css skips theme.css and snippets but keeps the selected th
   assert.equal(normalHarborCard.swatches['--bg'], '#101820', 'theme.css swatches return on a normal start');
 });
 
+test('--disable-theme-css keeps skipped CSS out of accent lock, previews, edits and resets', async () => {
+  const { library, before } = await setupProfile();
+  const service = createThemeService({ userData, log: () => undefined });
+  await service.start();
+  let mode = { safeMode: false, themeCssDisabled: true };
+  const ipc = attachThemeIpc({ service, library, sessionMode: () => mode });
+
+  const info = await invoke('themes:getAccent');
+  assert.equal(info.accentLocked, false, 'theme.css and snippets do not lock the accent while CSS is off');
+  assert.equal(info.accent, '#d97757');
+  const preview = await invoke('themes:getAccent', ':root { --accent: #00ff00; }');
+  assert.equal(preview.accentLocked, false, 'skipped preview CSS cannot lock or tint the accent');
+  assert.equal(preview.accent, '#d97757');
+  const selected = await invoke('themes:setActive', 'user-harbor');
+  assert.match(selected.css, /--bg: #101418;/);
+  assert.doesNotMatch(
+    selected.css,
+    /HARBOR_THEME_CSS|--accent: #ff0055;/,
+    'selecting a theme card skips theme.css and snippets while CSS is off',
+  );
+
+  const payload = await invoke('themes:setAccent', '#00a86b');
+  assert.match(payload.css, /--accent: #00a86b;/);
+  assert.doesNotMatch(payload.css, /HARBOR_THEME_CSS/, 'an accent payload skips theme.css while CSS is off');
+  const copyId = library.settings.themeId;
+  assert.notEqual(copyId, 'user-harbor');
+  assert.equal(service.getTheme(copyId).themeCss, undefined, 'the accent copy does not take the skipped theme.css');
+  assert.equal(ipc.persistCalls.length, 1);
+
+  const reset = await invoke('themes:resetAccent');
+  assert.match(reset.css, /--accent: #d97757;/);
+  assert.doesNotMatch(reset.css, /HARBOR_THEME_CSS/, 'a reset payload skips theme.css while CSS is off');
+  assert.equal(service.getTheme(copyId).tokens['--accent'], '#d97757');
+  const duplicated = await invoke('themes:duplicate', 'user-harbor');
+  assert.doesNotMatch(
+    duplicated.active.css,
+    /HARBOR_THEME_CSS/,
+    'a duplicate payload skips theme.css while CSS is off',
+  );
+
+  // The skipped CSS is read again on a normal start and still locks the source theme.
+  library.settings.themeId = 'user-harbor';
+  mode = { safeMode: false, themeCssDisabled: false };
+  const locked = await invoke('themes:getAccent');
+  assert.equal(locked.accentLocked, true, 'snippet overrides lock the accent when CSS is on');
+  assert.equal(locked.accent, '#ff0055');
+  assert.equal(locked.accentLockSource, 'snippet');
+  await assert.rejects(
+    invoke('themes:setAccent', '#00a86b'),
+    (err) => /custom CSS snippet/.test(String(err?.message ?? err)),
+  );
+  assert.deepEqual(snapshotProfile(userData).get('themes/harbor-glow.css'), before.get('themes/harbor-glow.css'));
+  await service.stop();
+});
+
 test('library settings and unload flush are no-ops in safe mode', async () => {
   const { before } = await setupProfile();
   loadLibrary({ isThemeAvailable: (id) => id === 'user-harbor', preserveThemeId: true });

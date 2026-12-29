@@ -18,7 +18,7 @@ const {
   COLLECTION_ACCENT_TINT,
   PAD_FALLBACK_THEME,
 } = require('../dist/src/shared/pad-color.js');
-const { contrastRatio, CONTRAST_MIN_RATIO } = require('../dist/src/shared/theme-editor.js');
+const { contrastRatio, editorPickerHex, CONTRAST_MIN_RATIO } = require('../dist/src/shared/theme-editor.js');
 const { themeSwatchesWithCss } = require('../dist/src/shared/theme-swatches.js');
 const { THEMES } = require('../dist/src/shared/themes.js');
 const { normalizeSound, normalizeLibrary } = require('../dist/electron/library-state.js');
@@ -364,6 +364,34 @@ test('switching the theme recomputes pad and tab text colours, and unreadable th
     library.refreshPadColors();
     assert.equal(core.gridEl.querySelector('.pad[data-id="a"]').getAttribute('style'), null, 'an unmeasurable theme falls back to the theme accent');
     assert.equal(core.scenesEl.querySelector('.tab[data-scene="Taunts"]').classList.contains('hasPadColor'), false);
+  } finally {
+    globalThis.getComputedStyle = previous;
+  }
+});
+
+test('waveform colours resolve each theme token on its own, including translucent text', () => {
+  const previous = globalThis.getComputedStyle;
+  const values = {
+    '--surface': '#f4f5f8',
+    '--surface-pad-end': '#e8eaf0',
+    '--muted': '#5a6270',
+    '--accent': '#0077cc',
+    '--text': 'rgba(20, 20, 20, 0.8)',
+    '--ok': '#0f7045',
+  };
+  globalThis.getComputedStyle = () => ({ getPropertyValue: (name) => values[name] ?? '' });
+  try {
+    const colors = editor.waveColors();
+    assert.equal(colors.surface, '#f4f5f8', 'a light surface is not replaced by the dark fallback');
+    assert.equal(colors.accent, '#0077cc');
+    assert.equal(colors.ok, '#0f7045', 'an opaque ok token resolves like the other tokens');
+    assert.notEqual(colors.text, '#e9edf6', 'translucent text resolves against the surface, not a light fallback');
+    assert.equal(colors.text, editorPickerHex('rgba(20, 20, 20, 0.8)', '#f4f5f8'));
+
+    values['--text'] = 'color-mix(in srgb, #202020 90%, #ffffff)';
+    const mixed = editor.waveColors();
+    assert.equal(mixed.surface, '#f4f5f8', 'one color-mix token does not force fallbacks for the rest');
+    assert.equal(mixed.accent, '#0077cc');
   } finally {
     globalThis.getComputedStyle = previous;
   }

@@ -23,6 +23,7 @@ import {
   renderThemeManagement,
 } from './renderer-theme-manage.js';
 import {
+  discardThemeEditor,
   initThemeEditor,
   isThemeEditorOpen,
   openThemeEditor,
@@ -768,6 +769,7 @@ export async function applyExternalSettings(settings: Partial<Settings>): Promis
     return true;
   }
   const themeChanged = next.themeId !== previousThemeId;
+  const editorOpen = isThemeEditorOpen();
   if (themeChanged && (isThemeCssDirty() || isThemeCssBusy())) {
     const cssBusy = isThemeCssBusy();
     const ready = !cssBusy && (await ensureThemeCssReadyForLeave());
@@ -783,6 +785,17 @@ export async function applyExternalSettings(settings: Partial<Settings>): Promis
       await initThemeUi(false);
       return false;
     }
+  }
+  if (editorOpen) {
+    if (!themeChanged) {
+      // Another setting changed: keep the open editor and its live preview.
+      state.lib.settings = next;
+      return true;
+    }
+    // Main changed the saved theme (for example a tray Reset appearance).
+    // Close the editor without restoring the old theme, so a later save or
+    // rollback cannot write the old theme id back over the reset.
+    discardThemeEditor();
   }
   state.lib.settings = next;
   await initThemeUi(false);

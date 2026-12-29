@@ -108,6 +108,28 @@ test('the service starts, lists built-in themes with fixed ids and stops cleanly
   }
 });
 
+test('a stopped theme service starts again and saves themes after a failed update restart', async () => {
+  const root = tempRoot();
+  try {
+    const userData = path.join(root, 'userData');
+    const service = createThemeService({ userData });
+    await service.start();
+    await service.saveTheme('user-keep', themeDoc({ name: 'Keep' }));
+    await service.stop();
+    await assert.rejects(
+      service.saveTheme('user-keep', themeDoc({ name: 'Later' })),
+      (err) => err instanceof ThemeServiceError && err.code === 'SERVICE_STOPPED',
+    );
+    await service.start();
+    const saved = await service.saveTheme('user-keep', themeDoc({ name: 'Later' }));
+    assert.equal(saved.name, 'Later');
+    assert.equal(service.getTheme('user-keep').name, 'Later');
+    await service.stop();
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('import validates, stores canonical JSON and gives each custom theme a user-... id', async () => {
   const root = tempRoot();
   try {

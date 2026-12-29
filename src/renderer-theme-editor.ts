@@ -104,6 +104,7 @@ let opening = false;
 let saving = false;
 let restoring = false;
 let switching = false;
+let editorGeneration = 0;
 let session: EditorSession | null = null;
 
 const unsavedDialog = createUnsavedDialog({
@@ -125,6 +126,16 @@ function apiReady(): boolean {
 
 export function isThemeEditorOpen(): boolean {
   return session !== null || opening || saving || restoring;
+}
+
+/** Close an open editor without restoring the old theme, e.g. after a main-process appearance reset. */
+export function discardThemeEditor(): void {
+  editorGeneration += 1;
+  if (unsavedDialog.isOpen()) unsavedDialog.finish('cancel');
+  closeResetDialog();
+  session = null;
+  closeEditorPage();
+  renderButton(buttonTheme());
 }
 
 function buttonTheme(): ThemeSummary | null {
@@ -805,9 +816,11 @@ async function saveEditor(options: { focusList?: boolean } = {}): Promise<boolea
     setStatus('Theme editing is not available right now.', true);
     return false;
   }
+  const generation = editorGeneration;
   if (host?.beforeSave) {
     const allowed = await host.beforeSave();
     if (!allowed) return false;
+    if (generation !== editorGeneration) return false;
   }
   saving = true;
   setStatus('');
@@ -824,23 +837,26 @@ async function saveEditor(options: { focusList?: boolean } = {}): Promise<boolea
       tokens: { ...current.values },
       changedTokens: [...current.changedTokens],
     });
-    host?.applyPayload(result.active);
-    await host?.refresh();
+    const stillOpen = generation === editorGeneration;
+    if (stillOpen) host?.applyPayload(result.active);
+    if (stillOpen) await host?.refresh();
     session = null;
     saving = false;
     closeResetDialog();
     closeEditorPage();
     renderButton(buttonTheme());
-    if (options.focusList !== false) host?.focusThemeList(result.id);
+    if (stillOpen && options.focusList !== false) host?.focusThemeList(result.id);
     toast(result.created ? `Theme "${result.name}" created.` : `Theme "${result.name}" saved.`);
     return true;
   } catch (err) {
     saving = false;
     const message = `Could not save theme: ${errorText(err)}`;
-    setStatus(message, true);
+    if (generation === editorGeneration) {
+      setStatus(message, true);
+      updateControls(current);
+      $<HTMLButtonElement>('btnThemeEditorSave')?.focus();
+    }
     toast(message, true);
-    updateControls(current);
-    $<HTMLButtonElement>('btnThemeEditorSave')?.focus();
     return false;
   }
 }
@@ -887,10 +903,12 @@ export async function openThemeEditor(themeOverride?: ThemeSummary | null): Prom
   const activeBefore = host?.getActiveTheme() ?? null;
   const previousThemeId = activeBefore?.id ?? theme.id;
   const previousSnapshot = host?.captureActiveTheme() ?? { id: previousThemeId, css: '' };
+  const generation = ++editorGeneration;
   opening = true;
   renderButton(theme);
   try {
     const raw = await window.api.getThemeEditor(theme.id);
+    if (generation !== editorGeneration) return;
     const info = normalizeEditorInfo(raw);
     if (!info) throw new Error('The theme editor returned invalid data.');
     const page = $<HTMLElement>('themeEditorPage');

@@ -1501,20 +1501,17 @@ async function setSnippetEnabled(file: string, nextEnabled: boolean): Promise<vo
     drawControls();
     return;
   }
-  // Switching another snippet on turns the current active snippet off. Ask
-  // about unsaved CSS first, so the draft is saved or discarded on purpose.
-  if (nextEnabled && !target.enabled) {
-    const anotherOn = snippets.some((snippet) => snippet.enabled && snippet.file !== file);
-    if (anotherOn && isDirty()) {
-      const ready = await ensureThemeCssReadyForLeave();
-      if (!ready) {
-        drawControls();
-        return;
-      }
-      if (activeTheme()?.id !== theme.id || busy || loadError) {
-        drawControls();
-        return;
-      }
+  // Turning another snippet on switches the editor to it, so ask about unsaved
+  // CSS first. Turning the selected off snippet back on keeps the draft.
+  if (nextEnabled && !target.enabled && selected?.file !== file && isDirty()) {
+    const ready = await ensureThemeCssReadyForLeave();
+    if (!ready) {
+      drawControls();
+      return;
+    }
+    if (activeTheme()?.id !== theme.id || busy || loadError) {
+      drawControls();
+      return;
     }
   }
   const freshTarget = snippets.find((snippet) => snippet.file === file) ?? target;

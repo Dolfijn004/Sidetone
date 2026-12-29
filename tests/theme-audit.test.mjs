@@ -217,6 +217,20 @@ test('colour functions reject unknown bare words, including rgb(foo)', () => {
     validateThemeCss(':root { --bg: color-mix(in oklch longer hue, var(--accent), #ffffff); }'),
     ':root { --bg: color-mix(in oklch longer hue, var(--accent), #ffffff); }',
   );
+  // Valid colour syntaxes with signed and exponent numbers and relative lab stay allowed.
+  for (const value of [
+    'lab(from var(--accent) l a b)',
+    'oklab(from var(--accent) l a b / 50%)',
+    'oklab(50% -0.05 0.02)',
+    'lab(50% -20 30)',
+    'color(display-p3 1 -0.2 0)',
+    'oklch(70% 0.1 2e2)',
+    'oklch(70% 0.1 1e-2)',
+    'rgb(10, -5, +20)',
+  ]) {
+    const css = `:root { --bg: ${value}; }`;
+    assert.equal(validateThemeCss(css), css, `${value} stays valid`);
+  }
 });
 
 test('profile preview warning counts CSS snippets in the combined limit', () => {
@@ -292,6 +306,131 @@ test('startup recovers an interrupted restore and upgrades, and removes staged c
   assert.equal(fs.existsSync(path.join(userData, upgradeName)), false);
   assert.ok(logs.some((line) => line.includes('restored the themes folder from an interrupted profile restore')));
   assert.ok(logs.some((line) => line.includes('restored loose theme "user-x" from an interrupted upgrade')));
+  await service.stop();
+});
+
+test('interrupted upgrade recovery restores the primary and backup loose files separately', async () => {
+  const root = tempRoot();
+  const userData = path.join(root, 'userData');
+  await fsp.mkdir(userData, { recursive: true });
+  const primaryName = '.theme-upgrade-user-x.primary-123e4567-e89b-12d3-a456-426614174000.tmp';
+  const backupName = '.theme-upgrade-user-x.backup-123e4567-e89b-12d3-a456-426614174001.tmp';
+  await fsp.writeFile(path.join(userData, primaryName), JSON.stringify(themeDoc(1, { name: 'Loose X' })), 'utf8');
+  await fsp.writeFile(path.join(userData, backupName), JSON.stringify(themeDoc(1, { name: 'Older X' })), 'utf8');
+  const service = createThemeService({ userData });
+  await service.start();
+  const themesDir = path.join(userData, 'themes');
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-x.sbtheme')), true);
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-x.sbtheme.bak')), true);
+  assert.equal(service.getTheme('user-x').name, 'Loose X', 'the primary temp wins over the backup');
+  assert.equal(fs.existsSync(path.join(userData, primaryName)), false);
+  assert.equal(fs.existsSync(path.join(userData, backupName)), false);
+  await service.stop();
+});
+
+test('a partial interrupted upgrade restores the primary temp even when an older backup exists', async () => {
+  const root = tempRoot();
+  const userData = path.join(root, 'userData');
+  const themesDir = path.join(userData, 'themes');
+  await fsp.mkdir(themesDir, { recursive: true });
+  await fsp.writeFile(
+    path.join(themesDir, 'user-x.sbtheme.bak'),
+    JSON.stringify(themeDoc(1, { name: 'Older X' })),
+    'utf8',
+  );
+  const primaryName = '.theme-upgrade-user-x.primary-123e4567-e89b-12d3-a456-426614174000.tmp';
+  await fsp.writeFile(path.join(userData, primaryName), JSON.stringify(themeDoc(1, { name: 'Loose X' })), 'utf8');
+  const service = createThemeService({ userData });
+  await service.start();
+  assert.equal(service.getTheme('user-x').name, 'Loose X', 'the newer primary temp replaces the older backup');
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-x.sbtheme')), true);
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-x.sbtheme.bak')), true, 'the old backup stays in place');
+  assert.equal(fs.existsSync(path.join(userData, primaryName)), false);
+  await service.stop();
+});
+
+test('an upgrade temp never shadows a completed folder theme or a loose theme', async () => {
+  const root = tempRoot();
+  const userData = path.join(root, 'userData');
+  const themesDir = path.join(userData, 'themes');
+  await fsp.mkdir(path.join(themesDir, 'user-x'), { recursive: true });
+  await fsp.writeFile(
+    path.join(themesDir, 'user-x', 'theme.json'),
+    format.serializeThemeDocument(themeDoc(2, { name: 'Folder X' })),
+    'utf8',
+  );
+  const tempName = '.theme-upgrade-user-x.primary-123e4567-e89b-12d3-a456-426614174000.tmp';
+  await fsp.writeFile(path.join(userData, tempName), JSON.stringify(themeDoc(1, { name: 'Old Loose' })), 'utf8');
+  await fsp.writeFile(path.join(themesDir, 'user-y.sbtheme'), JSON.stringify(themeDoc(1, { name: 'Loose Y' })), 'utf8');
+  const looseTempName = '.theme-upgrade-user-y.backup-123e4567-e89b-12d3-a456-426614174001.tmp';
+  await fsp.writeFile(path.join(userData, looseTempName), JSON.stringify(themeDoc(1, { name: 'Older Y' })), 'utf8');
+  const service = createThemeService({ userData });
+  await service.start();
+  assert.equal(service.getTheme('user-x').name, 'Folder X', 'the folder theme is not shadowed by an old temp');
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-x.sbtheme')), false);
+  assert.equal(service.getTheme('user-y').name, 'Loose Y', 'an existing loose theme is not overwritten');
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-y.sbtheme.bak')), false);
+  assert.equal(fs.existsSync(path.join(userData, tempName)), false);
+  assert.equal(fs.existsSync(path.join(userData, looseTempName)), false);
+  await service.stop();
+});
+
+test('startup picks the newest backup folder by age and cleans crash leftovers', async () => {
+  const root = tempRoot();
+  const userData = path.join(root, 'userData');
+  const oldBackup = path.join(userData, '.themes-before-zzz.tmp');
+  const newBackup = path.join(userData, '.themes-before-aaa.tmp');
+  await fsp.mkdir(oldBackup, { recursive: true });
+  await fsp.writeFile(path.join(oldBackup, 'user-old.sbtheme'), JSON.stringify(themeDoc(1, { name: 'Old' })), 'utf8');
+  await fsp.mkdir(newBackup, { recursive: true });
+  await fsp.writeFile(path.join(newBackup, 'user-new.sbtheme'), JSON.stringify(themeDoc(1, { name: 'New' })), 'utf8');
+  await fsp.mkdir(path.join(newBackup, 'user-new'), { recursive: true });
+  await fsp.writeFile(
+    path.join(newBackup, 'user-new', 'theme.json'),
+    format.serializeThemeDocument(themeDoc(2, { name: 'New folder' })),
+    'utf8',
+  );
+  const rootTemp = path.join(newBackup, 'user-new.sbtheme.1234.123e4567-e89b-12d3-a456-426614174000.tmp');
+  const folderTemp = path.join(
+    newBackup,
+    'user-new',
+    'theme.json.99.123e4567-e89b-12d3-a456-426614174001.tmp',
+  );
+  await fsp.writeFile(rootTemp, 'stale', 'utf8');
+  await fsp.writeFile(folderTemp, 'stale', 'utf8');
+  const failed = path.join(userData, '.themes-failed-broken.tmp');
+  await fsp.mkdir(failed, { recursive: true });
+  await fsp.writeFile(path.join(failed, 'junk'), 'x', 'utf8');
+  const oldTime = new Date(Date.now() - 60000);
+  await fsp.utimes(oldBackup, oldTime, oldTime);
+  const service = createThemeService({ userData });
+  await service.start();
+  assert.equal(fs.existsSync(path.join(userData, 'themes', 'user-new.sbtheme')), true, 'the newest backup is restored');
+  assert.equal(fs.existsSync(path.join(userData, 'themes', 'user-old.sbtheme')), false, 'the older backup is dropped');
+  assert.equal(fs.existsSync(oldBackup), false);
+  assert.equal(fs.existsSync(newBackup), false, 'the restored backup folder is moved, not copied');
+  assert.equal(fs.existsSync(failed), false, 'a failed restore folder is removed');
+  assert.equal(fs.existsSync(rootTemp), false, 'stale write temp files in the themes folder are removed');
+  assert.equal(fs.existsSync(folderTemp), false);
+  assert.equal(service.getTheme('user-new').name, 'New');
+  await service.stop();
+});
+
+test('startup removes leftover backup folders when the themes folder already exists', async () => {
+  const root = tempRoot();
+  const userData = path.join(root, 'userData');
+  const themesDir = path.join(userData, 'themes');
+  await fsp.mkdir(themesDir, { recursive: true });
+  await fsp.writeFile(path.join(themesDir, 'user-keep.sbtheme'), JSON.stringify(themeDoc(1, { name: 'Keep' })), 'utf8');
+  const leftover = path.join(userData, '.themes-before-left.tmp');
+  await fsp.mkdir(leftover, { recursive: true });
+  await fsp.writeFile(path.join(leftover, 'user-old.sbtheme'), JSON.stringify(themeDoc(1, { name: 'Old' })), 'utf8');
+  const service = createThemeService({ userData });
+  await service.start();
+  assert.equal(fs.existsSync(themesDir), true);
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-keep.sbtheme')), true);
+  assert.equal(fs.existsSync(path.join(themesDir, 'user-old.sbtheme')), false);
+  assert.equal(fs.existsSync(leftover), false, 'the old backup is removed once the themes folder is in place');
   await service.stop();
 });
 

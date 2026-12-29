@@ -863,13 +863,17 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     const staleStates = await snapshotRawFiles(staleFiles);
     const moved: { original: string; temp: string }[] = [];
     try {
+      // Clear stale folder files first. While the loose files sit in their temp
+      // names no folder theme exists, so startup recovery can tell a finished
+      // upgrade (new folder theme) from an interrupted one (no folder theme).
+      for (const file of staleFiles) await fsp.rm(file, { force: true }).catch(() => undefined);
       for (const [original, state] of states) {
         if (state.kind !== 'file') continue;
-        const temp = path.join(userData, `.theme-upgrade-${id}-${randomUUID()}.tmp`);
+        const kind = original === backupFile(id) ? 'backup' : 'primary';
+        const temp = path.join(userData, `.theme-upgrade-${id}.${kind}-${randomUUID()}.tmp`);
         await fsp.rename(original, temp);
         moved.push({ original, temp });
       }
-      for (const file of staleFiles) await fsp.rm(file, { force: true }).catch(() => undefined);
       const stored = await saveFolderRecord(id, doc, css, undefined, true);
       for (const entry of moved) await fsp.rm(entry.temp, { force: true }).catch(() => undefined);
       return stored;
@@ -1055,6 +1059,30 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     return toUserTheme(record);
   }
 
+  const WRITE_TEMP_RE =
+    /\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/i;
+
+  /** Remove staging files left inside the themes folder by a crash during a write. */
+  async function removeStaleWriteFiles(root: string): Promise<void> {
+    let entries;
+    try {
+      entries = await fsp.readdir(root, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const full = path.join(root, entry.name);
+      if (entry.isDirectory()) {
+        await removeStaleWriteFiles(full);
+        continue;
+      }
+      if (!entry.isFile() || !WRITE_TEMP_RE.test(entry.name)) continue;
+      await fsp.rm(full, { force: true }).catch((err) => {
+        log(`[theme] could not clean temporary file ${entry.name}: ${errorMessage(err)}`);
+      });
+    }
+  }
+
   async function cleanupInterruptedWork(): Promise<void> {
     let entries: string[];
     try {
@@ -1066,8 +1094,21 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     // restore into place leaves no themes folder. Put the previous folder back
     // before touching anything else; it is the user's last complete theme set.
     if (!(await exists(dir))) {
-      const before = entries.filter((name) => name.startsWith('.themes-before-')).sort();
-      const newest = before[before.length - 1];
+      const before = entries.filter((name) => name.startsWith('.themes-before-'));
+      let newest = '';
+      let newestTime = Number.NEGATIVE_INFINITY;
+      for (const name of before) {
+        try {
+          const stat = await fsp.stat(path.join(userData, name));
+          if (stat.mtimeMs > newestTime) {
+            newestTime = stat.mtimeMs;
+            newest = name;
+          }
+        } catch {
+          // An unreadable candidate is skipped; another one may still restore.
+        }
+      }
+      if (!newest && before.length) newest = before.sort()[before.length - 1];
       if (newest) {
         try {
           await fsp.rename(path.join(userData, newest), dir);
@@ -1078,37 +1119,72 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         }
       }
     }
+    const upgradeTemps = new Map<string, { kind: 'primary' | 'backup' | 'unknown'; name: string }[]>();
+    const keepUpgradeTemp = (id: string, kind: 'primary' | 'backup' | 'unknown', name: string): void => {
+      const list = upgradeTemps.get(id) ?? [];
+      list.push({ kind, name });
+      upgradeTemps.set(id, list);
+    };
     for (const name of entries) {
       const source = path.join(userData, name);
-      if (name.startsWith('.themes-restore-')) {
+      if (name.startsWith('.themes-restore-') || name.startsWith('.themes-failed-')) {
         await fsp.rm(source, { recursive: true, force: true }).catch((err) => {
-          log(`[theme] could not clean interrupted restore ${name}: ${errorMessage(err)}`);
+          log(`[theme] could not clean interrupted theme folder ${name}: ${errorMessage(err)}`);
         });
         continue;
       }
-      const upgrade =
+      if (name.startsWith('.themes-before-')) {
+        // The themes folder is in place, so this backup is no longer needed.
+        if (await exists(dir)) {
+          await fsp.rm(source, { recursive: true, force: true }).catch((err) => {
+            log(`[theme] could not clean old theme backup ${name}: ${errorMessage(err)}`);
+          });
+        }
+        continue;
+      }
+      const typed =
+        /^\.theme-upgrade-(.+?)\.(primary|backup)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.exec(
+          name,
+        );
+      if (typed) {
+        keepUpgradeTemp(typed[1], typed[2] as 'primary' | 'backup', name);
+        continue;
+      }
+      const legacy =
         /^\.theme-upgrade-(.+)-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.tmp$/.exec(
           name,
         );
-      if (!upgrade) continue;
-      const id = upgrade[1];
+      if (legacy) keepUpgradeTemp(legacy[1], 'unknown', name);
+    }
+    for (const [id, temps] of upgradeTemps) {
       const target = path.join(dir, `${id}.${THEME_EXTENSION}`);
       const backup = `${target}.bak`;
-      const looseExists = (await exists(target)) || (await exists(backup));
-      if (!looseExists && isUserThemeId(id)) {
-        try {
-          await fsp.mkdir(dir, { recursive: true });
-          await fsp.rename(source, target);
-          log(`[theme] restored loose theme "${id}" from an interrupted upgrade`);
-        } catch (err) {
-          log(`[theme] could not restore loose theme "${id}" from ${name}: ${errorMessage(err)}`);
+      const primaryExists = await exists(target);
+      const folderExists = (await exists(folderJson(id))) || (await exists(folderJsonBackup(id)));
+      for (const temp of temps) {
+        const source = path.join(userData, temp.name);
+        const destination = temp.kind === 'backup' ? backup : target;
+        if (
+          !folderExists &&
+          !primaryExists &&
+          isUserThemeId(id) &&
+          !(await exists(destination))
+        ) {
+          try {
+            await fsp.mkdir(dir, { recursive: true });
+            await fsp.rename(source, destination);
+            log(`[theme] restored loose theme "${id}" from an interrupted upgrade`);
+          } catch (err) {
+            log(`[theme] could not restore loose theme "${id}" from ${temp.name}: ${errorMessage(err)}`);
+          }
+          continue;
         }
-      } else {
         await fsp.rm(source, { force: true }).catch((err) => {
-          log(`[theme] could not clean interrupted upgrade ${name}: ${errorMessage(err)}`);
+          log(`[theme] could not clean interrupted upgrade ${temp.name}: ${errorMessage(err)}`);
         });
       }
     }
+    await removeStaleWriteFiles(dir);
   }
 
   async function start(): Promise<void> {
