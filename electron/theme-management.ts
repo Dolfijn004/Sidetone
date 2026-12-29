@@ -27,7 +27,9 @@ import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   isSnippetFileName,
+  isThemeElementId,
   keepOneEnabledPerTheme,
+  normalizeSnippetCssInput,
   normalizeThemeCssText,
   serializeThemeCssFile,
   validateSnippetName,
@@ -198,16 +200,19 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
       skipped.push({ id: file, name, reason: 'snippet CSS is not text' });
       continue;
     }
+    if (record.element !== undefined && !isThemeElementId(record.element)) {
+      skipped.push({ id: file, name, reason: 'snippet targets an unknown UI element' });
+      continue;
+    }
     let css: string;
     try {
-      validateThemeCss(record.css);
-      css = normalizeThemeCssText(record.css);
+      css = normalizeSnippetCssInput(record.css, record.element);
     } catch (err) {
       skipped.push({ id: file, name, reason: err instanceof Error ? err.message : String(err) });
       continue;
     }
     if (Buffer.byteLength(css, 'utf8') > MAX_THEME_CSS_BYTES) {
-      skipped.push({ id: file, name, reason: 'snippet CSS is too large' });
+      skipped.push({ id: file, name, reason: 'snippet CSS is too large for the new format' });
       continue;
     }
     const count = perTheme.get(themeId) ?? 0;
@@ -218,7 +223,13 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
     seenFiles.add(fileKey);
     seenNames.add(nameKey);
     perTheme.set(themeId, count + 1);
-    snippets.push({ file, name, themeId, enabled: record.enabled !== false, css });
+    snippets.push({
+      file,
+      name,
+      themeId,
+      enabled: record.enabled !== false,
+      css,
+    });
   }
   // Older profiles or edits can mark several snippets of one theme as on.
   // Keep the first enabled snippet per theme and turn the others off.

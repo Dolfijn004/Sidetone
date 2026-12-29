@@ -115,6 +115,7 @@ test('snippet names, file names and the metadata header keep the display name', 
     themeId: 'dark',
     enabled: true,
     css: ':root { --accent: #ff0000; }',
+    legacy: false,
   });
   assert.equal(parseThemeCssFile(':root { --accent: #ff0000; }'), null);
   assert.equal(normalizeThemeCssText(':root {\r\n  --accent: #ff0000;\r\n}\r'), ':root {\n  --accent: #ff0000;\n}\n');

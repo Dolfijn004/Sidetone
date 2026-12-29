@@ -11,6 +11,9 @@ import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   URL_LIKE_TEXT_RE,
+  THEME_ELEMENTS,
+  isThemeElementId,
+  normalizeSnippetCssInput,
   normalizeThemeCssText,
   validateSnippetName,
   validateThemeCss,
@@ -100,7 +103,7 @@ export type ThemeDocument = ThemeDocumentV1 | ThemeDocumentV2;
 /** One loose CSS snippet as carried inside a complete `.sbtheme` file. */
 export type ThemePortableSnippet = {
   name: string;
-  /** Validated colour-only CSS, with line endings normalised to LF. */
+  /** Validated CSS box with :root and/or allowed element rules, with LF line endings. */
   css: string;
   /** The `Use my CSS` on/off state of this snippet. */
   enabled: boolean;
@@ -277,10 +280,10 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
       throw new ThemeFormatError('INVALID_SNIPPET', 'Every CSS snippet must be an object with a name and CSS.');
     }
     for (const key of Object.keys(entry)) {
-      if (key !== 'name' && key !== 'css' && key !== 'enabled') {
+      if (key !== 'name' && key !== 'css' && key !== 'enabled' && key !== 'element') {
         throw new ThemeFormatError(
           'UNKNOWN_FIELD',
-          `Unknown CSS snippet field "${key}". Allowed fields are name, css and enabled.`,
+          `Unknown CSS snippet field "${key}". Allowed fields are name, element, css and enabled.`,
         );
       }
     }
@@ -301,11 +304,22 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
       );
     }
     seen.add(key);
+    let legacyElement: string | undefined;
+    if (entry.element !== undefined) {
+      if (!isThemeElementId(entry.element)) {
+        throw new ThemeFormatError(
+          'INVALID_SNIPPET',
+          `CSS snippet "${name}" targets an unknown element. Allowed elements are: ${THEME_ELEMENTS.map((item) => item.id).join(', ')}.`,
+        );
+      }
+      legacyElement = entry.element;
+    }
     if (typeof entry.css !== 'string') {
       throw new ThemeFormatError('INVALID_SNIPPET', `CSS snippet "${name}" must have CSS text.`);
     }
+    let css: string;
     try {
-      validateThemeCss(entry.css);
+      css = normalizeSnippetCssInput(entry.css, legacyElement);
     } catch (err) {
       throw new ThemeFormatError(
         'INVALID_SNIPPET',
@@ -320,7 +334,7 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
     }
     snippets.push({
       name,
-      css: normalizeThemeCssText(entry.css),
+      css,
       enabled: entry.enabled !== false,
     });
   }

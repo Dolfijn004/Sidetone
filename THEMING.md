@@ -65,6 +65,16 @@ content and `Use my CSS` (enabled) state. Import asks `Replace existing theme`
 or `Add as a copy` only when a custom theme has the same name or source id,
 imports a new name directly, keeps the whole theme and snippet update atomic,
 and still reads older version 1 or version 2 files without snippets.
+Step 20 adds per-element CSS rules in the same CSS box as the colour tokens:
+a snippet can hold `:root { ... }` colour rules next to `.<element> { ... }`
+rules for one of the 12 fixed UI elements (`THEME_ELEMENTS` in
+`src/shared/theme-css.ts`). Element rules may use only the fixed safe
+properties in `THEME_ELEMENT_PROPERTIES`; any other selector, combinator,
+at-rule or unsafe property is rejected. Old snippets and `.sbtheme` files that
+use the optional `element` field still load: their declarations-only CSS is
+converted to the matching `.<element>` rule on read, and saved back in the new
+syntax without the field. Only one snippet per theme is active. Version 2 is
+still the current theme format; the app version stays 1.4.0.
 Step 19 adds theme polish: search matches theme names only; per-colour Reset and
 Reset all restore a built-in's own values or a custom theme's built-in base
 values; export starts in Downloads; only one custom CSS snippet can be active
@@ -476,9 +486,9 @@ The preload API exposes them in `electron/preload.ts`:
 | `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, `values` and dark/light `baseValues` for all 71 colour tokens (hex with alpha for translucent colours), raw stored `overrides` and optional `themeCss`. Blocked in safe mode. |
 | `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. Blocked in safe mode. |
 | `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names, on/off state (`enabled`) and the active file. Returns an empty list while CSS is skipped (`--disable-theme-css` or safe mode). |
-| `themes:cssLoad` | `loadThemeCss(themeId, file)` | Reads, validates and returns one snippet (`{ file, name, themeId, enabled, css }`), also when it is off. Invalid CSS is rejected with an English message. |
-| `themes:cssSave` | `saveThemeCss(request)` | Validates and atomically writes an existing snippet (keeping its stored name and on/off state) or a new `<name>.css` snippet (on by default, or created with `enabled: false`); returns `{ file, name, themeId, enabled, css }`. |
-| `themes:cssRename` | `renameThemeCss(request)` | Changes a snippet's display name, writes the new `<slug>.css` file, removes the old one and keeps the on/off state. |
+| `themes:cssLoad` | `loadThemeCss(themeId, file)` | Reads, validates and returns one snippet (`{ file, name, themeId, enabled, css }`), also when it is off. Invalid CSS is rejected with an English message. Old `element` headers are returned as the matching `.<element>` rule. |
+| `themes:cssSave` | `saveThemeCss(request)` | Validates and atomically writes one CSS box (mixed `:root` and `.<element>` rules) for an existing snippet (keeping its stored name and on/off state) or a new `<name>.css` snippet (on by default, or created with `enabled: false`); a legacy `element` request field still wraps declarations in that selector; returns `{ file, name, themeId, enabled, css }`. |
+| `themes:cssRename` | `renameThemeCss(request)` | Changes a snippet's display name, writes the new `<slug>.css` file, removes the old one and keeps the on/off state and CSS. |
 | `themes:cssSetEnabled` | `setThemeCssEnabled(request)` | Turns one snippet on or off in its metadata header without changing its CSS text; returns `{ file, name, themeId, enabled, css }`. |
 | `themes:cssDelete` | `deleteThemeCss(request)` | Removes one snippet file and returns `{ deletedFile, activeFile }`. |
 | `theme:initial` | `initialTheme` (sync at preload) | The same `{ id, css }` payload for the blocking boot script. |
@@ -640,8 +650,10 @@ and Home/End move between them.
   `themeCssSnippetList` rows with a `.themeCssToggleInput` on/off toggle and a
   `.themeCssSnippetPick` button each, `+ New snippet` (`btnThemeCssNew`), the
   Rename/Delete tools, the Good to know text and `Colour tokens (71)`
-  (`btnThemeCssTokens`) which opens `themeTokensDialog` (`themeTokensList`,
-  `btnThemeTokensClose`) with all 71 `COLOR_TOKENS`. The right editor card
+  (`btnThemeCssTokens`) which opens `themeTokensDialog` (`themeTokensHint`,
+  `themeTokensList`, `btnThemeTokensClose`) with all 71 `COLOR_TOKENS` and a
+  hint that explains `:root` rules and `var(--token)` in element colour
+  properties. The right editor card
   (`themePanelCss`) holds `Use my CSS`, the snippet name, `Save snippet`,
   `Save and apply`, `Undo changes`, `Insert example`, the code area, status
   line and the Ctrl+S / Tab hints. The hidden legacy select
@@ -924,17 +936,27 @@ The shared helpers live in `src/shared/theme-editor.ts`, the save rules in
 `tests/theme-editor-management.test.mjs`, `tests/theme-editor-ui.test.mjs`,
 `tests/theme-panel-ui.test.mjs` and `tests/theme-ipc.test.mjs` cover the editor.
 
-## Custom CSS (Step 11)
+## Custom CSS (Steps 11 and 20)
 
 The **Custom CSS** tab has a snippet list card on the left and the editor card
 on the right. The left card shows `Snippets for <Name>` (`themeCssFor`), one
 row per saved snippet with an on/off toggle and a pick button, `+ New snippet`
-(`btnThemeCssNew`), `Rename` and `Delete`, the Good to know text and `Colour
-tokens (71)` (`btnThemeCssTokens`) which opens `themeTokensDialog` with all 71
-allowed tokens. The right card (`themePanelCss`) has a `Use my CSS` checkbox, a
-snippet name field (prefilled with `<name> copy` when a snippet is selected),
+(`btnThemeCssNew`), `Rename` and `Delete`, the Good to know text and two
+buttons: `Colour tokens (71)` (`btnThemeCssTokens`), which opens
+`themeTokensDialog` with all 71 allowed tokens and a hint (`themeTokensHint`)
+that explains `:root` rules and `var(--token)` in element colour properties,
+and `UI elements` (`btnThemeCssElements`), which opens `themeElementsDialog`
+with the 12 allowed class selectors (`.sidebar`, `.nav-buttons`, `.buttons`,
+`.cards`, `.page-headers`, `.pads`, `.pad-names`, `.pad-details`,
+`.collection-tabs`, `.inputs`, `.search-bars`, `.dialogs`), their real app
+targets, the safe properties and the colour-token properties. The right card
+(`themePanelCss`) has a `Use my CSS` checkbox, a snippet name field
+(prefilled with `<name> copy` when a snippet is selected),
 `Save snippet`, `Save and apply` (also Ctrl+S anywhere in the card or editor),
-`Undo changes`, `Insert example`, the large textarea with its own scrollbar,
+`Undo changes`, `Insert example` (inserts the full Warm Studio sample from
+`THEME_CSS_EXAMPLE` in `src/shared/theme-css-example.ts`: a `:root` palette
+plus all 12 allowed element selectors, with safe properties and
+`var(--token)` colours), the large textarea with its own scrollbar,
 a hint, an `Unsaved changes.` marker and a status line that always starts with
 the on/off state (`Your CSS is on.` or `Your CSS is switched off.`) before any
 save or error message. The hidden legacy select (`themeCssSnippet`) stays for
@@ -950,19 +972,42 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   first line is a metadata comment
   `/* sidetone-snippet {"name":"Neon","theme":"dark"} */`; the display name
   and theme link stay in that header, so editing the CSS or renaming the file
-  in Explorer keeps the snippet name. Off snippets add `"enabled":false` to
-the same header; files without the field are on, and a non-boolean `enabled`
-is rejected as invalid metadata. A file renamed outside Sidetone is also
-found again on the next Save while the app stays open. Snippet names are
+  in Explorer keeps the snippet name. New snippets do not write an `element`
+  header field: the selector is part of the CSS box, for example
+  `.buttons { ... }` next to `:root { ... }`. Files from the first per-element
+  version with `"element":"<id>"` still load: their declarations-only CSS is
+  wrapped in `.<id> { ... }` on read, saved back without the field, and an
+  unknown element id is rejected as invalid metadata. Off snippets add
+  `"enabled":false` to the same header; files without the field are on, and a
+  non-boolean `enabled` is rejected as invalid metadata. A file
+  renamed outside Sidetone is also found again on the next Save while the app
+  stays open. Snippet names are
   plain single-line text of at most 60 characters; file names use a safe
   lowercase slug (Windows reserved device names get a `-css` suffix), and only
   bare `.css` names inside the themes folder are accepted. At most 20 snippets
   per theme, and at most 64 KB of CSS per snippet, are allowed. Writes go to a
   temporary file, flush with `sync()` and rename over the target. A failed
-  validation or write leaves the existing file untouched.
-- **Colour-only CSS:** the validator accepts only `:root { --token: value; }`
-  blocks and `/* ... */` comments. Tokens must be one of the 71 Sidetone colour
-  tokens. Values must be a hex colour, a CSS colour function (`rgb()`, `rgba()`, `hsl()`,
+  validation or write leaves the existing file untouched. The 64 KB limit is
+  per snippet CSS file (the store allows 1 KB extra for the metadata header).
+  All 12 selectors with all 26 safe properties in one box use 15,103 bytes at
+  typical 31-character values and peak at 55,351 bytes at the validator's
+  160-character value maximum, so 64 KB (65,536 bytes) still fits the worst
+  valid case; an over-limit snippet gets a clear error and is never truncated
+  or dropped. The snippet validator accepts 21 bytes extra so a maximum-size
+  old declarations-only element snippet still fits after its selector wrapper
+  is added. A converted old snippet over 64 KB still loads and applies, but its
+  CSS must be 64 KB or less before it can be saved in the new format.
+- **Colour and element CSS:** a snippet (`validateSnippetCss`) is one CSS box
+  with `/* ... */` comments, `:root { --token: value; }` colour blocks and
+  element rules written as `.<element> { ... }`, for example
+  `.buttons { background-color: #151a20; border-radius: 12px; }`. Only the 12
+  class selectors in `THEME_ELEMENTS` are allowed (table below). Any other
+  selector, comma list, combinator, nested rule or extra brace is rejected with
+  an English error that lists the allowed selectors, so nothing can escape the
+  app root. `theme.css` and the `validateThemeCss` helper stay colour-only.
+  Tokens must
+  be one of the 71 Sidetone colour tokens. Values must be a hex colour, a CSS
+  colour function (`rgb()`, `rgba()`, `hsl()`,
   `hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`,
   `color-mix()`, `light-dark()`), a named colour, or `var()` that references
   another colour token with an optional colour fallback. Colour functions accept
@@ -971,8 +1016,61 @@ found again on the next Save while the app stays open. Snippet names are
   `rgb(foo)` are rejected. Other selectors, at-rules (`@import`),
   `url()`, `content`, `expression()`, `!important`, quotes, backslashes, extra
   properties, `//` comments and blocks are rejected with an English
-  explanation, both when saving and when loading from disk. Line endings are
-  normalized to LF so a CRLF file does not appear dirty after loading.
+  explanation, both when saving and when loading from disk. Element rules in
+  the same box require a selector from the fixed list and a body of
+  declarations only: every declaration needs a semicolon and a property from
+  the fixed safe list `THEME_ELEMENT_PROPERTIES` (`background`,
+  `background-color`, borders, `border-radius`, `box-shadow`, `color`, font
+  size/style/weight, spacing, `opacity`, outlines, text properties and more).
+  Layout properties such as `display`, `position` and `grid`, plus `content`,
+  `url()`, `expression()`, `!important`, quotes, at-rules, unknown functions
+  and unknown `var()` tokens are rejected with an English reason. `var()` may
+  reference any of the 71 colour tokens, and `calc()`, `min()`, `max()`,
+  `clamp()`, colour functions and gradients are allowed. Colour tokens hold
+  colours, so they take effect only in the colour part of colour properties
+  listed in `THEME_ELEMENT_COLOR_PROPERTIES`: `background`,
+  `background-color`, `border`, `border-color`, `box-shadow`, `color`,
+  `outline`, `outline-color`, `text-decoration` and `text-shadow`. Other safe
+  properties need normal values. Font tokens such as `--font-ui` and new token
+  names are rejected. The token dialog shows `--token` names and explains
+  `:root` rules and `var(--token)` usage in element colour properties; the UI
+  elements dialog shows each allowed class selector with its real target, the
+  safe properties and the colour-token properties. At render time
+  `snippetCssForLayer` maps each allowed class selector to its real app
+  selector, for example `.buttons { ... }` becomes `.btn { ... }` and
+  `.nav-buttons { ... }` becomes `.sideNav .navItem { ... }`. Line endings are
+  normalized to LF so a CRLF file does not appear dirty after loading. Old
+  `element` snippets load by wrapping their declarations in the matching
+  `.<id> { ... }` rule; the old `validateElementCss` exports-declarations path
+  is gone. The fixed element list (`THEME_ELEMENTS` in
+  `src/shared/theme-css.ts`):
+
+  | Allowed selector | Element id | Label | Real app selector |
+  | --- | --- | --- | --- |
+  | `.sidebar` | `sidebar` | Sidebar | `.sidebar` |
+  | `.nav-buttons` | `nav-buttons` | Sidebar buttons | `.sideNav .navItem` |
+  | `.buttons` | `buttons` | Buttons | `.btn` |
+  | `.cards` | `cards` | Cards | `.card` |
+  | `.page-headers` | `page-headers` | Page headers | `.pageHead` |
+  | `.pads` | `pads` | Sound pads | `.pad` |
+  | `.pad-names` | `pad-names` | Pad names | `.pad .name` |
+  | `.pad-details` | `pad-details` | Pad details | `.pad .meta` |
+  | `.collection-tabs` | `collection-tabs` | Collection tabs | `.tab` |
+  | `.inputs` | `inputs` | Text fields and dropdowns | `.edInput, .edSelect` |
+  | `.search-bars` | `search-bars` | Search bars | `.searchWrap` |
+  | `.dialogs` | `dialogs` | Dialogs and drawers | `dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog` |
+
+  Each of these 12 selectors accepts the same safe property list and
+  colour-token guidance above. `theme.css` stays colour-only: it accepts no
+  element selectors or element rules. Per-element CSS lives only in snippets.
+
+  The fixed safe property list (`THEME_ELEMENT_PROPERTIES`): `background`,
+  `background-color`, `border`, `border-color`, `border-radius`,
+  `border-style`, `border-width`, `box-shadow`, `color`, `font-size`,
+  `font-style`, `font-weight`, `letter-spacing`, `line-height`, `margin`,
+  `opacity`, `outline`, `outline-color`, `outline-offset`, `outline-style`,
+  `outline-width`, `padding`, `text-align`, `text-decoration`, `text-shadow`
+  and `text-transform`.
 - **On/off toggle and one active snippet:** the `Use my CSS` checkbox controls
   the active snippet's `enabled` state, and each snippet row in the list has
   its own on/off toggle through the same `themes:cssSetEnabled`; there is no
@@ -992,10 +1090,14 @@ found again on the next Save while the app stays open. Snippet names are
   off. "<Name>" is on.`. The checkbox is disabled in safe mode, when CSS is
   disabled for the session, when the snippet failed to load or another action
   is in flight.
-- **Applying CSS:** the renderer validates the CSS again and writes an enabled
-  snippet into a separate `<style id="sidetone-theme-custom-css">` layer after
-  the token layer (`sidetone-theme-tokens`), so it applies on top of the active
-  theme without a restart. The token layer contains the theme's generated
+- **Applying CSS:** the renderer validates the CSS box again with
+  `validateSnippetCss` and maps the allowed class selectors through
+  `snippetCssForLayer`: `.buttons { ... }` becomes `.btn { ... }`,
+  `.nav-buttons { ... }` becomes `.sideNav .navItem { ... }`, and the other
+  selectors map through the table above. It writes an enabled snippet into a
+  separate `<style id="sidetone-theme-custom-css">` layer after the token layer
+  (`sidetone-theme-tokens`), so it applies on top of the active theme without a
+  restart. The token layer contains the theme's generated
   colours followed by that theme's own `theme.css` when it is a version 2
   folder theme; a loose custom snippet layer therefore applies after both. A
   snippet that is off contributes no layer, so the theme's own tokens and
@@ -1023,7 +1125,13 @@ found again on the next Save while the app stays open. Snippet names are
   Preview pauses are cancelled when saving, undoing, loading a snippet,
   switching themes or leaving the panel; cancelling a Rename or Delete dialog
   leaves a pending preview in place. `Undo changes` restores the saved text and
-  layer, and `Insert example` inserts a valid example block at the cursor.
+  layer, and `Insert example` inserts the full sample from `THEME_CSS_EXAMPLE`
+  at the cursor. The sample starts with a `/* Sample snippet: ... */` comment,
+  styles every allowed selector with safe properties, avoids unsafe layout
+  properties such as `display`, `position` and `grid`, and uses a warm dark
+  palette whose main and muted text pairs stay above 4.5:1 contrast. It is a
+  normal draft: `Undo changes` restores the saved text, or save it as a
+  snippet and use Delete.
 - **Keyboard in the editor:** Tab aligns a single caret to the next two-space
   stop; a single-line selection is replaced by two spaces, and a multi-line
   selection indents each touched line by two spaces. Shift+Tab outdents touched
@@ -1055,7 +1163,8 @@ found again on the next Save while the app stays open. Snippet names are
   dialog is open.
 - **Profile restores and backups:** profile manifests and automatic backups
   carry an optional `snippets` list with every loose snippet (`file`, `name`,
-  `themeId`, `enabled` and `css`), always including off snippets. A new profile
+  `themeId`, `enabled` and `css`; legacy `element` entries are converted on
+  restore), always including off snippets. A new profile
   or backup therefore restore replaces the live snippets with the profile's set
   while keeping each on/off state; snippets of custom themes not present in the
   restored theme list are ignored. Old profiles and backups without a `snippets`
@@ -1506,7 +1615,8 @@ omitted when empty):
   "css": ":root {\n  --accent: #123456;\n}\n",
   "snippets": [
     { "name": "Neon Glow", "css": ":root { --ok: #00aa88; }", "enabled": true },
-    { "name": "Quiet Glow", "css": ":root { --warn: #ffaa00; }", "enabled": false }
+    { "name": "Quiet Glow", "css": ":root { --warn: #ffaa00; }", "enabled": false },
+    { "name": "Button glow", "css": ".buttons { border-radius: 12px; }", "enabled": false }
   ]
 }
 ```
@@ -1515,8 +1625,10 @@ omitted when empty):
   (never the three font tokens), optional `accentFrom`, the theme's `theme.css`
   in `css` when present, a top-level `id` with the source theme id (built-in id
   or `user-...`), and every loose CSS snippet of that theme in `snippets`, sorted
-  by name. Each snippet has its display `name`, validated colour-only `css`, and
-  `enabled` boolean. `enabled` is the snippet's `Use my CSS` state; there is no
+  by name. Each snippet has its display `name`, validated `css`, and
+  `enabled` boolean. Old files with optional `element` still import: their
+  declarations are converted to the matching `.<element>` rule and exported in
+  the new syntax without `element`. `enabled` is the snippet's `Use my CSS` state; there is no
   second stored flag. Snippets of other themes and built-in or base-theme
   snippets of the receiver are never included or changed. Exports always write
   one version 2 file, including for built-in and loose version 1 source themes.

@@ -51,10 +51,13 @@ import {
   MAX_THEME_CSS_SNIPPETS,
   ThemeCssError,
   isSnippetFileName,
+  isThemeElementId,
+  normalizeSnippetCssInput,
   normalizeThemeCssText,
   parseThemeCssFile,
   serializeThemeCssFile,
   themeCssFileStem,
+  validateSnippetCss,
   validateSnippetName,
   validateThemeCss,
   type ThemeCssSnippetRecord,
@@ -1455,7 +1458,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     for (const snippet of sorted) {
       let css: string;
       try {
-        css = normalizeThemeCssText(validateThemeCss(snippet.css));
+        css = normalizeSnippetCssInput(snippet.css);
       } catch (err) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
@@ -1465,7 +1468,10 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       const enabled = snippet.enabled && !activeChosen;
       if (enabled) activeChosen = true;
       const file = snippetFileNameFor(snippet.name, occupied);
-      const data = Buffer.from(serializeThemeCssFile(snippet.name, themeId, css, enabled), 'utf8');
+      const data = Buffer.from(
+        serializeThemeCssFile(snippet.name, themeId, css, enabled),
+        'utf8',
+      );
       if (data.byteLength > MAX_THEME_CSS_BYTES + 1024) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
@@ -1731,15 +1737,21 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       for (const raw of rawSnippets) {
         const parsed = parseThemeCssFile(raw.data.toString('utf8'));
         if (!parsed) continue;
+        if (Buffer.byteLength(parsed.css, 'utf8') > MAX_THEME_CSS_BYTES) {
+          throw new ThemeServiceError(
+            'THEME_IO',
+            `Could not export theme "${name}": CSS snippet "${parsed.name}" is too large for the new format. The maximum is ${MAX_THEME_CSS_BYTES / 1024} KB per snippet.`,
+          );
+        }
         try {
-          validateThemeCss(parsed.css);
+          validateSnippetCss(parsed.css);
         } catch (err) {
           log(`[theme] skipped invalid custom CSS "${raw.file}" for export: ${errorMessage(err)}`);
           continue;
         }
         exportSnippets.push({
           name: parsed.name,
-          css: normalizeThemeCssText(parsed.css),
+          css: normalizeSnippetCssInput(parsed.css),
           enabled: parsed.enabled,
         });
       }
@@ -1968,10 +1980,16 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           if (typeof snippet.css !== 'string') {
             throw new ThemeServiceError('THEME_IO', `Custom CSS snippet "${name}" in the profile has no CSS text.`);
           }
+          const legacyElement = (snippet as { element?: unknown }).element;
+          if (legacyElement !== undefined && !isThemeElementId(legacyElement)) {
+            throw new ThemeServiceError(
+              'THEME_IO',
+              `Custom CSS snippet "${name}" in the profile targets an unknown UI element.`,
+            );
+          }
           let css: string;
           try {
-            validateThemeCss(snippet.css);
-            css = normalizeThemeCssText(snippet.css);
+            css = normalizeSnippetCssInput(snippet.css, legacyElement);
           } catch (err) {
             throw new ThemeServiceError(
               'THEME_IO',
