@@ -1,5 +1,27 @@
 import type { Library, Settings, Sound } from './shared/helpers.js';
 import type {
+  ThemeCssDeleteRequest,
+  ThemeCssDeleteResult,
+  ThemeCssEnabledRequest,
+  ThemeCssList,
+  ThemeCssRenameRequest,
+  ThemeCssSaveRequest,
+  ThemeCssSnippet,
+} from './shared/theme-css.js';
+import type {
+  ThemeAccentInfo,
+  ThemeDeleteResult,
+  ThemeDuplicateResult,
+  ThemeEditorInfo,
+  ThemeEditorSaveRequest,
+  ThemeEditorSaveResult,
+  ThemeExportResult,
+  ThemeImportResolution,
+  ThemeImportResponse,
+  ThemePayload,
+  ThemeSummary,
+} from './shared/themes.js';
+import type {
   ExtensionActionResult,
   ExtensionDetailsResult,
   ExtensionIconResult,
@@ -99,6 +121,8 @@ export type LibraryImportResult = {
   created: Sound[];
   skipped: number;
   collections: string[];
+  /** Own colours of collections after the import, including colours carried by the pack. */
+  collectionColors?: Record<string, string>;
   /** The library tag list after the import, including unused tags carried by the pack. */
   tags: string[];
 };
@@ -120,6 +144,15 @@ export type ProfileInfo = {
   collections: string[];
   missingAudio: string[];
   hotkeyConflicts: string[];
+  /** True when the profile contains a themes list; old profiles keep local themes. */
+  themesIncluded: boolean;
+  themeCount: number;
+  skippedThemes: string[];
+  snippetsIncluded: boolean;
+  snippetCount: number;
+  skippedSnippets: string[];
+  /** English warning when restoring these themes would hit a theme limit. */
+  themeLimitWarning?: string;
   settings: Settings;
   currentSounds: number;
   currentCollections: number;
@@ -133,6 +166,8 @@ export type ProfileRestoreResult = {
   collections: number;
   hotkeysCleared: number;
   backupPath: string;
+  themesRestored: number;
+  themesSkipped: number;
 };
 
 /** One entry in the backups folder: an automatic backup or a safety copy written before a restore. */
@@ -147,6 +182,11 @@ export type BackupInfo = {
   collections: string[];
   bytes: number;
   missingAudio: string[];
+  /** True when the backup carries a custom theme list (automatic or new safety copy). */
+  themesIncluded: boolean;
+  themeCount: number;
+  snippetsIncluded: boolean;
+  snippetCount: number;
 };
 
 export type DeleteResult = { hotkeyFailures: string[]; token: string | null; count: number };
@@ -159,6 +199,7 @@ export type FlushPayload = {
   deletedIds: string[];
   settings: Settings;
   scenes: string[];
+  collectionColors?: Record<string, string>;
   tags: string[];
 };
 
@@ -319,8 +360,58 @@ export type DeckImportResult = {
 
 export interface Api {
   platform: string;
+  /** True when this session started in safe mode (flag or held Escape). */
+  safeMode: boolean;
+  /** True when theme.css and custom CSS snippets are skipped for this session. */
+  themeCssDisabled: boolean;
+  /** Restart the app without safe mode or session-only CSS flags. */
+  restartNormally(): Promise<boolean>;
+  /** Active theme data for the blocking boot script. */
+  initialTheme: { id: string; css: string };
   fuseStatus(): Promise<{ present: boolean; hint: string }>;
   getLibrary(): Promise<Library>;
+  /** Built-in and custom themes for the Themes panel. */
+  listThemes(): Promise<ThemeSummary[]>;
+  /** The active theme id and token CSS, with fallback already applied. */
+  getActiveTheme(): Promise<ThemePayload>;
+  /** Saves and applies a theme; returns the resolved theme payload. */
+  setActiveTheme(themeId: string): Promise<ThemePayload>;
+  /** Accent picker state for the active theme, including a saved copy's original accent. */
+  getThemeAccent(previewCss?: string): Promise<ThemeAccentInfo>;
+  /** Applies an accent to the active copy, or creates a copy of the active theme first. */
+  setThemeAccent(accent: string): Promise<ThemePayload>;
+  /** Restores the accent of the theme the active accent copy came from. */
+  resetThemeAccent(): Promise<ThemePayload>;
+  /**
+   * Opens a .sbtheme picker and imports the theme; null when cancelled.
+   * Without a resolution, a name or id clash returns `{ conflict }` instead
+   * of importing; pass 'replace' or 'copy' to finish that pending import.
+   */
+  importTheme(resolution?: ThemeImportResolution): Promise<ThemeImportResponse | null>;
+  /** Clear a pending conflict import when the dialog is cancelled. */
+  cancelThemeImport(): Promise<void>;
+  /** Opens a save dialog and exports the theme; null when cancelled. */
+  exportTheme(themeId: string): Promise<ThemeExportResult | null>;
+  /** Deletes a custom theme, falling back to Dark when it was active. */
+  deleteTheme(themeId: string): Promise<ThemeDeleteResult>;
+  /** Copies a built-in or custom theme into a new custom theme and makes it active. */
+  duplicateTheme(themeId: string, name?: string): Promise<ThemeDuplicateResult>;
+  /** Loads the core colours and metadata for the theme editor. */
+  getThemeEditor(themeId: string): Promise<ThemeEditorInfo>;
+  /** Saves editor changes through the theme service and makes the result active. */
+  saveThemeEditor(request: ThemeEditorSaveRequest): Promise<ThemeEditorSaveResult>;
+  /** Custom CSS snippets for one theme (built-in or custom). */
+  listThemeCss(themeId: string): Promise<ThemeCssList>;
+  /** Loads and validates one snippet; invalid CSS is rejected with an English error. */
+  loadThemeCss(themeId: string, file: string): Promise<ThemeCssSnippet>;
+  /** Saves an existing snippet in place, or creates a new named snippet when file is omitted. */
+  saveThemeCss(request: ThemeCssSaveRequest): Promise<ThemeCssSnippet>;
+  /** Renames a snippet and updates its metadata and file name. */
+  renameThemeCss(request: ThemeCssRenameRequest): Promise<ThemeCssSnippet>;
+  /** Turns one snippet on or off without changing its CSS text. */
+  setThemeCssEnabled(request: ThemeCssEnabledRequest): Promise<ThemeCssSnippet>;
+  /** Deletes one loose .css snippet file. */
+  deleteThemeCss(request: ThemeCssDeleteRequest): Promise<ThemeCssDeleteResult>;
   /** Extension API for the Extensions page. */
   listAvailableExtensions(): Promise<ExtensionIndexResult>;
   listInstalledExtensions(): Promise<InstalledExtension[]>;
@@ -404,6 +495,7 @@ export interface Api {
   patchSound(sound: Sound): Promise<SaveResult>;
   patchSettings(settings: Settings): Promise<SaveResult>;
   setScenes(scenes: string[]): Promise<SaveResult>;
+  setCollectionColors(colors: Record<string, string>): Promise<SaveResult>;
   setTags(tags: string[]): Promise<SaveResult>;
   importFiles(): Promise<ImportResult>;
   importBuffers(items: { name: string; data: Uint8Array }[]): Promise<ImportResult>;

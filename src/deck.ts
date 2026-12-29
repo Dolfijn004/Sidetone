@@ -465,6 +465,17 @@ function setVar(node: HTMLElement, name: string, value: string): void {
   if (node.style && typeof node.style.setProperty === 'function') node.style.setProperty(name, value);
 }
 
+/** Clear a CSS variable on a reused node so an old sound colour cannot linger. */
+function clearVar(node: HTMLElement, name: string): void {
+  if (node.style && typeof node.style.removeProperty === 'function') node.style.removeProperty(name);
+}
+
+/** Deck tile colours stay fixed; an empty pad colour uses the default deck colour. */
+function deckSoundColor(sound: { color?: string } | null): string {
+  const color = typeof sound?.color === 'string' ? sound.color.trim() : '';
+  return /^#[0-9a-f]{6}$/i.test(color) ? color : '#7c5cff';
+}
+
 /** A box on the page; a test DOM has none. */
 function boxOf(node: HTMLElement): { left: number; top: number; width: number; height: number } {
   if (typeof node.getBoundingClientRect !== 'function') return { left: 0, top: 0, width: 0, height: 0 };
@@ -1048,7 +1059,7 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
     if (job) mini.classList.add('deckMenuMini-nav');
     else if (folder) mini.classList.add('deckMenuMini-folder');
     else if (!sound) mini.classList.add('deckMenuMini-empty');
-    if (sound?.color) setVar(mini, '--c', sound.color);
+    if (sound) setVar(mini, '--c', deckSoundColor(sound));
     const panelTitle = element('span', 'deckMenuHeadTitle');
     panelTitle.append(element('strong', '', tile.label), element('span', 'deckMenuHeadSub', menuSub(tile)));
     panelHead.append(mini, panelTitle);
@@ -1302,7 +1313,8 @@ export function mountDeck(root: HTMLElement, ctx: DeckContext): DeckPanel {
       const playing = sound ? ctx.isPlaying(sound.id) : false;
       const pointed = tile.kind === 'key' && tile.index === snapshot.selected && !folder;
 
-      if (sound?.color) setVar(view.node, '--c', sound.color);
+      if (sound) setVar(view.node, '--c', deckSoundColor(sound));
+      else clearVar(view.node, '--c');
       view.node.classList.toggle('deckTileSound', Boolean(sound));
       view.node.classList.toggle('deckTilePlaying', playing);
       view.node.classList.toggle('deckTileEmpty', !sound && !held && !job);

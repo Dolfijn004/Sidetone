@@ -95,6 +95,8 @@ export type Library = {
   version: number;
   sounds: Sound[];
   scenes: string[];
+  /** Optional own colour per collection, keyed by the collection name. */
+  collectionColors: Record<string, string>;
   /** Every tag the library knows, including tags that no sound uses right now. */
   tags: string[];
   settings: Settings;
@@ -138,6 +140,8 @@ export type Settings = {
   closeToTray: boolean;
   /** Start with Windows. Off unless the user opts in. */
   openAtLogin: boolean;
+  /** The chosen app theme; built-in ids are dark (Default) and light. */
+  themeId: string;
 };
 
 export function defaultSettings(): Settings {
@@ -168,5 +172,6 @@ export function defaultSettings(): Settings {
     recordChannel: 'both',
     closeToTray: true,
     openAtLogin: false,
+    themeId: 'dark',
   };
 }

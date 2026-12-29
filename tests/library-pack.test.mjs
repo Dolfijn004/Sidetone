@@ -150,7 +150,7 @@ test('a shared pack round-trips artist, album and cover art', () => {
   assert.deepEqual(parsed.covers.get('cover-0123456789ab.jpg'), Buffer.from('pretend image'));
 });
 
-test('a pack drops a cover name that is not a plain image file and keeps the shared default colour', () => {
+test('a pack drops a cover name that is not a plain image file and an own colour that is not a hex value', () => {
   const parsed = parsePack(
     createPack(
       packManifest({
@@ -162,8 +162,29 @@ test('a pack drops a cover name that is not a plain image file and keeps the sha
   const [first, second] = parsed.manifest.sounds;
   assert.equal('cover' in first, false, 'a cover with a path is dropped');
   assert.equal('cover' in second, false, 'a cover that is not an image is dropped');
-  assert.equal(first.color, '#7c5cff', 'the pack default matches the library default');
+  assert.equal(first.color, '', 'an invalid colour means no own colour, so the pad follows the theme accent');
+  assert.deepEqual(parsed.manifest.collectionColors, {}, 'an old pack without collection colours gets none');
   assert.equal(parsed.covers.size, 0);
+});
+
+test('a pack round-trips collection and sound colours, including packs from before colours', () => {
+  const audio = new Map([
+    ['airhorn.wav', Buffer.from('pretend audio')],
+    ['other.wav', Buffer.from('more audio')],
+  ]);
+  const parsed = parsePack(
+    createPack(
+      packManifest({
+        collections: ['Funny', 'Empty'],
+        collectionColors: { funny: '#123456', Empty: '#abcdef', Gone: '#ffffff' },
+        sounds: [packSound({ color: '#00ff00' }), packSound({ file: 'other.wav', color: '', collection: '' })],
+      }),
+      audio,
+    ),
+  );
+  assert.deepEqual(parsed.manifest.collectionColors, { Funny: '#123456', Empty: '#abcdef' }, 'colours keep the collection spelling and drop unknown collections');
+  assert.equal(parsed.manifest.sounds[0].color, '#00ff00');
+  assert.equal(parsed.manifest.sounds[1].color, '');
 });
 
 test('a pack keeps empty collection structure in its manifest', () => {

@@ -100,6 +100,7 @@ test('the search bar markup puts the clear button left of the filter button with
   const html = readFileSync(new URL('../src/index.html', import.meta.url), 'utf8');
   const searchStart = html.indexOf('class="searchWrap"');
   const clearAt = html.indexOf('id="btnClearFilter"', searchStart);
+  assert.match(html.slice(searchStart, clearAt), /class="searchInput"/, 'sounds search shares the searchInput class');
   const filterAt = html.indexOf('id="btnFilter"', searchStart);
   assert.ok(searchStart >= 0, 'the search bar is present');
   assert.ok(clearAt > searchStart, 'the clear button is in the search bar');

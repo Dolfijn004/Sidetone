@@ -1,11 +1,50 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
 
+const sessionMode = ipcRenderer.sendSync('safe-mode:state') as
+  | { safeMode?: unknown; themeCssDisabled?: unknown }
+  | undefined;
+
 const api = {
   /** The renderer needs this for the few labels and options that differ per OS. */
   platform: process.platform,
+  /** Safe mode is decided in main before the final window load, including held Escape. */
+  safeMode: sessionMode?.safeMode === true,
+  themeCssDisabled: sessionMode?.themeCssDisabled === true || sessionMode?.safeMode === true,
+  /** The banner button calls this to restart without the session-only safe flags. */
+  restartNormally: () => ipcRenderer.invoke('safe-mode:restart-normally') as Promise<boolean>,
+  /** Read before first paint so the saved theme is active without a dark flash. */
+  initialTheme: ipcRenderer.sendSync('theme:initial') as { id: string; css: string },
   /** Whether FUSE is present, with the install hint the window shows when it is not. */
   fuseStatus: () => ipcRenderer.invoke('env:fuse'),
   getLibrary: () => ipcRenderer.invoke('library:get'),
+  listThemes: () => ipcRenderer.invoke('themes:list'),
+  getActiveTheme: () => ipcRenderer.invoke('themes:getActive'),
+  setActiveTheme: (themeId: string) => ipcRenderer.invoke('themes:setActive', themeId),
+  getThemeAccent: (previewCss?: string) =>
+    typeof previewCss === 'string'
+      ? ipcRenderer.invoke('themes:getAccent', previewCss)
+      : ipcRenderer.invoke('themes:getAccent'),
+  setThemeAccent: (accent: string) => ipcRenderer.invoke('themes:setAccent', accent),
+  resetThemeAccent: () => ipcRenderer.invoke('themes:resetAccent'),
+  importTheme: (resolution?: unknown) =>
+    resolution === 'replace' || resolution === 'copy'
+      ? ipcRenderer.invoke('themes:import', resolution)
+      : ipcRenderer.invoke('themes:import'),
+  cancelThemeImport: () => ipcRenderer.invoke('themes:importCancel'),
+  exportTheme: (themeId: string) => ipcRenderer.invoke('themes:export', themeId),
+  deleteTheme: (themeId: string) => ipcRenderer.invoke('themes:delete', themeId),
+  duplicateTheme: (themeId: string, name?: string) =>
+    typeof name === 'string'
+      ? ipcRenderer.invoke('themes:duplicate', themeId, name)
+      : ipcRenderer.invoke('themes:duplicate', themeId),
+  getThemeEditor: (themeId: string) => ipcRenderer.invoke('themes:getEditor', themeId),
+  saveThemeEditor: (request: unknown) => ipcRenderer.invoke('themes:saveEditor', request),
+  listThemeCss: (themeId: string) => ipcRenderer.invoke('themes:cssList', themeId),
+  loadThemeCss: (themeId: string, file: string) => ipcRenderer.invoke('themes:cssLoad', themeId, file),
+  saveThemeCss: (request: unknown) => ipcRenderer.invoke('themes:cssSave', request),
+  renameThemeCss: (request: unknown) => ipcRenderer.invoke('themes:cssRename', request),
+  setThemeCssEnabled: (request: unknown) => ipcRenderer.invoke('themes:cssSetEnabled', request),
+  deleteThemeCss: (request: unknown) => ipcRenderer.invoke('themes:cssDelete', request),
   listAvailableExtensions: () => ipcRenderer.invoke('extensions:listAvailable'),
   listInstalledExtensions: () => ipcRenderer.invoke('extensions:listInstalled'),
   getExtensionStoreWarning: () => ipcRenderer.invoke('extensions:storeWarning'),
@@ -62,6 +101,7 @@ const api = {
   patchSound: (sound: unknown) => ipcRenderer.invoke('library:patchSound', sound),
   patchSettings: (settings: unknown) => ipcRenderer.invoke('library:patchSettings', settings),
   setScenes: (scenes: unknown) => ipcRenderer.invoke('library:setScenes', scenes),
+  setCollectionColors: (colors: unknown) => ipcRenderer.invoke('library:setCollectionColors', colors),
   setTags: (tags: unknown) => ipcRenderer.invoke('library:setTags', tags),
   importFiles: () => ipcRenderer.invoke('sounds:import'),
   importBuffers: (items: { name: string; data: Uint8Array }[]) => ipcRenderer.invoke('sounds:importBuffers', items),

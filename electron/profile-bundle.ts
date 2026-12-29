@@ -6,6 +6,10 @@ import { profileSoundFrom } from './ipc-library-shared.js';
 import type { DeckController } from './deck.js';
 import type { Library } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
+import type { ThemeService } from './theme-service.js';
+import type { ThemeCssStore } from './theme-css.js';
+import { snapshotSnippetsForProfile, snapshotThemesForProfile } from './theme-management.js';
 
 export type ProfileBundle = {
   manifest: ProfileManifest;
@@ -18,6 +22,10 @@ export type ProfileBundleContext = CoverIpcContext & {
   getLibrary(): Library;
   getDeck(): DeckController | null;
   soundsDir(): string;
+  /** Main passes the theme service so custom themes travel in profiles and backups. */
+  getThemeService: () => ThemeService | null;
+  /** Main passes the shared snippet store so custom CSS and on/off state travel too. */
+  getThemeCssStore?: () => ThemeCssStore | null;
 };
 
 /**
@@ -39,6 +47,12 @@ export async function bundleCurrentProfile(
   // The pages and folders of the deck travel with the profile, so a board
   // comes back on another PC with the same keys, names and folders.
   const deck = ctx.getDeck()?.profile() ?? null;
+  // Capture the services once: in safe mode a getter may return null and the
+  // profile must then omit themes and snippets instead of writing empty lists.
+  const themeService = ctx.getThemeService();
+  const cssStore = ctx.getThemeCssStore?.() ?? null;
+  const themes = themeService ? await snapshotThemesForProfile(themeService) : null;
+  const snippets = cssStore ? await snapshotSnippetsForProfile(cssStore) : null;
   let missing = 0;
   for (const sound of snapshot) {
     if (!sound.file) {
@@ -63,9 +77,12 @@ export async function bundleCurrentProfile(
       exportedAt,
       settings: library.settings as unknown as Record<string, unknown>,
       collections: [...library.scenes],
+      collectionColors: syncCollectionColors(library.scenes, library.collectionColors),
       tags: libraryTagList(library.tags, snapshot),
       sounds,
       deck,
+      ...(themes ? { themes } : {}),
+      ...(snippets ? { snippets } : {}),
     },
     audio,
     covers,

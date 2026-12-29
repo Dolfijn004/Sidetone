@@ -2,8 +2,11 @@ import { createHash } from 'node:crypto';
 import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Library } from '../src/shared/helpers.js';
+import type { ThemeDocumentRecord } from '../src/shared/theme-format.js';
+import type { ThemeCssSnippetRecord } from '../src/shared/theme-css.js';
 import { bundleCurrentProfile, type ProfileBundleContext } from './profile-bundle.js';
 import { createProfile, MAX_PROFILE_BYTES } from './profile-pack.js';
+import { snapshotSnippetsForProfile, snapshotThemesForProfile } from './theme-management.js';
 
 /**
  * Automatic full backups: one `.sbprofile` holding every sound, cover, setting,
@@ -35,16 +38,24 @@ export function autoBackupTime(name: string): number | null {
   return Number.isNaN(time) ? null : time;
 }
 
-/** What counts as a library change for an automatic backup. */
-export function stateFingerprint(library: Library, deck: unknown = null): string {
+/** What counts as a library or theme change for an automatic backup. */
+export function stateFingerprint(
+  library: Library,
+  deck: unknown = null,
+  themes: ThemeDocumentRecord[] | null = null,
+  snippets: ThemeCssSnippetRecord[] | null = null,
+): string {
   return createHash('sha1')
     .update(
       JSON.stringify({
         sounds: library.sounds,
         scenes: library.scenes,
+        collectionColors: library.collectionColors ?? {},
         tags: library.tags ?? [],
         settings: library.settings,
         deck: deck ?? null,
+        themes: themes ?? [],
+        snippets: snippets ?? [],
       }),
     )
     .digest('hex');
@@ -114,6 +125,14 @@ export type AutoBackupRunner = {
 
 export type AutoBackupContext = ProfileBundleContext & { autoBackupsDir(): string };
 
+function snapshotRunnerThemes(ctx: AutoBackupContext): Promise<ThemeDocumentRecord[]> {
+  return snapshotThemesForProfile(ctx.getThemeService());
+}
+
+function snapshotRunnerSnippets(ctx: AutoBackupContext): Promise<ThemeCssSnippetRecord[]> {
+  return snapshotSnippetsForProfile(ctx.getThemeCssStore?.() ?? null);
+}
+
 /** After a restore from an automatic backup, remember that the library matches it. */
 export async function rememberRestoredAutoBackup(ctx: AutoBackupContext, file: string): Promise<void> {
   const library = ctx.getLibrary();
@@ -123,8 +142,10 @@ export async function rememberRestoredAutoBackup(ctx: AutoBackupContext, file: s
   } catch {
     deck = null;
   }
+  const themes = await snapshotRunnerThemes(ctx);
+  const snippets = await snapshotRunnerSnippets(ctx);
   await writeAutoBackupState(path.join(ctx.autoBackupsDir(), AUTO_BACKUP_STATE_FILE), {
-    fingerprint: stateFingerprint(library, deck),
+    fingerprint: stateFingerprint(library, deck, themes, snippets),
     file,
     at: new Date().toISOString(),
   });
@@ -171,7 +192,9 @@ export function createAutoBackupRunner(
       const state = await readAutoBackupState(stateFile);
       const library = ctx.getLibrary();
       const stamp = now();
-      const fingerprint = stateFingerprint(library, deckProfile());
+      const themes = await snapshotRunnerThemes(ctx);
+      const snippets = await snapshotRunnerSnippets(ctx);
+      const fingerprint = stateFingerprint(library, deckProfile(), themes, snippets);
       const plan = planAutoBackup({
         now: stamp,
         soundCount: library.sounds.length,
@@ -185,7 +208,9 @@ export function createAutoBackupRunner(
       if (!bundle.manifest.sounds.length) return 'skipped';
       // A restore, delete or edit while the files were read would leave this
       // backup incomplete. Drop it and let a later check try again.
-      if (stateFingerprint(ctx.getLibrary(), deckProfile()) !== fingerprint) {
+      const afterThemes = await snapshotRunnerThemes(ctx);
+      const afterSnippets = await snapshotRunnerSnippets(ctx);
+      if (stateFingerprint(ctx.getLibrary(), deckProfile(), afterThemes, afterSnippets) !== fingerprint) {
         ctx.log('[backup] library changed during the automatic backup; skipped');
         return 'skipped';
       }
@@ -221,7 +246,7 @@ export function createAutoBackupRunner(
         },
       );
       ctx.log(
-        `[backup] automatic backup ${plan.name}: ${bundle.manifest.sounds.length} sounds, ${bundle.missing} missing files, ${(
+        `[backup] automatic backup ${plan.name}: ${bundle.manifest.sounds.length} sounds, ${themes.length} custom themes, ${snippets.length} custom CSS snippets, ${bundle.missing} missing files, ${(
           zip.length /
           (1024 * 1024)
         ).toFixed(1)} MB`,

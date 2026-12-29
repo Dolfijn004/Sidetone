@@ -3,6 +3,7 @@ import * as fsp from 'node:fs/promises';
 import * as path from 'node:path';
 import type { Sound } from '../src/shared/helpers.js';
 import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
 import {
   createPack,
   MAX_PACK_BYTES,
@@ -72,14 +73,16 @@ export function registerPackIpc(ctx: PackIpcContext): void {
     }
 
     const usedScenes = new Set(exportSounds.map((sound) => sound.scene).filter(Boolean));
+    const exportCollections = selected
+      ? ctx.getLibrary().scenes.filter((scene) => usedScenes.has(scene))
+      : ctx.getLibrary().scenes;
     const manifest: PackManifest = {
       format: PACK_FORMAT,
       version: PACK_VERSION,
       app: 'Sidetone',
       exportedAt: new Date().toISOString(),
-      collections: selected
-        ? ctx.getLibrary().scenes.filter((scene) => usedScenes.has(scene))
-        : ctx.getLibrary().scenes,
+      collections: exportCollections,
+      collectionColors: syncCollectionColors(exportCollections, ctx.getLibrary().collectionColors),
       // A full export carries every library tag, including ones no sound uses.
       tags: selected
         ? libraryTagList(undefined, sounds)
@@ -135,15 +138,24 @@ export function registerPackIpc(ctx: PackIpcContext): void {
     // into a library that already has "funny" merges the two instead of making
     // two tabs that look identical.
     const sceneAliases = new Map(ctx.getLibrary().scenes.map((scene) => [scene.toLowerCase(), scene]));
+    const packColors = new Map(
+      Object.entries(manifest.collectionColors).map(([name, color]) => [name.toLowerCase(), color]),
+    );
+    const pendingColors: Record<string, string> = {};
     const newScenes: string[] = [];
-    const ensureScene = (raw: unknown): string => {
+    const ensureScene = (raw: unknown, withPackColor = false): string => {
       const name = cleanCollectionName(raw);
       if (!name) return '';
       const key = name.toLowerCase();
+      const packColor = withPackColor ? packColors.get(key) : '';
       const existing = sceneAliases.get(key);
-      if (existing !== undefined) return existing;
+      if (existing !== undefined) {
+        if (packColor && !ctx.getLibrary().collectionColors?.[existing]) pendingColors[existing] = packColor;
+        return existing;
+      }
       sceneAliases.set(key, name);
       newScenes.push(name);
+      if (packColor) pendingColors[name] = packColor;
       return name;
     };
     const targetScene = mode === 'collection' ? ensureScene(collection) : '';
@@ -158,7 +170,7 @@ export function registerPackIpc(ctx: PackIpcContext): void {
         skipped += 1;
         continue;
       }
-      const scene = mode === 'keep' ? ensureScene(entry.collection) : targetScene;
+      const scene = mode === 'keep' ? ensureScene(entry.collection, true) : targetScene;
       const stored = await ctx.storeBuffer(entry.file, data);
       if (!stored.sound) {
         skipped += 1;
@@ -205,7 +217,7 @@ export function registerPackIpc(ctx: PackIpcContext): void {
     if (created.length && mode === 'keep') {
       // A complete pack also carries collections that happen to be empty. Keep
       // that structure, but only when the import actually added something.
-      for (const name of manifest.collections) ensureScene(name);
+      for (const name of manifest.collections) ensureScene(name, true);
     }
     if (created.length) {
       for (const name of newScenes) {
@@ -213,6 +225,11 @@ export function registerPackIpc(ctx: PackIpcContext): void {
         ctx.getLibrary().scenes.push(name);
         collections.push(name);
       }
+      const library = ctx.getLibrary();
+      library.collectionColors = syncCollectionColors(library.scenes, {
+        ...library.collectionColors,
+        ...pendingColors,
+      });
     }
     if (created.length) {
       const library = ctx.getLibrary();
@@ -227,6 +244,12 @@ export function registerPackIpc(ctx: PackIpcContext): void {
     ctx.log(
       `[pack] imported ${created.length} sounds into ${destination} (${skipped} skipped, ${collections.length} new collections)`,
     );
-    return { created, skipped, collections, tags: [...ctx.getLibrary().tags] };
+    return {
+      created,
+      skipped,
+      collections,
+      collectionColors: { ...ctx.getLibrary().collectionColors },
+      tags: [...ctx.getLibrary().tags],
+    };
   });
 }

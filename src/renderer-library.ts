@@ -1,7 +1,8 @@
 import { hasActiveFilters, matchesFilters, pruneTagFilters } from './filter.js';
 import { normalizeTags, sortedLibraryTags } from './shared/tags.js';
 import { analyzeChannels } from './loudness.js';
-import { deckState, emptyEl, engine, formatClock, gridEl, h, libCountEl, libraryState, loadCover, metaEl, newCollectionBtn, playLength, save, scenesEl, searchInput, settingsLibraryCountEl, state, statusEl, syncFilterUi, toast } from './renderer-core.js';
+import { deckState, emptyEl, engine, formatClock, gridEl, h, libCountEl, libraryState, loadCover, metaEl, newCollectionBtn, playLength, save, scenesEl, searchInput, settingsLibraryCountEl, state, statusEl, syncFilterUi, toast, uiThemeAccent, uiThemeColors } from './renderer-core.js';
+import { COLLECTION_ACCENT_TINT, PAD_ACCENT_TINT, normalizePadColor, padAccentStyle, type PadColorTheme } from './shared/pad-color.js';
 import { deleteSound, openEditor, relinkSound, renderEditor } from './renderer-editor.js';
 import { renderSelectionBar, toggleSelected } from './renderer-selection.js';
 import { signalSoundPlay } from './extension-signals.js';
@@ -309,6 +310,9 @@ export function beginSceneRename(tab: HTMLButtonElement, name: string): void {
     finished = true;
     stopListening();
     state.lib.scenes = state.lib.scenes.map((scene) => (scene === name ? next : scene));
+    const movedColor = (state.lib.collectionColors ?? {})[name];
+    setCollectionColor(name, '');
+    if (movedColor) setCollectionColor(next, movedColor);
     for (const sound of state.lib.sounds) if (sound.scene === name) sound.scene = next;
     if (state.scene === name) state.scene = next;
     save();
@@ -366,6 +370,7 @@ export function deleteScene(name: string): void {
         return;
       }
       state.lib.scenes = state.lib.scenes.filter((scene) => scene !== name);
+      setCollectionColor(name, '');
       for (const sound of state.lib.sounds) if (sound.scene === name) sound.scene = '';
       if (state.scene === name) state.scene = 'all';
       save();
@@ -449,6 +454,108 @@ export function bindSceneDrag(button: HTMLButtonElement, name: string): void {
   });
 }
 
+/** Own colour of a collection, or '' when it follows the theme accent. */
+export function collectionColor(name: string): string {
+  return normalizePadColor((state.lib.collectionColors ?? {})[name]);
+}
+
+/** Set or clear a collection colour in the library state (the caller saves). */
+export function setCollectionColor(name: string, color: unknown): void {
+  const colors = { ...(state.lib.collectionColors ?? {}) };
+  const next = normalizePadColor(color);
+  if (next) colors[name] = next;
+  else delete colors[name];
+  state.lib.collectionColors = colors;
+}
+
+/** Local pad accent CSS for a collection tab (same picker/variables, slightly stronger tint). */
+export function collectionAccentStyle(name: string, theme: PadColorTheme | null = uiThemeColors()): string {
+  const color = collectionColor(name);
+  return color && theme ? padAccentStyle(color, theme, COLLECTION_ACCENT_TINT) : '';
+}
+
+function applyCollectionAccent(button: HTMLElement, name: string): void {
+  const style = collectionAccentStyle(name);
+  button.classList.toggle('hasPadColor', Boolean(style));
+  if (style) button.setAttribute('style', style);
+  else button.removeAttribute('style');
+}
+
+function soundAccentStyle(sound: Sound, theme: PadColorTheme | null = uiThemeColors()): string {
+  return theme ? padAccentStyle(sound.color, theme, PAD_ACCENT_TINT) : '';
+}
+
+function applyPadAccent(pad: HTMLElement, sound: Sound, theme?: PadColorTheme | null): void {
+  const style = soundAccentStyle(sound, theme);
+  if (style) pad.setAttribute('style', style);
+  else pad.removeAttribute('style');
+}
+
+/** Recompute inline pad and tab colours when the theme tokens change. */
+export function refreshPadColors(): void {
+  const theme = uiThemeColors();
+  for (const pad of gridEl.querySelectorAll<HTMLElement>('.pad')) {
+    const id = pad.getAttribute('data-id');
+    const sound = state.lib.sounds.find((entry) => entry.id === id);
+    if (sound) applyPadAccent(pad, sound, theme);
+  }
+  for (const tab of scenesEl.querySelectorAll<HTMLElement>('.tab[data-scene]')) {
+    const name = tab.getAttribute('data-scene') ?? '';
+    const fixed = name === 'all' || name === 'favorites';
+    const style = fixed ? '' : collectionAccentStyle(name, theme);
+    tab.classList.toggle('hasPadColor', Boolean(style));
+    if (style) tab.setAttribute('style', style);
+    else tab.removeAttribute('style');
+  }
+}
+
+/** The shared colour picker row used in the pad menu and the collection menu. */
+function padColorSection(options: {
+  label: string;
+  current: string;
+  onInput: (color: string) => void;
+  onReset: () => void;
+}): HTMLElement {
+  const accent = uiThemeAccent();
+  const input = h('input', {
+    class: 'accentInput padColorInput',
+    type: 'color',
+    value: options.current || accent,
+    'aria-label': options.label,
+  }) as HTMLInputElement;
+  const value = h('span', {
+    class: 'accentValue padColorValue',
+    text: options.current ? options.current.toUpperCase() : 'Theme colour',
+    'aria-live': 'polite',
+  });
+  const reset = h('button', {
+    class: 'btn ghost small accentReset padColorReset',
+    type: 'button',
+    text: 'Use theme colour',
+    disabled: !options.current,
+  }) as HTMLButtonElement;
+  input.addEventListener('input', () => {
+    const next = normalizePadColor(input.value);
+    if (!next) return;
+    value.textContent = next.toUpperCase();
+    reset.disabled = false;
+    options.onInput(next);
+  });
+  reset.addEventListener('click', () => options.onReset());
+  return h(
+    'div',
+    { class: 'padMenuColor' },
+    h(
+      'div',
+      { class: 'accentRow padColorRow' },
+      h('span', { class: 'accentLabel', text: options.label }),
+      input,
+      value,
+    ),
+    reset,
+  );
+}
+
 export function openSceneMenu(event: MouseEvent, name: string): void {
   document.querySelector('.sceneMenu')?.remove();
   const menu = h('div', { class: 'sceneMenu', role: 'menu' });
@@ -472,11 +579,30 @@ export function openSceneMenu(event: MouseEvent, name: string): void {
     );
     if (tab) beginSceneRename(tab, name);
   });
+  const colorSection = padColorSection({
+    label: 'Collection colour',
+    current: collectionColor(name),
+    onInput: (color) => {
+      setCollectionColor(name, color);
+      save();
+      const tab = [...scenesEl.querySelectorAll<HTMLButtonElement>('.tab[data-scene]')].find(
+        (entry) => entry.getAttribute('data-scene') === name,
+      );
+      if (tab) applyCollectionAccent(tab, name);
+    },
+    onReset: () => {
+      close();
+      setCollectionColor(name, '');
+      save();
+      renderScenes();
+      renderGrid();
+    },
+  });
   remove.addEventListener('click', () => {
     close();
     deleteScene(name);
   });
-  menu.append(rename, remove);
+  menu.append(rename, h('div', { class: 'padMenuSep' }), colorSection, h('div', { class: 'padMenuSep' }), remove);
   document.body.append(menu);
   const rect = menu.getBoundingClientRect();
   menu.style.left = `${Math.min(event.clientX, window.innerWidth - rect.width - 8)}px`;
@@ -497,10 +623,16 @@ export function openPadMenu(x: number, y: number, sound: Sound): void {
     menu.remove();
     document.removeEventListener('pointerdown', onPointerDown, true);
     document.removeEventListener('keydown', onKeyDown, true);
-    window.removeEventListener('blur', close);
+    window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', close);
     window.removeEventListener('scroll', onScroll, true);
     if (libraryState.dismissPadMenu === close) libraryState.dismissPadMenu = null;
+  };
+  const onBlur = (): void => {
+    // The native colour dialog can briefly take window focus; keep the menu open for it.
+    const active = document.activeElement as HTMLElement | null;
+    if (active && menu.contains(active) && active.classList?.contains('padColorInput')) return;
+    close();
   };
   const onPointerDown = (evt: PointerEvent): void => {
     if (!menu.contains(evt.target as Node)) close();
@@ -626,7 +758,35 @@ export function openPadMenu(x: number, y: number, sound: Sound): void {
   });
   group.append(addTo, submenu);
 
-  menu.append(edit, locate, group, tagsItem, favorite, h('div', { class: 'padMenuSep' }), remove);
+  const colorSection = padColorSection({
+    label: 'Pad colour',
+    current: normalizePadColor(sound.color),
+    onInput: (color) => {
+      sound.color = color;
+      save();
+      const pad = gridEl.querySelector<HTMLElement>(`.pad[data-id="${sound.id}"]`);
+      if (pad) applyPadAccent(pad, sound);
+      if (state.editing === sound.id) renderEditor();
+    },
+    onReset: () => {
+      close();
+      sound.color = '';
+      save();
+      renderGrid();
+      if (state.editing === sound.id) renderEditor();
+    },
+  });
+  menu.append(
+    edit,
+    locate,
+    group,
+    tagsItem,
+    favorite,
+    h('div', { class: 'padMenuSep' }),
+    colorSection,
+    h('div', { class: 'padMenuSep' }),
+    remove,
+  );
   document.body.append(menu);
 
   const margin = 8;
@@ -648,7 +808,7 @@ export function openPadMenu(x: number, y: number, sound: Sound): void {
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
   }, 0);
-  window.addEventListener('blur', close);
+  window.addEventListener('blur', onBlur);
   window.addEventListener('resize', close);
   window.addEventListener('scroll', onScroll, true);
 }
@@ -736,14 +896,17 @@ export function renderScenes(): void {
     { key: 'favorites', label: '★ Favorites' },
     ...state.lib.scenes.map((scene) => ({ key: scene, label: scene })),
   ];
+  const theme = uiThemeColors();
   for (const tab of tabs) {
     const fixed = tab.key === 'all' || tab.key === 'favorites';
+    const accentStyle = fixed ? '' : collectionAccentStyle(tab.key, theme);
     const button = h('button', {
-      class: state.scene === tab.key ? 'tab active' : 'tab',
+      class: `${state.scene === tab.key ? 'tab active' : 'tab'}${accentStyle ? ' hasPadColor' : ''}`,
+      ...(accentStyle ? { style: accentStyle } : {}),
       text: tab.label,
       'data-scene': tab.key,
       'aria-current': state.scene === tab.key ? 'page' : undefined,
-      title: fixed ? undefined : 'Drag to reorder · double-click to rename · right-click to delete',
+      title: fixed ? undefined : 'Drag to reorder · double-click to rename · right-click for colour or delete',
       onclick: (event: MouseEvent) => {
         if (!fixed && event.detail === 2) {
           beginSceneRename(button, tab.key);
@@ -767,14 +930,15 @@ export function renderScenes(): void {
   }
 }
 
-export function padFor(sound: Sound): HTMLElement {
+export function padFor(sound: Sound, theme: PadColorTheme | null = uiThemeColors()): HTMLElement {
   const selected = state.selected.has(sound.id);
   const missing = state.missing.has(sound.id);
   const tags = normalizeTags(sound.tags);
   const manual = state.lib.settings.sortBy === 'manual' && !hasActiveFilters(state.filters);
+  const accentStyle = soundAccentStyle(sound, theme);
   const pad = h('div', {
     class: `pad${sound.favorite ? ' fav' : ''}${selected ? ' selected' : ''}${missing ? ' missing' : ''}`,
-    style: `--accent:${sound.color}`,
+    ...(accentStyle ? { style: accentStyle } : {}),
     'data-id': sound.id,
     draggable: manual ? 'true' : undefined,
     title: `${sound.name}${sound.artist ? ` — ${sound.artist}` : ''}${sound.album ? ` · ${sound.album}` : ''}${missing ? ' (file missing)' : ''}${tags.length ? ` · tags: ${tags.join(', ')}` : ''} — right-click for actions${manual ? ' · drag or Alt+←/→ to move' : ''}`,
@@ -983,7 +1147,8 @@ export function renderGrid(): void {
   }
   gridEl.replaceChildren();
   const fragment = document.createDocumentFragment();
-  for (const sound of sounds) fragment.append(padFor(sound));
+  const theme = uiThemeColors();
+  for (const sound of sounds) fragment.append(padFor(sound, theme));
   gridEl.append(fragment);
   renderSelectionBar();
   gridEl.scrollTop = scroll;

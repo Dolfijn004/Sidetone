@@ -1,9 +1,14 @@
 import { app, clipboard, ipcMain, shell } from 'electron';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { normalizeSettings, normalizeSound } from './library-state.js';
+import { normalizeSettings, normalizeSound, type NormalizeSettingsOptions } from './library-state.js';
 import { libraryTagList, mergeTagLists } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
 import type { Settings, Sound } from '../src/shared/helpers.js';
+import { themeBackground } from '../src/shared/themes.js';
+import type { ThemeService, ActionQueue } from './theme-service.js';
+import type { ThemeCssStore } from './theme-css.js';
+import type { SessionMode } from '../src/shared/safe-mode.js';
 import { registerCableIpc } from './ipc-library-cable.js';
 import { registerDeckIpc } from './ipc-library-deck.js';
 import { registerDeleteIpc } from './ipc-library-delete.js';
@@ -38,6 +43,18 @@ export type LibraryIpcDeps = {
   linuxFuseReport(): Promise<{ present: boolean; hint: string }>;
   diagnosticsReport(devices: unknown): string;
   scanSoundsFolder(): Promise<Sound[]>;
+  /** Main passes the theme service, so present custom theme ids stay valid. */
+  isThemeAvailable?(themeId: string): boolean;
+  /** Main resolves a custom theme's `--bg`; falls back to the built-in palette. */
+  themeBackground?(themeId: string): string;
+  /** Main passes the theme service so profile restores carry custom themes. */
+  getThemeService: () => ThemeService | null;
+  /** Main passes the shared snippet store so profiles and backups carry custom CSS. */
+  getThemeCssStore?: () => ThemeCssStore | null;
+  /** Shared queue with theme IPC so restores and theme edits run one at a time. */
+  enqueueTheme: ActionQueue;
+  /** Live session flags, including safe mode entered with Escape during startup. */
+  sessionMode?: () => SessionMode;
 };
 
 export function registerLibraryIpc(deps: LibraryIpcDeps): void {
@@ -50,9 +67,20 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     linuxFuseReport,
     diagnosticsReport,
     scanSoundsFolder,
+    isThemeAvailable,
+    themeBackground: themeBackgroundFor,
   } = deps;
+  const themeOptions: NormalizeSettingsOptions = isThemeAvailable ? { isThemeAvailable } : {};
+  const sessionMode = (): SessionMode =>
+    deps.sessionMode?.() ?? { safeMode: false, themeCssDisabled: false };
 
   ipcMain.handle('library:get', () => getLibrary());
+  const setWindowTheme = (themeId: string): void => {
+    const win = getWin();
+    if (win && typeof win.setBackgroundColor === 'function') {
+      win.setBackgroundColor((themeBackgroundFor ?? themeBackground)(themeId));
+    }
+  };
 
   registerDeckIpc({ getDeck, getLibrary, getWin, persist, ensureDirs, storeBuffer, log });
 
@@ -83,14 +111,20 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
   });
 
   ipcMain.handle('library:patchSettings', async (_event, incoming: unknown) => {
-    const next = normalizeSettings((incoming ?? {}) as Partial<Settings>);
+    if (sessionMode().safeMode) {
+      // Safe mode never changes the saved theme or settings.
+      return { hotkeyFailures: getLastHotkeyFailures() };
+    }
+    const next = normalizeSettings((incoming ?? {}) as Partial<Settings>, (message) => log(message), themeOptions);
     const library = getLibrary();
     const panicChanged = next.panicHotkey !== library.settings.panicHotkey;
     const showChanged = next.showHotkey !== library.settings.showHotkey;
     const recordChanged = next.recordHotkey !== library.settings.recordHotkey;
     const loginChanged = next.openAtLogin !== library.settings.openAtLogin;
+    const themeChanged = next.themeId !== library.settings.themeId;
     library.settings = next;
     if (loginChanged) applyLoginItem();
+    if (themeChanged) setWindowTheme(next.themeId);
     updateTrayMenu();
     return { hotkeyFailures: await persist(panicChanged || showChanged || recordChanged) };
   });
@@ -100,6 +134,13 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     library.scenes = Array.isArray(incoming)
       ? incoming.filter((scene): scene is string => typeof scene === 'string')
       : [];
+    library.collectionColors = syncCollectionColors(library.scenes, library.collectionColors);
+    return { hotkeyFailures: await persist(false) };
+  });
+
+  ipcMain.handle('library:setCollectionColors', async (_event, incoming: unknown) => {
+    const library = getLibrary();
+    library.collectionColors = syncCollectionColors(library.scenes, incoming);
     return { hotkeyFailures: await persist(false) };
   });
 
@@ -136,6 +177,12 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
     audioExt: AUDIO_EXT,
     soundHashes,
     storeBuffer,
+    isThemeAvailable,
+    themeBackground: themeBackgroundFor,
+    getThemeService: deps.getThemeService,
+    getThemeCssStore: deps.getThemeCssStore,
+    enqueueTheme: deps.enqueueTheme,
+    isSafeMode: () => sessionMode().safeMode,
   });
 
   // The window handler stays in the core, as the plan keeps the window here.
@@ -154,12 +201,17 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
 
   // Last-chance save on window close: sendSync because the renderer is unloading.
   ipcMain.on('library:flushSync', (event, payload: unknown) => {
+    if (sessionMode().safeMode) {
+      event.returnValue = true;
+      return;
+    }
     try {
       const value = (payload ?? {}) as {
         sounds?: unknown;
         deletedIds?: unknown;
         settings?: unknown;
         scenes?: unknown;
+        collectionColors?: unknown;
         tags?: unknown;
       };
       const library = getLibrary();
@@ -184,10 +236,19 @@ export function registerLibraryIpc(deps: LibraryIpcDeps): void {
         }
       }
       if (value.settings && typeof value.settings === 'object') {
-        library.settings = normalizeSettings(value.settings as Partial<Settings>);
+        library.settings = normalizeSettings(
+          value.settings as Partial<Settings>,
+          (message) => log(message),
+          themeOptions,
+        );
       }
       if (Array.isArray(value.scenes)) {
         library.scenes = value.scenes.filter((scene): scene is string => typeof scene === 'string');
+      }
+      if (value.collectionColors !== undefined) {
+        library.collectionColors = syncCollectionColors(library.scenes, value.collectionColors);
+      } else {
+        library.collectionColors = syncCollectionColors(library.scenes, library.collectionColors);
       }
       if (value.tags !== undefined) {
         library.tags = libraryTagList(value.tags, library.sounds);

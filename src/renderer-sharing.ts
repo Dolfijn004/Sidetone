@@ -5,6 +5,8 @@ import { adoptSound, fillDuration, renderAll } from './renderer-library.js';
 import { cleanIpcError, formatBytes } from './renderer-link.js';
 import { effectiveSettings, refreshControls, refreshDevices, resetRoutingTransient } from './renderer-routing.js';
 import { setSelecting } from './renderer-selection.js';
+import { initThemeUi } from './renderer-theme.js';
+import { ensureThemeCssReadyForLeave, isThemeCssBusy } from './renderer-theme-css.js';
 import type { BackupInfo, LibraryImportTarget, ProfileRestoreResult, Settings } from './types.js';
 
 // ---------------------------------------------------------- library sharing
@@ -35,6 +37,62 @@ export function backupKindLabel(info: BackupInfo): string {
   return info.kind === 'auto' ? 'Automatic backup' : 'Safety copy';
 }
 
+type ThemeCountInfo = { themesIncluded: boolean; themeCount: number };
+type SnippetCountInfo = { snippetsIncluded?: boolean; snippetCount?: number };
+
+function customThemeCount(count: number): string {
+  return `${count} custom theme${count === 1 ? '' : 's'}`;
+}
+
+/** Meta label for a backup's custom themes; empty for old backups without a themes list. */
+export function backupThemeCountLabel(info: ThemeCountInfo): string {
+  if (!info.themesIncluded) return '';
+  return info.themeCount > 0 ? ` · ${customThemeCount(info.themeCount)}` : ' · no custom themes';
+}
+
+/** Theme note in the backup restore confirmation. */
+export function backupThemeRestoreNote(info: ThemeCountInfo): string {
+  if (!info.themesIncluded) return ' This backup contains no custom themes; your current custom themes stay in place.';
+  if (info.themeCount === 0) return ' Restoring removes your current custom themes; this backup contains none.';
+  return ` Restoring replaces your current custom themes with the ${customThemeCount(info.themeCount)} from this backup.`;
+}
+
+/** Theme warning in the profile preview. */
+export function profileThemeRestoreWarning(info: ThemeCountInfo): string {
+  if (!info.themesIncluded) return '';
+  if (info.themeCount === 0) return 'Restoring removes your current custom themes; this profile contains none.';
+  return `Restoring replaces your current custom themes with the ${customThemeCount(info.themeCount)} from this profile.`;
+}
+
+function customCssSnippetCount(count: number): string {
+  return `${count} custom CSS snippet${count === 1 ? '' : 's'}`;
+}
+
+/** Meta label for a backup's custom CSS snippets; empty for old backups without a snippets list. */
+export function backupSnippetCountLabel(info: SnippetCountInfo): string {
+  if (!info.snippetsIncluded) return '';
+  const count = info.snippetCount ?? 0;
+  return count > 0 ? ` · ${customCssSnippetCount(count)}` : ' · no custom CSS snippets';
+}
+
+/** Snippet note in the backup restore confirmation. */
+export function backupSnippetRestoreNote(info: SnippetCountInfo): string {
+  if (!info.snippetsIncluded) {
+    return ' This backup contains no custom CSS snippets; your current custom CSS snippets stay in place.';
+  }
+  const count = info.snippetCount ?? 0;
+  if (count === 0) return ' Restoring removes your current custom CSS snippets; this backup contains none.';
+  return ` Restoring replaces your current custom CSS snippets with the ${customCssSnippetCount(count)} from this backup, keeping each on/off state.`;
+}
+
+/** Snippet warning in the profile preview. */
+export function profileSnippetRestoreWarning(info: SnippetCountInfo): string {
+  if (!info.snippetsIncluded) return '';
+  const count = info.snippetCount ?? 0;
+  if (count === 0) return 'Restoring removes your current custom CSS snippets; this profile contains none.';
+  return `Restoring replaces your current custom CSS snippets with the ${customCssSnippetCount(count)} from this profile, keeping each on/off state.`;
+}
+
 export function renderBackupList(): void {
   if (!state.backups.length) {
     backupListEl.replaceChildren(
@@ -53,6 +111,8 @@ export function renderBackupList(): void {
       const collections = info.collections.length
         ? `${info.collections.length} collection${info.collections.length === 1 ? '' : 's'}`
         : 'no collections';
+      const themes = backupThemeCountLabel(info);
+      const snippets = backupSnippetCountLabel(info);
       return h(
         'div',
         { class: 'backupItem' },
@@ -62,7 +122,7 @@ export function renderBackupList(): void {
           h('div', { class: 'linkPreviewTitle', text: `${backupKindLabel(info)} · ${backupDate(info)}` }),
           h('div', {
             class: 'linkPreviewMeta',
-            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${missing}`,
+            text: `${info.soundCount} sound${info.soundCount === 1 ? '' : 's'} · ${collections} · ${formatBytes(info.bytes)}${themes}${snippets}${missing}`,
           }),
         ),
         h('button', {
@@ -94,15 +154,17 @@ export async function openBackups(): Promise<void> {
 export function confirmBackupRestore(info: BackupInfo): void {
   const dialog = h('dialog', { class: 'confirmDialog', 'aria-label': 'Restore backup' });
   const title = h('h2', { text: 'Restore this backup?' });
+  const themeNote = backupThemeRestoreNote(info);
+  const snippetNote = backupSnippetRestoreNote(info);
   const body = h('p', {
     text:
-      info.kind === 'auto'
+      (info.kind === 'auto'
         ? `This replaces your current library, collections, settings, hotkeys and Deck pages with the automatic backup from ${backupDate(
             info,
           )}. Cover art comes along. A fresh safety copy is written first.`
         : `This replaces your current library, collections and settings with the safety copy from ${backupDate(
             info,
-          )}. A fresh safety copy is written first.`,
+          )}. A fresh safety copy is written first.`) + themeNote + snippetNote,
   });
   const actions = h('div', { class: 'confirmActions' });
   const cancel = h('button', { class: 'btn ghost', text: 'Cancel' });
@@ -219,6 +281,7 @@ export async function runPackImport(): Promise<void> {
         state.lib.scenes.push(collection);
       }
     }
+    if (result.collectionColors) state.lib.collectionColors = { ...result.collectionColors };
     state.lib.tags = Array.isArray(result.tags) ? result.tags : state.lib.tags ?? [];
     for (const sound of result.created) adoptSound(sound);
     if (!result.created.length) {
@@ -320,6 +383,30 @@ export function renderProfilePanel(): void {
   if (!info.soundCount) {
     addProfileWarning('This profile has no sounds. Restoring it leaves an empty library.');
   }
+  if (info.themesIncluded) {
+    addProfileWarning(profileThemeRestoreWarning(info));
+  }
+  if (info.skippedThemes.length) {
+    addProfileWarning(
+      `${info.skippedThemes.length} custom theme${
+        info.skippedThemes.length === 1 ? ' could' : 's could'
+      } not be read and will be skipped. If the active theme is missing, Sidetone uses Dark.`,
+    );
+  }
+  if (info.snippetsIncluded) {
+    addProfileWarning(profileSnippetRestoreWarning(info));
+  }
+  const skippedSnippets = info.skippedSnippets ?? [];
+  if (skippedSnippets.length) {
+    addProfileWarning(
+      `${skippedSnippets.length} custom CSS snippet${
+        skippedSnippets.length === 1 ? ' could' : 's could'
+      } not be read and will be skipped.`,
+    );
+  }
+  if (info.themeLimitWarning) {
+    addProfileWarning(info.themeLimitWarning, true);
+  }
   if (info.missingAudio.length) {
     addProfileWarning(
       `${info.missingAudio.length} sound${info.missingAudio.length === 1 ? ' has' : 's have'} no audio in the file and will be skipped: ${namesForWarning(
@@ -373,6 +460,7 @@ export async function inspectProfile(): Promise<void> {
 
 export async function applyRestoredLibrary(result: ProfileRestoreResult): Promise<void> {
   state.lib = result.library;
+  await initThemeUi();
   state.missing.clear();
   state.scene = 'all';
   state.query = '';
@@ -416,6 +504,14 @@ export async function runProfileRestore(): Promise<void> {
   profileStatusEl.textContent = 'Restoring…';
   try {
     await settleSaves();
+    if (isThemeCssBusy()) {
+      profileStatusEl.textContent = 'Wait for the custom CSS action to finish, then restore again.';
+      return;
+    }
+    if (!(await ensureThemeCssReadyForLeave())) {
+      profileStatusEl.textContent = 'Restore cancelled.';
+      return;
+    }
     saveState.savesSuspended = true;
     await engine.stopAll();
     const result = await window.api.restoreProfile(info.path);
@@ -430,8 +526,9 @@ export async function runProfileRestore(): Promise<void> {
       toast(`The profile was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
     }
   } catch (err) {
-    profileStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
-    toast(`Could not restore that profile: ${cleanIpcError(err)}`, true);
+    const message = cleanIpcError(err);
+    profileStatusEl.textContent = `Could not restore: ${message}`;
+    toast(`Could not restore that profile: ${message}`, true);
   } finally {
     saveState.savesSuspended = false;
     saveState.profileBusy = false;
@@ -449,6 +546,14 @@ export async function runBackupRestore(info: BackupInfo): Promise<void> {
   });
   try {
     await settleSaves();
+    if (isThemeCssBusy()) {
+      backupStatusEl.textContent = 'Wait for the custom CSS action to finish, then restore again.';
+      return;
+    }
+    if (!(await ensureThemeCssReadyForLeave())) {
+      backupStatusEl.textContent = 'Restore cancelled.';
+      return;
+    }
     saveState.savesSuspended = true;
     await engine.stopAll();
     const result = await window.api.restoreBackup(info.path);
@@ -464,8 +569,9 @@ export async function runBackupRestore(info: BackupInfo): Promise<void> {
       toast(`The backup was restored, but the window could not refresh: ${cleanIpcError(err)}`, true);
     }
   } catch (err) {
-    backupStatusEl.textContent = `Could not restore: ${cleanIpcError(err)}`;
-    toast(`Could not restore that backup: ${cleanIpcError(err)}`, true);
+    const message = cleanIpcError(err);
+    backupStatusEl.textContent = `Could not restore: ${message}`;
+    toast(`Could not restore that backup: ${message}`, true);
   } finally {
     saveState.savesSuspended = false;
     saveState.profileBusy = false;

@@ -1,14 +1,47 @@
 import { randomUUID } from 'node:crypto';
 import { defaultSettings, type Library, type Settings, type Sound } from '../src/shared/helpers.js';
 import { libraryTagList, normalizeTags } from '../src/shared/tags.js';
-import { COVER_FILE_RE, DEFAULT_SOUND_COLOR } from './sound-fields.js';
+import { normalizePadColor, syncCollectionColors } from '../src/shared/pad-color.js';
+import { COVER_FILE_RE } from './sound-fields.js';
+import { DEFAULT_THEME_ID, resolveThemeId } from '../src/shared/themes.js';
+import { isUserThemeId } from '../src/shared/theme-format.js';
 
 const num = (value: unknown, fallback: number): number =>
   typeof value === 'number' && Number.isFinite(value) ? value : fallback;
 
-export function normalizeSettings(raw: Partial<Settings>): Settings {
+export type SettingsReporter = (message: string) => void;
+
+export type NormalizeSettingsOptions = {
+  /** Main passes the theme service, so a present custom theme keeps its user id. */
+  isThemeAvailable?: (themeId: string) => boolean;
+  /** Safe mode keeps the saved theme id exactly as read, so it never rewrites the file. */
+  preserveThemeId?: boolean;
+};
+
+function normalizeThemeId(
+  value: unknown,
+  report: SettingsReporter | undefined,
+  options: NormalizeSettingsOptions,
+): string {
+  if (value === undefined) return DEFAULT_THEME_ID;
+  if (options.preserveThemeId && typeof value === 'string') return value;
+  const builtin = resolveThemeId(value);
+  if (builtin) return builtin;
+  if (typeof value === 'string' && isUserThemeId(value) && options.isThemeAvailable?.(value) === true) {
+    return value;
+  }
+  report?.(`[theme] unknown theme id ${JSON.stringify(value)} in settings; using Default (dark)`);
+  return DEFAULT_THEME_ID;
+}
+
+export function normalizeSettings(
+  raw: Partial<Settings>,
+  report?: SettingsReporter,
+  options: NormalizeSettingsOptions = {},
+): Settings {
   const base = defaultSettings();
   const value = raw ?? {};
+  const themeId = normalizeThemeId((value as { themeId?: unknown }).themeId, report, options);
   // Older libraries used masterVolume as the pad bus. Keep the loudness those
   // users already had, and introduce the new final master at unity.
   const legacyMaster =
@@ -50,6 +83,7 @@ export function normalizeSettings(raw: Partial<Settings>): Settings {
       value.recordChannel === 'left' || value.recordChannel === 'right' ? value.recordChannel : 'both',
     closeToTray: typeof value.closeToTray === 'boolean' ? value.closeToTray : base.closeToTray,
     openAtLogin: value.openAtLogin === true,
+    themeId,
   };
 }
 
@@ -59,7 +93,8 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
     name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.trim() : 'Untitled',
     file: typeof raw.file === 'string' ? raw.file : '',
     emoji: typeof raw.emoji === 'string' && raw.emoji ? raw.emoji : '🔊',
-    color: typeof raw.color === 'string' && raw.color ? raw.color : DEFAULT_SOUND_COLOR,
+    // Missing or invalid colours mean no own pad colour: the pad falls back to the theme accent.
+    color: normalizePadColor(raw.color),
     volume: Math.max(0, Math.min(2, num(raw.volume, 1))),
     output: raw.output === 'board' || raw.output === 'monitor' ? raw.output : 'both',
     playback: raw.playback === 'restart' || raw.playback === 'exclusive' ? raw.playback : 'overlap',
@@ -90,15 +125,21 @@ export function normalizeSound(raw: Partial<Sound>): Sound {
   };
 }
 
-export function normalizeLibrary(raw: unknown): Library {
+export function normalizeLibrary(
+  raw: unknown,
+  report?: SettingsReporter,
+  options: NormalizeSettingsOptions = {},
+): Library {
   const value = (raw ?? {}) as Partial<Library>;
   const sounds = Array.isArray(value.sounds) ? value.sounds.map((sound) => normalizeSound(sound)) : [];
+  const scenes = Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [];
   return {
     version: 1,
     sounds,
-    scenes: Array.isArray(value.scenes) ? value.scenes.filter((scene): scene is string => typeof scene === 'string') : [],
+    scenes,
+    collectionColors: syncCollectionColors(scenes, value.collectionColors),
     // An old library without a saved tag list gets every tag its sounds use.
     tags: libraryTagList(value.tags, sounds),
-    settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>),
+    settings: normalizeSettings((value.settings ?? {}) as Partial<Settings>, report, options),
   };
 }

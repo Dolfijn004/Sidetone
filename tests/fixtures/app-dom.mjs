@@ -301,6 +301,8 @@ export function installAppDom({ api = {} } = {}) {
   const appShell = makeElement('div');
   appShell.className = 'appShell';
   const body = makeElement('body');
+  const head = makeElement('head');
+  const documentElement = makeElement('html');
 
   const listen = (store, type, handler) => {
     if (!store.has(type)) store.set(type, []);
@@ -333,6 +335,8 @@ export function installAppDom({ api = {} } = {}) {
 
   const documentMock = {
     body,
+    head,
+    documentElement,
     activeElement: null,
     hasFocus: () => true,
     createElement: (tag) => makeElement(tag),
@@ -392,8 +396,31 @@ export function installAppDom({ api = {} } = {}) {
   };
   const fullApi = { ...baseApi, ...api };
 
+  const storage = new Map();
+  const localStorageMock = {
+    getItem(key) {
+      return storage.has(String(key)) ? storage.get(String(key)) : null;
+    },
+    setItem(key, value) {
+      storage.set(String(key), String(value));
+    },
+    removeItem(key) {
+      storage.delete(String(key));
+    },
+    clear() {
+      storage.clear();
+    },
+    key(index) {
+      return [...storage.keys()][index] ?? null;
+    },
+    get length() {
+      return storage.size;
+    },
+  };
+
   const windowMock = {
     api: fullApi,
+    localStorage: localStorageMock,
     innerWidth: 1200,
     innerHeight: 800,
     addEventListener(type, handler) {
@@ -438,6 +465,7 @@ export function installAppDom({ api = {} } = {}) {
     api: fullApi,
     body,
     elements,
+    localStorage: localStorageMock,
     get: (id) => documentMock.getElementById(id),
   };
 }

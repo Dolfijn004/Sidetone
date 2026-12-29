@@ -4,6 +4,7 @@ import { filterCountText, filterDescription, hasActiveFilters, type SoundFilterK
 import { renderGrid, renderStatus } from './renderer-library.js';
 import { refreshDevices, updateRouteSummary } from './renderer-routing.js';
 import { sortedLibraryTags } from './shared/tags.js';
+import { PAD_FALLBACK_THEME, normalizePadColor, type PadColorTheme } from './shared/pad-color.js';
 import { defaultSettings } from './types.js';
 import type { BackupInfo, Library, LibraryPackInfo, ProfileInfo, Settings, Sound, UpdateState } from './types.js';
 
@@ -60,12 +61,16 @@ export const viewHooks = {
   extensions: null as (() => void) | null,
   /** Shows the panel page for an extension id, or hides all panel pages for null. */
   extensionPanel: null as ((id: string | null) => void) | null,
+  /** Refreshes the Themes page and brings the active theme card into view. */
+  themes: null as (() => void) | null,
+  /** Recomputes readable text colours on pads and collection tabs after a theme change. */
+  padColors: null as (() => void) | null,
 };
 
 /** The deck card in Settings; null until the window is ready to draw it. */
 
 export const state = {
-  lib: { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() } as Library,
+  lib: { version: 1, sounds: [], scenes: [], collectionColors: {}, tags: [], settings: defaultSettings() } as Library,
   devices: [] as MediaDeviceInfo[],
   view: 'sounds' as ViewName,
   scene: 'all',
@@ -142,6 +147,39 @@ window.addEventListener('unhandledrejection', (event) => {
 
 // ------------------------------------------------------------------ helpers
 
+/**
+ * Read the active theme colours from :root. Tests without a CSS engine keep the
+ * fallbacks. When a real theme uses a token value the contrast helper cannot
+ * measure, this returns null so pads with an own colour fall back to the plain
+ * theme accent instead of using ink for the wrong background.
+ */
+export function uiThemeColors(): PadColorTheme | null {
+  let style: CSSStyleDeclaration | null = null;
+  try {
+    if (typeof getComputedStyle === 'function' && document?.documentElement) {
+      style = getComputedStyle(document.documentElement);
+    }
+  } catch {
+    style = null;
+  }
+  const raw = (name: string): string => style?.getPropertyValue?.(name)?.trim() ?? '';
+  const surface = normalizePadColor(raw('--surface'));
+  const surfacePadEnd = normalizePadColor(raw('--surface-pad-end'));
+  const text = normalizePadColor(raw('--text'));
+  const muted = normalizePadColor(raw('--muted'));
+  const accent = normalizePadColor(raw('--accent'));
+  if (surface && surfacePadEnd && text && muted && accent) {
+    return { surface, surfacePadEnd, text, muted, accent };
+  }
+  if (style && (raw('--surface') || raw('--text') || raw('--accent'))) return null;
+  return PAD_FALLBACK_THEME;
+}
+
+/** Fallback value for the editor colour input when the active accent cannot be read. */
+export function uiThemeAccent(): string {
+  return uiThemeColors()?.accent ?? PAD_FALLBACK_THEME.accent;
+}
+
 export function h<K extends keyof HTMLElementTagNameMap>(
   tag: K,
   props: Record<string, unknown> = {},
@@ -184,6 +222,7 @@ export const sideVoicesEl = $<HTMLElement>('sideVoices');
 export const editorEl = $<HTMLElement>('editor');
 export const dropZoneEl = $<HTMLElement>('dropZone');
 export const appShellEl = document.querySelector<HTMLElement>('.appShell') as HTMLElement;
+export const toastLiveEl = $<HTMLElement>('toastLive');
 export const toastsEl = $<HTMLElement>('toasts');
 export const metaEl = $<HTMLElement>('libMeta');
 export const routeSummaryEl = $<HTMLElement>('routeSummary');
@@ -290,8 +329,10 @@ export const deckViewEl = $<HTMLElement>('deckView');
 export const routingViewEl = $<HTMLElement>('routingView');
 export const extensionsViewEl = $<HTMLElement>('extensionsView');
 export const settingsViewEl = $<HTMLElement>('settingsView');
+export const themesViewEl = $<HTMLElement>('themesView');
 export const navSoundsEl = $<HTMLButtonElement>('navSounds');
 export const navDeckEl = $<HTMLButtonElement>('navDeck');
+export const navThemesEl = $<HTMLButtonElement>('navThemes');
 export const navRoutingEl = $<HTMLButtonElement>('navRouting');
 export const navExtensionsEl = $<HTMLButtonElement>('navExtensions');
 export const navSettingsEl = $<HTMLButtonElement>('navSettings');
@@ -419,7 +460,7 @@ export async function copyDiagnostics(): Promise<void> {
   }
 }
 
-export type BaseViewName = 'sounds' | 'deck' | 'routing' | 'extensions' | 'settings';
+export type BaseViewName = 'sounds' | 'deck' | 'themes' | 'routing' | 'extensions' | 'settings';
 export const EXTENSION_PANEL_VIEW_PREFIX = 'extension:';
 export type ExtensionPanelViewName = `${typeof EXTENSION_PANEL_VIEW_PREFIX}${string}`;
 export type ViewName = BaseViewName | ExtensionPanelViewName;
@@ -442,9 +483,11 @@ export function setView(view: ViewName): void {
   routingViewEl.hidden = view !== 'routing';
   extensionsViewEl.hidden = view !== 'extensions';
   settingsViewEl.hidden = view !== 'settings';
+  themesViewEl.hidden = view !== 'themes';
   for (const [name, button] of [
     ['sounds', navSoundsEl],
     ['deck', navDeckEl],
+    ['themes', navThemesEl],
     ['routing', navRoutingEl],
     ['extensions', navExtensionsEl],
     ['settings', navSettingsEl],
@@ -455,9 +498,12 @@ export function setView(view: ViewName): void {
     else button.removeAttribute('aria-current');
   }
   viewHooks.extensionPanel?.(panelId);
+  if (view === 'themes') viewHooks.themes?.();
   if (view === 'routing') updateRouteSummary();
   if (view === 'extensions') viewHooks.extensions?.();
-  if (view === 'settings') settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
+  if (view === 'settings') {
+    settingsLibraryCountEl.textContent = `${state.lib.sounds.length} sound${state.lib.sounds.length === 1 ? '' : 's'}`;
+  }
 }
 
 export function openAddDialog(): void {
@@ -490,29 +536,105 @@ export function syncVolumeControls(settings: Settings): void {
   transportMicStateEl.classList.toggle('on', settings.micPassthrough);
 }
 
+const toastTimers = new WeakMap<HTMLElement, Set<number>>();
+const TOAST_OUT_MS = 260;
+
+function trackToastTimer(node: HTMLElement, timer: number): void {
+  let timers = toastTimers.get(node);
+  if (!timers) {
+    timers = new Set();
+    toastTimers.set(node, timers);
+  }
+  timers.add(timer);
+}
+
+function clearToastTimers(node: HTMLElement): void {
+  const timers = toastTimers.get(node);
+  if (!timers) return;
+  for (const timer of timers) window.clearTimeout(timer);
+  toastTimers.delete(node);
+}
+
+function removeToastNow(node: HTMLElement): void {
+  clearToastTimers(node);
+  node.remove();
+}
+
+function prefersReducedMotion(): boolean {
+  try {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+/** Slide a toast out, then remove it and clean up every timer it owns. */
+function dismissToast(node: HTMLElement): void {
+  clearToastTimers(node);
+  if (prefersReducedMotion()) {
+    node.remove();
+    return;
+  }
+  if (node.classList.contains('leaving')) return;
+  // Start the collapse at the real toast height so the stack slides at once.
+  const rect = node.getBoundingClientRect?.();
+  if (rect && rect.height > 0) node.style.maxHeight = `${Math.ceil(rect.height)}px`;
+  let gap = 8;
+  try {
+    const rawGap = parseFloat(getComputedStyle(toastsEl).rowGap || getComputedStyle(toastsEl).gap || '');
+    if (Number.isFinite(rawGap) && rawGap >= 0) gap = rawGap;
+  } catch {
+    /* keep the stylesheet gap in tests and older engines */
+  }
+  if (typeof node.style.setProperty === 'function') node.style.setProperty('--toast-gap', `${gap}px`);
+  node.classList.add('leaving');
+  let finished = false;
+  const finish = (): void => {
+    if (finished) return;
+    finished = true;
+    node.removeEventListener('animationend', finish);
+    clearToastTimers(node);
+    node.remove();
+  };
+  node.addEventListener('animationend', finish);
+  trackToastTimer(node, window.setTimeout(finish, TOAST_OUT_MS));
+}
+
 export function toast(message: string, bad = false, action?: { label: string; run: () => void }): void {
   const node = h('div', { class: bad ? 'toast bad' : 'toast' }, h('span', { class: 'toastText', text: message }));
   if (action) {
     node.append(
       h('button', {
         class: 'toastAction',
+        type: 'button',
         text: action.label,
         onclick: () => {
-          node.remove();
+          removeToastNow(node);
           action.run();
         },
       }),
     );
   }
+  node.append(
+    h('button', {
+      class: 'toastClose',
+      type: 'button',
+      'aria-label': 'Close notification',
+      title: 'Close notification',
+      onclick: () => dismissToast(node),
+    }),
+  );
+  toastLiveEl.textContent = message;
   toastsEl.append(node);
-  window.setTimeout(() => node.remove(), action ? 9000 : bad ? 6000 : 3200);
+  const timer = window.setTimeout(() => dismissToast(node), action ? 9000 : bad ? 6000 : 3200);
+  trackToastTimer(node, timer);
 }
 
 /** Drop open undo toasts after a restore; their delete token belongs to the old library. */
 export function invalidateUndoToasts(): void {
   undoState.generation += 1;
-  for (const node of [...toastsEl.querySelectorAll('.toast')]) {
-    if (node.querySelector('.toastAction')) node.remove();
+  for (const node of [...toastsEl.querySelectorAll<HTMLElement>('.toast')]) {
+    if (node.querySelector('.toastAction')) removeToastNow(node);
   }
 }
 
@@ -576,6 +698,7 @@ export const lastSent = {
   sounds: new Map<string, string>(),
   settings: '',
   scenes: '',
+  collectionColors: '{}',
   tags: '',
 };
 
@@ -590,6 +713,7 @@ export function markLibrarySynced(): void {
   for (const sound of state.lib.sounds) lastSent.sounds.set(sound.id, JSON.stringify(sound));
   lastSent.settings = JSON.stringify(state.lib.settings);
   lastSent.scenes = JSON.stringify(state.lib.scenes);
+  lastSent.collectionColors = JSON.stringify(state.lib.collectionColors ?? {});
   lastSent.tags = JSON.stringify(state.lib.tags ?? []);
 }
 
@@ -642,6 +766,13 @@ export async function flushSave(): Promise<void> {
       lastSent.scenes = scenes;
     }
 
+    const collectionColors = JSON.stringify(state.lib.collectionColors ?? {});
+    if (collectionColors !== lastSent.collectionColors && typeof window.api.setCollectionColors === 'function') {
+      const result = await window.api.setCollectionColors(state.lib.collectionColors ?? {});
+      failures = result?.hotkeyFailures ?? failures;
+      lastSent.collectionColors = collectionColors;
+    }
+
     const tags = JSON.stringify(state.lib.tags ?? []);
     if (tags !== lastSent.tags) {
       const result = await window.api.setTags(state.lib.tags ?? []);
@@ -676,6 +807,7 @@ export function flushOnUnload(): void {
       deletedIds,
       settings: state.lib.settings,
       scenes: state.lib.scenes,
+      collectionColors: state.lib.collectionColors ?? {},
       tags: state.lib.tags ?? [],
     });
   } catch {

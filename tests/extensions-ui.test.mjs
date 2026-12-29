@@ -3156,7 +3156,7 @@ test('the sidebar navigation scrolls on its own and keeps the brand and footer i
   assert.match(sideNav, /overscroll-behavior:\s*contain/);
   assert.doesNotMatch(sideNav, /scrollbar-width/, 'the thin WebKit scrollbar is not overridden by standard rules');
   assert.match(rule('.sideNav::-webkit-scrollbar'), /width:\s*6px/);
-  assert.match(rule('.sideNav::-webkit-scrollbar-thumb'), /background:\s*#333c50/);
+  assert.match(rule('.sideNav::-webkit-scrollbar-thumb'), /background:\s*var\(--scrollbar-thumb\)/);
   assert.match(rule('.appMain > .view'), /grid-row:\s*1/);
   assert.match(rule('.bottomStack'), /grid-row:\s*2/);
   assert.match(rule('.sideNavExtensions:empty'), /display:\s*none/);

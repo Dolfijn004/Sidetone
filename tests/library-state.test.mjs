@@ -51,6 +51,50 @@ test('settings are kept in their usable range and wrong types fall back', () => 
   assert.equal(settings.panicHotkey, 'Control+Alt+Escape');
 });
 
+test('the theme setting accepts built-in ids and falls back to Default with a report', () => {
+  assert.equal(normalizeSettings({ themeId: 'light' }).themeId, 'light');
+  assert.equal(normalizeSettings({ themeId: 'dark' }).themeId, 'dark');
+  assert.equal(normalizeSettings({}).themeId, 'dark', 'an old library without a theme starts on Default');
+
+  const issues = [];
+  assert.equal(normalizeSettings({ themeId: 'light' }).themeId, 'light');
+  assert.deepEqual(issues, [], 'a valid theme is not reported');
+  for (const broken of ['user-missing', '', null, 7, { id: 'light' }]) {
+    issues.length = 0;
+    const settings = normalizeSettings({ themeId: broken }, (message) => issues.push(message));
+    assert.equal(settings.themeId, 'dark', `broken theme ${JSON.stringify(broken)} falls back to Default`);
+    assert.equal(issues.length, 1, 'a broken theme is reported once');
+    assert.match(issues[0], /unknown theme id/i);
+  }
+
+  const libraryIssues = [];
+  const library = normalizeLibrary({ settings: { themeId: 'gone' } }, (message) => libraryIssues.push(message));
+  assert.equal(library.settings.themeId, 'dark');
+  assert.equal(libraryIssues.length, 1, 'loading a library reports a broken theme for the log');
+});
+
+test('a present custom theme id stays selected, and a missing one still falls back', () => {
+  const issues = [];
+  const available = (id) => id === 'user-sunset';
+  const kept = normalizeSettings({ themeId: 'user-sunset' }, (message) => issues.push(message), {
+    isThemeAvailable: available,
+  });
+  assert.equal(kept.themeId, 'user-sunset');
+  assert.deepEqual(issues, [], 'a loaded custom theme is not reported');
+  const library = normalizeLibrary(
+    { settings: { themeId: 'user-sunset' } },
+    (message) => issues.push(message),
+    { isThemeAvailable: available },
+  );
+  assert.equal(library.settings.themeId, 'user-sunset');
+  const missing = normalizeSettings({ themeId: 'user-gone' }, (message) => issues.push(message), {
+    isThemeAvailable: available,
+  });
+  assert.equal(missing.themeId, 'dark');
+  assert.equal(issues.length, 1);
+  assert.match(issues[0], /unknown theme id "user-gone"/);
+});
+
 test('an old library keeps its pad loudness and gets a unity master', () => {
   const old = normalizeSettings({ masterVolume: 0.4 });
   assert.equal(old.soundsVolume, 0.4, 'the old master becomes the pad bus');
@@ -69,7 +113,7 @@ test('a sound without fields gets a usable id, name, icon and colour', () => {
   assert.equal(sound.name, 'Untitled');
   assert.equal(sound.file, '');
   assert.equal(sound.emoji, '🔊');
-  assert.equal(sound.color, '#7c5cff');
+  assert.equal(sound.color, '', 'an old sound without a colour follows the theme accent');
   assert.equal(sound.volume, 1);
   assert.equal(sound.output, 'both');
   assert.equal(sound.playback, 'overlap');
@@ -199,7 +243,7 @@ test('a cover with a path or a wrong extension is dropped', () => {
 
 test('a library file with wrong parts becomes a usable library', () => {
   const library = normalizeLibrary(null);
-  assert.deepEqual(library, { version: 1, sounds: [], scenes: [], tags: [], settings: defaultSettings() });
+  assert.deepEqual(library, { version: 1, sounds: [], scenes: [], collectionColors: {}, tags: [], settings: defaultSettings() });
 
   const raw = normalizeLibrary({
     version: 99,
@@ -212,6 +256,7 @@ test('a library file with wrong parts becomes a usable library', () => {
   assert.deepEqual(raw.sounds.map((sound) => sound.id), ['a', 'b']);
   assert.deepEqual(raw.scenes, ['Taunts', 'Music']);
   assert.deepEqual(raw.tags, []);
+  assert.deepEqual(raw.collectionColors, {});
   assert.equal(raw.settings.soundsVolume, 0.5);
   assert.equal('extra' in raw, false);
 

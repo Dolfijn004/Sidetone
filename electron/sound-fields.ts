@@ -1,6 +1,7 @@
 import path from 'node:path';
 import { finite, text } from '../src/shared/helpers.js';
 import { normalizeTags } from '../src/shared/tags.js';
+import { normalizePadColor } from '../src/shared/pad-color.js';
 
 /**
  * The fields a sound carries in a shared pack and in a private profile.
@@ -51,7 +52,7 @@ export function parsePackedSound(raw: unknown): PackedSound | null {
   const peak = finite(sound.peak, Number.NaN);
   const trimStart = Math.max(0, Math.min(0.98, finite(sound.trimStart, 0)));
   const trimEnd = Math.max(trimStart + 0.01, Math.min(1, finite(sound.trimEnd, 1)));
-  const color = text(sound.color, '');
+  const color = normalizePadColor(sound.color);
   const artist = text(sound.artist, '', 120);
   const album = text(sound.album, '', 120);
   const cover = text(sound.cover, '', 200);
@@ -63,7 +64,7 @@ export function parsePackedSound(raw: unknown): PackedSound | null {
     file,
     name: text(sound.name, path.basename(file, path.extname(file)), 80),
     emoji: text(sound.emoji, '🔊', 16),
-    color: /^#[0-9a-f]{6}$/i.test(color) ? color : DEFAULT_SOUND_COLOR,
+    color,
     volume: Math.max(0, Math.min(2, finite(sound.volume, 1))),
     output: sound.output === 'board' || sound.output === 'monitor' ? sound.output : 'both',
     playback: sound.playback === 'restart' || sound.playback === 'exclusive' ? sound.playback : 'overlap',

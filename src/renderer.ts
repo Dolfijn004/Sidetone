@@ -1,10 +1,10 @@
 import { mountDeck } from './deck.js';
-import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupAutoFolderBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearLibraryCaches, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, filterState, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navExtensionsEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, tagSelectedBtn, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, voicesEl } from './renderer-core.js';
+import { $, AUDIO_EXT, TTS_LINUX_HINT, addCloseBtn, addDialogEl, addFilesBtn, addLibraryBtn, addLinkBtn, addRecordBtn, backupAutoFolderBtn, backupCloseBtn, backupFolderBtn, backupPanelEl, backupsBtn, boardSel, bulkCollectionEl, cableInstallBtn, cableInstallStateEl, cableSiteBtn, clearLibraryCaches, clearSelectionBtn, closeAddDialog, closeToTrayCheck, copyDiagnostics, deckState, deleteSelectedBtn, dropZoneEl, diagnosticsBtn, duckAmountEl, duckAmountOut, duckCheck, duckThresholdEl, duckThresholdOut, engine, exportBtn, exportSelectedBtn, favoriteSelectedBtn, filterState, flushOnUnload, importBtn, isTyping, isWindows, libraryState, linkDoneButton, linkFormatEl, linkPanelEl, linkStatusEl, linkUrlEl, markLibrarySynced, micSel, micTransportCheck, monitorSel, navDeckEl, navExtensionsEl, navRoutingEl, navSettingsEl, navSoundsEl, newCollectionBtn, openAddDialog, openAtLoginCheck, openLogBtn, packCancelBtn, packCloseBtn, packImportBtn, packModeEl, packNewCollectionEl, packPanelEl, packTargetEl, packTargetRowEl, panicBtn, panicClearBtn, profileBackupBtn, profileCancelBtn, profileCloseBtn, profilePanelEl, profileRestoreBtn, profileRestoreGoBtn, recordBarStopBtn, recordChannelEl, recordCloseBtn, recordGoBtn, recordHotkeyBtn, recordHotkeyClearBtn, recordPanelEl, recordRefreshBtn, recordSourceEl, renderUpdateState, routeMasterVolumeEl, routeMicVolumeEl, routeSoundsVolumeEl, routingState, save, saveState, searchInput, selectBtn, selectionState, setView, showHotkeyBtn, showHotkeyClearBtn, sideRecordBtn, sideStopBtn, sideVoicesEl, sortSel, soundsVolumeEl, sourceBtn, state, stopCapture, syncVolumeControls, tagSelectedBtn, toast, ttsPanelEl, ttsRateEl, ttsRateOut, ttsTextEl, ttsVoiceEl, update, updateActionBtn, viewHooks, voicesEl } from './renderer-core.js';
 import { dropFileKind, isExternalFileDrag } from './drop-import.js';
 import { dismissExtensionDialog, initExtensionsView, refreshExtensions } from './renderer-extensions.js';
 import { closeEditor, focusEditorHotkey, recordEditorHotkey, redrawEditorWave, redoEditor, renderEditor, toggleEditorPreview, trapEditorTab, undoEditor } from './renderer-editor.js';
 import { bindFilterControls, dismissFilterMenu } from './renderer-filter.js';
-import { adoptSound, beginNewCollection, fillDuration, moveByOffset, renderAll, renderGrid, renderScenes, renderStatus, resetLibraryInteraction, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
+import { adoptSound, beginNewCollection, fillDuration, moveByOffset, refreshPadColors, renderAll, renderGrid, renderScenes, renderStatus, resetLibraryInteraction, sortList, startDeckCopy, trigger, visibleSounds } from './renderer-library.js';
 import { cancelLink, cleanIpcError, clearLinkPreview, closeLink, downloadLink, inspectLink, openLink, setSpotifySelection, updateDownloader } from './renderer-link.js';
 import { closeRecord, fillRecordSources, openRecord, recording, rememberRecordChannel, rememberRecordSource, startRecording, stopRecording, toggleRecording } from './renderer-recording.js';
 import { applyRouting, cableOutput, disableMic, effectiveSettings, enableMic, handleDeviceChange, handleMicLost, installCable, pumpMicMeter, refreshControls, refreshDevices, selectCable, updateWarning } from './renderer-routing.js';
@@ -13,6 +13,7 @@ import { closeBackup, closePack, closeProfile, exportLibrary, exportProfile, ins
 import { dismissTagDialog, openTagEditor } from './renderer-tags.js';
 import { closeTts, loadTtsVoices, openTts, saveSpeak, speak } from './renderer-tts.js';
 import { bindWhatsNew, dismissWhatsNew, startWhatsNew } from './renderer-whats-new.js';
+import { applyExternalSettings, initThemeUi } from './renderer-theme.js';
 import { defaultSettings } from './types.js';
 import type { ImportResult, LinkFormat, SortBy } from './types.js';
 
@@ -60,6 +61,7 @@ function showDropZone(): void {
 }
 
 export function bindEvents(): void {
+  viewHooks.padColors = refreshPadColors;
   navSoundsEl.addEventListener('click', () => setView('sounds'));
   navDeckEl.addEventListener('click', () => setView('deck'));
   navRoutingEl.addEventListener('click', () => setView('routing'));
@@ -630,6 +632,9 @@ export function bindEvents(): void {
         return;
       }
 
+      // The Themes panel handles its own Escape so an open theme dialog keeps priority.
+      if (event.key === 'Escape' && state.view === 'themes') return;
+
       if (event.key === 'Escape') {
         // A drawer or the editor closes first; only a bare window press stops everything.
         if (!ttsPanelEl.hidden) return void closeTts();
@@ -753,6 +758,7 @@ async function importDroppedPacks(packs: { name: string; path: string }[]): Prom
           state.lib.scenes.push(collection);
         }
       }
+      if (result.collectionColors) state.lib.collectionColors = { ...result.collectionColors };
       for (const sound of result.created) adoptSound(sound);
       if (result.created.length) {
         clearLibraryCaches();
@@ -895,6 +901,7 @@ export async function boot(): Promise<void> {
     /* the status bar simply shows no failures */
   }
   state.lib.settings = { ...defaultSettings(), ...state.lib.settings };
+  await initThemeUi();
   void window.api
     .fuseStatus()
     .then((fuse) => {
@@ -1009,9 +1016,10 @@ export async function boot(): Promise<void> {
   });
 
   window.api.onSettingsChanged((settings) => {
-    state.lib.settings = { ...defaultSettings(), ...settings };
-    refreshControls();
-    renderGrid();
+    void applyExternalSettings(settings).then(() => {
+      refreshControls();
+      renderGrid();
+    });
   });
 
   window.addEventListener('resize', () => {

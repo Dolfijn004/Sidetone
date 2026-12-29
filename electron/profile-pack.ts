@@ -4,6 +4,14 @@ import { createZip, MAX_PACK_BYTES, readZip, readZipEntryFromFile, type PackSoun
 import { COVER_FILE_RE, parsePackedSound } from './sound-fields.js';
 import { finite, text } from '../src/shared/helpers.js';
 import { libraryTagList } from '../src/shared/tags.js';
+import { syncCollectionColors } from '../src/shared/pad-color.js';
+import type { ThemeDocumentRecord } from '../src/shared/theme-format.js';
+import type { ThemeCssSnippetRecord } from '../src/shared/theme-css.js';
+import {
+  parseProfileSnippets,
+  parseProfileThemes,
+  type ProfileThemeIssue,
+} from './theme-management.js';
 
 /**
  * A full profile is private to one person: sounds plus every setting, hotkey,
@@ -30,11 +38,17 @@ export type ProfileManifest = {
   exportedAt: string;
   settings: Record<string, unknown>;
   collections: string[];
+  /** Optional own colour per collection; old profiles have none and fall back to the theme accent. */
+  collectionColors: Record<string, string>;
   /** The library tag list, including unused tags; old profiles derive it from sounds. */
   tags: string[];
   sounds: ProfileSound[];
   /** The pages and folders of the deck, so a board travels with the profile. */
   deck?: DeckProfile | null;
+  /** Custom themes with their ids; old profiles have no field and keep local themes. */
+  themes?: ThemeDocumentRecord[];
+  /** Custom CSS snippets with their on/off state; old profiles have no field and keep local snippets. */
+  snippets?: ThemeCssSnippetRecord[];
 };
 
 export type ParsedProfile = {
@@ -46,6 +60,18 @@ export type ParsedProfile = {
   missingAudio: string[];
   /** Sound names whose hotkey is duplicated, or is already a global hotkey. */
   hotkeyConflicts: string[];
+  /** True when the profile has a themes field (new profiles), false for old ones. */
+  themesPresent: boolean;
+  /** Valid themed entries carried by the profile. */
+  themes: ThemeDocumentRecord[];
+  /** Invalid theme entries that were skipped instead of failing the profile. */
+  skippedThemes: ProfileThemeIssue[];
+  /** True when the profile has a snippets field (new profiles), false for old ones. */
+  snippetsPresent: boolean;
+  /** Valid custom CSS snippets carried by the profile, including off snippets. */
+  snippets: ThemeCssSnippetRecord[];
+  /** Invalid snippet entries that were skipped instead of failing the profile. */
+  skippedSnippets: ProfileThemeIssue[];
 };
 
 type ZipEntry = { name: string; data: Buffer };
@@ -186,9 +212,19 @@ function readManifest(raw: unknown): ProfileManifest {
     exportedAt: text(value.exportedAt, '', 40),
     settings,
     collections,
+    collectionColors: syncCollectionColors(
+      [...collections, ...sounds.map((sound) => sound.collection).filter(Boolean)],
+      value.collectionColors,
+    ),
     tags: libraryTagList(value.tags, sounds),
     sounds,
     deck: normalizeDeckProfile(value.deck),
+    ...(Object.prototype.hasOwnProperty.call(value, 'themes')
+      ? { themes: value.themes as ThemeDocumentRecord[] }
+      : {}),
+    ...(Object.prototype.hasOwnProperty.call(value, 'snippets')
+      ? { snippets: value.snippets as ThemeCssSnippetRecord[] }
+      : {}),
   };
 }
 
@@ -263,6 +299,8 @@ export function parseProfile(buffer: Buffer): ParsedProfile {
   }
   if (!manifestBytes) throw new Error('That profile has no profile.json.');
   const manifest = readManifestBytes(manifestBytes);
+  const parsedThemes = parseProfileThemes(manifest.themes);
+  const parsedSnippets = parseProfileSnippets(manifest.snippets);
 
   const audio = new Map<string, Buffer>();
   const covers = new Map<string, Buffer>();
@@ -284,5 +322,11 @@ export function parseProfile(buffer: Buffer): ParsedProfile {
     covers,
     missingAudio: manifest.sounds.filter((sound) => !audio.has(sound.file)).map((sound) => sound.name),
     hotkeyConflicts: hotkeyConflicts(manifest.sounds, manifest.settings),
+    themesPresent: parsedThemes.present,
+    themes: parsedThemes.themes,
+    skippedThemes: parsedThemes.skipped,
+    snippetsPresent: parsedSnippets.present,
+    snippets: parsedSnippets.snippets,
+    skippedSnippets: parsedSnippets.skipped,
   };
 }
