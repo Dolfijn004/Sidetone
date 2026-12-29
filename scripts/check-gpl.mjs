@@ -3,8 +3,10 @@
 //
 // License and version checks always run. --strict also requires a clean tree
 // and release notes with the exact source line. When the version tag already
-// exists, --strict also requires it on HEAD and on origin. A push to main runs
-// --strict before prepare makes the tag, so a missing tag is not a failure.
+// exists, --strict also requires it on HEAD and on origin. With --main-push, a
+// push to main that uses an already tagged version is not a release, so the
+// strict checks are skipped. A new version runs them before prepare makes the
+// tag, so a missing tag is not a failure.
 // RELEASE_CHECK_DRY_RUN=1 drops the two tag checks, for a build that is tested
 // but not published. The clean tree and the notes checks still apply.
 // Run with: npm run license:check   (license only)
@@ -20,6 +22,7 @@ const SOURCE_SLUG = 'Dolfijn004/Sidetone';
 const LICENSE_ID = 'GPL-3.0-only';
 const strict = process.argv.includes('--strict');
 const dryRun = process.env.RELEASE_CHECK_DRY_RUN === '1';
+const mainPush = process.argv.includes('--main-push');
 const GPL_URL = 'https://www.gnu.org/licenses/gpl-3.0.txt';
 
 const rows = [];
@@ -57,7 +60,12 @@ const version = typeof pkg.version === 'string' ? pkg.version : '';
 const tag = `v${version}`;
 const notesPath = `release-notes/${tag}.md`;
 
-const mode = strict ? (dryRun ? ' (strict, dry run: the tag is not checked)' : ' (strict)') : ' (license only)';
+let mode = ' (license only)';
+if (strict) {
+  if (dryRun) mode = ' (strict, dry run: the tag is not checked)';
+  else if (mainPush) mode = ' (strict, push to main)';
+  else mode = ' (strict)';
+}
 console.log(`GPLv3 release check for ${tag}${mode}`);
 
 // 1. The license terms, and one version everywhere.
@@ -132,51 +140,62 @@ check(
 
 // 2. The published source, only when a real build is about to run.
 if (strict) {
-  const notes = existsSync(join(root, notesPath)) ? read(notesPath) : '';
-  const sourceLine = `Source: ${SOURCE_URL}/tree/${tag}`;
-  const notesLines = notes.split(/\r?\n/).map((line) => line.trimEnd());
-  check(
-    notesLines.includes(sourceLine),
-    `${notesPath} has the line "${sourceLine}"`,
-    `Add this exact line to ${notesPath}: ${sourceLine}`,
-  );
+  const tagCommit = tryGit('rev-list', '-n', '1', tag);
+  const remoteTag = tryGit('ls-remote', '--tags', 'origin', `refs/tags/${tag}`);
+  const tagged = tagCommit !== '' || remoteTag !== '';
 
-  check(
-    tryGit('status', '--porcelain') === '',
-    'working tree is clean',
-    'Commit all changes first, so the tag and the installer come from the same code.',
-  );
-
-  if (dryRun) {
-    rows.push({ ok: true, label: `dry run: ${tag} is not required on HEAD or on origin` });
+  if (mainPush && tagged) {
+    // A normal push to main after a release must pass. When the version is new,
+    // the release checks below run before prepare makes the tag.
+    rows.push({
+      ok: true,
+      label: `${tag} is already tagged, so this push to main is not a release; the release checks are skipped`,
+    });
   } else {
-    const head = tryGit('rev-parse', 'HEAD');
-    const tagCommit = tryGit('rev-list', '-n', '1', tag);
-    const remoteTag = tryGit('ls-remote', '--tags', 'origin', `refs/tags/${tag}`);
-    if (tagCommit === '' && remoteTag === '') {
-      // A push to main runs before prepare makes the tag. There is nothing to
-      // compare yet, and a tag made later must still point at this commit.
-      rows.push({ ok: true, label: `${tag} does not exist yet; the tag checks are skipped` });
+    const notes = existsSync(join(root, notesPath)) ? read(notesPath) : '';
+    const sourceLine = `Source: ${SOURCE_URL}/tree/${tag}`;
+    const notesLines = notes.split(/\r?\n/).map((line) => line.trimEnd());
+    check(
+      notesLines.includes(sourceLine),
+      `${notesPath} has the line "${sourceLine}"`,
+      `Add this exact line to ${notesPath}: ${sourceLine}`,
+    );
+
+    check(
+      tryGit('status', '--porcelain') === '',
+      'working tree is clean',
+      'Commit all changes first, so the tag and the installer come from the same code.',
+    );
+
+    if (dryRun) {
+      rows.push({ ok: true, label: `dry run: ${tag} is not required on HEAD or on origin` });
     } else {
-      check(
-        tagCommit !== '' && tagCommit === head,
-        `${tag} is on HEAD`,
-        `Run: git tag ${tag}   (then push it)`,
-      );
+      const head = tryGit('rev-parse', 'HEAD');
+      if (!tagged) {
+        // A push to main runs before prepare makes the tag. There is nothing to
+        // compare yet, and a tag made later must still point at this commit.
+        rows.push({ ok: true, label: `${tag} does not exist yet; the tag checks are skipped` });
+      } else {
+        check(
+          tagCommit !== '' && tagCommit === head,
+          `${tag} is on HEAD`,
+          `Run: git tag ${tag}   (then push it)`,
+        );
 
-      check(
-        remoteTag !== '',
-        `${tag} is on origin`,
-        `Run: git push origin ${tag}`,
-      );
+        check(
+          remoteTag !== '',
+          `${tag} is on origin`,
+          `Run: git push origin ${tag}`,
+        );
+      }
     }
-  }
 
-  check(
-    tryGit('remote', 'get-url', 'origin').includes(SOURCE_SLUG),
-    `origin is ${SOURCE_SLUG}`,
-    `Run: git remote set-url origin ${SOURCE_URL}.git`,
-  );
+    check(
+      tryGit('remote', 'get-url', 'origin').includes(SOURCE_SLUG),
+      `origin is ${SOURCE_SLUG}`,
+      `Run: git remote set-url origin ${SOURCE_URL}.git`,
+    );
+  }
 }
 
 // 3. Report.

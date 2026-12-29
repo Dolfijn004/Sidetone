@@ -297,6 +297,63 @@ test('release:check fails when the tag sits on an older commit', () => {
   }
 });
 
+test('release:check --main-push passes when the version tag sits on an older commit', () => {
+  const dir = makeRepo();
+  try {
+    execFileSync('git', ['tag', `v${VERSION}`], { cwd: dir });
+    execFileSync('git', ['push', '-q', 'origin', `refs/tags/v${VERSION}`], { cwd: dir });
+    edit(dir, 'src/index.html', (text) => `${text}<span class="appVersion">v${VERSION}</span>\n`);
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'next'], { cwd: dir });
+    const result = run(dir, ['--strict', '--main-push'], { RELEASE_CHECK_DRY_RUN: '' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /v1\.4\.0 is already tagged, so this push to main is not a release; the release checks are skipped/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('release:check --main-push waits for the tag when the version is new', () => {
+  const dir = makeRepo();
+  try {
+    const result = run(dir, ['--strict', '--main-push'], { RELEASE_CHECK_DRY_RUN: '' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /v1\.4\.0 does not exist yet; the tag checks are skipped/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('release:check --main-push keeps the release checks when the version is not tagged yet', () => {
+  const dir = makeRepo((dir) =>
+    edit(dir, 'release-notes/v1.4.0.md', () => `Notes.\n\nSource: ${SOURCE}\n`),
+  );
+  try {
+    const result = run(dir, ['--strict', '--main-push'], { RELEASE_CHECK_DRY_RUN: '' });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FAIL {2}release-notes\/v1\.4\.0\.md has the line/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('release:check --main-push passes when the version tag is only on origin', () => {
+  const dir = makeRepo();
+  try {
+    execFileSync('git', ['tag', `v${VERSION}`], { cwd: dir });
+    execFileSync('git', ['push', '-q', 'origin', `refs/tags/v${VERSION}`], { cwd: dir });
+    execFileSync('git', ['tag', '-d', `v${VERSION}`], { cwd: dir });
+    edit(dir, 'src/index.html', (text) => `${text}<span class="appVersion">v${VERSION}</span>\n`);
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'next'], { cwd: dir });
+    const result = run(dir, ['--strict', '--main-push'], { RELEASE_CHECK_DRY_RUN: '' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /v1\.4\.0 is already tagged, so this push to main is not a release; the release checks are skipped/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('release:check fails when the tag is only on origin', () => {
   const dir = makeRepo();
   try {
