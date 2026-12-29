@@ -42,10 +42,14 @@ container, and fpm stops without it. The Arch package builds in a container when
 
 6. Merge the pull request. A push to `main` runs the **prepare** job. It reads the version
    in `package.json`. When that version has no release yet, it makes the tag `v<version>`
-   on the merged commit and creates the release with the notes. Then the three **Build**
-   jobs (`Windows`, `Linux`, `Arch`) build the files and run their install tests, and each
-   one uploads its files to the release. When the version is already out, `prepare` stops
-   and says so. Bump the version in every pull request that changes the app.
+   on the merged commit and creates the release with the notes. If the tag already exists,
+   `prepare` checks that it points at the same commit and stops with a clear error when it
+   does not. Then the three **Build** jobs (`Windows`, `Linux`, `Arch`) build the files and
+   run their install tests. Each job checks that its own files exist and that its update
+   feed (`latest.yml` or `latest-linux.yml`) names this version before it uploads. A final
+   **Check the release files** job then checks that all seven files are on the release with
+   this version, so a partial release turns red. When the version is already out, `prepare`
+   stops and says so. Bump the version in every pull request that changes the app.
 7. You can still tag by hand:
 
    ```
@@ -60,10 +64,11 @@ container, and fpm stops without it. The Arch package builds in a container when
 
 ## Publish
 
-9. Wait for the **Build** jobs to finish. They upload `Sidetone-Setup-<version>.exe`,
-   `latest.yml`, `Sidetone-<version>.deb`, `Sidetone-<version>.rpm`,
-   `Sidetone-<version>.AppImage`, `latest-linux.yml` and
-   `sidetone-<version>-1-x86_64.pkg.tar.zst` to the release.
+9. Wait for the **Build** jobs and the **Check the release files** job to finish. They upload
+   `Sidetone-Setup-<version>.exe`, `latest.yml`, `Sidetone-<version>.deb`,
+   `Sidetone-<version>.rpm`, `Sidetone-<version>.AppImage`, `latest-linux.yml` and
+   `sidetone-<version>-1-x86_64.pkg.tar.zst` to the release. If any of the seven files is
+   missing, the final job turns red and names the file.
 10. Open the public release page. Check that all seven files are there, that the notes show
     the source link, and that the tag page
     `https://github.com/Dolfijn004/Sidetone/tree/v<version>` gives the code that made

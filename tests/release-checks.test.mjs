@@ -19,6 +19,7 @@ function makeRepo(tweak) {
   mkdirSync(path.join(dir, 'src'));
   mkdirSync(path.join(dir, 'release-notes'));
   copyFileSync(script, path.join(dir, 'scripts', 'check-gpl.mjs'));
+  copyFileSync(path.join(repo, 'scripts', 'check-release-files.mjs'), path.join(dir, 'scripts', 'check-release-files.mjs'));
   writeFileSync(path.join(dir, 'LICENSE'), 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\nEND OF TERMS AND CONDITIONS\n' + 'x\n'.repeat(600));
   writeFileSync(path.join(dir, 'README.md'), 'License: GPL-3.0-only, GNU General Public License. The program comes with no warranty. ' + SOURCE + '\n');
   writeFileSync(
@@ -62,6 +63,85 @@ function edit(dir, file, change) {
   const full = path.join(dir, file);
   writeFileSync(full, change(readFileSync(full, 'utf8')));
 }
+
+function runFiles(dir, args) {
+  return spawnSync(process.execPath, [path.join(dir, 'scripts', 'check-release-files.mjs'), ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+}
+
+function makeRelease(dir) {
+  mkdirSync(path.join(dir, 'release'));
+  for (const file of [
+    `Sidetone-Setup-${VERSION}.exe`,
+    'latest.yml',
+    `Sidetone-${VERSION}.AppImage`,
+    `Sidetone-${VERSION}.deb`,
+    `Sidetone-${VERSION}.rpm`,
+    'latest-linux.yml',
+    `sidetone-${VERSION}-1-x86_64.pkg.tar.zst`,
+  ]) {
+    writeFileSync(path.join(dir, 'release', file), `version: ${VERSION}\nfiles:\n  - url: ${file}\n`);
+  }
+}
+
+test('each build job has its files and update feed with this version', () => {
+  const dir = makeRepo();
+  try {
+    makeRelease(dir);
+    for (const platform of ['Windows', 'Linux', 'Arch']) {
+      const result = runFiles(dir, [platform]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the build file check fails on a missing file or a feed with another version', () => {
+  const dir = makeRepo();
+  try {
+    makeRelease(dir);
+    rmSync(path.join(dir, 'release', `Sidetone-${VERSION}.rpm`));
+    writeFileSync(path.join(dir, 'release', 'latest.yml'), 'version: 1.3.0\n');
+    const linux = runFiles(dir, ['Linux']);
+    assert.equal(linux.status, 1);
+    assert.match(linux.stdout, /FAIL {2}release\/Sidetone-1\.4\.0\.rpm exists/);
+    const windows = runFiles(dir, ['Windows']);
+    assert.equal(windows.status, 1);
+    assert.match(windows.stdout, /FAIL {2}release\/latest\.yml has version 1\.4\.0 \(found 1\.3\.0\)/);
+    const arch = runFiles(dir, ['Arch']);
+    assert.equal(arch.status, 0, arch.stdout + arch.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the final check needs all seven files with this version on the release', () => {
+  const dir = makeRepo();
+  try {
+    const list = path.join(dir, 'assets.txt');
+    const names = [
+      `Sidetone-Setup-${VERSION}.exe`,
+      'latest.yml',
+      `Sidetone-${VERSION}.AppImage`,
+      `Sidetone-${VERSION}.deb`,
+      `Sidetone-${VERSION}.rpm`,
+      'latest-linux.yml',
+      `sidetone-${VERSION}-1-x86_64.pkg.tar.zst`,
+    ];
+    writeFileSync(list, names.join('\n'));
+    const ok = runFiles(dir, ['assets', list]);
+    assert.equal(ok.status, 0, ok.stdout + ok.stderr);
+    writeFileSync(list, names.filter((name) => name !== 'latest.yml').join('\n'));
+    const missing = runFiles(dir, ['assets', list]);
+    assert.equal(missing.status, 1);
+    assert.match(missing.stdout, /FAIL {2}the release has latest\.yml/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('license:check passes when every version field and label matches', () => {
   const dir = makeRepo();

@@ -176,12 +176,20 @@ jobs:
         if: steps.state.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
         run: |
           tag="${{ steps.release.outputs.tag }}"
+          head="$(git rev-parse HEAD)"
           if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
-            echo "$tag already exists."
+            # An annotated tag has its own object; the ^{} line names the commit.
+            existing="$(git ls-remote --tags origin "refs/tags/$tag^{}" | head -1 | cut -f1)"
+            [ -n "$existing" ] || existing="$(git ls-remote --tags origin "refs/tags/$tag" | head -1 | cut -f1)"
+            if [ "$existing" != "$head" ]; then
+              echo "::error::$tag already exists on origin at $existing, not at the commit being released ($head). Bump the version in package.json, or delete the tag if it is wrong."
+              exit 1
+            fi
+            echo "$tag already exists and points at this commit."
           else
             git tag "$tag"
             git push origin "refs/tags/$tag"
-            echo "Created $tag on ${GITHUB_SHA}."
+            echo "Created $tag on $head."
           fi
 
       - name: Create the release with its notes
@@ -415,9 +423,33 @@ jobs:
             tests-out/*.jsonl
           if-no-files-found: ignore
 
+      # The upload runs only when every file of this job is here with this version.
+      - name: Check the ${{ matrix.name }} files
+        shell: bash
+        run: node scripts/check-release-files.mjs ${{ matrix.name }}
+
       - name: Upload the ${{ matrix.name }} installer
         if: github.event_name != 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ needs.prepare.outputs.tag }}" ${{ matrix.files }} --clobber
+
+  # Runs after the three builds and fails when a release is missing a file.
+  verify-release:
+    name: Check the release files
+    needs: [prepare, build]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Check all seven files on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+          node scripts/check-release-files.mjs assets "$RUNNER_TEMP/assets.txt"
