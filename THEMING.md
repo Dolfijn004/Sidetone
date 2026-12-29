@@ -74,7 +74,7 @@ at-rule or unsafe property is rejected. Old snippets and `.sbtheme` files that
 use the optional `element` field still load: their declarations-only CSS is
 converted to the matching `.<element>` rule on read, and saved back in the new
 syntax without the field. Only one snippet per theme is active. Version 2 is
-still the current theme format; the app version stays 1.4.0.
+still the current theme format; the app version stays 1.5.0.
 Step 19 adds theme polish: search matches theme names only; per-colour Reset and
 Reset all restore a built-in's own values or a custom theme's built-in base
 values; export starts in Downloads; only one custom CSS snippet can be active
