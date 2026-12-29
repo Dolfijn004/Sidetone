@@ -27,12 +27,15 @@ import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   isSnippetFileName,
+  isThemeElementId,
   keepOneEnabledPerTheme,
   normalizeThemeCssText,
   serializeThemeCssFile,
+  validateSnippetCss,
   validateSnippetName,
   validateThemeCss,
   type ThemeCssSnippetRecord,
+  type ThemeElementId,
 } from '../src/shared/theme-css.js';
 import {
   COLOR_TOKENS,
@@ -198,9 +201,17 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
       skipped.push({ id: file, name, reason: 'snippet CSS is not text' });
       continue;
     }
+    let element: ThemeElementId | undefined;
+    if (record.element !== undefined) {
+      if (!isThemeElementId(record.element)) {
+        skipped.push({ id: file, name, reason: 'snippet targets an unknown UI element' });
+        continue;
+      }
+      element = record.element;
+    }
     let css: string;
     try {
-      validateThemeCss(record.css);
+      validateSnippetCss(record.css, element);
       css = normalizeThemeCssText(record.css);
     } catch (err) {
       skipped.push({ id: file, name, reason: err instanceof Error ? err.message : String(err) });
@@ -218,7 +229,14 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
     seenFiles.add(fileKey);
     seenNames.add(nameKey);
     perTheme.set(themeId, count + 1);
-    snippets.push({ file, name, themeId, enabled: record.enabled !== false, css });
+    snippets.push({
+      file,
+      name,
+      themeId,
+      enabled: record.enabled !== false,
+      css,
+      ...(element !== undefined ? { element } : {}),
+    });
   }
   // Older profiles or edits can mark several snippets of one theme as on.
   // Keep the first enabled snippet per theme and turn the others off.
@@ -318,7 +336,7 @@ export function profileThemeLimitWarning(
   }
   for (const snippet of snippets) {
     const snippetBytes = Buffer.byteLength(
-      serializeThemeCssFile(snippet.name, snippet.themeId, snippet.css, snippet.enabled),
+      serializeThemeCssFile(snippet.name, snippet.themeId, snippet.css, snippet.enabled, snippet.element),
       'utf8',
     );
     if (Buffer.byteLength(snippet.css, 'utf8') > MAX_THEME_CSS_BYTES) {

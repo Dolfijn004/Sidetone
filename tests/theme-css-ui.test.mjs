@@ -1939,3 +1939,79 @@ test('Colour tokens (71) opens a dialog with every allowed colour token', async 
   dom.get('btnThemeTokensClose').click();
   assert.equal(dom.get('themeTokensDialog').open, false);
 });
+
+test('element snippets preview in their selector, reject unsafe CSS and save their target', async () => {
+  await reset({
+    seed: async (s) => {
+      await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
+    },
+  });
+  const elementSelect = dom.get('themeCssElement');
+  assert.ok(elementSelect, 'themeCssElement exists');
+  assert.equal(elementSelect.value, '', 'colour snippet starts on colour tokens');
+  assert.ok(
+    [...elementSelect.children].some((option) => option.value === 'buttons'),
+    'the fixed element list is available in Applies to',
+  );
+
+  dom.get('btnThemeCssElements').click();
+  assert.equal(dom.get('themeElementsDialog').open, true);
+  assert.ok(dom.get('themeElementsList').children.length > 0);
+  assert.match(dom.get('themeElementsProperties').textContent, /background-color/);
+  assert.match(dom.get('themeElementsProperties').textContent, /border-radius/);
+  dom.get('btnThemeElementsClose').click();
+  assert.equal(dom.get('themeElementsDialog').open, false);
+
+  const ELEMENT_CSS = 'background-color: #151a20;\ncolor: #ffffff;\nborder-radius: 12px;';
+  dom.get('btnThemeCssNew').click();
+  await waitFor(() => dom.get('themeCssText').value === '', 'New snippet starts empty');
+  elementSelect.value = 'buttons';
+  elementSelect.dispatch('change');
+  assert.match(dom.get('themeCssHint').textContent, /Buttons/);
+  assert.match(dom.get('themeCssHint').textContent, /border-radius/);
+  dom.get('themeCssSnippetName').value = 'Button glow';
+  setTextarea(ELEMENT_CSS);
+  const enable = dom.get('themeCssEnabled');
+  enable.checked = true;
+  enable.dispatch('change');
+  await waitFor(() => appliedCss() === `.btn {\n${ELEMENT_CSS}\n}\n`, 'element draft previews in the button selector');
+
+  setTextarea('display: none;');
+  await waitFor(
+    () => dom.get('themeCssStatus').classList.contains('bad') && /not allowed/i.test(dom.get('themeCssStatus').textContent),
+    'unsafe property is rejected in live preview',
+  );
+  assert.equal(appliedCss(), `.btn {\n${ELEMENT_CSS}\n}\n`, 'last working element CSS stays on screen');
+
+  setTextarea(ELEMENT_CSS);
+  await waitFor(() => dom.get('themeCssStatus').classList.contains('bad') === false, 'valid element CSS previews again');
+  dom.get('btnThemeCssSave').click();
+  await waitFor(
+    () => dom.get('themeCssSnippet').value === 'button-glow.css' && dom.get('themeCssDirty').hidden,
+    'Save and apply creates the element snippet',
+  );
+  const listed = await store.list('dark');
+  const saved = listed.snippets.find((snippet) => snippet.name === 'Button glow');
+  assert.equal(saved.element, 'buttons');
+  assert.equal(saved.enabled, true);
+  assert.equal(listed.snippets.find((snippet) => snippet.name === 'Neon').enabled, false, 'only one snippet stays on');
+  assert.equal(appliedCss(), `.btn {\n${ELEMENT_CSS}\n}\n`);
+  assert.equal(elementSelect.value, 'buttons', 'the saved target stays selected');
+  const targets = [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetTarget')].map(
+    (item) => item.textContent,
+  );
+  assert.ok(targets.includes('Buttons'), 'snippet list shows the element target');
+  assert.ok(targets.includes('Colours'), 'snippet list shows colour snippets as Colours');
+
+  // Changing Applies to marks the snippet dirty and previews the new selector.
+  elementSelect.value = 'cards';
+  elementSelect.dispatch('change');
+  await waitFor(() => appliedCss() === `.card {\n${ELEMENT_CSS}\n}\n`, 'changing the target previews the card selector');
+  assert.equal(dom.get('themeCssDirty').hidden, false, 'target change is an unsaved change');
+  dom.get('btnThemeCssUndo').click();
+  await waitFor(
+    () => dom.get('themeCssDirty').hidden && appliedCss() === `.btn {\n${ELEMENT_CSS}\n}\n`,
+    'Undo restores the saved target and layer',
+  );
+  assert.equal(elementSelect.value, 'buttons');
+});

@@ -11,9 +11,13 @@ import {
   MAX_THEME_CSS_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   URL_LIKE_TEXT_RE,
+  THEME_ELEMENTS,
+  isThemeElementId,
   normalizeThemeCssText,
+  validateSnippetCss,
   validateSnippetName,
   validateThemeCss,
+  type ThemeElementId,
 } from './theme-css.js';
 import { MAX_THEME_ID_LENGTH, USER_THEME_ID_RE } from './theme-id.js';
 
@@ -100,10 +104,12 @@ export type ThemeDocument = ThemeDocumentV1 | ThemeDocumentV2;
 /** One loose CSS snippet as carried inside a complete `.sbtheme` file. */
 export type ThemePortableSnippet = {
   name: string;
-  /** Validated colour-only CSS, with line endings normalised to LF. */
+  /** Validated CSS for colour tokens or one UI element, with LF line endings. */
   css: string;
   /** The `Use my CSS` on/off state of this snippet. */
   enabled: boolean;
+  /** Target UI element; absent for a colour-token snippet. */
+  element?: ThemeElementId;
 };
 
 /** Optional complete-file fields, only valid in portable version 2 files. */
@@ -277,10 +283,10 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
       throw new ThemeFormatError('INVALID_SNIPPET', 'Every CSS snippet must be an object with a name and CSS.');
     }
     for (const key of Object.keys(entry)) {
-      if (key !== 'name' && key !== 'css' && key !== 'enabled') {
+      if (key !== 'name' && key !== 'css' && key !== 'enabled' && key !== 'element') {
         throw new ThemeFormatError(
           'UNKNOWN_FIELD',
-          `Unknown CSS snippet field "${key}". Allowed fields are name, css and enabled.`,
+          `Unknown CSS snippet field "${key}". Allowed fields are name, element, css and enabled.`,
         );
       }
     }
@@ -301,11 +307,21 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
       );
     }
     seen.add(key);
+    let element: ThemeElementId | undefined;
+    if (entry.element !== undefined) {
+      if (!isThemeElementId(entry.element)) {
+        throw new ThemeFormatError(
+          'INVALID_SNIPPET',
+          `CSS snippet "${name}" targets an unknown element. Allowed elements are: ${THEME_ELEMENTS.map((item) => item.id).join(', ')}.`,
+        );
+      }
+      element = entry.element;
+    }
     if (typeof entry.css !== 'string') {
       throw new ThemeFormatError('INVALID_SNIPPET', `CSS snippet "${name}" must have CSS text.`);
     }
     try {
-      validateThemeCss(entry.css);
+      validateSnippetCss(entry.css, element);
     } catch (err) {
       throw new ThemeFormatError(
         'INVALID_SNIPPET',
@@ -320,6 +336,7 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
     }
     snippets.push({
       name,
+      ...(element !== undefined ? { element } : {}),
       css: normalizeThemeCssText(entry.css),
       enabled: entry.enabled !== false,
     });

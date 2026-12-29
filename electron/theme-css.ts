@@ -1,5 +1,5 @@
 /**
- * File store for colour-only custom CSS snippets in userData/themes/.
+ * File store for custom CSS snippets in userData/themes/.
  *
  * Snippets are loose `<name>.css` files next to the `.sbtheme` files. Each
  * file keeps its display name and theme link in a comment header, so editing
@@ -16,9 +16,11 @@ import {
   ThemeCssError,
   isSnippetFileName,
   normalizeThemeCssText,
+  normalizeThemeElement,
   parseThemeCssFile,
   serializeThemeCssFile,
   themeCssFileStem,
+  validateSnippetCss,
   validateSnippetName,
   validateThemeCss,
   type ThemeCssDeleteResult,
@@ -27,6 +29,7 @@ import {
   type ThemeCssSnippet,
   type ThemeCssSnippetRecord,
   type ThemeCssSnippetSummary,
+  type ThemeElementId,
 } from '../src/shared/theme-css.js';
 import { MAX_TOTAL_THEME_BYTES } from '../src/shared/theme-format.js';
 import { resolveThemeId } from '../src/shared/themes.js';
@@ -97,7 +100,10 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
   const maxTotalBytes = options.maxTotalBytes ?? MAX_TOTAL_THEME_BYTES;
   const enqueue = createActionQueue();
   /** Last known metadata per file, used if a file loses its header after an external edit. */
-  const known = new Map<string, { name: string; themeId: string; enabled: boolean }>();
+  const known = new Map<
+    string,
+    { name: string; themeId: string; enabled: boolean; element?: ThemeElementId }
+  >();
   /** Last loaded or saved snippet per theme, kept in memory for this process. */
   const active = new Map<string, string>();
 
@@ -173,16 +179,35 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     }
   }
 
-  function remember(file: string, name: string, themeId: string, enabled = true): void {
-    known.set(file, { name, themeId, enabled });
+  function remember(
+    file: string,
+    name: string,
+    themeId: string,
+    enabled = true,
+    element?: ThemeElementId,
+  ): void {
+    known.set(file, { name, themeId, enabled, ...(element !== undefined ? { element } : {}) });
   }
 
-  type RawSnippet = { file: string; name: string; themeId: string; enabled: boolean; css: string };
+  type RawSnippet = {
+    file: string;
+    name: string;
+    themeId: string;
+    enabled: boolean;
+    css: string;
+    element?: ThemeElementId;
+  };
 
   async function readMeta(
     themeId: string,
     file: string,
-  ): Promise<{ name: string; themeId: string; enabled: boolean; css: string | null }> {
+  ): Promise<{
+    name: string;
+    themeId: string;
+    enabled: boolean;
+    css: string | null;
+    element?: ThemeElementId;
+  }> {
     const target = snippetPath(file);
     let stat;
     try {
@@ -210,15 +235,16 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     if (parsed) {
       if (parsed.themeId !== themeId) {
         // Keep the known metadata so another theme can still find its own file.
-        remember(file, parsed.name, parsed.themeId, parsed.enabled);
+        remember(file, parsed.name, parsed.themeId, parsed.enabled, parsed.element);
         throw new ThemeCssError('INVALID_FILE', 'This custom CSS snippet belongs to another theme.');
       }
-      remember(file, parsed.name, parsed.themeId, parsed.enabled);
+      remember(file, parsed.name, parsed.themeId, parsed.enabled, parsed.element);
       return {
         name: parsed.name,
         themeId: parsed.themeId,
         enabled: parsed.enabled,
         css: tooLarge ? null : parsed.css,
+        ...(parsed.element !== undefined ? { element: parsed.element } : {}),
       };
     }
     if (knownMeta) {
@@ -230,6 +256,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         themeId: knownMeta.themeId,
         enabled: knownMeta.enabled,
         css: tooLarge ? null : text,
+        ...(knownMeta.element !== undefined ? { element: knownMeta.element } : {}),
       };
     }
     throw new ThemeCssError(
@@ -276,14 +303,16 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     let name: string;
     let enabled: boolean;
     let css: string;
+    let element: ThemeElementId | undefined;
     if (parsed) {
-      remember(file, parsed.name, parsed.themeId, parsed.enabled);
+      remember(file, parsed.name, parsed.themeId, parsed.enabled, parsed.element);
       if (parsed.themeId !== themeId) {
         throw new ThemeCssError('INVALID_FILE', 'This custom CSS snippet belongs to another theme.');
       }
       name = parsed.name;
       enabled = parsed.enabled;
       css = parsed.css;
+      element = parsed.element;
     } else if (knownMeta) {
       if (knownMeta.themeId !== themeId) {
         throw new ThemeCssError('INVALID_FILE', 'This custom CSS snippet belongs to another theme.');
@@ -291,6 +320,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       name = knownMeta.name;
       enabled = knownMeta.enabled;
       css = text;
+      element = knownMeta.element;
     } else {
       throw new ThemeCssError(
         'INVALID_FILE',
@@ -299,14 +329,14 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     }
     css = normalizeThemeCssText(css);
     try {
-      validateThemeCss(css);
+      validateSnippetCss(css, element);
     } catch (err) {
       if (err instanceof ThemeCssError) {
         throw new ThemeCssError(err.code, `Custom CSS snippet "${name}" cannot be loaded: ${err.message}`);
       }
       throw err;
     }
-    return { file, name, themeId, enabled, css };
+    return { file, name, themeId, enabled, css, ...(element !== undefined ? { element } : {}) };
   }
 
   async function readAllSummaries(): Promise<Map<string, ThemeCssSnippetSummary[]>> {
@@ -340,12 +370,13 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         parsed = null;
       }
       if (parsed) {
-        remember(entry.name, parsed.name, parsed.themeId, parsed.enabled);
+        remember(entry.name, parsed.name, parsed.themeId, parsed.enabled, parsed.element);
         add(parsed.themeId, {
           file: entry.name,
           name: parsed.name,
           themeId: parsed.themeId,
           enabled: parsed.enabled,
+          ...(parsed.element !== undefined ? { element: parsed.element } : {}),
         });
         continue;
       }
@@ -356,6 +387,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
           name: knownMeta.name,
           themeId: knownMeta.themeId,
           enabled: knownMeta.enabled,
+          ...(knownMeta.element !== undefined ? { element: knownMeta.element } : {}),
         });
       }
     }
@@ -372,6 +404,13 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     return all.get(themeId) ?? [];
   }
 
+  type TurnedOffSnippet = {
+    file: string;
+    name: string;
+    css: string;
+    element?: ThemeElementId;
+  };
+
   /** Save one snippet's on/off state without touching its CSS text. */
   async function writeEnabledState(
     themeId: string,
@@ -379,25 +418,31 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     name: string,
     css: string,
     enabled: boolean,
+    element?: ThemeElementId,
   ): Promise<void> {
-    const data = Buffer.from(serializeThemeCssFile(name, themeId, css, enabled), 'utf8');
+    const data = Buffer.from(serializeThemeCssFile(name, themeId, css, enabled, element), 'utf8');
     await stageAndReplace(snippetPath(file), data);
-    remember(file, name, themeId, enabled);
+    remember(file, name, themeId, enabled, element);
   }
 
   /** Turn every other enabled snippet of a theme off; they keep their CSS text. */
   async function disableOtherSnippets(
     themeId: string,
     keepFile: string,
-  ): Promise<{ file: string; name: string; css: string }[]> {
+  ): Promise<TurnedOffSnippet[]> {
     const snippets = await readSummaries(themeId);
-    const turnedOff: { file: string; name: string; css: string }[] = [];
+    const turnedOff: TurnedOffSnippet[] = [];
     for (const other of snippets) {
       if (!other.enabled || other.file === keepFile) continue;
       try {
         const snippet = await readSnippet(themeId, other.file);
-        await writeEnabledState(themeId, snippet.file, snippet.name, snippet.css, false);
-        turnedOff.push({ file: snippet.file, name: snippet.name, css: snippet.css });
+        await writeEnabledState(themeId, snippet.file, snippet.name, snippet.css, false, snippet.element);
+        turnedOff.push({
+          file: snippet.file,
+          name: snippet.name,
+          css: snippet.css,
+          ...(snippet.element !== undefined ? { element: snippet.element } : {}),
+        });
         log(
           `[theme] turned custom CSS "${snippet.name}" off for ${themeId} (${snippet.file}); only one snippet can be active`,
         );
@@ -414,11 +459,11 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
 
   async function restoreEnabledSnippets(
     themeId: string,
-    items: { file: string; name: string; css: string }[],
+    items: TurnedOffSnippet[],
   ): Promise<void> {
     for (const item of items) {
       try {
-        await writeEnabledState(themeId, item.file, item.name, item.css, true);
+        await writeEnabledState(themeId, item.file, item.name, item.css, true, item.element);
       } catch (err) {
         log(
           `[theme] could not restore custom CSS "${item.file}" to on for ${themeId}: ${errorMessage(err)}`,
@@ -445,7 +490,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       if (other.file === keep.file) continue;
       try {
         const snippet = await readSnippet(themeId, other.file);
-        await writeEnabledState(themeId, snippet.file, snippet.name, snippet.css, false);
+        await writeEnabledState(themeId, snippet.file, snippet.name, snippet.css, false, snippet.element);
         turnedOff.add(other.file);
         log(
           `[theme] turned custom CSS "${snippet.name}" off for ${themeId} (${snippet.file}); only one snippet can be active`,
@@ -487,7 +532,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     if (matches.length !== 1) return file;
     const moved = matches[0];
     known.delete(file);
-    remember(moved.file, moved.name, themeId, moved.enabled);
+    remember(moved.file, moved.name, themeId, moved.enabled, moved.element);
     if (active.get(themeId) === file) active.set(themeId, moved.file);
     log(`[theme] custom CSS file "${file}" was moved outside Sidetone to "${moved.file}"`);
     return moved.file;
@@ -536,6 +581,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         themeId,
         enabled: snippet.enabled,
         css: snippet.css,
+        ...(snippet.element !== undefined ? { element: snippet.element } : {}),
       };
     });
   }
@@ -604,6 +650,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
             themeId: snippet.themeId,
             enabled: snippet.enabled,
             css: snippet.css,
+            ...(snippet.element !== undefined ? { element: snippet.element } : {}),
           });
         } catch (err) {
           log(`[theme] skipped custom CSS "${entry.name}" in profile snapshot: ${errorMessage(err)}`);
@@ -629,7 +676,14 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
           continue;
         }
         try {
-          await writeEnabledState(record.themeId, record.file, record.name, record.css, false);
+          await writeEnabledState(
+            record.themeId,
+            record.file,
+            record.name,
+            record.css,
+            false,
+            record.element,
+          );
           log(
             `[theme] turned custom CSS "${record.name}" off for ${record.themeId} (${record.file}); only one snippet can be active`,
           );
@@ -658,12 +712,43 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       if (requestedFile) {
         // Editing an existing snippet keeps its stored display name, even when
         // the file name was changed outside Sidetone.
-        const cssInput = normalizeThemeCssText(validateThemeCss(request.css));
-        requestedFile = await resolveMovedFile(themeId, requestedFile);
-        const existing = await readMeta(themeId, requestedFile);
+        let element: ThemeElementId | undefined;
+        let existing: Awaited<ReturnType<typeof readMeta>>;
+        let cssInput: string;
+        if (request.element !== undefined) {
+          // Validate supplied CSS first, so a bad snippet still reports its CSS
+          // error even when the file is missing. The renderer always sends the
+          // target (null for colour tokens).
+          element = normalizeThemeElement(request.element);
+          cssInput = normalizeThemeCssText(validateSnippetCss(request.css, element));
+          requestedFile = await resolveMovedFile(themeId, requestedFile);
+          existing = await readMeta(themeId, requestedFile);
+        } else {
+          // Older callers omit element: keep the original CSS-first error order,
+          // then re-check against the stored element target when there is one.
+          let originalCssError: unknown = null;
+          try {
+            validateThemeCss(request.css);
+          } catch (err) {
+            originalCssError = err;
+          }
+          requestedFile = await resolveMovedFile(themeId, requestedFile);
+          try {
+            existing = await readMeta(themeId, requestedFile);
+          } catch (err) {
+            throw originalCssError ?? err;
+          }
+          element = existing.element;
+          if (element === undefined) {
+            if (originalCssError) throw originalCssError;
+            cssInput = normalizeThemeCssText(validateThemeCss(request.css));
+          } else {
+            cssInput = normalizeThemeCssText(validateSnippetCss(request.css, element));
+          }
+        }
         // Editing keeps the on/off state; Save must never silently turn a snippet on.
         const data = Buffer.from(
-          serializeThemeCssFile(existing.name, themeId, cssInput, existing.enabled),
+          serializeThemeCssFile(existing.name, themeId, cssInput, existing.enabled, element),
           'utf8',
         );
         if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
@@ -675,7 +760,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         const target = snippetPath(requestedFile);
         await assertTotalBudget(await statSize(target), data.byteLength);
         // Editing an on snippet keeps it the only active snippet of this theme.
-        let disabled: { file: string; name: string; css: string }[] = [];
+        let disabled: TurnedOffSnippet[] = [];
         if (existing.enabled) {
           disabled = await disableOtherSnippets(themeId, requestedFile);
         }
@@ -689,7 +774,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
             `Could not save custom CSS snippet "${existing.name}": ${errorMessage(err)}. The existing snippet was left unchanged.`,
           );
         }
-        remember(requestedFile, existing.name, themeId, existing.enabled);
+        remember(requestedFile, existing.name, themeId, existing.enabled, element);
         if (existing.enabled) active.set(themeId, requestedFile);
         log(`[theme] saved custom CSS "${existing.name}" for ${themeId} (${requestedFile})`);
         return {
@@ -698,6 +783,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
           themeId,
           enabled: existing.enabled,
           css: cssInput,
+          ...(element !== undefined ? { element } : {}),
         };
       }
 
@@ -705,8 +791,9 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       if (request.enabled !== undefined && typeof request.enabled !== 'boolean') {
         throw new ThemeCssError('INVALID_ENABLED', 'Choose whether the custom CSS snippet is on or off.');
       }
+      const element = normalizeThemeElement(request.element);
       const enabled = request.enabled !== false;
-      const cssInput = normalizeThemeCssText(validateThemeCss(request.css));
+      const cssInput = normalizeThemeCssText(validateSnippetCss(request.css, element));
       const existingSnippets = await listSummaries(themeId);
       if (existingSnippets.some((snippet) => snippet.name.trim().toLowerCase() === name.toLowerCase())) {
         throw new ThemeCssError(
@@ -727,7 +814,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       } catch (err) {
         throw new ThemeCssError('THEME_CSS_IO', `Could not prepare the themes folder: ${errorMessage(err)}. Nothing was changed.`);
       }
-      const data = Buffer.from(serializeThemeCssFile(name, themeId, cssInput, enabled), 'utf8');
+      const data = Buffer.from(serializeThemeCssFile(name, themeId, cssInput, enabled, element), 'utf8');
       if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
         throw new ThemeCssError(
           'CSS_TOO_LARGE',
@@ -736,7 +823,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       }
       await assertTotalBudget(0, data.byteLength);
       // A new on snippet becomes the only active snippet of this theme.
-      let disabled: { file: string; name: string; css: string }[] = [];
+      let disabled: TurnedOffSnippet[] = [];
       if (enabled) {
         disabled = await disableOtherSnippets(themeId, file);
       }
@@ -749,10 +836,17 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
           `Could not save custom CSS snippet "${name}": ${errorMessage(err)}. Nothing was changed.`,
         );
       }
-      remember(file, name, themeId, enabled);
+      remember(file, name, themeId, enabled, element);
       if (enabled) active.set(themeId, file);
       log(`[theme] saved custom CSS "${name}" for ${themeId} (${file})`);
-      return { file, name, themeId, enabled, css: cssInput };
+      return {
+        file,
+        name,
+        themeId,
+        enabled,
+        css: cssInput,
+        ...(element !== undefined ? { element } : {}),
+      };
     });
   }
 
@@ -784,7 +878,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         throw new ThemeCssError('THEME_CSS_IO', `Could not prepare the themes folder: ${errorMessage(err)}. The existing snippet was left unchanged.`);
       }
       const data = Buffer.from(
-        serializeThemeCssFile(nextName, themeId, existing.css, existing.enabled),
+        serializeThemeCssFile(nextName, themeId, existing.css, existing.enabled, existing.element),
         'utf8',
       );
       if (data.byteLength > maxBytes + MAX_STORED_OVERHEAD) {
@@ -804,7 +898,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
             `Could not rename custom CSS snippet "${existing.name}": ${errorMessage(err)}. The existing snippet was left unchanged.`,
           );
         }
-        remember(oldFile, nextName, themeId, existing.enabled);
+        remember(oldFile, nextName, themeId, existing.enabled, existing.element);
         if (active.get(themeId) === oldFile) active.set(themeId, oldFile);
         log(`[theme] renamed custom CSS "${existing.name}" to "${nextName}" for ${themeId} (${oldFile})`);
         return {
@@ -813,6 +907,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
           themeId,
           enabled: existing.enabled,
           css: existing.css,
+          ...(existing.element !== undefined ? { element: existing.element } : {}),
         };
       }
       if (await exists(snippetPath(targetFile))) {
@@ -840,7 +935,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         );
       }
       known.delete(oldFile);
-      remember(targetFile, nextName, themeId, existing.enabled);
+      remember(targetFile, nextName, themeId, existing.enabled, existing.element);
       if (active.get(themeId) === oldFile) active.set(themeId, targetFile);
       log(`[theme] renamed custom CSS "${existing.name}" to "${nextName}" for ${themeId} (${oldFile} -> ${targetFile})`);
       return {
@@ -849,6 +944,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
         themeId,
         enabled: existing.enabled,
         css: existing.css,
+        ...(existing.element !== undefined ? { element: existing.element } : {}),
       };
     });
   }
@@ -868,18 +964,18 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       // the previously active snippet off.
       const currentBytes = await statSize(snippetPath(file));
       const nextBytes = Buffer.byteLength(
-        serializeThemeCssFile(existing.name, themeId, existing.css, enabled),
+        serializeThemeCssFile(existing.name, themeId, existing.css, enabled, existing.element),
         'utf8',
       );
       await assertTotalBudget(currentBytes, nextBytes);
       // Turning a snippet on turns the currently active snippet of this theme
       // off first, so at most one snippet is on. Both keep their CSS text.
-      let disabled: { file: string; name: string; css: string }[] = [];
+      let disabled: TurnedOffSnippet[] = [];
       if (enabled) {
         disabled = await disableOtherSnippets(themeId, file);
       }
       try {
-        await writeEnabledState(themeId, file, existing.name, existing.css, enabled);
+        await writeEnabledState(themeId, file, existing.name, existing.css, enabled, existing.element);
       } catch (err) {
         if (disabled.length) await restoreEnabledSnippets(themeId, disabled);
         throw new ThemeCssError(
@@ -891,7 +987,14 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
       log(
         `[theme] turned custom CSS "${existing.name}" ${enabled ? 'on' : 'off'} for ${themeId} (${file})`,
       );
-      return { file, name: existing.name, themeId, enabled, css: existing.css };
+      return {
+        file,
+        name: existing.name,
+        themeId,
+        enabled,
+        css: existing.css,
+        ...(existing.element !== undefined ? { element: existing.element } : {}),
+      };
     });
   }
 

@@ -510,8 +510,11 @@
                 </div>
                 <div class="themeCssRule" aria-hidden="true"></div>
                 <h4 class="themeCssGoodTitle">Good to know</h4>
-                <p class="hint themeCssGoodText">CSS can set the same colours as the Themes tab. Only colour tokens work here.</p>
-                <button id="btnThemeCssTokens" class="btn ghost themeCssTokens" type="button" title="Show the 71 colour tokens you can use">Colour tokens (71)</button>
+                <p class="hint themeCssGoodText">Colour snippets change colours with :root tokens. Element snippets style one UI element with safe properties only.</p>
+                <div class="themeCssSideButtons">
+                  <button id="btnThemeCssTokens" class="btn ghost themeCssTokens" type="button" title="Show the 71 colour tokens you can use">Colour tokens (71)</button>
+                  <button id="btnThemeCssElements" class="btn ghost themeCssElements" type="button" title="Show the UI elements you can style and the safe properties">UI elements</button>
+                </div>
               </aside>
 
               <section id="themePanelCss" class="card themeCssEditorCard" aria-labelledby="themeCssTitle">
@@ -521,6 +524,8 @@
                     <input type="checkbox" id="themeCssEnabled" checked />
                     <span>Use my CSS</span>
                   </label>
+                  <label class="themeCssElementLabel" for="themeCssElement">Applies to</label>
+                  <select id="themeCssElement" class="edSelect themeCssElement" title="Choose what this snippet styles"></select>
                   <label class="srOnly" for="themeCssSnippetName">Snippet name</label>
                   <input id="themeCssSnippetName" class="edInput themeCssSnippetName" type="text" maxlength="60" placeholder="Snippet name" autocomplete="off" spellcheck="false" />
                   <button id="btnThemeCssSaveAs" class="btn ghost small" type="button" title="Save this CSS as a new snippet">Save snippet</button>
@@ -541,7 +546,7 @@
                   <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
                   <div id="themeCssFindHighlight" class="themeCssFindHighlight" aria-hidden="true" hidden></div>
                 </div>
-                <span id="themeCssHint" class="hint themeCssHint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Up to 64 KB per snippet.</span>
+                <span id="themeCssHint" class="hint themeCssHint">Only :root { --token: value; } colour rules and /* comments */ are allowed. Pick a UI element in Applies to for safe element declarations. Up to 64 KB per snippet.</span>
                 <div class="themeCssFoot">
                   <span class="themeCssStatusGroup">
                     <span id="themeCssStatus" class="hint themeCssStatus" role="status" aria-live="polite"></span>
@@ -926,10 +931,21 @@
 
     <dialog id="themeTokensDialog" class="themeDeleteDialog themeTokensDialog" aria-labelledby="themeTokensTitle">
       <h2 id="themeTokensTitle">Colour tokens (71)</h2>
-      <p class="hint">Use these token names inside :root { … }. Only colour tokens work in Custom CSS.</p>
+      <p class="hint">Use these token names inside :root { … } in a colour snippet or with var() in an element snippet.</p>
       <div id="themeTokensList" class="themeTokensList"></div>
       <div class="themeDeleteActions">
         <button id="btnThemeTokensClose" class="btn primary" type="button">Close</button>
+      </div>
+    </dialog>
+
+    <dialog id="themeElementsDialog" class="themeDeleteDialog themeElementsDialog" aria-labelledby="themeElementsTitle">
+      <h2 id="themeElementsTitle">UI elements</h2>
+      <p class="hint">Pick an element in "Applies to" and write declarations only, for example background-color: #222222;. Each snippet targets one element.</p>
+      <div id="themeElementsList" class="themeElementsList"></div>
+      <h3 class="themeElementsSafeTitle">Safe properties</h3>
+      <p id="themeElementsProperties" class="hint themeElementsProperties"></p>
+      <div class="themeDeleteActions">
+        <button id="btnThemeElementsClose" class="btn primary" type="button">Close</button>
       </div>
     </dialog>
 

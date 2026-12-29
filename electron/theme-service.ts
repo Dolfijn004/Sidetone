@@ -51,13 +51,16 @@ import {
   MAX_THEME_CSS_SNIPPETS,
   ThemeCssError,
   isSnippetFileName,
+  isThemeElementId,
   normalizeThemeCssText,
   parseThemeCssFile,
   serializeThemeCssFile,
   themeCssFileStem,
+  validateSnippetCss,
   validateSnippetName,
   validateThemeCss,
   type ThemeCssSnippetRecord,
+  type ThemeElementId,
 } from '../src/shared/theme-css.js';
 
 export type ThemeInfo = {
@@ -1455,7 +1458,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     for (const snippet of sorted) {
       let css: string;
       try {
-        css = normalizeThemeCssText(validateThemeCss(snippet.css));
+        css = normalizeThemeCssText(validateSnippetCss(snippet.css, snippet.element));
       } catch (err) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
@@ -1465,7 +1468,10 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       const enabled = snippet.enabled && !activeChosen;
       if (enabled) activeChosen = true;
       const file = snippetFileNameFor(snippet.name, occupied);
-      const data = Buffer.from(serializeThemeCssFile(snippet.name, themeId, css, enabled), 'utf8');
+      const data = Buffer.from(
+        serializeThemeCssFile(snippet.name, themeId, css, enabled, snippet.element),
+        'utf8',
+      );
       if (data.byteLength > MAX_THEME_CSS_BYTES + 1024) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
@@ -1732,7 +1738,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         const parsed = parseThemeCssFile(raw.data.toString('utf8'));
         if (!parsed) continue;
         try {
-          validateThemeCss(parsed.css);
+          validateSnippetCss(parsed.css, parsed.element);
         } catch (err) {
           log(`[theme] skipped invalid custom CSS "${raw.file}" for export: ${errorMessage(err)}`);
           continue;
@@ -1741,6 +1747,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           name: parsed.name,
           css: normalizeThemeCssText(parsed.css),
           enabled: parsed.enabled,
+          ...(parsed.element !== undefined ? { element: parsed.element } : {}),
         });
       }
       exportSnippets.sort(
@@ -1968,9 +1975,19 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           if (typeof snippet.css !== 'string') {
             throw new ThemeServiceError('THEME_IO', `Custom CSS snippet "${name}" in the profile has no CSS text.`);
           }
+          let element: ThemeElementId | undefined;
+          if (snippet.element !== undefined) {
+            if (!isThemeElementId(snippet.element)) {
+              throw new ThemeServiceError(
+                'THEME_IO',
+                `Custom CSS snippet "${name}" in the profile targets an unknown UI element.`,
+              );
+            }
+            element = snippet.element;
+          }
           let css: string;
           try {
-            validateThemeCss(snippet.css);
+            validateSnippetCss(snippet.css, element);
             css = normalizeThemeCssText(snippet.css);
           } catch (err) {
             throw new ThemeServiceError(
@@ -1986,7 +2003,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           const enabled = wantsEnabled && !activeSnippetThemes.has(themeId);
           if (enabled) activeSnippetThemes.add(themeId);
           const cssBytes = Buffer.byteLength(css, 'utf8');
-          const itemBytes = Buffer.byteLength(serializeThemeCssFile(name, themeId, css, enabled), 'utf8');
+          const itemBytes = Buffer.byteLength(serializeThemeCssFile(name, themeId, css, enabled, element), 'utf8');
           total += itemBytes;
           if (total > maxTotalBytes) {
             throw new ThemeServiceError(
@@ -2005,7 +2022,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           perTheme.set(themeId, count + 1);
           stagedSnippets.push({
             file,
-            data: Buffer.from(serializeThemeCssFile(name, themeId, css, enabled), 'utf8'),
+            data: Buffer.from(serializeThemeCssFile(name, themeId, css, enabled, element), 'utf8'),
           });
         }
       }
