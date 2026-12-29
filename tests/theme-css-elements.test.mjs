@@ -24,6 +24,7 @@ const {
   validateSnippetCss,
   validateThemeCss,
 } = require('../dist/src/shared/theme-css.js');
+const { THEME_CSS_EXAMPLE } = require('../dist/src/shared/theme-css-example.js');
 const format = require('../dist/src/shared/theme-format.js');
 const { createThemeCssStore } = require('../dist/electron/theme-css.js');
 const { createThemeService } = require('../dist/electron/theme-service.js');
@@ -76,6 +77,120 @@ function themeDoc(version = 2) {
     tokens: CORE,
   };
 }
+
+test('Insert example is a valid full sample with :root tokens, all 12 selectors and every property kind', () => {
+  assert.equal(validateSnippetCss(THEME_CSS_EXAMPLE), THEME_CSS_EXAMPLE);
+  const bytes = new TextEncoder().encode(THEME_CSS_EXAMPLE).byteLength;
+  assert.ok(bytes < 8 * 1024, `example is ${bytes} bytes, well under 64 KB`);
+  assert.match(THEME_CSS_EXAMPLE, /^\/\* Sample snippet:[\s\S]*\*\//, 'the sample starts with a clear sample comment');
+
+  const blocks = [...THEME_CSS_EXAMPLE.matchAll(/([:.][a-z-]+)\s*\{([^}]*)\}/g)].map((match) => ({
+    selector: match[1],
+    body: match[2],
+  }));
+  assert.equal(blocks[0].selector, ':root');
+  for (const element of THEME_ELEMENTS) {
+    const id = `.${element.id}`;
+    const matches = blocks.filter((block) => block.selector === id);
+    assert.equal(matches.length, 1, `the example has one ${id} rule`);
+    const properties = [...matches[0].body.matchAll(/^\s*([a-z-]+)\s*:/gm)].map((m) => m[1]);
+    assert.ok(properties.length >= 4, `${id} uses several safe properties`);
+    for (const property of properties) {
+      assert.ok(THEME_ELEMENT_PROPERTIES.includes(property), `${property} in ${id} is a safe property`);
+    }
+    assert.match(matches[0].body, /var\(--[a-z-]+\)/, `${id} uses a colour token via var()`);
+  }
+  const used = new Set(
+    blocks
+      .filter((block) => block.selector !== ':root')
+      .flatMap((block) => [...block.body.matchAll(/^\s*([a-z-]+)\s*:/gm)].map((m) => m[1])),
+  );
+  const propertyKinds = {
+    background: ['background', 'background-color'],
+    border: ['border', 'border-color', 'border-style', 'border-width'],
+    radius: ['border-radius'],
+    shadow: ['box-shadow', 'text-shadow'],
+    color: ['color'],
+    font: [
+      'font-size',
+      'font-style',
+      'font-weight',
+      'letter-spacing',
+      'line-height',
+      'text-align',
+      'text-decoration',
+      'text-transform',
+    ],
+    spacing: ['margin', 'padding'],
+    opacity: ['opacity'],
+    outline: ['outline', 'outline-color', 'outline-style', 'outline-width', 'outline-offset'],
+  };
+  for (const [kind, properties] of Object.entries(propertyKinds)) {
+    assert.ok(
+      properties.some((property) => used.has(property)),
+      `the example shows the ${kind} property kind`,
+    );
+  }
+  const tokenNames = new Set(COLOR_TOKENS);
+  const rootTokens = [...blocks[0].body.matchAll(/(--[a-z0-9-]+)\s*:/g)].map((m) => m[1]);
+  for (const token of rootTokens) {
+    assert.ok(tokenNames.has(token), `:root sets the known colour token ${token}`);
+  }
+  for (const token of THEME_CSS_EXAMPLE.matchAll(/var\((--[a-z0-9-]+)\)/g)) {
+    assert.ok(tokenNames.has(token[1]), `var(${token[1]}) references a colour token`);
+  }
+
+  // The mapped layer uses the real app selectors, never the sample class names.
+  const layer = snippetCssForLayer(THEME_CSS_EXAMPLE);
+  assert.match(layer, /\.sidebar \{/, 'the sidebar selector is already a real app selector');
+  for (const element of THEME_ELEMENTS) {
+    if (element.id === 'sidebar') continue;
+    assert.equal(layer.includes(`.${element.id} {`), false, `${element.id} is mapped to its real selector`);
+  }
+  assert.match(layer, /\.sideNav \.navItem \{/);
+  assert.match(layer, /\.btn \{/);
+  assert.match(layer, /\.edInput, \.edSelect \{/);
+  assert.match(layer, /dialog, \.drawer \{/);
+
+  // Main text, muted text and accent text pairs stay well above the 2:1 rule.
+  const tokens = Object.fromEntries(
+    [...blocks[0].body.matchAll(/(--[a-z0-9-]+)\s*:\s*([^;]+);/g)].map((match) => [
+      match[1],
+      match[2].trim(),
+    ]),
+  );
+  const luminance = (hex) => {
+    const channels = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const linear = channels.map((value) =>
+      value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2];
+  };
+  const contrast = (a, b) => {
+    const first = luminance(a);
+    const second = luminance(b);
+    return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  };
+  const pairs = [
+    ['--text', '--bg'],
+    ['--text', '--sidebar'],
+    ['--text', '--surface'],
+    ['--text', '--surface-2'],
+    ['--text', '--surface-3'],
+    ['--muted', '--surface'],
+    ['--muted', '--surface-2'],
+    ['--accent-text', '--accent-soft'],
+    ['--on-accent', '--accent'],
+    ['--on-accent', '--accent-hover'],
+    ['--text-soft', '--surface-2'],
+  ];
+  for (const [foreground, background] of pairs) {
+    assert.match(tokens[foreground], /^#[0-9a-f]{6}$/i, `${foreground} is a hex colour`);
+    assert.match(tokens[background], /^#[0-9a-f]{6}$/i, `${background} is a hex colour`);
+    const ratio = contrast(tokens[foreground], tokens[background]);
+    assert.ok(ratio >= 4.5, `${foreground} on ${background} has ${ratio.toFixed(2)}:1 contrast`);
+  }
+});
 
 test('allowed element selectors and safe properties are fixed and map to real selectors', () => {
   const ids = THEME_ELEMENTS.map((element) => element.id);

@@ -953,8 +953,10 @@ targets, the safe properties and the colour-token properties. The right card
 (`themePanelCss`) has a `Use my CSS` checkbox, a snippet name field
 (prefilled with `<name> copy` when a snippet is selected),
 `Save snippet`, `Save and apply` (also Ctrl+S anywhere in the card or editor),
-`Undo changes`, `Insert example` (shows a `:root` block and a `.buttons`
-block), the large textarea with its own scrollbar,
+`Undo changes`, `Insert example` (inserts the full Warm Studio sample from
+`THEME_CSS_EXAMPLE` in `src/shared/theme-css-example.ts`: a `:root` palette
+plus all 12 allowed element selectors, with safe properties and
+`var(--token)` colours), the large textarea with its own scrollbar,
 a hint, an `Unsaved changes.` marker and a status line that always starts with
 the on/off state (`Your CSS is on.` or `Your CSS is switched off.`) before any
 save or error message. The hidden legacy select (`themeCssSnippet`) stays for
@@ -1120,7 +1122,13 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   Preview pauses are cancelled when saving, undoing, loading a snippet,
   switching themes or leaving the panel; cancelling a Rename or Delete dialog
   leaves a pending preview in place. `Undo changes` restores the saved text and
-  layer, and `Insert example` inserts a valid example block at the cursor.
+  layer, and `Insert example` inserts the full sample from `THEME_CSS_EXAMPLE`
+  at the cursor. The sample starts with a `/* Sample snippet: ... */` comment,
+  styles every allowed selector with safe properties, avoids unsafe layout
+  properties such as `display`, `position` and `grid`, and uses a warm dark
+  palette whose main and muted text pairs stay above 4.5:1 contrast. It is a
+  normal draft: `Undo changes` restores the saved text, or save it as a
+  snippet and use Delete.
 - **Keyboard in the editor:** Tab aligns a single caret to the next two-space
   stop; a single-line selection is replaced by two spaces, and a multi-line
   selection indents each touched line by two spaces. Shift+Tab outdents touched

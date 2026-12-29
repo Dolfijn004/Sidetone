@@ -11,7 +11,7 @@ import { installAppDom } from './fixtures/app-dom.mjs';
 const require = createRequire(import.meta.url);
 const { THEMES, themeSummaryFor } = require('../dist/src/shared/themes.js');
 const { createThemeCssStore } = require('../dist/electron/theme-css.js');
-const { serializeThemeCssFile } = require('../dist/src/shared/theme-css.js');
+const { THEME_ELEMENTS, serializeThemeCssFile } = require('../dist/src/shared/theme-css.js');
 
 const BUILTINS = THEMES.map((theme) => themeSummaryFor({ ...theme, source: 'built-in' }));
 const DARK = THEMES.find((theme) => theme.id === 'dark');
@@ -1706,17 +1706,24 @@ test('Use my CSS, Undo changes, Insert example and Save snippet work with the st
   area.selectionStart = 0;
   area.selectionEnd = 0;
   dom.get('btnThemeCssExample').click();
-  assert.match(area.value, /:root \{[\s\S]*--accent: #e0a84f;/);
+  assert.match(area.value, /:root \{[\s\S]*--accent: #d08a3e;/);
   assert.equal(dom.get('themeCssDirty').hidden, false);
   await waitFor(
     () =>
-      appliedCss().includes('--accent: #e0a84f') &&
+      appliedCss().includes('--accent: #d08a3e') &&
       appliedCss().includes('.btn {') &&
+      appliedCss().includes('.sideNav .navItem {') &&
       !appliedCss().includes('.buttons {'),
     'example previews mapped selectors',
   );
-  assert.match(dom.get('themeCssText').value, /--accent: #e0a84f/, 'example text stays before saving');
-  assert.match(dom.get('themeCssText').value, /\.buttons \{/, 'example text shows the allowed .buttons selector');
+  assert.match(dom.get('themeCssText').value, /--accent: #d08a3e/, 'example text stays before saving');
+  for (const element of THEME_ELEMENTS) {
+    assert.ok(
+      area.value.includes(`.${element.id} {`),
+      `example text shows the allowed .${element.id} selector`,
+    );
+  }
+  assert.match(area.value, /^\/\* Sample snippet:/, 'example text starts with the sample comment');
   dom.get('themeCssSnippetName').value = 'Warm';
   dom.get('btnThemeCssSaveAs').click();
   await waitFor(
@@ -1725,7 +1732,7 @@ test('Use my CSS, Undo changes, Insert example and Save snippet work with the st
   );
   const saved = await store.load('user-sunset', 'warm.css');
   assert.equal(saved.name, 'Warm');
-  assert.match(saved.css, /--accent: #e0a84f/);
+  assert.match(saved.css, /--accent: #d08a3e/);
   assert.equal(dom.get('themeCssSnippetName').value, 'Warm copy');
 });
 

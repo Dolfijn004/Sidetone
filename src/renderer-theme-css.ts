@@ -22,6 +22,7 @@ import {
   type ThemeCssSnippet,
   type ThemeCssSnippetSummary,
 } from './shared/theme-css.js';
+import { THEME_CSS_EXAMPLE } from './shared/theme-css-example.js';
 import { errorText, isThemeManagementBusy } from './renderer-theme-manage.js';
 import { isThemeEditorOpen } from './renderer-theme-editor.js';
 import { isThemeCssSkipped, themeCssSessionMessage } from './renderer-theme-session.js';
@@ -42,22 +43,6 @@ const CUSTOM_CSS_STYLE_ID = 'sidetone-theme-custom-css';
 const PREVIEW_DELAY_MS = 180;
 const INDENT = '  ';
 const INDENT_SIZE = INDENT.length;
-const EXAMPLE_CSS = [
-  '/* Example: warm accent and rounded buttons */',
-  ':root {',
-  '  --accent: #e0a84f;',
-  '  --accent-text: #ffd699;',
-  '  --accent-soft: #3a2a14;',
-  '}',
-  '',
-  '.buttons {',
-  '  background-color: #1b2233;',
-  '  color: #eef2f7;',
-  '  border: 1px solid #3a4655;',
-  '  border-radius: 12px;',
-  '}',
-].join('\n');
-
 let host: ThemeCssHost | null = null;
 let wired = false;
 let busy = false;
@@ -861,7 +846,7 @@ function insertExample(): void {
   if (busy || loadError) return;
   const area = textarea();
   if (!area) return;
-  insertAtSelection(area, EXAMPLE_CSS);
+  insertAtSelection(area, THEME_CSS_EXAMPLE);
   afterEditorChange();
 }
 
@@ -1201,7 +1186,7 @@ function drawControls(): void {
   const exampleBtn = $<HTMLButtonElement>('btnThemeCssExample');
   if (exampleBtn) {
     exampleBtn.disabled = blocked || loadError;
-    exampleBtn.title = 'Insert an example CSS block at the cursor';
+    exampleBtn.title = 'Insert the full sample CSS block at the cursor';
   }
   const enabledBox = $<HTMLInputElement>('themeCssEnabled');
   if (enabledBox) {
