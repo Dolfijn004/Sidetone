@@ -73,10 +73,18 @@ jobs:
           path: tests-out/
           if-no-files-found: ignore
 
-      # On a push to main this runs before prepare makes the tag, so the tag checks wait.
+      # On a push to main this runs before prepare makes the tag. A push that
+      # does not bump the version is not a release, so --main-push skips the
+      # release checks when that version is already tagged.
       - name: Release checks
         if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
-        run: npm run release:check
+        shell: bash
+        run: |
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            npm run release:check -- --main-push
+          else
+            npm run release:check
+          fi
 
   # Runs next to the Windows check on every pull request. The AppImage build is
   # the part that would otherwise fail for the first time in the release run.
