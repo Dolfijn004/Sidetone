@@ -5,8 +5,9 @@ into a README that helps someone who sees Sidetone for the first time. It is not
 the README. Do not rewrite `README.md` from this file without the maintainer's
 word.
 
-`README.md` today uses another order and has no table of contents: Features, Install,
-Linux, Decks, Send sounds to Discord, Quick start, Recording, Your data, If something
+`README.md` today has a table of contents and this order: Highlights, Screenshots,
+Features, Installation, Extensions, Decks, Themes, Send sounds to Discord, Quick start,
+Recording, Profiles/backups and tags, Updates and What's new, Your data, If something
 doesn't work, Build from source, License. The section list and the checklist below are
 the target for a rewrite, not a description of the current file.
 

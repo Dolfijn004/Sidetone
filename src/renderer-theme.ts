@@ -1075,7 +1075,7 @@ function initSafeModeUi(): void {
   });
 }
 
-/** Boot, Settings changes and profile restores all refresh the active theme. */
+/** Boot, external settings updates (such as a tray appearance reset) and profile restores all refresh the active theme. */
 export async function initThemeUi(reload = true): Promise<void> {
   initSafeModeUi();
   loadThemeGroupOpen();

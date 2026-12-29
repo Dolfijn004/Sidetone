@@ -22,6 +22,7 @@
   <a href="#installation">Installation</a> ·
   <a href="#extensions">Extensions</a> ·
   <a href="#decks">Decks</a> ·
+  <a href="#themes">Themes</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#updates">Updates &amp; What's new</a> ·
   <a href="#build">Build from source</a> ·
@@ -45,6 +46,7 @@ Sidetone runs on **Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Fed
 - [🎛️ Decks](#decks)
   - [The Lumen look](#the-lumen-look)
   - [Undo](#undo)
+- [🎨 Themes](#themes)
 - [🔌 Send sounds to Discord, a game or voice chat](#discord)
 - [⚡ Quick start](#quick-start)
 - [🎙️ Recording](#recording)
@@ -66,6 +68,7 @@ Sidetone runs on **Windows 10 or 11, 64-bit**, and **Linux** (Debian/Ubuntu, Fed
 - **Spotify import** — paste an `open.spotify.com` track, album or playlist link in the same panel. Sidetone reads the title, artist, album and cover from Spotify, then finds each track with yt-dlp so you can pick the right result and import it. Spotify does not allow downloading its own audio, so the sound comes from the matching public track. No Spotify account is needed.
 - **Sound editor** — volume, hotkey, trim, loop, fade, per-pad overlap/restart/exclusive playback and routing, plus favorites and collections. The preview keeps playing while you change volume, speed, fades or loudness match; trim and loop restart at the same position.
 - **Your library, your rules** — search, bulk favorite/move, portable `.sbpack` exports that keep their collections and tags, up to eight tags per sound, profiles and automatic backups.
+- **Themes and custom CSS** — twelve built-in themes, a colour editor for all 71 colour tokens, colour-only custom CSS snippets and `.sbtheme` import/export. Each pad and collection can have its own colour.
 - **Extensions with panels** — install first-party add-ons such as **Webhook**. An installed extension with a panel gets its own item under **Deck** in the sidebar and opens that panel as a full page.
 - **Desktop behavior** — close to tray, Start with Windows (start at login on Linux), and in-app updates from 1.0.1 onward.
 
@@ -108,8 +111,12 @@ The Sounds page is the main page: your pads, collections, favorites and tags. Cl
 | **Sound editor** | Volume, hotkey, trim, loop, fade, per-pad overlap/restart/exclusive playback and routing, plus favorites and collections. The preview keeps playing while you change volume, speed, fades or loudness match; trim and loop restart at the same position. |
 | **Cover art cards** | Sounds with cover art show a blurred, enlarged cover behind a dark fade, with the small cover, title, artist and duration. Cards without cover art keep the standard style. |
 | **Library tools** | Search, bulk favorite/move, and portable `.sbpack` exports that keep their collections and tags. |
+| **Themes** | Twelve built-in themes in **Themes** in the sidebar, plus your own custom themes. The **Edit theme** page edits all 71 colour tokens with live preview, search, per-colour **Reset** and **Reset all colours**; saving a built-in theme creates a custom copy. The accent picker saves a copy with readable accent colours and warns when text on the accent is below 2:1 contrast (built-in designs do not warn unless edited or overridden by CSS). **Import** and **Export** work with complete `.sbtheme` files; **Duplicate** copies the selected theme. Built-ins cannot be deleted. **Settings** has no theme controls. |
+| **Custom CSS** | Each theme can have its own colour-only CSS snippets in the **Custom CSS** tab: `:root { --token: value; }` blocks and comments, using the 71 colour tokens and hex, named, colour-function or `var()` values. **Use my CSS** and per-row toggles keep only one snippet active per theme; off snippets keep their text. Live preview, **Undo changes**, **Insert example**, a find bar (Ctrl+F) and Ctrl+S save are built in. Limits: 64 KB per snippet, 20 snippets per theme, 200 custom themes and 5 MB for theme files, backups and snippets together. |
+| **Pad and collection colours** | Right-click a pad or collection tab to set an own colour or return to the theme accent. Text stays readable at 4.5:1 on the tinted background; colours travel with packs, profiles and backups. |
+| **Safe mode** | Start with `--safe-mode`, choose **Start in safe mode** / **Restart in safe mode** in the tray, or hold Esc while Sidetone starts. Safe mode uses built-in Dark and skips custom themes, `theme.css` and custom CSS for one session without changing your files; **Restart normally** turns it off. `--disable-theme-css` skips only theme CSS and snippets. **Reset appearance** in the tray or `--reset-theme` returns to Dark. |
 | **Tags and filters** | Give sounds up to eight tags of 24 characters each from a pad's menu or the selection bar, and rename or remove them for the whole library. The filter menu in the search bar shows Favorites, hotkey and looping filters plus your tags, with a live count. A created tag stays in the library list with zero uses until you press **Remove**, and tags travel with packs, profiles and backups. |
-| **Profiles and backups** | Save sounds, settings and hotkeys to a `.sbprofile`, or restore a profile or a backup after a conflict check. Sidetone also keeps an automatic full backup of your library, covers, settings and Deck pages in a `Sidetone Backups` folder in your Documents: at most one a day, only when something changed, with the newest three kept. **Settings → Backups** lists them, next to the safety copies made before a restore. |
+| **Profiles and backups** | Save sounds, collections, settings, hotkeys, custom themes and CSS snippets to a `.sbprofile`, or restore a profile or a backup after a conflict check. Sidetone also keeps an automatic full backup of your library, covers, settings, Deck pages, custom themes, `theme.css` and CSS snippets in a `Sidetone Backups` folder in your Documents: at most one a day, only when something changed, with the newest three kept. **Settings → Backups** lists them, next to the safety copies made before a restore. |
 | **Extensions** | Open **Extensions** in the sidebar to install first-party add-ons. The first one is **Webhook**, which sends an HTTP request when a sound plays. Each extension has its own settings, per-sound choices, encrypted secrets, a Test button and a log. An installed extension with a panel gets its own item under **Deck** in the sidebar and opens that panel as a full page; the sidebar scrolls when there are many extension items. Cards and Details show `by: <github-username>` from the extension's repository owner, and Details has an **Open** button instead of a second panel frame. An update keeps your settings, choices and secrets. The public list has first-party extensions only for now; third-party extensions come later. |
 | **Desktop behavior** | Close to tray, Start with Windows (start at login on Linux), and in-app updates from 1.0.1 onward. The installer and the AppImage update themselves; a distro package names the command for its package manager. |
 | **What's new** | The **📖 What's new** button under **Settings → About** opens the release notes for the current version and older versions. After an update, Sidetone opens the notes for the new version once. |
@@ -314,6 +321,22 @@ A deck with a new protocol needs a family in `DECK_FAMILIES` and its encode/deco
 
 ---
 
+<a id="themes"></a>
+## 🎨 Themes
+
+Open **Themes** in the sidebar to change how Sidetone looks. The **Themes** panel has two fixed tabs, **Themes** and **Custom CSS**, and every theme control lives there; **Settings** has no theme controls.
+
+- **Built-in and custom themes** — twelve fixed built-in themes: Dark (Default), Light, Midnight, Graphite, Forest, Amber, Ember, Lagoon, Aurora, Rosewood, Paper and Sky. **Your themes** holds your custom themes and **Built-in** holds the twelve; both groups fold, and the search box finds a theme by name. Choosing a card applies it at once. **New theme** copies the selected theme and opens the editor; **Duplicate** copies the selected card.
+- **Colour editor** — **Edit theme** opens a full-page editor with all 71 colour tokens in seven groups. Change a colour swatch, its hex field or one of the six accent swatches, or search by token name or hex value. Changes preview live; **Save** keeps them and **Cancel** (or Escape) restores the previous theme. Per-colour **Reset** and **Reset all colours** restore a built-in theme's own colours or a custom theme's base theme colours. Saving a built-in theme creates a custom copy such as `Dark custom` and leaves the built-in unchanged; a custom theme is edited in place. Custom names have 1 to 60 characters and descriptions up to 200.
+- **Accent and contrast** — the accent picker saves a copy of the active theme (or updates the active accent copy) and derives readable accent text, hover and focus colours. While the native picker is open, the preview follows it; the colour is saved on change, usually when you close the picker. If text on the accent has less than 2:1 contrast, a warning names the ratio but still lets you save; built-in themes do not warn unless you edit them or override their accent with CSS. If `theme.css` or the active snippet sets the accent, the picker is locked and says which one holds it. **Use original accent** restores the source theme's accent.
+- **Custom CSS** — each theme can have its own loose CSS snippets in the **Custom CSS** tab. Only `:root { --token: value; }` blocks and comments are allowed, with the 71 colour tokens and colour values: hex, named colours, colour functions and `var()`. The editor previews valid CSS after 180 ms, saves only with **Save and apply** or **Save snippet** (Ctrl+S), and asks **Save / Discard / Cancel** before unsaved CSS would be lost. Only one snippet per theme is active: turning another on turns the current one off, and off snippets keep their text. The **Use my CSS** checkbox and each row toggle control whether a snippet is on or off. Tab aligns or indents, Shift+Tab outdents, Backspace removes one indent unit, Enter keeps indentation, Ctrl+F opens a find bar with match highlight, count and next/previous, and Ctrl+S saves. Limits: 64 KB per snippet, 20 snippets per theme, 200 custom themes and 5 MB for all theme files, backups and snippets together.
+- **Import and export** — **Import** reads version 1 and 2 `.sbtheme` files, including `theme.css` and snippets with their on/off state. A new name imports directly; a clash with a custom theme asks **Replace existing theme** or **Add as a copy**. **Export** writes one complete version 2 `.sbtheme` file with colours, optional `theme.css`, source id and all snippets of that theme, starting in Downloads. **Delete** removes a custom theme and its snippets after confirmation; built-in themes cannot be deleted.
+- **Pad and collection colours** — use **Pad colour** on a pad's context menu or **Collection colour** on a collection tab to set an own colour, and **Use theme colour** to clear it. Text stays readable at 4.5:1 on the tinted background. The colour travels with packs, profiles and backups.
+- **Profiles and backups** — `.sbprofile` files, automatic backups and safety copies include custom themes, their `theme.css` and CSS snippets with their on/off state. Restoring a profile or backup replaces the live theme and snippet set while keeping on/off states; old backups without a themes list keep your local themes.
+- **Safe mode and reset** — start with `--safe-mode`, choose **Start in safe mode** / **Restart in safe mode** in the tray, or hold Esc while Sidetone starts. Safe mode uses built-in Dark and skips custom themes, `theme.css` and custom CSS for that session, leaving your files unchanged; **Restart normally** on the banner turns it off. `--disable-theme-css` keeps the selected theme and only skips `theme.css` and snippets. **Reset appearance** in the tray or `--reset-theme` returns to Dark; both are skipped in safe mode. See `THEMING.md` for the theme format and developer details.
+
+---
+
 <a id="discord"></a>
 ## 🔌 Send sounds to Discord, a game or voice chat
 
@@ -342,6 +365,7 @@ VB-CABLE is made by VB-Audio: <https://vb-cable.com/>. It is donationware; donat
 - **Hotkeys** — click a sound's hotkey field and press a combination. Hotkeys work while another app is focused.
 - **Stop everything** — the `■ Stop all` button, or `Esc` while the window is focused.
 - **Close to tray** — by default the window hides to the tray instead of quitting; right-click the tray icon to quit.
+- **Change the look** — open **Themes** in the sidebar to pick a built-in theme, edit its 71 colours, add custom CSS or import a `.sbtheme` file. See [Themes](#themes).
 - **Share a pack** — `📦 Export` under **Settings → Library & data** writes a `.sbpack` you can send to a friend; they use `⬇️ Import` there, or **Import library** from **Add sounds**. Packs contain sounds, collections and tags, never settings or hotkeys.
 - **Extensions** — open **Extensions** in the sidebar to install and set up Webhook, turn it on and press **Test**. If an installed extension has a panel, its own item appears under **Deck**; choose it to open the panel as a full page. See [Extensions](#extensions), `EXTENSIONS.md` for the extension contract, and `npm run start:extensions` for a local test mode without network access.
 
@@ -373,7 +397,7 @@ VB-CABLE is made by VB-Audio: <https://vb-cable.com/>. It is donationware; donat
 <a id="your-data"></a>
 ## 💾 Your data
 
-Everything lives in `%APPDATA%\Sidetone` on Windows and `~/.config/Sidetone` on Linux. The automatic backups are the exception: they sit in a `Sidetone Backups` folder in your Documents, apart from the live files. An update from an older version moves the old `%APPDATA%\Soundboard` folder here once, and then removes it. The folder holds `library.json` plus the `sounds` folder, and a backup of the library is written automatically. **Back up profile** saves sounds, settings and hotkeys to one `.sbprofile` file — keep that file private. Uninstalling keeps your library, so reinstalling later picks it up again.
+Everything lives in `%APPDATA%\Sidetone` on Windows and `~/.config/Sidetone` on Linux. The automatic backups are the exception: they sit in a `Sidetone Backups` folder in your Documents, apart from the live files. An update from an older version moves the old `%APPDATA%\Soundboard` folder here once, and then removes it. The folder holds `library.json`, the `sounds` folder and the `themes` folder with custom themes and loose CSS snippets, and a backup of the library is written automatically. **Back up profile** saves sounds, collections, settings, hotkeys, custom themes and CSS snippets to one `.sbprofile` file — keep that file private. Uninstalling keeps your library, so reinstalling later picks it up again.
 
 ---
 
@@ -383,6 +407,7 @@ Everything lives in `%APPDATA%\Sidetone` on Windows and `~/.config/Sidetone` on 
 - **No sound in Discord** — Sidetone output must be the cable *input* and Discord's input must be the cable *output*; they are different devices with similar names.
 - **A hotkey does nothing** — another app already owns that combination. Pick a different one; Sidetone warns when it cannot register a hotkey.
 - **Link import fails** — the first MP3/WAV import downloads yt-dlp and ffmpeg (about 105 MB) and needs internet access; antivirus or a locked-down network can block it. **Update yt-dlp** in the link panel refreshes the downloader.
+- **The theme or custom CSS breaks the window** — start in safe mode (hold Esc while Sidetone starts, use **Restart in safe mode** in the tray, or start with `--safe-mode`). To skip only theme CSS and snippets, start with `--disable-theme-css`. **Reset appearance** in the tray or `--reset-theme` returns to Dark. Your themes and snippets stay on disk.
 - **The AppImage stops with a sandbox error** — start it with `./Sidetone-<version>.AppImage --no-sandbox`. A distro package does not need this flag.
 
 ---

@@ -1,8 +1,8 @@
 /**
  * Themes panel controls for importing, exporting and deleting themes, plus the
  * panel open/close wiring and focus return. The rules live in
- * electron/theme-management.ts; this module only binds the panel controls, the
- * target picker and the confirmation dialog to English status messages.
+ * electron/theme-management.ts; this module only binds the panel controls,
+ * focus return and the confirmation dialog to English status messages.
  */
 import { $, setView, state, toast, type ViewName } from './renderer-core.js';
 import type { ThemeImportConflict, ThemeImportResolution, ThemeImportResult, ThemeSummary } from './shared/themes.js';
@@ -23,7 +23,7 @@ export type ThemeManageHost = {
   beforeImportReplace?(themeId: string): Promise<boolean>;
   /** Optional guard before Duplicate or New theme switches away from the active theme. */
   beforeNewActiveTheme?(): Promise<boolean>;
-  /** Update the Edit button for the theme selected in the target picker. */
+  /** Update the Edit button for the theme selected in the footer. */
   syncEditButton?(target: ThemeSummary | null): void;
   /** True while the theme editor is opening, open or saving. */
   isEditorBusy?(): boolean;

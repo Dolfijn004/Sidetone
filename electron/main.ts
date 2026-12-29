@@ -297,7 +297,7 @@ function applyLoginItem(): void {
   }
 }
 
-// Tray and --reset-theme both return to Default without opening Settings.
+// Tray and --reset-theme both return to Default without using the Themes panel.
 // Startup writes synchronously before writers exist; runtime resets use the
 // serialized persist path so they cannot race an in-flight save.
 function resetAppearance(source: string, save: 'sync' | 'async'): void {

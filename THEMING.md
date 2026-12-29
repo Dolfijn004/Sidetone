@@ -5,25 +5,29 @@ This is the developer reference for colours and fonts in Sidetone's app CSS
 steps for adding a colour or font.
 
 Step 1 puts every colour and font behind tokens without changing the visible
-Default theme. Step 2 adds the built-in Light theme, the Appearance choice in
-Settings, and the reset routes before custom themes. Step 3 adds the version 1
-`.sbtheme` theme file format and the main-process theme service. Step 4 adds
-custom theme cards in Settings → Appearance and the small IPC/preload surface
+Default theme. Step 2 adds the built-in Light theme, the first appearance
+choice in Settings (now moved to the Themes panel), and the reset routes before
+custom themes. Step 3 adds the version 1 `.sbtheme` theme file format and the
+main-process theme service. Step 4 adds custom theme cards in the old Settings
+appearance section (now the Themes panel) and the small IPC/preload surface
 that lists, reads, chooses and falls back for custom themes. Step 5 adds the
-accent picker in Settings → Appearance: choosing an accent edits a saved copy
-of the active theme and derives matching readable accent tokens. Step 6 adds
-importing, exporting and deleting custom themes in Settings → Appearance, with
-the rules in a separate management layer and a scrollable theme list. Step 7
+accent picker there (now in the Themes panel): choosing an accent edits a saved
+copy of the active theme and derives matching readable accent tokens. Step 6
+adds importing, exporting and deleting custom themes there (now in the Themes
+panel), with the rules in a separate management layer and a scrollable theme
+list. Step 7
 carries custom themes, accent copies and the active theme in private profiles
 and automatic backups, restores them with rollback, and keeps old profiles and
 backups working. Step 8 adds ten extra built-in themes next to Dark and Light
 (twelve in total), all read-only but selectable and exportable from one
-extensible list in `src/shared/themes.ts`. Step 9 adds the theme editor in
-Settings → Appearance for the 16 core colours with live preview, base reset,
-built-in copies, custom in-place edits, English contrast warnings and snapshot
-rollback on cancel. Step 10 moves full theme management into a dedicated
-`Themes` panel in the sidebar, built like the extension panels: the full theme
-list, target picker, import, export, delete and `Edit theme` with the editor.
+extensible list in `src/shared/themes.ts`. Step 9 adds the theme editor in the
+old Settings appearance section for the 16 core colours with live preview, base
+reset, built-in copies, custom in-place edits, English contrast warnings and
+snapshot rollback on cancel (Step 17 later replaces it with the full-page
+editor in the Themes panel). Step 10 moves full theme management into a
+dedicated `Themes` panel in the sidebar, built like the extension panels: the
+full theme list, selected-card actions, import, export, delete and `Edit theme`
+with the editor.
 Step 11 adds a Custom CSS block to the Themes panel: colour-only
 snippets stored as loose `<name>.css` files in `userData/themes`, tied to one
 theme, with English validation errors, an unsaved-changes prompt and cleanup
@@ -42,15 +46,15 @@ card swatches that include `theme.css` overrides. Step 14 makes the accent
 picker follow the enabled custom CSS snippet on the active theme, with the same
 lock as `theme.css`, and adds an on/off toggle per snippet whose state is kept
 in the snippet header and travels in profiles, backups and safety copies.
-Step 15 removes the redundant theme block from Settings → Appearance and moves
-the accent picker into the Themes panel: Appearance keeps one compact row with
-the active theme name and an `Open Themes panel` button, while the theme cards,
-management controls and accent picker live in the panel as cards in the same
-style. Step 16 rebuilds the page to the approved two-tab mockup: fixed `Themes`
-and `Custom CSS` tabs, search, Import, New theme, a one-screen five-column
-theme grid, selected-card actions (Edit theme, Export, Duplicate, Delete),
-the snippet list with on/off toggles, New snippet and the Colour tokens (71)
-dialog, and no theme controls in Settings at all. Step 17 replaces the modal
+Step 15 removes the redundant theme block from the old Settings appearance
+section and moves the accent picker into the Themes panel. It briefly leaves
+one compact row in Settings with the active theme name and an `Open Themes
+panel` button. Step 16 rebuilds the page to the approved two-tab mockup: fixed
+`Themes` and `Custom CSS` tabs, search, Import, New theme, a one-screen
+five-column theme grid, selected-card actions (Edit theme, Export, Duplicate,
+Delete), the snippet list with on/off toggles, New snippet and the Colour
+tokens (71) dialog. Step 16 also removes that last appearance row, so Settings
+has no theme controls at all. Step 17 replaces the modal
 editor with the full-page colour editor from screen-T2: all 71 colour tokens in
 seven collapsible groups, search by token name and hex value, accent swatches,
 per-colour Reset, Reset all colours with confirmation, live preview and the same
@@ -78,12 +82,16 @@ Safe mode is session-only. `--safe-mode`, the tray item `Start in safe mode` /
 `Restart in safe mode`, or holding Escape while Sidetone starts opens the app
 with built-in Dark and skips all custom themes, `theme.css` and custom CSS
 snippets. The saved theme id, themes, snippets and settings stay byte-for-byte
-unchanged on disk; theme and CSS controls and IPC writes are blocked for the
-session. The banner shows `Safe mode is on. Your theme and custom CSS are
-skipped this session.` with a `Restart normally` button that relaunches without
-safe mode. A normal restart brings back the saved theme, its `theme.css` and its
-snippets. `--disable-theme-css` keeps the selected theme and only skips
-`theme.css` and snippets for that session.
+unchanged on disk; theme and CSS controls, profile restore and theme IPC writes
+are blocked for the session, and the tray `Reset appearance` item is disabled.
+The banner shows `Safe mode is on. Your theme and custom CSS are skipped this
+session.` with a `Restart normally` button that relaunches without safe mode
+and clears the session-only flags. A normal restart brings back the saved theme,
+its `theme.css` and its snippets. `--disable-theme-css` keeps the selected theme
+and only skips `theme.css` and custom CSS snippets for that session: the Custom
+CSS controls and CSS writes are blocked, and accent locks, card swatches,
+effective previews and active payloads returned by theme IPC ignore the skipped
+CSS. The `--reset-theme` start option is also skipped in safe mode.
 
 ## Fixed token rule
 
@@ -235,9 +243,9 @@ the app (16 core and 19 deck), 36 semantic colour tokens added in Step 1/2 and
 The Themes panel offers twelve fixed built-in themes: Dark (Default), Light and
 ten extra themes. The choice is stored as `settings.themeId` and never follows
 the operating system theme. Every built-in id below is reserved; custom user
-themes start with `user-` and appear after the built-in cards when they exist.
-With no custom themes, the list shows the twelve built-in cards and no empty
-section.
+themes start with `user-` and sit in the `Your themes` group above the
+`Built-in` group. With no custom themes, `Your themes` shows its empty line
+above the built-in cards.
 
 | Id | Name | Base | Description |
 | --- | --- | --- | --- |
@@ -254,9 +262,11 @@ section.
 | `paper` | Paper | light | Light warm paper with dark text and brown accents. |
 | `sky` | Sky | light | Light cool blue with bright blue accents. |
 
-All twelve use the same `.sbtheme` version 1 shape and the same 74 tokens as
-Dark and Light. They are read-only: they can be chosen, used as the source of
-an accent copy and exported as `.sbtheme`, but they cannot be deleted.
+All twelve have the same 74 tokens as Dark and Light (71 colour tokens and 3
+font tokens). They are read-only: they can be chosen, used as the source of an
+accent copy, edited into a custom copy and exported as complete version 2
+`.sbtheme` files, but they cannot be deleted. A built-in export contains all
+71 colour tokens and never the font tokens.
 `electron/theme-service.ts` and `electron/theme-management.ts` protect every
 built-in id through `resolveThemeId`, and `src/shared/theme-format.ts` accepts
 any built-in id in `accentFrom.themeId`.
@@ -416,7 +426,8 @@ CSS: it updates tokens only.
 
 ### Reset routes
 
-Two routes return the appearance to Default (Dark) without opening Settings:
+Two routes return the appearance to Default (Dark) without using the Themes
+panel:
 
 - **Reset appearance** in the system tray menu.
 - The start option `--reset-theme`, which resets the saved theme and starts the
@@ -425,20 +436,25 @@ Two routes return the appearance to Default (Dark) without opening Settings:
 
 The main process writes the Default theme to `library.json`, logs a `[theme]`
 line, updates the tray menu and tells the renderer through `settings:changed`.
-The Settings choice saves through `themes:setActive`. Both reset routes also
-return a custom theme selection to Default. A full profile restore re-applies
-the restored theme immediately.
+Both routes are skipped while safe mode is active (the tray item is disabled).
+Choosing a card in the Themes panel saves through `themes:setActive`. Both reset
+routes also return a custom theme selection to Default. A full profile restore
+re-applies the restored theme immediately. If the colour editor is open when a
+reset arrives, the editor closes without rolling the old theme back, so a later
+save or rollback cannot write the old theme over the reset.
 
 ## Custom themes in the app
 
-The Themes panel shows the built-in cards first, followed by the loaded custom
-themes sorted by name. One card component draws the list from one
-`themeSummaries` list and one active selection: name, description (or `Custom
-theme.` when a custom theme has none), a five colour swatch strip (`--bg`,
-`--surface`, `--accent`, `--ok`, `--text`), a selected check mark,
-`role="radio"` and arrow/Home/End keyboard navigation over the whole list.
-Choosing a card applies the theme at once, saves it and redraws the list, and
-updates the active theme name in Settings → Appearance.
+The Themes tab shows the `Your themes` group (loaded custom themes sorted by
+name) above the `Built-in` group (the twelve built-ins). One card component
+draws the list from one `themeSummaries` list and one active selection: name, a
+preview (`themePreviewSide`, `themePreviewMain`, `themePreviewBar`,
+`themePreviewDot`), a `Built-in` or `Custom` line and effective swatches from
+`--bg`, `--surface`, `--accent`, `--ok` and `--text`. Each card is a
+`role="radio"` button with `aria-checked` inside a `role="radiogroup"` group;
+the active card has `.active` and a check mark, and arrow keys, Home and End
+move through the visible cards. Choosing a card applies the theme at once, saves it
+and redraws the list; the selected footer names the active theme.
 
 The main-process resolver is `electron/theme-selection.ts`; the IPC handlers
 live in `electron/ipc-themes.ts` and follow the small existing invoke pattern.
@@ -446,19 +462,20 @@ The preload API exposes them in `electron/preload.ts`:
 
 | Channel | Preload API | Result |
 | --- | --- | --- |
-| `themes:list` | `listThemes()` | Built-in and custom cards with `id`, `name`, `description`, `base`, `source` and `swatches`; no full token set. |
-| `themes:getActive` | `getActiveTheme()` | The resolved `{ id, css }` for the active selection, including fallback. |
-| `themes:setActive` | `setActiveTheme(themeId)` | Validates the id, saves `settings.themeId` through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
-| `themes:getAccent` | `getThemeAccent()` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName`, `canReset` and `accentLocked` (plus `accentLockSource: \"snippet\"` when an enabled custom CSS snippet holds the lock, and `contrastWarning` when a custom theme's effective tokens fail the 2:1 text-on-accent contrast rule; built-ins never warn). |
+| `themes:list` | `listThemes()` | Built-in and custom cards with `id`, `name`, `description`, `base`, `source` and effective `swatches` (including `theme.css` and the active snippet); no full token set. Safe mode returns only built-ins; with CSS skipped swatches omit CSS. |
+| `themes:getActive` | `getActiveTheme()` | The resolved `{ id, css }` for the active selection, including fallback; skips `theme.css` while CSS is disabled for the session. |
+| `themes:setActive` | `setActiveTheme(themeId)` | Validates the id, saves `settings.themeId` through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. Blocked in safe mode. |
+| `themes:getAccent` | `getThemeAccent(previewCss?)` | Accent picker state for the active theme: `themeId`, `themeName`, `accent`, `accentHex`, `originalAccent`, `originalAccentHex`, `sourceName`, `canReset` and `accentLocked` (plus `accentLockSource` when an enabled custom CSS snippet holds the lock, and optional `contrastWarning` when effective text on the accent is below 2:1; built-in designed colours never warn unless edited or overridden by CSS). Optional `previewCss` passes a draft snippet for live preview. |
 | `themes:setAccent` | `setThemeAccent(accent)` | Validates an opaque `#rrggbb` accent, updates the active accent copy or creates a named copy first, saves it through the theme service, selects it through `persist(false)`, updates the window background and returns the resolved `{ id, css }`. |
 | `themes:resetAccent` | `resetThemeAccent()` | Restores the original accent tokens of the source theme in the active copy and returns the resolved `{ id, css }`. |
-| `themes:import` | `importTheme()` | Opens a `.sbtheme` picker, validates and imports the file under a new `user-...` id, and returns `{ id, name, description, base }`; `null` when cancelled. Duplicates and invalid files are rejected with clear English messages. |
-| `themes:export` | `exportTheme(themeId)` | Opens a save dialog with `<name>.sbtheme` and writes a canonical `.sbtheme` file for any built-in theme or a custom theme, including an accent copy's `accentFrom`; returns `{ path, id, name }` or `null` when cancelled. |
-| `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. |
-| `themes:duplicate` | `duplicateTheme(themeId, name?)` | Copies a built-in or custom theme into a new active custom theme with a unique name (default `<Name> copy`), saves the selection and returns `{ id, name, description, base, active }`. Used by Duplicate and New theme. |
-| `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, `values` and dark/light `baseValues` for all 71 colour tokens (hex with alpha for translucent colours) and raw stored `overrides`. |
-| `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. |
-| `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names, on/off state (`enabled`) and the active file. |
+| `themes:import` | `importTheme(resolution?)` | Opens a `.sbtheme` picker, validates and imports the file (or finishes a pending conflict with `'replace'` or `'copy'`) and returns `{ id, name, description, base, snippetCount, resolution }`; `null` when cancelled. A name or source-id clash returns `{ conflict }` and keeps the path pending. Invalid files and limits fail with clear English messages; blocked in safe mode. |
+| `themes:importCancel` | `cancelThemeImport()` | Clears a pending conflicted import path so an old choice cannot be applied later. |
+| `themes:export` | `exportTheme(themeId)` | Opens a save dialog starting in Downloads with `<name>.sbtheme` and writes one complete version 2 `.sbtheme` file with colours, optional `theme.css`, source `id` and all snippets of that theme; returns `{ path, id, name }` or `null` when cancelled. Exporting does not change the active theme; blocked in safe mode. |
+| `themes:delete` | `deleteTheme(themeId)` | Deletes a custom theme after the UI confirmation and returns `{ deletedId, deletedName, fellBack, activeId, active }`. Built-ins are protected; an active deleted theme falls back to Dark and saves that choice. Blocked in safe mode. |
+| `themes:duplicate` | `duplicateTheme(themeId, name?)` | Copies a built-in or custom theme into a new active custom theme with a unique name (default `<Name> copy`), saves the selection and returns `{ id, name, description, base, active }`. Used by Duplicate and New theme. Blocked in safe mode. |
+| `themes:getEditor` | `getThemeEditor(themeId)` | Returns the editor data for a built-in or custom theme: source, name, description, base and base name, copy name, `values` and dark/light `baseValues` for all 71 colour tokens (hex with alpha for translucent colours), raw stored `overrides` and optional `themeCss`. Blocked in safe mode. |
+| `themes:saveEditor` | `saveThemeEditor(request)` | Saves editor changes through the theme service queue and atomic write; creates a unique `user-...` copy for a built-in or edits a custom theme in place, then returns `{ id, name, description, created, active }`. Blocked in safe mode. |
+| `themes:cssList` | `listThemeCss(themeId)` | Lists the loose `.css` snippets for one theme with their display names, on/off state (`enabled`) and the active file. Returns an empty list while CSS is skipped (`--disable-theme-css` or safe mode). |
 | `themes:cssLoad` | `loadThemeCss(themeId, file)` | Reads, validates and returns one snippet (`{ file, name, themeId, enabled, css }`), also when it is off. Invalid CSS is rejected with an English message. |
 | `themes:cssSave` | `saveThemeCss(request)` | Validates and atomically writes an existing snippet (keeping its stored name and on/off state) or a new `<name>.css` snippet (on by default, or created with `enabled: false`); returns `{ file, name, themeId, enabled, css }`. |
 | `themes:cssRename` | `renameThemeCss(request)` | Changes a snippet's display name, writes the new `<slug>.css` file, removes the old one and keeps the on/off state. |
@@ -492,7 +509,11 @@ accent. Choosing another accent while the copy is active updates that same
 copy. Every built-in theme and the original custom theme keep their tokens and
 files. Card clicks and accent saves are mutually exclusive in the renderer, so
 a card click during an accent save and an accent change during a card switch
-are ignored instead of interleaving.
+  are ignored instead of interleaving.
+
+While `--disable-theme-css` is active, `theme.css` and snippets are skipped, so
+neither changes the shown accent nor locks the picker, and a new accent copy
+does not copy skipped `theme.css`.
 
 `electron/ipc-themes.ts` handles `themes:setAccent` and `themes:resetAccent`
 through one action queue. `src/shared/theme-accent.ts` derives all accent
@@ -583,10 +604,13 @@ and Home/End move between them.
   one.` with the existing header buttons nearby. Each card (`themeGroupGrid`
   five-column grid) has a preview (`themeChoicePreview` with `themePreviewSide`,
   `themePreviewMain`, `themePreviewBar`, `themePreviewDot`) and a second line
-  `Built-in` or `Custom`. The selected card is highlighted with `aria-pressed`
-  and `.active`, and the footer keeps its name even when its group is folded.
+  `Built-in` or `Custom`. Cards are `role="radio"` buttons with `aria-checked`
+  in the group `role="radiogroup"`; the active card has `.active` and a check
+  mark, and the footer keeps its name even when its group is folded.
 - **Selected footer:** `themeSelectedText` reads `<Name> is selected. Open it to
-  edit its colours, export it or delete it.` The accent card (`themePanelAccent`
+  edit its colours or export it.` for a built-in theme and `<Name> is selected.
+  Open it to edit its colours, export it or delete it.` for a custom theme. The
+  accent card (`themePanelAccent`
   with `themeAccent`, `themeAccentValue`, `btnThemeAccentReset`,
   `themeAccentHint` and `themeAccentWarning`) stays in the footer with the same
   `theme.css`/snippet lock rules (`ACCENT_LOCKED_BY_CSS`), `user-...` copy on
@@ -676,7 +700,7 @@ focus return and confirmation dialog with English messages, and
 `src/renderer-theme.ts` calls it after drawing the cards. The footer actions
 apply to the selected card (the active theme); card selection and accent edits
 are ignored while a management action runs. Duplicate (default `<Name> copy`)
-and New theme (`New theme`, `New theme 2`, ...) copy the selected theme or Dark
+and New theme (`New theme`, `New theme 2`, ...) copy the selected theme
 through `duplicateTheme`, select the copy and return it; New theme then opens
 the editor on the new copy.
 
@@ -732,15 +756,15 @@ files and limit errors become clear English messages and write nothing.
   selection.
 - **Delete:** built-in ids cannot be deleted. Deleting a custom theme removes
 its loose `.sbtheme` file or its whole version 2 folder (theme.json, theme.css
-and their `.bak` files), plus its loose custom CSS snippets. The UI asks for
-confirmation in an English dialog and names the target theme; the target
-dropdown can select any custom card, including an inactive source theme,
-without changing the active theme. Deleting the active custom theme first saves `settings.themeId = dark`
+and their `.bak` files), plus its loose custom CSS snippets. The UI asks for confirmation in an English dialog and names the target theme.
+Delete acts on the selected footer card, which is the active theme; to delete
+another custom theme, select its card first. Deleting the active custom theme
+first saves `settings.themeId = dark`
 through `persist(false)`, then removes the files and updates the window theme;
-when the save fails the choice is rolled back and the theme stays. Deleting
-another theme leaves the active selection alone, and when the active theme is
-an accent copy, deleting its source custom theme keeps the active copy and its
-file. Its `accentFrom` still points at the removed source, so the existing
+when the save fails the choice is rolled back and the theme stays. The
+management layer also supports deleting a non-active custom theme; that leaves
+the active selection alone, and when the active theme is an accent copy,
+deleting its source custom theme keeps the active copy and its file. Its `accentFrom` still points at the removed source, so the existing
 reset route restores the stored original accent on the copy. A non-active
 custom delete does not touch `settings`. The service removes the backup and
 folder entry before the primary `.sbtheme` file, so a failed cleanup leaves a
@@ -756,8 +780,8 @@ reserved device names such as `CON`.
   active `user-...` custom theme with a unique name (`<Name> copy`, `<Name>
   copy 2`, ...) and saves that selection. A copy of a built-in keeps all 71
   colour tokens, including deck and semantic colours, so it matches the source
-  exactly. New theme duplicates Dark as `New theme` (or the next free number),
-  selects it and opens the theme editor. Both ask about unsaved custom CSS
+  exactly. New theme duplicates the selected theme as `New theme` (or the next
+  free number), selects it and opens the theme editor. Both ask about unsaved custom CSS
   before the active theme changes, and roll back the new copy when saving the
   selection fails. If the copy cannot be removed during rollback, the error
   says so instead of claiming nothing changed.
@@ -797,11 +821,12 @@ and block Save until corrected. Translucent tokens keep their alpha in the
 value field as `#rrggbbaa` (`editorValueHex`), so the four alpha tokens such as
 `--deck-rim` keep a visible translucent value instead of turning black; the
 native colour picker shows an opaque preview composited over the effective
-surface (`editorPickerHex`). Reset returns that token to the base built-in
-value (Dark or Light) the theme derives from, not to the current built-in's
-colour, and is disabled when the token already has that value. Reset after a
-change saves the base hex explicitly, also when the original custom colour was
-translucent; untouched raw values stay raw in the saved copy.
+surface (`editorPickerHex`). Reset returns that token to the reset value for
+  the opened theme and is disabled when the token already has that value: a
+  built-in theme resets to its own colour, and a custom theme resets to its base
+  theme's colour (Dark or Light). Reset after a change saves the chosen hex
+  explicitly, also when the original custom colour was translucent; untouched
+  raw values stay raw in the saved copy.
 
 The search field filters rows and groups by token name, label and current hex
 value, case-insensitively. Matching groups open automatically; a group heading
@@ -815,8 +840,9 @@ swatches come from
 `THEME_EDITOR_ACCENT_SWATCHES` (Teal, Purple, Orange, Blue, Rose, Grey).
 Clicking one sets `--accent`; the matching swatch is marked `aria-pressed`.
 **Reset all colours** opens the `themeEditorResetDialog` confirmation with the
-number of colours and the base name; confirming sets every token to
-`baseValues` and recomputes the dirty state, while cancelling keeps the draft.
+number of colours and the reset target name; confirming sets every token to
+its reset value (the built-in's own colours, or the custom theme's base theme
+colours) and recomputes the dirty state, while cancelling keeps the draft.
 The status row shows `Unsaved changes.` while token values, name or description
 differ from the saved values.
 
@@ -836,7 +862,12 @@ link and Escape roll back every preview change, restore the previously active
 theme exactly (including translucent stored colours) and return focus to the
 active theme card. Escape first closes the Reset all confirmation when it is
 open. While Save is in flight the fields, Save, Cancel, Back, Reset all,
-swatches and search are disabled and Escape cannot start a second save. A
+swatches and search are disabled and Escape cannot start a second save. If main
+sends an external settings change while the editor is open and the active theme
+stays the same, the editor and its live preview stay open. If the active theme
+changes (for example the tray `Reset appearance`), the editor closes without
+rolling the previous theme back, and a late editor result does not reopen or
+refocus the old theme. A
 failed save keeps the page open with the draft preview, shows an English error
 in the status line and toast, re-enables the controls and returns focus to Save.
 If an invalid hex sits in a collapsed group or behind a search filter, Save
@@ -931,28 +962,36 @@ found again on the next Save while the app stays open. Snippet names are
   validation or write leaves the existing file untouched.
 - **Colour-only CSS:** the validator accepts only `:root { --token: value; }`
   blocks and `/* ... */` comments. Tokens must be one of the 71 Sidetone colour
-  tokens. Values must be a hex colour, a CSS colour function (`rgb()`, `hsl()`,
-  `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`, `color-mix()`,
-  `light-dark()`), a named colour, or `var()` that references another colour
-  token with an optional colour fallback. Other selectors, at-rules (`@import`),
+  tokens. Values must be a hex colour, a CSS colour function (`rgb()`, `rgba()`, `hsl()`,
+  `hsla()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`, `color()`,
+  `color-mix()`, `light-dark()`), a named colour, or `var()` that references
+  another colour token with an optional colour fallback. Colour functions accept
+  signed and exponent numbers, `none`, and relative colour syntax (`from`
+  followed by a colour); unknown bare words inside a colour function such as
+  `rgb(foo)` are rejected. Other selectors, at-rules (`@import`),
   `url()`, `content`, `expression()`, `!important`, quotes, backslashes, extra
   properties, `//` comments and blocks are rejected with an English
   explanation, both when saving and when loading from disk. Line endings are
   normalized to LF so a CRLF file does not appear dirty after loading.
-- **On/off toggle:** the `Use my CSS` checkbox controls the active snippet's
-  `enabled` state, and each snippet row in the list has its own on/off toggle
-  through the same `themes:cssSetEnabled`; there is no second stored flag.
-  Toggling a non-selected row saves that snippet's state without changing the
-  selected snippet or the active CSS layer. Turning off keeps the
-  file and all CSS text, clears the `<style id="sidetone-theme-custom-css">`
-  layer while it is off and shows `Your CSS is switched off.` in the status
-  line; turning on applies the CSS again and shows `Your CSS is on.`. For a
-  new draft the checkbox sets the state used when the snippet is first saved
-  and does not write to disk by itself. Saving an off snippet (and Save
-  snippet or Rename on one) keeps it off; an off snippet never silently turns
-  on or loses its text. Loading an off snippet shows its text, leaves the
-  layer empty and shows the off status. The checkbox is disabled when the
-  snippet failed to load or another action is in flight.
+- **On/off toggle and one active snippet:** the `Use my CSS` checkbox controls
+  the active snippet's `enabled` state, and each snippet row in the list has
+  its own on/off toggle through the same `themes:cssSetEnabled`; there is no
+  second stored flag. Only one snippet per theme is active. Turning a snippet
+  on switches the editor to it and turns every other snippet of that theme off;
+  when the editor has unsaved CSS and another snippet is turned on, the Save /
+  Discard / Cancel prompt runs first. Turning the selected off snippet back on
+  keeps its unsaved draft. Turning a snippet off keeps the file and all CSS
+  text; when it was active the `<style id="sidetone-theme-custom-css">` layer is
+  cleared and the status line shows `Your CSS is switched off.`; turning it on
+  applies the CSS again and shows `Your CSS is on.`. For a new draft the
+  checkbox sets the state used when the snippet is first saved and does not
+  write to disk by itself. Saving an off snippet (and Save snippet or Rename on
+  one) keeps it off; an off snippet never silently turns on or loses its text.
+  Loading an off snippet shows its text, leaves the layer empty and shows the
+  off status. While another snippet is on, the editor shows `This snippet is
+  off. "<Name>" is on.`. The checkbox is disabled in safe mode, when CSS is
+  disabled for the session, when the snippet failed to load or another action
+  is in flight.
 - **Applying CSS:** the renderer validates the CSS again and writes an enabled
   snippet into a separate `<style id="sidetone-theme-custom-css">` layer after
   the token layer (`sidetone-theme-tokens`), so it applies on top of the active
@@ -963,7 +1002,10 @@ found again on the next Save while the app stays open. Snippet names are
   `theme.css` show through. Built-in themes can have snippets without changing
   the theme file or its tokens. The layer is cleared when the snippet is
   deleted, turned off, or has no usable CSS, and it is replaced when the theme
-  switches or another snippet loads. A failed load shows the English error,
+  switches or another snippet loads. The sound editor waveform resolves
+  `--accent`, `--text`, `--ok` and `--surface` one token at a time, including
+  translucent colours and CSS functions, so one odd token does not force Dark
+  fallbacks for the other waveform colours. A failed load shows the English error,
   keeps the working CSS and textarea draft, disables editing for the broken
   snippet and still allows `Delete`. The accent picker refreshes after every
   layer change so it shows the snippet's real accent and lock state.
@@ -982,15 +1024,21 @@ found again on the next Save while the app stays open. Snippet names are
   switching themes or leaving the panel; cancelling a Rename or Delete dialog
   leaves a pending preview in place. `Undo changes` restores the saved text and
   layer, and `Insert example` inserts a valid example block at the cursor.
-- **Keyboard in the editor:** Tab inserts two spaces at the cursor or replaces
-  the selection. Shift+Tab removes up to two leading spaces from the selected
-  line or lines. At leading indentation Backspace removes one indent unit, or
-  one tab character; one Backspace after a caret Tab removes that inserted
-  indent. Enter inserts a newline and keeps the leading indentation of
-  the line above. Editor edits use the browser edit command so native undo and
-  redo still work. Escape leaves the textarea (`blur`) and keeps the Themes panel
-  open; Ctrl+S (or Cmd+S) runs `Save and apply` from the editor, the snippet
-  name field or anywhere in the card.
+- **Keyboard in the editor:** Tab aligns a single caret to the next two-space
+  stop; a single-line selection is replaced by two spaces, and a multi-line
+  selection indents each touched line by two spaces. Shift+Tab outdents touched
+  lines by one indent unit (one tab or up to two leading spaces). At leading
+  indentation Backspace removes one indent unit (one tab or spaces back to the
+  previous two-space stop); one Backspace right after a caret Tab removes that
+  inserted indent. Enter inserts a newline and keeps the leading indentation of
+  the line above. Ctrl+F (or Cmd+F) opens `themeCssFindBar` in the code area,
+  with case-insensitive match selection and highlighting, `1 of N` or `No
+  matches`, and Enter / Shift+Enter or Previous / Next stepping; Escape closes
+  the find bar. Escape in the code area leaves the textarea (`blur`) and keeps
+  the Themes panel open; Ctrl+Tab also leaves the field. Editor edits use the
+  browser edit command so native undo and redo still work. Ctrl+S (or Cmd+S)
+  runs `Save and apply` from the editor, the snippet name field or anywhere in
+  the card.
 - **Unsaved safety:** the textarea is dirty when its text differs from the
   saved snippet (or from empty for a new draft). Loading another snippet,
   switching themes, saving an accent that creates a theme copy, saving a
@@ -1030,7 +1078,8 @@ found again on the next Save while the app stays open. Snippet names are
   existing snippet, unsaved Save/Discard/Cancel flows, busy-state theme
   guards, deleting the active theme with unsaved CSS, applying/removing the CSS
   layer on theme switches, deleting snippets and themes, live preview with a
-  short pause and error rollback, Tab/Shift+Tab/Backspace/Enter/Escape and Ctrl+S, the
+  short pause and error rollback, Tab/Shift+Tab/Backspace/Enter/Escape, Ctrl+S and
+  the Ctrl+F find bar, the
   `Use my CSS` checkbox and status line, `Undo changes`, `Insert example`,
   saving with the snippet name field, and profile restore preservation and
   pruning. The toggle, accent lock, profile/backup snippet round trip and
@@ -1077,11 +1126,11 @@ documents restore as folders with `theme.json` and optional `theme.css`.
   anything changes, with an English message; the profile file and the current
   library stay untouched. The theme queue is shared with profile restores, so
   theme edits cannot interleave with a swap.
-- The automatic backup fingerprint includes the stored themes, so adding,
-  deleting or editing a custom theme or accent copy makes the next automatic
-  backup notice a change. After restoring an automatic backup, the state file
-  remembers the restored theme fingerprint too, so the same backup is not
-  copied again.
+- The automatic backup fingerprint includes the stored themes and CSS snippets,
+  so adding, deleting or editing a custom theme, accent copy, snippet or on/off
+  state makes the next automatic backup notice a change. After restoring an
+  automatic backup, the state file remembers the restored theme fingerprint too,
+  so the same backup is not copied again.
 - The profile preview shows English warnings when a profile includes themes,
   contains theme entries that will be skipped, or would hit a theme limit; the
   latter also names the profile as refused before anything changes. The Backups
@@ -1262,6 +1311,16 @@ not valid `user-...` ids, including `dark.sbtheme`, `light.sbtheme` or
 built-in theme. A loose `.sbtheme` file wins over a folder with the same id and
 logs the ignored folder; loose files must stay version 1.
 
+At startup, before loading, the service also cleans up interrupted work: if the
+themes folder is missing, it restores the newest `.themes-before-*` backup by
+modification time (alphabetical tie-break); once the themes folder exists it
+removes old `.themes-before-*` backups and `.themes-restore-*` and
+`.themes-failed-*` staging folders; and it restores or removes
+`.theme-upgrade-*` temporary files per primary/backup slot so an interrupted
+loose-to-folder upgrade does not leave a broken slot. Stale theme write
+temporary files are removed too. After a failed library update, main stops and
+starts the theme service again so later theme actions keep working.
+
 Import accepts older version 1 files, older version 2 files without snippets,
 complete version 2 `.sbtheme` files (colours, `css`, `id` and `snippets`), and a
 version 2 theme folder with `theme.json` (and optional `theme.css`).
@@ -1331,9 +1390,9 @@ of content-based duplicate rejection; a legacy clash without a chosen
 resolution also gets a free copy name, not only a new id. Folder writes,
 including a loose-to-folder upgrade over an ignored same-id folder, clear
 stale managed files, clean up temporary files and restore the old state when a
-later write fails. At startup, an interrupted profile restore puts the
-previous themes folder back and removes staged copies, and an interrupted
-loose-to-folder upgrade puts the moved loose file back.
+later write fails. At startup, the service cleans up interrupted restores,
+upgrades and temporary files as described under `Storage and main-process
+service`.
 - **Import and export:** every export is a complete portable version 2
 `.sbtheme` JSON with `"version": 2`, the source `id`, an optional top-level
 `"css"` field, and an optional `snippets` array of `{ name, css, enabled }`
@@ -1502,9 +1561,12 @@ omitted when empty):
   temporary files are removed. Invalid files and limit failures write nothing.
 - **Limits:** 64 KB per snippet CSS, at most 20 snippets per theme, 64 KB per
   `theme.json` or version 1 file, 64 KB for `theme.css`, 200 custom themes, and
-  5 MB total for stored themes, backups and snippets together. The profile
-  preview warning and the restore check both count theme files, backups and
-  CSS snippets. Clear English errors name the limit; for example too many snippets reports the 20-snippet
+  5 MB total for stored themes, backups and snippets together. A complete
+  portable `.sbtheme` file may be at most 8,740,864 bytes (about 8.3 MiB), which
+  leaves room for a 64 KB theme JSON, 64 KB `theme.css` and 20 snippets of 64 KB
+  each with JSON escaping and metadata; bigger files are refused before parsing.
+  The profile preview warning and the restore check both count theme files,
+  backups and CSS snippets. Clear English errors name the limit; for example too many snippets reports the 20-snippet
   limit, an oversized snippet reports the 64 KB limit (or the configured
   `maxBytes` value), and storage overflow reports the 5 MB total including
   backups and CSS snippets. Custom CSS validation rejects unknown bare words

@@ -275,7 +275,10 @@ export type ThemeAccentInfo = {
   accentLocked: boolean;
   /** Set only when a loose custom CSS snippet, not theme.css, holds the lock. */
   accentLockSource?: 'snippet';
-  /** English contrast warning when text on the accent is below 2:1 in a custom theme; built-ins never warn. */
+  /**
+   * English contrast warning when text on the accent is below 2:1.
+   * Built-in designed colours never warn unless edited or overridden by CSS.
+   */
   contrastWarning?: string;
 };
 
@@ -356,7 +359,7 @@ export type ThemeEditorInfo = {
   themeCss?: string;
 };
 
-/** Request from the theme editor dialog to save its core colours and metadata. */
+/** Request from the theme editor page to save its colours and metadata. */
 export type ThemeEditorSaveRequest = {
   themeId: string;
   name?: string;
