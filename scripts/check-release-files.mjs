@@ -17,7 +17,7 @@ const files = {
   Linux: [`Sidetone-${version}.AppImage`, `Sidetone-${version}.deb`, `Sidetone-${version}.rpm`, 'latest-linux.yml'],
   Arch: [`sidetone-${version}-1-x86_64.pkg.tar.zst`],
 };
-const feeds = { 'latest.yml': 'Windows', 'latest-linux.yml': 'Linux' };
+const feeds = new Set(['latest.yml', 'latest-linux.yml']);
 const allFiles = Object.values(files).flat();
 
 const rows = [];
@@ -54,7 +54,7 @@ if (mode.toLowerCase() === 'assets') {
     const path = join(release, file);
     if (!existsSync(path)) {
       check(false, `release/${file} exists`);
-    } else if (feeds[file]) {
+    } else if (feeds.has(file)) {
       // electron-builder writes the package version as "version: X.Y.Z".
       const line = readFileSync(path, 'utf8').match(/^version:\s*(\S+)\s*$/m);
       const found = line ? line[1] : '';

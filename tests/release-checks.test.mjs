@@ -19,7 +19,9 @@ function makeRepo(tweak) {
   mkdirSync(path.join(dir, 'src'));
   mkdirSync(path.join(dir, 'release-notes'));
   copyFileSync(script, path.join(dir, 'scripts', 'check-gpl.mjs'));
-  copyFileSync(path.join(repo, 'scripts', 'check-release-files.mjs'), path.join(dir, 'scripts', 'check-release-files.mjs'));
+  for (const name of ['check-release-files.mjs', 'check-release-tag.mjs']) {
+    copyFileSync(path.join(repo, 'scripts', name), path.join(dir, 'scripts', name));
+  }
   writeFileSync(path.join(dir, 'LICENSE'), 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\nEND OF TERMS AND CONDITIONS\n' + 'x\n'.repeat(600));
   writeFileSync(path.join(dir, 'README.md'), 'License: GPL-3.0-only, GNU General Public License. The program comes with no warranty. ' + SOURCE + '\n');
   writeFileSync(
@@ -64,6 +66,13 @@ function edit(dir, file, change) {
   writeFileSync(full, change(readFileSync(full, 'utf8')));
 }
 
+function runTag(dir, tag = `v${VERSION}`) {
+  return spawnSync(process.execPath, [path.join(dir, 'scripts', 'check-release-tag.mjs'), tag], {
+    cwd: dir,
+    encoding: 'utf8',
+  });
+}
+
 function runFiles(dir, args) {
   return spawnSync(process.execPath, [path.join(dir, 'scripts', 'check-release-files.mjs'), ...args], {
     cwd: dir,
@@ -85,6 +94,66 @@ function makeRelease(dir) {
     writeFileSync(path.join(dir, 'release', file), `version: ${VERSION}\nfiles:\n  - url: ${file}\n`);
   }
 }
+
+test('the release tag check accepts a missing tag or a tag on this commit', () => {
+  const dir = makeRepo();
+  try {
+    const missing = runTag(dir);
+    assert.equal(missing.status, 0, missing.stdout + missing.stderr);
+    assert.match(missing.stdout, /does not exist yet; prepare will create it/);
+
+    execFileSync('git', ['tag', `v${VERSION}`], { cwd: dir });
+    execFileSync('git', ['push', '-q', 'origin', `refs/tags/v${VERSION}`], { cwd: dir });
+    const match = runTag(dir);
+    assert.equal(match.status, 0, match.stdout + match.stderr);
+    assert.match(match.stdout, /points at this commit/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the release tag check accepts an annotated tag on this commit', () => {
+  const dir = makeRepo();
+  try {
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'tag', '-a', `v${VERSION}`, '-m', 'release'], { cwd: dir });
+    execFileSync('git', ['push', '-q', 'origin', `refs/tags/v${VERSION}`], { cwd: dir });
+    const result = runTag(dir);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the release tag check fails when the tag sits on an older commit', () => {
+  const dir = makeRepo();
+  try {
+    execFileSync('git', ['tag', `v${VERSION}`], { cwd: dir });
+    execFileSync('git', ['push', '-q', 'origin', `refs/tags/v${VERSION}`], { cwd: dir });
+    edit(dir, 'src/index.html', (text) => `${text}<span class="appVersion">v${VERSION}</span>\n`);
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'next'], { cwd: dir });
+    const result = runTag(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /v1\.4\.0 on origin points at .* not at HEAD/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the release tag check fails for a local tag on an older commit', () => {
+  const dir = makeRepo();
+  try {
+    execFileSync('git', ['tag', `v${VERSION}`], { cwd: dir });
+    edit(dir, 'src/index.html', (text) => `${text}<span class="appVersion">v${VERSION}</span>\n`);
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'next'], { cwd: dir });
+    const result = runTag(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /v1\.4\.0 on this repo points at/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('each build job has its files and update feed with this version', () => {
   const dir = makeRepo();

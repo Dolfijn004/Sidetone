@@ -64,11 +64,12 @@ container, and fpm stops without it. The Arch package builds in a container when
 
 ## Publish
 
-9. Wait for the **Build** jobs and the **Check the release files** job to finish. They upload
-   `Sidetone-Setup-<version>.exe`, `latest.yml`, `Sidetone-<version>.deb`,
-   `Sidetone-<version>.rpm`, `Sidetone-<version>.AppImage`, `latest-linux.yml` and
-   `sidetone-<version>-1-x86_64.pkg.tar.zst` to the release. If any of the seven files is
-   missing, the final job turns red and names the file.
+9. Wait for the **Build** jobs to finish. They upload `Sidetone-Setup-<version>.exe`,
+   `latest.yml`, `Sidetone-<version>.deb`, `Sidetone-<version>.rpm`,
+   `Sidetone-<version>.AppImage`, `latest-linux.yml` and
+   `sidetone-<version>-1-x86_64.pkg.tar.zst` to the release. The final **Check the release
+   files** job then checks all seven files. If any file is missing, that job turns red and
+   names the file.
 10. Open the public release page. Check that all seven files are there, that the notes show
     the source link, and that the tag page
     `https://github.com/Dolfijn004/Sidetone/tree/v<version>` gives the code that made
