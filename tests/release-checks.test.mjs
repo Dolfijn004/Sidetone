@@ -1,0 +1,134 @@
+// The release guard in scripts/check-gpl.mjs is run on a small copy of a repo,
+// so a wrong version or a wrong source line turns the check red.
+import assert from 'node:assert/strict';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repo = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
+const script = path.join(repo, 'scripts', 'check-gpl.mjs');
+const VERSION = '1.4.0';
+const SOURCE = 'https://github.com/Dolfijn004/Sidetone';
+
+function makeRepo(tweak) {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'sidetone-release-check-'));
+  mkdirSync(path.join(dir, 'scripts'));
+  mkdirSync(path.join(dir, 'src'));
+  mkdirSync(path.join(dir, 'release-notes'));
+  copyFileSync(script, path.join(dir, 'scripts', 'check-gpl.mjs'));
+  writeFileSync(path.join(dir, 'LICENSE'), 'GNU GENERAL PUBLIC LICENSE\nVersion 3, 29 June 2007\nEND OF TERMS AND CONDITIONS\n' + 'x\n'.repeat(600));
+  writeFileSync(path.join(dir, 'README.md'), 'License: GPL-3.0-only, GNU General Public License. The program comes with no warranty. ' + SOURCE + '\n');
+  writeFileSync(
+    path.join(dir, 'package.json'),
+    JSON.stringify({
+      name: 'sidetone',
+      version: VERSION,
+      license: 'GPL-3.0-only',
+      build: { publish: { provider: 'github', owner: 'Dolfijn004', repo: 'Sidetone' } },
+    }),
+  );
+  writeFileSync(path.join(dir, 'package-lock.json'), JSON.stringify({ version: VERSION, packages: { '': { version: VERSION } } }));
+  writeFileSync(path.join(dir, 'src', 'index.html'), `<span class="appVersion">v${VERSION}</span>\n<span class="appVersion">v${VERSION}</span>\n`);
+  writeFileSync(path.join(dir, 'release-notes', `v${VERSION}.md`), `Notes.\n\nSource: ${SOURCE}/tree/v${VERSION}\n`);
+  // A local bare remote: no test reaches the real repository or its tags.
+  const bare = path.join(dir, '.remote', 'Dolfijn004', 'Sidetone.git');
+  mkdirSync(bare, { recursive: true });
+  writeFileSync(path.join(dir, '.gitignore'), '.remote/\n');
+  execFileSync('git', ['init', '-q'], { cwd: dir });
+  execFileSync('git', ['init', '-q', '--bare', bare], { cwd: dir });
+  execFileSync('git', ['remote', 'add', 'origin', bare.replace(/\\/g, '/')], { cwd: dir });
+  execFileSync('git', ['add', '.'], { cwd: dir });
+  execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'test'], { cwd: dir });
+  if (tweak) {
+    tweak(dir);
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'change'], { cwd: dir });
+  }
+  return dir;
+}
+
+function run(dir, args = [], env = {}) {
+  return spawnSync(process.execPath, [path.join(dir, 'scripts', 'check-gpl.mjs'), ...args], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, ...env },
+  });
+}
+
+function edit(dir, file, change) {
+  const full = path.join(dir, file);
+  writeFileSync(full, change(readFileSync(full, 'utf8')));
+}
+
+test('license:check passes when every version field and label matches', () => {
+  const dir = makeRepo();
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /every appVersion label in src\/index\.html shows v1\.4\.0 \(2 found\)/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('license:check fails when a lock field or an index.html label has the wrong version', () => {
+  const lockDir = makeRepo((dir) =>
+    edit(dir, 'package-lock.json', (text) => text.replace('"version":"1.4.0"', '"version":"1.3.0"')),
+  );
+  try {
+    const result = run(lockDir);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FAIL {2}package-lock\.json holds version/);
+  } finally {
+    rmSync(lockDir, { recursive: true, force: true });
+  }
+
+  const htmlDir = makeRepo((dir) => edit(dir, 'src/index.html', (text) => text.replace(/v1\.4\.0<\/span>\n$/, 'v1.3.0</span>\n')));
+  try {
+    const result = run(htmlDir);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FAIL {2}every appVersion label/);
+  } finally {
+    rmSync(htmlDir, { recursive: true, force: true });
+  }
+});
+
+test('license:check fails when the version has a v prefix', () => {
+  const dir = makeRepo((dir) =>
+    edit(dir, 'package.json', (text) => text.replace('"version":"1.4.0"', '"version":"v1.4.0"')),
+  );
+  try {
+    const result = run(dir);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FAIL {2}package\.json version is X\.Y\.Z/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('release:check needs the exact Source line with the tag', () => {
+  const dir = makeRepo((dir) =>
+    edit(dir, 'release-notes/v1.4.0.md', () => `Notes.\n\nSource: ${SOURCE}\n`),
+  );
+  try {
+    const result = run(dir, ['--strict'], { RELEASE_CHECK_DRY_RUN: '1' });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FAIL {2}release-notes\/v1\.4\.0\.md has the line/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('release:check skips the tag checks while the tag does not exist yet', () => {
+  const dir = makeRepo();
+  try {
+    const result = run(dir, ['--strict'], { RELEASE_CHECK_DRY_RUN: '' });
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(result.stdout, /v1\.4\.0 does not exist yet; the tag checks are skipped/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -7,8 +7,8 @@ matching source. Run these steps in order.
 
 | Command | What it does |
 | --- | --- |
-| `npm run license:check` | Checks the license and notice text only. |
-| `npm run release:check` | Adds the clean tree, tag, origin and release note checks. |
+| `npm run license:check` | Checks the license and notice text, and that one valid version is in `package.json`, `package-lock.json` and `src/index.html`. |
+| `npm run release:check` | Adds the clean tree and release note checks, and the tag and origin checks when the tag exists. |
 | `npm run dist` | Local installer, `Sidetone-Setup-<version>-local.exe`. Runs `license:check`. No tag is needed. |
 | `npm run dist:release` | Release installer. Runs `release:check`. |
 | `npm run dist:linux` | The AppImage, the `.deb` and the `.rpm` in `release/`. |
@@ -24,8 +24,9 @@ container, and fpm stops without it. The Arch package builds in a container when
 ## Before the tag
 
 1. Finish the code. `npm run typecheck` and `npm test` must pass.
-2. Raise `version` in `package.json` and in the two `version` fields of `package-lock.json`.
-3. Write `release-notes/v<version>.md`. It must include this line, with the real tag:
+2. Raise `version` in `package.json`, in the two `version` fields of `package-lock.json`,
+   and in every `appVersion` label in `src/index.html`. The version is `X.Y.Z` with no `v`.
+3. Write `release-notes/v<version>.md`. It must include this exact line, with the real tag:
 
    ```
    Source: https://github.com/Dolfijn004/Sidetone/tree/v<version>
@@ -71,7 +72,9 @@ container, and fpm stops without it. The Arch package builds in a container when
 ## GitHub checks
 
 `.github/workflows/release-checks.yml` runs on every pull request and on every push to
-`main`. It installs, type checks, builds, tests, and runs `npm run license:check`.
+`main`. It installs, type checks, builds, tests, and runs `npm run license:check`. A push to
+`main` also runs `npm run release:check` before **prepare** makes the tag or the release. The
+tag checks wait, because the tag does not exist yet.
 
 Before a file goes to a release, the Linux build installs and starts the `.deb` in an
 Ubuntu container and the `.rpm` in a Fedora container. The Arch build does the same with
