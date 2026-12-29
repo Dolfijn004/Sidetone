@@ -1967,8 +1967,10 @@ test('one CSS box mixes :root and element rules, previews, rejects bad selectors
   assert.doesNotMatch(html, /id="themeCssElement"/, 'there is no Applies to dropdown any more');
   assert.doesNotMatch(html, /Applies to/);
   assert.match(html, /Allowed selectors: \.sidebar, \.nav-buttons, \.buttons/);
+  assert.match(html, /Allowed selectors: [^\n]*\.top-bar/);
   assert.match(dom.get('themeCssHint').textContent, /:root/);
   assert.match(dom.get('themeCssHint').textContent, /\.buttons/);
+  assert.match(dom.get('themeCssHint').textContent, /\.top-bar/);
   assert.match(dom.get('themeCssHint').textContent, /\.dialogs/);
   assert.match(dom.get('themeCssHint').textContent, /64 KB/);
 
@@ -1977,9 +1979,10 @@ test('one CSS box mixes :root and element rules, previews, rejects bad selectors
   const selectors = [...dom.get('themeElementsList').querySelectorAll('.themeElementSelector')].map(
     (item) => item.textContent,
   );
-  assert.equal(selectors.length, 12);
+  assert.equal(selectors.length, 13);
   assert.ok(selectors.includes('.buttons'));
   assert.ok(selectors.includes('.nav-buttons'));
+  assert.ok(selectors.includes('.top-bar'));
   const labels = [...dom.get('themeElementsList').querySelectorAll('.themeElementLabel')].map(
     (item) => item.textContent,
   );

@@ -25,6 +25,7 @@ export const THEME_ELEMENTS = [
   { id: 'buttons', label: 'Buttons', selector: '.btn' },
   { id: 'cards', label: 'Cards', selector: '.card' },
   { id: 'page-headers', label: 'Page headers', selector: '.pageHead' },
+  { id: 'top-bar', label: 'Top bar', selector: '.top-bar' },
   { id: 'pads', label: 'Sound pads', selector: '.pad' },
   { id: 'pad-names', label: 'Pad names', selector: '.pad .name' },
   { id: 'pad-details', label: 'Pad details', selector: '.pad .meta' },

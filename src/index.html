@@ -13,7 +13,7 @@
   <body>
     <div class="appShell">
       <div id="fuseWarning" class="warn fuseBanner" hidden></div>
-      <aside class="sidebar" aria-label="Sidetone">
+      <header class="top-bar" id="windowBar" aria-label="Window bar">
         <div class="sideBrand">
           <img class="logo" src="./app-icon.png" alt="" draggable="false" />
           <div class="sideBrandCopy">
@@ -21,9 +21,21 @@
             <p>by Dolfijn · <span class="appVersion">v1.4.0</span></p>
           </div>
         </div>
-
-        <div class="sideDivider"></div>
-
+        <div id="topBarPage" class="topBarPage"></div>
+        <div id="windowControls" class="windowControls" role="group" aria-label="Window controls">
+          <button id="btnWinMin" class="windowBtn" type="button" title="Minimize" aria-label="Minimize">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" /></svg>
+          </button>
+          <button id="btnWinMax" class="windowBtn" type="button" title="Maximize" aria-label="Maximize">
+            <svg class="iconMax" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="2" width="8" height="8" rx="0.5" /></svg>
+            <svg class="iconRestore" viewBox="0 0 12 12" aria-hidden="true"><rect x="2" y="3.2" width="6.8" height="6.8" rx="0.5" /><path d="M4.2 3.2V2.2h5.6v5.6H8.8" /></svg>
+          </button>
+          <button id="btnWinClose" class="windowBtn close" type="button" title="Close" aria-label="Close">
+            <svg viewBox="0 0 12 12" aria-hidden="true"><path d="m2.5 2.5 7 7m0-7-7 7" /></svg>
+          </button>
+        </div>
+      </header>
+      <aside class="sidebar" aria-label="Sidetone">
         <nav class="sideNav" aria-label="Main navigation">
           <button class="navItem active" id="navSounds" data-view="sounds" aria-current="page">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5"/><path d="m3 16 9 5 9-5"/></svg>
@@ -544,7 +556,7 @@
                   <textarea id="themeCssText" class="themeCssText" rows="10" spellcheck="false" placeholder=":root {&#10;  --accent: #6f4bf0;&#10;}&#10;&#10;.buttons {&#10;  background-color: #151a20;&#10;  border-radius: 12px;&#10;}" aria-describedby="themeCssHint themeCssStatus"></textarea>
                   <div id="themeCssFindHighlight" class="themeCssFindHighlight" aria-hidden="true" hidden></div>
                 </div>
-                <span id="themeCssHint" class="hint themeCssHint">Use :root { --token: value; } for colour tokens and .&lt;element&gt; { ... } for UI elements. Allowed selectors: .sidebar, .nav-buttons, .buttons, .cards, .page-headers, .pads, .pad-names, .pad-details, .collection-tabs, .inputs, .search-bars, .dialogs. Up to 64 KB per snippet.</span>
+                <span id="themeCssHint" class="hint themeCssHint">Use :root { --token: value; } for colour tokens and .&lt;element&gt; { ... } for UI elements. Allowed selectors: .sidebar, .nav-buttons, .buttons, .cards, .page-headers, .top-bar, .pads, .pad-names, .pad-details, .collection-tabs, .inputs, .search-bars, .dialogs. Up to 64 KB per snippet.</span>
                 <div class="themeCssFoot">
                   <span class="themeCssStatusGroup">
                     <span id="themeCssStatus" class="hint themeCssStatus" role="status" aria-live="polite"></span>
@@ -938,7 +950,7 @@
 
     <dialog id="themeElementsDialog" class="themeDeleteDialog themeElementsDialog" aria-labelledby="themeElementsTitle">
       <h2 id="themeElementsTitle">UI elements</h2>
-      <p class="hint">Write rules in any snippet CSS box with one allowed class selector, for example .buttons { background-color: #151a20; border-radius: 12px; }. Mix them with :root colour rules in the same box. Only these 12 class selectors are allowed; other selectors, combinators that escape the app root, nested rules, @import, url(), content and !important are rejected.</p>
+      <p class="hint">Write rules in any snippet CSS box with one allowed class selector, for example .buttons { background-color: #151a20; border-radius: 12px; }. Mix them with :root colour rules in the same box. Only these 13 class selectors are allowed; other selectors, combinators that escape the app root, nested rules, @import, url(), content and !important are rejected.</p>
       <div id="themeElementsList" class="themeElementsList"></div>
       <h3 class="themeElementsSafeTitle">Safe properties</h3>
       <p id="themeElementsProperties" class="hint themeElementsProperties"></p>

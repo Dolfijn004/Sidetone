@@ -1,5 +1,8 @@
 (function () {
   try {
+    if (window.api && typeof window.api.platform === 'string') {
+      document.documentElement.classList.add('platform-' + window.api.platform);
+    }
     var info = window.api && window.api.initialTheme;
     if (!info || typeof info.css !== 'string' || typeof info.id !== 'string') return;
     var style = document.createElement('style');

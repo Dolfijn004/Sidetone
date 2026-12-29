@@ -67,7 +67,7 @@ imports a new name directly, keeps the whole theme and snippet update atomic,
 and still reads older version 1 or version 2 files without snippets.
 Step 20 adds per-element CSS rules in the same CSS box as the colour tokens:
 a snippet can hold `:root { ... }` colour rules next to `.<element> { ... }`
-rules for one of the 12 fixed UI elements (`THEME_ELEMENTS` in
+rules for one of the 13 fixed UI elements (`THEME_ELEMENTS` in
 `src/shared/theme-css.ts`). Element rules may use only the fixed safe
 properties in `THEME_ELEMENT_PROPERTIES`; any other selector, combinator,
 at-rule or unsafe property is rejected. Old snippets and `.sbtheme` files that
@@ -946,8 +946,8 @@ buttons: `Colour tokens (71)` (`btnThemeCssTokens`), which opens
 `themeTokensDialog` with all 71 allowed tokens and a hint (`themeTokensHint`)
 that explains `:root` rules and `var(--token)` in element colour properties,
 and `UI elements` (`btnThemeCssElements`), which opens `themeElementsDialog`
-with the 12 allowed class selectors (`.sidebar`, `.nav-buttons`, `.buttons`,
-`.cards`, `.page-headers`, `.pads`, `.pad-names`, `.pad-details`,
+with the 13 allowed class selectors (`.sidebar`, `.nav-buttons`, `.buttons`,
+`.cards`, `.page-headers`, `.top-bar`, `.pads`, `.pad-names`, `.pad-details`,
 `.collection-tabs`, `.inputs`, `.search-bars`, `.dialogs`), their real app
 targets, the safe properties and the colour-token properties. The right card
 (`themePanelCss`) has a `Use my CSS` checkbox, a snippet name field
@@ -955,7 +955,7 @@ targets, the safe properties and the colour-token properties. The right card
 `Save snippet`, `Save and apply` (also Ctrl+S anywhere in the card or editor),
 `Undo changes`, `Insert example` (inserts the full Warm Studio sample from
 `THEME_CSS_EXAMPLE` in `src/shared/theme-css-example.ts`: a `:root` palette
-plus all 12 allowed element selectors, with safe properties and
+plus all 13 allowed element selectors, with safe properties and
 `var(--token)` colours), the large textarea with its own scrollbar,
 a hint, an `Unsaved changes.` marker and a status line that always starts with
 the on/off state (`Your CSS is on.` or `Your CSS is switched off.`) before any
@@ -989,8 +989,8 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   temporary file, flush with `sync()` and rename over the target. A failed
   validation or write leaves the existing file untouched. The 64 KB limit is
   per snippet CSS file (the store allows 1 KB extra for the metadata header).
-  All 12 selectors with all 26 safe properties in one box use 15,103 bytes at
-  typical 31-character values and peak at 55,351 bytes at the validator's
+  All 13 selectors with all 26 safe properties in one box use 16,360 bytes at
+  typical 31-character values and peak at 59,962 bytes at the validator's
   160-character value maximum, so 64 KB (65,536 bytes) still fits the worst
   valid case; an over-limit snippet gets a clear error and is never truncated
   or dropped. The snippet validator accepts 21 bytes extra so a maximum-size
@@ -1000,7 +1000,7 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
 - **Colour and element CSS:** a snippet (`validateSnippetCss`) is one CSS box
   with `/* ... */` comments, `:root { --token: value; }` colour blocks and
   element rules written as `.<element> { ... }`, for example
-  `.buttons { background-color: #151a20; border-radius: 12px; }`. Only the 12
+  `.buttons { background-color: #151a20; border-radius: 12px; }`. Only the 13
   class selectors in `THEME_ELEMENTS` are allowed (table below). Any other
   selector, comma list, combinator, nested rule or extra brace is rejected with
   an English error that lists the allowed selectors, so nothing can escape the
@@ -1052,6 +1052,7 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   | `.buttons` | `buttons` | Buttons | `.btn` |
   | `.cards` | `cards` | Cards | `.card` |
   | `.page-headers` | `page-headers` | Page headers | `.pageHead` |
+  | `.top-bar` | `top-bar` | Top bar | `.top-bar` |
   | `.pads` | `pads` | Sound pads | `.pad` |
   | `.pad-names` | `pad-names` | Pad names | `.pad .name` |
   | `.pad-details` | `pad-details` | Pad details | `.pad .meta` |
@@ -1060,9 +1061,21 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   | `.search-bars` | `search-bars` | Search bars | `.searchWrap` |
   | `.dialogs` | `dialogs` | Dialogs and drawers | `dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog` |
 
-  Each of these 12 selectors accepts the same safe property list and
-  colour-token guidance above. `theme.css` stays colour-only: it accepts no
-  element selectors or element rules. Per-element CSS lives only in snippets.
+  Each of these 13 selectors accepts the same safe property list and
+  colour-token guidance above. `.top-bar` is the whole window bar strip, from
+  the logo block on the left to the window buttons on the right. It holds the
+  brand, the active page title and actions, and the window buttons. The brand
+  block, the page slot and the window buttons have no background of their own:
+  they show the bar background and inherit its text colour, so a bar rule paints
+  the full width and stays readable on the logo and the window buttons. An
+  active page header inside the bar does not paint its own background, border,
+  outline or text shadow, so a `.page-headers` rule does not cut into the bar;
+  controls with their own surfaces keep their readable text colour. Its CSS
+  changes only the look; the drag region, window buttons and controls stay in
+  place. A custom window bar replaces the native frame on Windows and Linux.
+  macOS keeps its native traffic lights and hides the custom window buttons.
+  `theme.css` stays colour-only: it accepts no element selectors or element
+  rules. Per-element CSS lives only in snippets.
 
   The fixed safe property list (`THEME_ELEMENT_PROPERTIES`): `background`,
   `background-color`, `border`, `border-color`, `border-radius`,

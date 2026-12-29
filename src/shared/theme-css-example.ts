@@ -86,6 +86,17 @@ export const THEME_CSS_EXAMPLE = `/* Sample snippet: Warm Studio (dark). Save it
   text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow-tint) 45%, transparent);
 }
 
+.top-bar {
+  background-color: var(--surface);
+  color: var(--text);
+  border-color: var(--accent);
+  border-style: solid;
+  border-width: 0 0 1px;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow-tint) 35%, transparent);
+  letter-spacing: -0.1px;
+  text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow-tint) 45%, transparent);
+}
+
 .pads {
   background: linear-gradient(150deg, color-mix(in srgb, var(--accent) 16%, var(--surface)) 0%, var(--surface-pad-end) 72%), var(--surface);
   border: 1px solid var(--line);

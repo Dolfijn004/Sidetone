@@ -146,6 +146,15 @@ const api = {
   restoreProfile: (filePath: string) => ipcRenderer.invoke('profile:restore', { path: filePath }),
   saveRecording: (request: unknown) => ipcRenderer.invoke('sounds:saveRecording', request),
   showWindow: () => ipcRenderer.invoke('window:show'),
+  windowMinimize: () => ipcRenderer.invoke('window:minimize') as Promise<void>,
+  windowToggleMaximize: () => ipcRenderer.invoke('window:toggleMaximize') as Promise<boolean>,
+  windowClose: () => ipcRenderer.invoke('window:close') as Promise<void>,
+  isWindowMaximized: () => ipcRenderer.invoke('window:isMaximized') as Promise<boolean>,
+  onWindowMaximized: (cb: (maximized: boolean) => void) => {
+    const listener = (_event: unknown, maximized: boolean) => cb(maximized);
+    ipcRenderer.on('window:maximized', listener);
+    return () => ipcRenderer.removeListener('window:maximized', listener);
+  },
   copyDiagnostics: (devices: unknown) => ipcRenderer.invoke('diag:copy', devices),
   openLogFolder: () => ipcRenderer.invoke('diag:openLog'),
   openSource: () => ipcRenderer.invoke('app:openSource'),
