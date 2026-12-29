@@ -87,12 +87,12 @@ export const THEME_CSS_EXAMPLE = `/* Sample snippet: Warm Studio (dark). Save it
 }
 
 .top-bar {
-  background-color: var(--bg);
+  background-color: var(--surface);
   color: var(--text);
-  border-color: var(--line);
+  border-color: var(--accent);
   border-style: solid;
-  border-width: 1px;
-  box-shadow: 0 1px 0 var(--line);
+  border-width: 0 0 1px;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--shadow-tint) 35%, transparent);
   letter-spacing: -0.1px;
   text-shadow: 0 1px 2px color-mix(in srgb, var(--shadow-tint) 45%, transparent);
 }
