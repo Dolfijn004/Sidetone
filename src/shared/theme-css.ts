@@ -30,8 +30,12 @@ export const THEME_ELEMENTS = [
   { id: 'pad-details', label: 'Pad details', selector: '.pad .meta' },
   { id: 'collection-tabs', label: 'Collection tabs', selector: '.tab' },
   { id: 'inputs', label: 'Text fields and dropdowns', selector: '.edInput, .edSelect' },
-  { id: 'search-bars', label: 'Search bars', selector: '.searchInput' },
-  { id: 'dialogs', label: 'Dialogs and drawers', selector: 'dialog, .drawer' },
+  { id: 'search-bars', label: 'Search bars', selector: '.searchWrap' },
+  {
+    id: 'dialogs',
+    label: 'Dialogs and drawers',
+    selector: 'dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog',
+  },
 ] as const;
 
 export type ThemeElementId = (typeof THEME_ELEMENTS)[number]['id'];
@@ -41,6 +45,17 @@ const LEGACY_ELEMENT_WRAP_BYTES = Math.max(
   ...THEME_ELEMENTS.map((element) => `.${element.id} {\n\n}`.length),
 );
 export const MAX_THEME_CSS_SNIPPET_BYTES = MAX_THEME_CSS_BYTES + LEGACY_ELEMENT_WRAP_BYTES;
+
+/** Throw CSS_TOO_LARGE when CSS saved or stored in the new format exceeds 64 KB. */
+export function assertStoredSnippetCssSize(css: string): void {
+  const bytes = new TextEncoder().encode(css).byteLength;
+  if (bytes > MAX_THEME_CSS_BYTES) {
+    throw new ThemeCssError(
+      'CSS_TOO_LARGE',
+      `Custom CSS is too large (${bytes} bytes). The maximum is ${MAX_THEME_CSS_LABEL} per snippet.`,
+    );
+  }
+}
 
 /** Safe CSS properties that element snippets may set. */
 export const THEME_ELEMENT_PROPERTIES = [
@@ -197,6 +212,7 @@ const COLOR_NAMES = new Set(
 );
 const THEME_ELEMENT_IDS = new Set<string>(THEME_ELEMENTS.map((element) => element.id));
 const ELEMENT_PROPERTY_SET = new Set<string>(THEME_ELEMENT_PROPERTIES);
+const ELEMENT_COLOR_PROPERTY_SET = new Set<string>(THEME_ELEMENT_COLOR_PROPERTIES);
 const ALLOWED_COLOR_FUNCTIONS = new Set([
   'rgb',
   'rgba',
@@ -380,17 +396,12 @@ export function normalizeSnippetCssInput(css: unknown, legacyElement?: unknown):
   if (typeof css !== 'string') throw cssError('Custom CSS must be text.');
   if (legacyElement !== undefined && legacyElement !== null && legacyElement !== '') {
     const element = validateThemeElement(legacyElement);
-    const bytes = new TextEncoder().encode(css).byteLength;
-    if (bytes > MAX_THEME_CSS_BYTES) {
-      throw new ThemeCssError(
-        'CSS_TOO_LARGE',
-        `Custom CSS is too large (${bytes} bytes). The maximum is ${MAX_THEME_CSS_LABEL} per snippet.`,
-      );
-    }
+    assertStoredSnippetCssSize(css);
     const converted = legacyElementCssToRules(css, element);
     validateSnippetCss(converted);
     return normalizeThemeCssText(converted);
   }
+  assertStoredSnippetCssSize(css);
   validateSnippetCss(css);
   return normalizeThemeCssText(css);
 }
@@ -403,6 +414,8 @@ export function parseThemeCssFile(
   themeId: string;
   enabled: boolean;
   css: string;
+  /** True when the file had an old element field and its CSS was wrapped in a selector. */
+  legacy: boolean;
 } | null {
   if (typeof text !== 'string') return null;
   const header =
@@ -427,15 +440,16 @@ export function parseThemeCssFile(
     return null;
   }
   const rawCss = text.slice(header[0].length);
-  const css =
-    meta.element !== undefined
-      ? legacyElementCssToRules(rawCss, meta.element as ThemeElementId)
-      : rawCss;
+  const legacy = meta.element !== undefined;
+  const css = legacy
+    ? legacyElementCssToRules(rawCss, meta.element as ThemeElementId)
+    : rawCss;
   return {
     name,
     themeId: meta.theme,
     enabled: meta.enabled !== false,
     css,
+    legacy,
   };
 }
 
@@ -992,6 +1006,11 @@ function parseSnippetRules(css: unknown): ParsedSnippetRule[] {
 }
 
 function validateElementVarArguments(inner: string, property: string): void {
+  if (!ELEMENT_COLOR_PROPERTY_SET.has(property)) {
+    throw cssError(
+      `var() is not allowed in "${property}". Colour tokens work only in colour properties: ${THEME_ELEMENT_COLOR_PROPERTIES.join(', ')}.`,
+    );
+  }
   const parts = splitTopLevel(inner, ',');
   const name = parts[0].trim();
   if (!/^--[a-z0-9-]+$/.test(name) || !COLOR_TOKEN_SET.has(name)) {

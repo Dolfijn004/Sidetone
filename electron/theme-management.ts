@@ -25,7 +25,6 @@ import {
 import { isUserThemeId } from '../src/shared/theme-id.js';
 import {
   MAX_THEME_CSS_BYTES,
-  MAX_THEME_CSS_SNIPPET_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   isSnippetFileName,
   isThemeElementId,
@@ -212,8 +211,8 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
       skipped.push({ id: file, name, reason: err instanceof Error ? err.message : String(err) });
       continue;
     }
-    if (Buffer.byteLength(css, 'utf8') > MAX_THEME_CSS_SNIPPET_BYTES) {
-      skipped.push({ id: file, name, reason: 'snippet CSS is too large' });
+    if (Buffer.byteLength(css, 'utf8') > MAX_THEME_CSS_BYTES) {
+      skipped.push({ id: file, name, reason: 'snippet CSS is too large for the new format' });
       continue;
     }
     const count = perTheme.get(themeId) ?? 0;
@@ -333,7 +332,7 @@ export function profileThemeLimitWarning(
       serializeThemeCssFile(snippet.name, snippet.themeId, snippet.css, snippet.enabled),
       'utf8',
     );
-    if (Buffer.byteLength(snippet.css, 'utf8') > MAX_THEME_CSS_SNIPPET_BYTES) {
+    if (Buffer.byteLength(snippet.css, 'utf8') > MAX_THEME_CSS_BYTES) {
       return `The custom CSS snippet "${snippet.name}" in this profile is too large: at most ${limitBytesLabel(
         MAX_THEME_CSS_BYTES,
       )} per snippet. ${refused}`;

@@ -18,6 +18,7 @@ const {
   THEME_ELEMENT_PROPERTIES,
   ThemeCssError,
   legacyElementCssToRules,
+  normalizeSnippetCssInput,
   parseThemeCssFile,
   serializeThemeCssFile,
   snippetCssForLayer,
@@ -150,7 +151,11 @@ test('Insert example is a valid full sample with :root tokens, all 12 selectors 
   assert.match(layer, /\.sideNav \.navItem \{/);
   assert.match(layer, /\.btn \{/);
   assert.match(layer, /\.edInput, \.edSelect \{/);
-  assert.match(layer, /dialog, \.drawer \{/);
+  assert.ok(layer.includes('.searchWrap {'), 'search bars map to the visible search wrapper');
+  assert.ok(
+    layer.includes('dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog {'),
+    'dialogs map to the real dialog surfaces',
+  );
 
   // Main text, muted text and accent text pairs stay well above the 2:1 rule.
   const tokens = Object.fromEntries(
@@ -189,6 +194,55 @@ test('Insert example is a valid full sample with :root tokens, all 12 selectors 
     assert.match(tokens[background], /^#[0-9a-f]{6}$/i, `${background} is a hex colour`);
     const ratio = contrast(tokens[foreground], tokens[background]);
     assert.ok(ratio >= 4.5, `${foreground} on ${background} has ${ratio.toFixed(2)}:1 contrast`);
+  }
+});
+
+test('element CSS maps to selectors that exist in the real app markup and styles', async () => {
+  const html = await fsp.readFile(new URL('../src/index.html', import.meta.url), 'utf8');
+  const styles = await fsp.readFile(new URL('../src/styles.css', import.meta.url), 'utf8');
+  const dynamicFiles = [
+    'renderer.ts',
+    'renderer-core.ts',
+    'renderer-library.ts',
+    'renderer-extensions.ts',
+    'renderer-recording.ts',
+    'deck.ts',
+  ];
+  const dynamic = (
+    await Promise.all(
+      dynamicFiles.map((file) =>
+        fsp.readFile(new URL(`../src/${file}`, import.meta.url), 'utf8').catch(() => ''),
+      ),
+    )
+  ).join('\n');
+  const byId = Object.fromEntries(THEME_ELEMENTS.map((element) => [element.id, element.selector]));
+  assert.equal(byId['search-bars'], '.searchWrap', 'search bars style the visible pill wrapper');
+  assert.equal(
+    byId['dialogs'],
+    'dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog',
+    'dialogs style the real dialog panels and the drawer',
+  );
+  for (const element of THEME_ELEMENTS) {
+    for (const part of element.selector.split(',').map((value) => value.trim())) {
+      for (const token of part.split(/\s+/)) {
+        const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        assert.match(
+          styles,
+          new RegExp(`${escaped}(?![A-Za-z0-9_-])`),
+          `${element.id} target ${token} exists in styles.css`,
+        );
+        if (token.startsWith('.')) {
+          const name = token.slice(1);
+          assert.match(
+            `${html}\n${dynamic}`,
+            new RegExp(`\\b${name}\\b`),
+            `${element.id} target ${token} is used in app markup`,
+          );
+        } else {
+          assert.match(html, new RegExp(`<${token}\\b`, 'i'), `${element.id} target ${token} is real markup`);
+        }
+      }
+    }
   }
 });
 
@@ -243,6 +297,24 @@ test('allowed element selectors and safe properties are fixed and map to real se
     const css = `.pads {\n  ${property}: var(--accent);\n}`;
     assert.equal(validateSnippetCss(css), css);
   }
+  const nonColorProperties = THEME_ELEMENT_PROPERTIES.filter(
+    (property) => !THEME_ELEMENT_COLOR_PROPERTIES.includes(property),
+  );
+  assert.ok(nonColorProperties.length > 0);
+  for (const property of nonColorProperties) {
+    const css = `.buttons {\n  ${property}: var(--accent);\n}`;
+    assert.throws(
+      () => validateSnippetCss(css),
+      (err) =>
+        err instanceof ThemeCssError && err.code === 'INVALID_CSS' && /colour propert/i.test(err.message),
+      `${property} rejects colour tokens`,
+    );
+  }
+  assert.throws(
+    () => validateSnippetCss('.buttons { padding: calc(var(--accent) + 4px); }'),
+    (err) => err instanceof ThemeCssError && /colour propert/i.test(err.message),
+    'var() inside calc() is rejected in a non-colour property',
+  );
   for (const token of COLOR_TOKENS) {
     const css = `.buttons {\n  color: var(${token});\n}`;
     assert.equal(validateSnippetCss(css), css, token);
@@ -389,7 +461,7 @@ test('64 KB per snippet holds all 12 selectors in one box and rejects over-limit
   );
 });
 
-test('maximum-size legacy element snippet converts, saves and reloads within the snippet limit', async () => {
+test('maximum-size legacy element snippet converts and loads within the snippet limit', async () => {
   const { dir, store } = await tempStore();
   const prefix = 'color: #ffffff;/*';
   const suffix = '*/';
@@ -404,14 +476,83 @@ test('maximum-size legacy element snippet converts, saves and reloads within the
   const expected = `.collection-tabs {\n${raw}\n}`;
   assert.equal(loaded.css, expected);
   assert.equal(Buffer.byteLength(loaded.css), MAX_THEME_CSS_SNIPPET_BYTES);
-  await store.save({ themeId: 'dark', file: 'big-legacy.css', css: loaded.css });
+  await assert.rejects(
+    () => store.save({ themeId: 'dark', file: 'big-legacy.css', css: loaded.css }),
+    (err) => err instanceof ThemeCssError && err.code === 'CSS_TOO_LARGE' && /64 KB/.test(err.message),
+    'saving the converted CSS as new-format CSS still needs 64 KB or less',
+  );
 
   const fresh = createThemeCssStore({ userData: path.dirname(dir) });
   const reloaded = await fresh.load('dark', 'big-legacy.css');
   assert.equal(reloaded.css, expected);
-  assert.equal((await fsp.readFile(path.join(dir, 'big-legacy.css'), 'utf8')).includes('"element"'), false);
+  assert.equal(
+    (await fsp.readFile(path.join(dir, 'big-legacy.css'), 'utf8')).includes('"element"'),
+    true,
+    'the untouched old file keeps its legacy header on disk',
+  );
   assert.throws(
     () => validateSnippetCss(`${expected} `),
+    (err) => err instanceof ThemeCssError && err.code === 'CSS_TOO_LARGE' && /64 KB/.test(err.message),
+  );
+});
+
+test('canonical snippet CSS is capped at exactly 64 KB while legacy wrapper keeps 21 bytes', async () => {
+  const paddedCss = (bytes) => {
+    const prefix = ':root { --accent: #123456; }\n/*';
+    const suffix = '*/';
+    const padding = bytes - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
+    assert.ok(padding >= 0, `padded CSS needs a non-negative pad (${bytes} bytes)`);
+    const css = `${prefix}${'x'.repeat(padding)}${suffix}`;
+    assert.equal(Buffer.byteLength(css), bytes);
+    return css;
+  };
+  const maxCss = paddedCss(MAX_THEME_CSS_BYTES);
+  const overCss = paddedCss(MAX_THEME_CSS_BYTES + 1);
+  assert.equal(normalizeSnippetCssInput(maxCss), maxCss, 'exactly 64 KB canonical CSS is accepted');
+  assert.throws(
+    () => normalizeSnippetCssInput(overCss),
+    (err) => err instanceof ThemeCssError && err.code === 'CSS_TOO_LARGE' && /64 KB/.test(err.message),
+    '65,537 bytes canonical CSS is rejected',
+  );
+
+  const { dir, store } = await tempStore();
+  const saved = await store.save({ themeId: 'dark', name: 'Canonical max', css: maxCss });
+  assert.equal(saved.css, maxCss);
+  assert.equal((await store.load('dark', saved.file)).css, maxCss);
+  const overSave = await store.save({ themeId: 'dark', name: 'Canonical over', css: overCss }).then(
+    () => null,
+    (err) => err,
+  );
+  assert.ok(overSave instanceof ThemeCssError);
+  assert.equal(overSave.code, 'CSS_TOO_LARGE');
+  assert.match(overSave.message, /64 KB/);
+
+  // A new-format file on disk over 64 KB is rejected; an old element file with
+  // the same raw CSS size still converts and loads with 21 bytes extra.
+  const overFile = serializeThemeCssFile('Canonical over file', 'dark', overCss);
+  await fsp.writeFile(path.join(dir, 'canonical-over.css'), overFile, 'utf8');
+  const loadOver = await store.load('dark', 'canonical-over.css').then(
+    () => null,
+    (err) => err,
+  );
+  assert.ok(loadOver instanceof ThemeCssError);
+  assert.equal(loadOver.code, 'CSS_TOO_LARGE');
+  assert.match(loadOver.message, /64 KB/);
+
+  const legacyRawPrefix = 'color: #ffffff;/*';
+  const legacyRawSuffix = '*/';
+  const legacyRaw = `${legacyRawPrefix}${'x'.repeat(
+    MAX_THEME_CSS_BYTES - Buffer.byteLength(legacyRawPrefix) - Buffer.byteLength(legacyRawSuffix),
+  )}${legacyRawSuffix}`;
+  assert.equal(Buffer.byteLength(legacyRaw), MAX_THEME_CSS_BYTES);
+  const converted = normalizeSnippetCssInput(legacyRaw, 'collection-tabs');
+  assert.equal(Buffer.byteLength(converted), MAX_THEME_CSS_SNIPPET_BYTES);
+  assert.throws(
+    () => normalizeSnippetCssInput(converted),
+    (err) => err instanceof ThemeCssError && err.code === 'CSS_TOO_LARGE' && /64 KB/.test(err.message),
+  );
+  assert.throws(
+    () => validateSnippetCss(`${converted} `),
     (err) => err instanceof ThemeCssError && err.code === 'CSS_TOO_LARGE' && /64 KB/.test(err.message),
   );
 });
@@ -423,6 +564,7 @@ test('snippet metadata round trip uses new syntax and converts old element heade
   assert.equal(parsed.name, 'Button glow');
   assert.equal(parsed.themeId, 'dark');
   assert.equal(parsed.enabled, true);
+  assert.equal(parsed.legacy, false);
   assert.equal('element' in parsed, false);
   assert.equal(parsed.css, BUTTON_RULES);
 
@@ -444,6 +586,7 @@ test('snippet metadata round trip uses new syntax and converts old element heade
   const legacyParsed = parseThemeCssFile(legacy);
   assert.equal(legacyParsed.name, 'Button glow');
   assert.equal(legacyParsed.enabled, false);
+  assert.equal(legacyParsed.legacy, true);
   assert.equal('element' in legacyParsed, false);
   assert.equal(legacyParsed.css, BUTTON_RULES);
 
@@ -633,6 +776,11 @@ test('store saves, loads, renames and toggles mixed CSS boxes with one active sn
 });
 
 test('profiles and restores keep mixed boxes and convert old element snippets', async () => {
+  const bigPrefix = 'color: #ffffff;/*';
+  const bigSuffix = '*/';
+  const bigLegacy = `${bigPrefix}${'x'.repeat(
+    MAX_THEME_CSS_BYTES - Buffer.byteLength(bigPrefix) - Buffer.byteLength(bigSuffix),
+  )}${bigSuffix}`;
   const parsed = parseProfileSnippets([
     {
       file: 'button.css',
@@ -665,18 +813,46 @@ test('profiles and restores keep mixed boxes and convert old element snippets', 
       element: 'buttons',
       css: 'display: none;',
     },
+    {
+      file: 'big-legacy.css',
+      name: 'Big legacy',
+      themeId: 'dark',
+      enabled: false,
+      element: 'collection-tabs',
+      css: bigLegacy,
+    },
   ]);
   assert.equal(parsed.present, true);
   assert.equal(parsed.snippets.length, 2);
   assert.equal('element' in parsed.snippets[0], false);
   assert.equal(parsed.snippets[0].css, BUTTON_RULES);
   assert.equal(parsed.snippets[1].css, '.pads { border-radius: 10px; }');
-  assert.equal(parsed.skipped.length, 2);
+  assert.equal(parsed.skipped.length, 3);
+  assert.ok(
+    parsed.skipped.some((item) => item.name === 'Big legacy' && /too large/i.test(item.reason)),
+    'a legacy profile snippet that grows over 64 KB is skipped with a clear reason',
+  );
 
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'sidetone-theme-element-profile-'));
   roots.push(root);
   const service = createThemeService({ userData: root });
   await service.start();
+  const bigConverted = normalizeSnippetCssInput(bigLegacy, 'collection-tabs');
+  assert.equal(Buffer.byteLength(bigConverted), MAX_THEME_CSS_SNIPPET_BYTES);
+  await assert.rejects(
+    () =>
+      service.replaceThemes([], [
+        {
+          file: 'big-legacy.css',
+          name: 'Big legacy',
+          themeId: 'dark',
+          enabled: false,
+          css: bigConverted,
+        },
+      ]),
+    (err) => /too large/i.test(String(err?.message ?? err)),
+    'profile restore refuses CSS over 64 KB before writing a new-format file',
+  );
   const restored = await service.replaceThemes([], parsed.snippets);
   assert.equal(restored.count, 0);
   await restored.swap.commit();

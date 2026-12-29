@@ -9,9 +9,13 @@
 import { $, h, toast, viewHooks } from './renderer-core.js';
 import { COLOR_TOKENS } from './shared/themes.js';
 import {
+  MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPET_BYTES,
   THEME_ELEMENTS,
   THEME_ELEMENT_COLOR_PROPERTIES,
   THEME_ELEMENT_PROPERTIES,
+  ThemeCssError,
+  assertStoredSnippetCssSize,
   extractThemeCssDeclarations,
   normalizeThemeCssText,
   snippetCssForLayer,
@@ -277,6 +281,22 @@ function cancelPreview(): void {
   }
 }
 
+/** New drafts are capped at 64 KB; a loaded old element snippet may use its 21-byte wrapper allowance. */
+function assertDraftCssSize(css: string): void {
+  const baseBytes = baseCss === null ? 0 : new TextEncoder().encode(baseCss).byteLength;
+  if (baseBytes > MAX_THEME_CSS_BYTES) {
+    const bytes = new TextEncoder().encode(css).byteLength;
+    if (bytes > MAX_THEME_CSS_SNIPPET_BYTES) {
+      throw new ThemeCssError(
+        'CSS_TOO_LARGE',
+        `Custom CSS is too large (${bytes} bytes). The maximum is ${MAX_THEME_CSS_BYTES / 1024} KB per snippet.`,
+      );
+    }
+    return;
+  }
+  assertStoredSnippetCssSize(css);
+}
+
 /** Validate the draft and apply it locally; never writes to disk and keeps the last working layer on errors. */
 function applyPreviewNow(): void {
   previewTimer = null;
@@ -288,6 +308,7 @@ function applyPreviewNow(): void {
   const css = textareaValue();
   let applied: string;
   try {
+    assertDraftCssSize(css);
     applied = snippetCssForLayer(css);
   } catch (err) {
     setStatus(`Could not apply custom CSS: ${errorText(err)}`, true);
@@ -316,6 +337,7 @@ function schedulePreview(): void {
 function resumePreviewAfterFailure(): void {
   if (!isDirty() || loadError || !checkboxEnabled()) return;
   try {
+    assertDraftCssSize(textareaValue());
     validateSnippetCss(textareaValue());
   } catch {
     return;
@@ -1594,6 +1616,7 @@ async function setSnippetEnabled(file: string, nextEnabled: boolean): Promise<vo
       if (keepDraft) {
         const draftCss = textareaValue();
         try {
+          assertDraftCssSize(draftCss);
           writeCustomCssLayer(snippetCssForLayer(draftCss), draftCss);
         } catch {
           // Keep the saved snippet layer when the unsaved draft is invalid.

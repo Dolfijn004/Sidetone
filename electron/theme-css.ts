@@ -14,6 +14,7 @@ import {
   MAX_THEME_CSS_SNIPPETS,
   THEME_CSS_EXTENSION,
   ThemeCssError,
+  assertStoredSnippetCssSize,
   isSnippetFileName,
   normalizeSnippetCssInput,
   normalizeThemeCssText,
@@ -312,6 +313,7 @@ export function createThemeCssStore(options: ThemeCssStoreOptions): ThemeCssStor
     }
     css = normalizeThemeCssText(css);
     try {
+      if (parsed?.legacy !== true) assertStoredSnippetCssSize(css);
       validateSnippetCss(css);
     } catch (err) {
       if (err instanceof ThemeCssError) {

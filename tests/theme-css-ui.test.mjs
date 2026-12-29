@@ -11,7 +11,11 @@ import { installAppDom } from './fixtures/app-dom.mjs';
 const require = createRequire(import.meta.url);
 const { THEMES, themeSummaryFor } = require('../dist/src/shared/themes.js');
 const { createThemeCssStore } = require('../dist/electron/theme-css.js');
-const { THEME_ELEMENTS, serializeThemeCssFile } = require('../dist/src/shared/theme-css.js');
+const {
+  MAX_THEME_CSS_BYTES,
+  THEME_ELEMENTS,
+  serializeThemeCssFile,
+} = require('../dist/src/shared/theme-css.js');
 
 const BUILTINS = THEMES.map((theme) => themeSummaryFor({ ...theme, source: 'built-in' }));
 const DARK = THEMES.find((theme) => theme.id === 'dark');
@@ -2014,6 +2018,22 @@ test('one CSS box mixes :root and element rules, previews, rejects bad selectors
     'unknown selector is rejected and lists allowed selectors',
   );
   assert.equal(appliedCss(), MAPPED_CSS, 'last working CSS stays on screen after a selector error');
+
+  const overPrefix = ':root { --accent: #123456; }\n/*';
+  const overSuffix = '*/';
+  const overCss = `${overPrefix}${'x'.repeat(
+    MAX_THEME_CSS_BYTES + 1 - Buffer.byteLength(overPrefix) - Buffer.byteLength(overSuffix),
+  )}${overSuffix}`;
+  assert.equal(Buffer.byteLength(overCss), MAX_THEME_CSS_BYTES + 1);
+  setTextarea(overCss);
+  await waitFor(
+    () =>
+      dom.get('themeCssStatus').classList.contains('bad') &&
+      /too large/i.test(dom.get('themeCssStatus').textContent) &&
+      /64 KB/.test(dom.get('themeCssStatus').textContent),
+    'draft CSS over 64 KB is rejected in live preview before Save',
+  );
+  assert.equal(appliedCss(), MAPPED_CSS, 'last working CSS stays on screen after an over-limit draft');
 
   setTextarea(MIXED_CSS);
   await waitFor(() => dom.get('themeCssStatus').classList.contains('bad') === false, 'valid mixed CSS previews again');

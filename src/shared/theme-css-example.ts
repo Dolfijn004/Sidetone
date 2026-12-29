@@ -131,13 +131,12 @@ export const THEME_CSS_EXAMPLE = `/* Sample snippet: Warm Studio (dark). Save it
 }
 
 .search-bars {
+  background-color: var(--surface-2);
   color: var(--text);
-  padding: 9px 4px;
-  margin: 0;
-  font-size: 12px;
+  border-color: var(--line);
+  border-radius: 999px;
   letter-spacing: 0.01em;
   line-height: 1.4;
-  text-align: left;
 }
 
 .dialogs {

@@ -9,7 +9,7 @@ import * as path from 'node:path';
 import type { Library } from '../src/shared/helpers.js';
 import { THEME_EXTENSION } from '../src/shared/theme-format.js';
 import {
-  MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPET_BYTES,
   type ThemeCssDeleteRequest,
   type ThemeCssDeleteResult,
   type ThemeCssEnabledRequest,
@@ -270,7 +270,9 @@ export function registerThemeIpc(deps: ThemeIpcDeps): void {
   ipcMain.handle('themes:getActive', (): ThemePayload => currentPayload());
   ipcMain.handle('themes:getAccent', (_event, previewCss?: unknown): Promise<ThemeAccentInfo> => {
     const preview =
-      typeof previewCss === 'string' && previewCss.length <= MAX_THEME_CSS_BYTES ? previewCss : undefined;
+      typeof previewCss === 'string' && Buffer.byteLength(previewCss, 'utf8') <= MAX_THEME_CSS_SNIPPET_BYTES
+        ? previewCss
+        : undefined;
     return currentAccentInfo(preview);
   });
   // Preload asks synchronously before the page first draws, so a custom theme

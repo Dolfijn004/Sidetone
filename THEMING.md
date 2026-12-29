@@ -990,12 +990,13 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   validation or write leaves the existing file untouched. The 64 KB limit is
   per snippet CSS file (the store allows 1 KB extra for the metadata header).
   All 12 selectors with all 26 safe properties in one box use 15,103 bytes at
-  typical 32-character values and peak at 55,351 bytes at the validator's
+  typical 31-character values and peak at 55,351 bytes at the validator's
   160-character value maximum, so 64 KB (65,536 bytes) still fits the worst
   valid case; an over-limit snippet gets a clear error and is never truncated
   or dropped. The snippet validator accepts 21 bytes extra so a maximum-size
   old declarations-only element snippet still fits after its selector wrapper
-  is added.
+  is added. A converted old snippet over 64 KB still loads and applies, but its
+  CSS must be 64 KB or less before it can be saved in the new format.
 - **Colour and element CSS:** a snippet (`validateSnippetCss`) is one CSS box
   with `/* ... */` comments, `:root { --token: value; }` colour blocks and
   element rules written as `.<element> { ... }`, for example
@@ -1056,8 +1057,8 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   | `.pad-details` | `pad-details` | Pad details | `.pad .meta` |
   | `.collection-tabs` | `collection-tabs` | Collection tabs | `.tab` |
   | `.inputs` | `inputs` | Text fields and dropdowns | `.edInput, .edSelect` |
-  | `.search-bars` | `search-bars` | Search bars | `.searchInput` |
-  | `.dialogs` | `dialogs` | Dialogs and drawers | `dialog, .drawer` |
+  | `.search-bars` | `search-bars` | Search bars | `.searchWrap` |
+  | `.dialogs` | `dialogs` | Dialogs and drawers | `dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog` |
 
   Each of these 12 selectors accepts the same safe property list and
   colour-token guidance above. `theme.css` stays colour-only: it accepts no
@@ -1089,12 +1090,14 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   off. "<Name>" is on.`. The checkbox is disabled in safe mode, when CSS is
   disabled for the session, when the snippet failed to load or another action
   is in flight.
-- **Applying CSS:** the renderer validates the CSS again (with the snippet's
-  element target when it has one) and writes an enabled snippet into a separate
-  `<style id="sidetone-theme-custom-css">` layer after the token layer
+- **Applying CSS:** the renderer validates the CSS box again with
+  `validateSnippetCss` and maps the allowed class selectors through
+  `snippetCssForLayer`: `.buttons { ... }` becomes `.btn { ... }`,
+  `.nav-buttons { ... }` becomes `.sideNav .navItem { ... }`, and the other
+  selectors map through the table above. It writes an enabled snippet into a
+  separate `<style id="sidetone-theme-custom-css">` layer after the token layer
   (`sidetone-theme-tokens`), so it applies on top of the active theme without a
-  restart. Element declarations are wrapped in their fixed selector and colour
-  snippets are written as before. The token layer contains the theme's generated
+  restart. The token layer contains the theme's generated
   colours followed by that theme's own `theme.css` when it is a version 2
   folder theme; a loose custom snippet layer therefore applies after both. A
   snippet that is off contributes no layer, so the theme's own tokens and

@@ -48,7 +48,6 @@ import {
 import { looseCssBytes } from './theme-budget.js';
 import {
   MAX_THEME_CSS_BYTES,
-  MAX_THEME_CSS_SNIPPET_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   ThemeCssError,
   isSnippetFileName,
@@ -1473,7 +1472,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         serializeThemeCssFile(snippet.name, themeId, css, enabled),
         'utf8',
       );
-      if (data.byteLength > MAX_THEME_CSS_SNIPPET_BYTES + 1024) {
+      if (data.byteLength > MAX_THEME_CSS_BYTES + 1024) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
           `CSS snippet "${snippet.name}" is too large. The maximum is 64 KB per snippet.`,
@@ -1738,6 +1737,12 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       for (const raw of rawSnippets) {
         const parsed = parseThemeCssFile(raw.data.toString('utf8'));
         if (!parsed) continue;
+        if (Buffer.byteLength(parsed.css, 'utf8') > MAX_THEME_CSS_BYTES) {
+          throw new ThemeServiceError(
+            'THEME_IO',
+            `Could not export theme "${name}": CSS snippet "${parsed.name}" is too large for the new format. The maximum is ${MAX_THEME_CSS_BYTES / 1024} KB per snippet.`,
+          );
+        }
         try {
           validateSnippetCss(parsed.css);
         } catch (err) {
@@ -2007,7 +2012,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
               `Theme storage limit reached: stored themes may use at most ${formatBytes(maxTotalBytes)} in total.`,
             );
           }
-          if (cssBytes > MAX_THEME_CSS_SNIPPET_BYTES) {
+          if (cssBytes > MAX_THEME_CSS_BYTES) {
             throw new ThemeServiceError(
               'THEME_IO',
               `Custom CSS snippet "${name}" in the profile is too large. The maximum is ${MAX_THEME_CSS_BYTES / 1024} KB per snippet.`,
