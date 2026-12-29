@@ -142,6 +142,7 @@ button {
   align-items: stretch;
   min-width: 0;
   background: var(--bg);
+  color: var(--text);
   border-bottom: 1px solid var(--line);
   -webkit-app-region: drag;
   user-select: none;
@@ -159,6 +160,19 @@ button {
   gap: 12px;
   min-width: 0;
   padding: 12px 16px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  outline: none;
+  letter-spacing: inherit;
+  text-shadow: inherit;
+}
+
+.top-bar .sideBrand,
+.top-bar .topBarPage,
+.top-bar .windowControls {
+  background: transparent;
+  color: inherit;
 }
 
 .top-bar .pageHeadCopy {
@@ -170,6 +184,17 @@ button {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.top-bar .sideBrandCopy p,
+.top-bar .pageHeadCopy p {
+  color: inherit;
+  opacity: 0.72;
+}
+
+.top-bar .pageActions,
+.top-bar .themeHeadActions {
+  color: var(--text);
 }
 
 .top-bar .pageActions {
@@ -227,7 +252,7 @@ button {
   border: 0;
   border-radius: 0;
   background: transparent;
-  color: var(--text-soft);
+  color: inherit;
   cursor: default;
   -webkit-app-region: no-drag;
 }

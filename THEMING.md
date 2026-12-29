@@ -1062,8 +1062,15 @@ the IPC handlers in `electron/ipc-themes.ts` and the controller in
   | `.dialogs` | `dialogs` | Dialogs and drawers | `dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog` |
 
   Each of these 13 selectors accepts the same safe property list and
-  colour-token guidance above. `.top-bar` is the window bar that holds the
-  brand, the active page title and actions, and the window buttons. Its CSS
+  colour-token guidance above. `.top-bar` is the whole window bar strip, from
+  the logo block on the left to the window buttons on the right. It holds the
+  brand, the active page title and actions, and the window buttons. The brand
+  block, the page slot and the window buttons have no background of their own:
+  they show the bar background and inherit its text colour, so a bar rule paints
+  the full width and stays readable on the logo and the window buttons. An
+  active page header inside the bar does not paint its own background, border,
+  outline or text shadow, so a `.page-headers` rule does not cut into the bar;
+  controls with their own surfaces keep their readable text colour. Its CSS
   changes only the look; the drag region, window buttons and controls stay in
   place. A custom window bar replaces the native frame on Windows and Linux.
   macOS keeps its native traffic lights and hides the custom window buttons.

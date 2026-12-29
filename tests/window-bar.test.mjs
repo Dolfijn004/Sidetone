@@ -60,7 +60,7 @@ test('window bar CSS keeps drag, buttons and macOS traffic lights safe', async (
   assert.match(rule(css, '.top-bar .searchWrap'), /width:\s*200px/);
   assert.match(rule(css, '.top-bar .sortSelect'), /max-width:\s*112px/);
   assert.match(rule(css, '.top-bar .pageActions .btn'), /padding:\s*8px 10px/);
-  assert.match(rule(css, '.windowControls'), /-webkit-app-region:\s*no-drag/);
+  assert.match(rule(css, '\n.windowControls'), /-webkit-app-region:\s*no-drag/);
   assert.match(rule(css, '.windowBtn'), /-webkit-app-region:\s*no-drag/);
   assert.match(rule(css, '.top-bar button,\n.top-bar input,\n.top-bar select,\n.top-bar textarea,\n.top-bar a,\n.top-bar .pageActions,\n.top-bar .themeHeadActions,\n.top-bar .windowControls'), /-webkit-app-region:\s*no-drag/);
   assert.match(rule(css, 'html.platform-darwin .windowControls'), /display:\s*none/);
@@ -94,6 +94,52 @@ test('window control IPC is wired in main, preload and the renderer API types', 
     assert.ok(types.includes(`${name}(`), `${name} is in the renderer API type`);
   }
   assert.match(boot, /platform-.*window\.api\.platform/);
+});
+
+test('top bar CSS paints the whole bar strip and inner parts inherit its colours', async () => {
+  const html = await fsp.readFile(new URL('../src/index.html', import.meta.url), 'utf8');
+  const css = await fsp.readFile(new URL('../src/styles.css', import.meta.url), 'utf8');
+  const barStart = html.indexOf('<header class="top-bar" id="windowBar"');
+  const barEnd = html.indexOf('</header>', barStart);
+  assert.ok(barStart >= 0 && barEnd > barStart, 'the top bar header exists');
+  const bar = html.slice(barStart, barEnd);
+  assert.match(bar, /class="sideBrand"/, 'the logo block is inside the styled strip');
+  assert.match(bar, /id="topBarPage" class="topBarPage"/, 'the page slot is inside the styled strip');
+  assert.match(bar, /id="windowControls"/, 'the window buttons are inside the styled strip');
+  assert.equal(THEME_ELEMENTS.find((element) => element.id === 'top-bar')?.selector, '.top-bar');
+  assert.equal(
+    snippetCssForLayer('.top-bar { background-color: var(--surface); color: var(--text); }'),
+    '.top-bar { background-color: var(--surface); color: var(--text); }',
+    'the selector maps to the single window bar wrapper',
+  );
+
+  const strip = css.match(/\.top-bar \.sideBrand,\s*\.top-bar \.topBarPage,\s*\.top-bar \.windowControls\s*\{([^}]*)\}/);
+  assert.ok(strip, 'the brand, page slot and window controls share the bar paint');
+  assert.match(strip[1], /background:\s*transparent/);
+  assert.match(strip[1], /color:\s*inherit/);
+
+  const pageHead = rule(css, '.top-bar .pageHead');
+  assert.match(pageHead, /background:\s*transparent/, 'a page header in the bar shows the bar background');
+  assert.match(pageHead, /color:\s*inherit/, 'a page header in the bar inherits the bar text colour');
+  assert.match(pageHead, /outline:\s*none/);
+  assert.match(pageHead, /text-shadow:\s*inherit/);
+  assert.match(pageHead, /letter-spacing:\s*inherit/);
+
+  const secondary = css.match(/\.top-bar \.sideBrandCopy p,\s*\.top-bar \.pageHeadCopy p\s*\{([^}]*)\}/);
+  assert.ok(secondary, 'the logo by-line and page subtitle follow the bar text colour');
+  assert.match(secondary[1], /color:\s*inherit/);
+  assert.match(secondary[1], /opacity:\s*0\.\d+/);
+
+  const controls = css.match(/\.top-bar \.pageActions,\s*\.top-bar \.themeHeadActions\s*\{([^}]*)\}/);
+  assert.ok(controls, 'page controls keep their own readable text colour');
+  assert.match(controls[1], /color:\s*var\(--text\)/);
+
+  const windowBtn = rule(css, '.windowBtn');
+  assert.match(windowBtn, /color:\s*inherit/, 'window icons follow the bar text colour');
+  assert.match(windowBtn, /-webkit-app-region:\s*no-drag/);
+  assert.match(rule(css, '.windowBtn:hover'), /color:\s*var\(--text\)/);
+  assert.match(rule(css, '.windowBtn.close:hover'), /color:\s*var\(--on-accent\)/);
+  assert.match(rule(css, '\n.windowControls'), /-webkit-app-region:\s*no-drag/);
 });
 
 test('top bar is the 13th selector and safe CSS cannot change layout or drag', () => {
