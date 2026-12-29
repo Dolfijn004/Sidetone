@@ -48,10 +48,12 @@ import {
 import { looseCssBytes } from './theme-budget.js';
 import {
   MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPET_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   ThemeCssError,
   isSnippetFileName,
   isThemeElementId,
+  normalizeSnippetCssInput,
   normalizeThemeCssText,
   parseThemeCssFile,
   serializeThemeCssFile,
@@ -60,7 +62,6 @@ import {
   validateSnippetName,
   validateThemeCss,
   type ThemeCssSnippetRecord,
-  type ThemeElementId,
 } from '../src/shared/theme-css.js';
 
 export type ThemeInfo = {
@@ -1458,7 +1459,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
     for (const snippet of sorted) {
       let css: string;
       try {
-        css = normalizeThemeCssText(validateSnippetCss(snippet.css, snippet.element));
+        css = normalizeSnippetCssInput(snippet.css);
       } catch (err) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
@@ -1469,10 +1470,10 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
       if (enabled) activeChosen = true;
       const file = snippetFileNameFor(snippet.name, occupied);
       const data = Buffer.from(
-        serializeThemeCssFile(snippet.name, themeId, css, enabled, snippet.element),
+        serializeThemeCssFile(snippet.name, themeId, css, enabled),
         'utf8',
       );
-      if (data.byteLength > MAX_THEME_CSS_BYTES + 1024) {
+      if (data.byteLength > MAX_THEME_CSS_SNIPPET_BYTES + 1024) {
         throw new ThemeServiceError(
           'INVALID_SNIPPET',
           `CSS snippet "${snippet.name}" is too large. The maximum is 64 KB per snippet.`,
@@ -1738,16 +1739,15 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
         const parsed = parseThemeCssFile(raw.data.toString('utf8'));
         if (!parsed) continue;
         try {
-          validateSnippetCss(parsed.css, parsed.element);
+          validateSnippetCss(parsed.css);
         } catch (err) {
           log(`[theme] skipped invalid custom CSS "${raw.file}" for export: ${errorMessage(err)}`);
           continue;
         }
         exportSnippets.push({
           name: parsed.name,
-          css: normalizeThemeCssText(parsed.css),
+          css: normalizeSnippetCssInput(parsed.css),
           enabled: parsed.enabled,
-          ...(parsed.element !== undefined ? { element: parsed.element } : {}),
         });
       }
       exportSnippets.sort(
@@ -1975,20 +1975,16 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           if (typeof snippet.css !== 'string') {
             throw new ThemeServiceError('THEME_IO', `Custom CSS snippet "${name}" in the profile has no CSS text.`);
           }
-          let element: ThemeElementId | undefined;
-          if (snippet.element !== undefined) {
-            if (!isThemeElementId(snippet.element)) {
-              throw new ThemeServiceError(
-                'THEME_IO',
-                `Custom CSS snippet "${name}" in the profile targets an unknown UI element.`,
-              );
-            }
-            element = snippet.element;
+          const legacyElement = (snippet as { element?: unknown }).element;
+          if (legacyElement !== undefined && !isThemeElementId(legacyElement)) {
+            throw new ThemeServiceError(
+              'THEME_IO',
+              `Custom CSS snippet "${name}" in the profile targets an unknown UI element.`,
+            );
           }
           let css: string;
           try {
-            validateSnippetCss(snippet.css, element);
-            css = normalizeThemeCssText(snippet.css);
+            css = normalizeSnippetCssInput(snippet.css, legacyElement);
           } catch (err) {
             throw new ThemeServiceError(
               'THEME_IO',
@@ -2003,7 +1999,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           const enabled = wantsEnabled && !activeSnippetThemes.has(themeId);
           if (enabled) activeSnippetThemes.add(themeId);
           const cssBytes = Buffer.byteLength(css, 'utf8');
-          const itemBytes = Buffer.byteLength(serializeThemeCssFile(name, themeId, css, enabled, element), 'utf8');
+          const itemBytes = Buffer.byteLength(serializeThemeCssFile(name, themeId, css, enabled), 'utf8');
           total += itemBytes;
           if (total > maxTotalBytes) {
             throw new ThemeServiceError(
@@ -2011,7 +2007,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
               `Theme storage limit reached: stored themes may use at most ${formatBytes(maxTotalBytes)} in total.`,
             );
           }
-          if (cssBytes > MAX_THEME_CSS_BYTES) {
+          if (cssBytes > MAX_THEME_CSS_SNIPPET_BYTES) {
             throw new ThemeServiceError(
               'THEME_IO',
               `Custom CSS snippet "${name}" in the profile is too large. The maximum is ${MAX_THEME_CSS_BYTES / 1024} KB per snippet.`,
@@ -2022,7 +2018,7 @@ export function createThemeService(options: ThemeServiceOptions): ThemeService {
           perTheme.set(themeId, count + 1);
           stagedSnippets.push({
             file,
-            data: Buffer.from(serializeThemeCssFile(name, themeId, css, enabled, element), 'utf8'),
+            data: Buffer.from(serializeThemeCssFile(name, themeId, css, enabled), 'utf8'),
           });
         }
       }

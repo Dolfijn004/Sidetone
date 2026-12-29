@@ -4,8 +4,9 @@
  * A snippet is a separate `<name>.css` file in userData/themes. The file starts
  * with a small metadata comment that links it to one theme, keeps its display
  * name when the CSS or the file name is edited later, and remembers whether
- * the snippet is on or off. A snippet either holds colour custom properties
- * inside `:root` blocks or safe declarations for one fixed UI element.
+ * the snippet is on or off. One CSS box can hold colour custom properties
+ * inside `:root` blocks next to element rules written as `.<element> { ... }`.
+ * Old snippets with an `element` header field load as that element rule.
  */
 import { COLOR_TOKENS, resolveThemeId } from './themes.js';
 import { isUserThemeId } from './theme-id.js';
@@ -34,6 +35,12 @@ export const THEME_ELEMENTS = [
 ] as const;
 
 export type ThemeElementId = (typeof THEME_ELEMENTS)[number]['id'];
+
+/** Extra bytes allowed so a maximum-size old declarations snippet fits after adding its selector wrapper. */
+const LEGACY_ELEMENT_WRAP_BYTES = Math.max(
+  ...THEME_ELEMENTS.map((element) => `.${element.id} {\n\n}`.length),
+);
+export const MAX_THEME_CSS_SNIPPET_BYTES = MAX_THEME_CSS_BYTES + LEGACY_ELEMENT_WRAP_BYTES;
 
 /** Safe CSS properties that element snippets may set. */
 export const THEME_ELEMENT_PROPERTIES = [
@@ -87,8 +94,6 @@ export type ThemeCssSnippetSummary = {
   themeId: string;
   /** False when the snippet is turned off; its CSS layer is then not applied. */
   enabled: boolean;
-  /** Target UI element for an element snippet; absent for a colour snippet. */
-  element?: ThemeElementId;
 };
 
 /** One snippet as carried by a private profile or backup. */
@@ -98,7 +103,6 @@ export type ThemeCssSnippetRecord = {
   themeId: string;
   enabled: boolean;
   css: string;
-  element?: ThemeElementId;
 };
 
 export type ThemeCssSnippet = ThemeCssSnippetSummary & {
@@ -119,7 +123,7 @@ export type ThemeCssSaveRequest = {
   css: string;
   /** New snippets default to on; new snippets can start off too. */
   enabled?: boolean;
-  /** Target UI element; omit or use null/'' for a colour-token snippet. */
+  /** Legacy target for old callers; new CSS writes the selector in the snippet. */
   element?: ThemeElementId | null;
 };
 
@@ -338,7 +342,12 @@ export function getThemeElement(raw: unknown): (typeof THEME_ELEMENTS)[number] |
   return isThemeElementId(raw) ? THEME_ELEMENTS.find((element) => element.id === raw) : undefined;
 }
 
-/** Parse an optional element id; null, undefined and '' mean a colour snippet. */
+/** The short selector written in a snippet, for example `.buttons` or `.pads`. */
+export function themeElementClassSelector(raw: unknown): string {
+  return `.${validateThemeElement(raw)}`;
+}
+
+/** Parse an optional element id; null, undefined and '' mean no legacy target. */
 export function normalizeThemeElement(raw: unknown): ThemeElementId | undefined {
   if (raw === undefined || raw === null || raw === '') return undefined;
   if (!isThemeElementId(raw)) {
@@ -350,7 +359,43 @@ export function normalizeThemeElement(raw: unknown): ThemeElementId | undefined 
   return raw;
 }
 
-/** Parse an optional snippet metadata header from a `.css` file. */
+/** Validate one element id or throw a readable ThemeCssError. */
+export function validateThemeElement(raw: unknown): ThemeElementId {
+  const element = normalizeThemeElement(raw);
+  if (element === undefined) {
+    throw new ThemeCssError('INVALID_ELEMENT', 'Choose a UI element from the fixed list to style.');
+  }
+  return element;
+}
+
+/** Wrap old declarations-only element CSS in the matching allowed class selector. */
+export function legacyElementCssToRules(css: string, element: ThemeElementId | string): string {
+  const cleanElement = validateThemeElement(element);
+  const body = normalizeThemeCssText(css).replace(/^\n+|\n+$/g, '');
+  return `.${cleanElement} {\n${body}\n}`;
+}
+
+/** Validate one snippet CSS input, converting old declarations plus an element id first. */
+export function normalizeSnippetCssInput(css: unknown, legacyElement?: unknown): string {
+  if (typeof css !== 'string') throw cssError('Custom CSS must be text.');
+  if (legacyElement !== undefined && legacyElement !== null && legacyElement !== '') {
+    const element = validateThemeElement(legacyElement);
+    const bytes = new TextEncoder().encode(css).byteLength;
+    if (bytes > MAX_THEME_CSS_BYTES) {
+      throw new ThemeCssError(
+        'CSS_TOO_LARGE',
+        `Custom CSS is too large (${bytes} bytes). The maximum is ${MAX_THEME_CSS_LABEL} per snippet.`,
+      );
+    }
+    const converted = legacyElementCssToRules(css, element);
+    validateSnippetCss(converted);
+    return normalizeThemeCssText(converted);
+  }
+  validateSnippetCss(css);
+  return normalizeThemeCssText(css);
+}
+
+/** Parse an optional snippet metadata header from a `.css` file. Old element headers become class rules. */
 export function parseThemeCssFile(
   text: string,
 ): {
@@ -358,7 +403,6 @@ export function parseThemeCssFile(
   themeId: string;
   enabled: boolean;
   css: string;
-  element?: ThemeElementId;
 } | null {
   if (typeof text !== 'string') return null;
   const header =
@@ -382,12 +426,16 @@ export function parseThemeCssFile(
   } catch {
     return null;
   }
+  const rawCss = text.slice(header[0].length);
+  const css =
+    meta.element !== undefined
+      ? legacyElementCssToRules(rawCss, meta.element as ThemeElementId)
+      : rawCss;
   return {
     name,
     themeId: meta.theme,
     enabled: meta.enabled !== false,
-    css: text.slice(header[0].length),
-    ...(meta.element !== undefined ? { element: meta.element as ThemeElementId } : {}),
+    css,
   };
 }
 
@@ -396,38 +444,37 @@ export function serializeThemeCssFile(
   themeId: string,
   css: string,
   enabled = true,
-  element?: ThemeElementId,
 ): string {
   const cleanName = validateSnippetName(name);
-  const cleanElement = normalizeThemeElement(element);
-  // Keep the old header for colour snippets; element and off snippets add fields.
+  // The selector lives in the CSS now; only off snippets add a field.
   const meta = JSON.stringify({
     name: cleanName,
     theme: themeId,
-    ...(cleanElement !== undefined ? { element: cleanElement } : {}),
     ...(enabled === false ? { enabled: false } : {}),
   });
   return `/* ${SNIPPET_META_MARKER} ${meta} */\n${css}`;
 }
 
-/** Validate one element id or throw a readable ThemeCssError. */
-export function validateThemeElement(raw: unknown): ThemeElementId {
-  const element = normalizeThemeElement(raw);
-  if (element === undefined) {
-    throw new ThemeCssError('INVALID_ELEMENT', 'Choose a UI element from the fixed list to style.');
+/** Map allowed `.element` selectors to the real app selectors for the style layer. */
+export function snippetCssForLayer(css: string): string {
+  const rules = parseSnippetRules(css);
+  let output = '';
+  let cursor = 0;
+  for (const rule of rules) {
+    output += css.slice(cursor, rule.selectorStart);
+    if (rule.kind === 'element') {
+      const definition = getThemeElement(rule.element);
+      if (!definition) {
+        throw new ThemeCssError('INVALID_ELEMENT', 'Unknown element CSS target.');
+      }
+      output += `${definition.selector} ${css.slice(rule.selectorEnd, rule.bodyEnd + 1)}`;
+    } else {
+      output += css.slice(rule.selectorStart, rule.bodyEnd + 1);
+    }
+    cursor = rule.bodyEnd + 1;
   }
-  return element;
-}
-
-/** Wrap validated element declarations in the selector for that UI element. */
-export function snippetCssForLayer(
-  css: string,
-  element?: ThemeElementId | string | null,
-): string {
-  if (element === undefined || element === null || element === '') return css;
-  const definition = getThemeElement(element);
-  if (!definition || !css.trim()) return '';
-  return `${definition.selector} {\n${css}\n}\n`;
+  output += css.slice(cursor);
+  return output;
 }
 
 function stripCssComments(css: string): string {
@@ -766,17 +813,182 @@ export function validateThemeCss(css: unknown): string {
   return css;
 }
 
+type ParsedSnippetRule = {
+  kind: 'color' | 'element';
+  element?: ThemeElementId;
+  selector: string;
+  selectorStart: number;
+  selectorEnd: number;
+  bodyStart: number;
+  bodyEnd: number;
+};
+
+function unknownSelectorError(selector: string): ThemeCssError {
+  const shown = selector.trim() || '(empty)';
+  const allowed = THEME_ELEMENTS.map((element) => `.${element.id}`).join(', ');
+  return cssError(
+    `Unknown selector "${shown}". Use :root { ... } for colour tokens or one of the allowed element selectors: ${allowed}. Write one selector per rule with no combinators or commas.`,
+  );
+}
+
 /**
- * Validate a colour snippet or an element snippet. Element CSS is declarations
- * only: no selector, no braces, and only the fixed safe properties.
+ * Validate one CSS box that may mix :root colour blocks and allowed element
+ * class-selector rules such as `.buttons { background-color: #151a20; }`.
  */
-export function validateSnippetCss(
-  css: unknown,
-  element?: ThemeElementId | string | null,
-): string {
-  const cleanElement = normalizeThemeElement(element);
-  if (cleanElement === undefined) return validateThemeCss(css);
-  return validateElementCss(css);
+export function validateSnippetCss(css: unknown): string {
+  parseSnippetRules(css);
+  return css as string;
+}
+
+function validateRootBody(body: string): void {
+  let i = 0;
+  const length = body.length;
+  while (i < length) {
+    while (i < length && /\s/.test(body[i])) i += 1;
+    if (i >= length) break;
+    if (body[i] === ';') {
+      i += 1;
+      continue;
+    }
+    if (body[i] === '@') {
+      throw cssError('At-rules such as @import are not allowed in custom CSS.');
+    }
+    const end = body.indexOf(';', i);
+    if (end < 0) {
+      const rest = body.slice(i).trim();
+      if (!rest) break;
+      throw cssError('Every custom property must end with a semicolon, for example --accent: #6f4bf0;.');
+    }
+    const declaration = body.slice(i, end).trim();
+    i = end + 1;
+    if (!declaration) continue;
+    const match = /^(--[A-Za-z0-9-]+)\s*:\s*([\s\S]+)$/.exec(declaration);
+    if (!match) {
+      if (/^\s*[A-Za-z-]+\s*:/.test(declaration)) {
+        throw cssError('Only custom properties such as --accent are allowed inside :root. Layout properties are not allowed.');
+      }
+      throw cssError('Only :root { --token: value; } blocks and comments are allowed in custom CSS.');
+    }
+    const token = match[1];
+    if (!COLOR_TOKEN_SET.has(token)) {
+      throw cssError(`Unknown colour token "${token}". Only Sidetone colour tokens are allowed in custom CSS.`);
+    }
+    validateColorValue(match[2], token);
+  }
+}
+
+function validateElementDeclarationBody(body: string): void {
+  let i = 0;
+  const length = body.length;
+  while (i < length) {
+    while (i < length && /\s/.test(body[i])) i += 1;
+    if (i >= length) break;
+    if (body[i] === ';') {
+      i += 1;
+      continue;
+    }
+    if (body[i] === '@') {
+      throw cssError('At-rules such as @import are not allowed in custom CSS. Only safe declarations are allowed.');
+    }
+    const end = body.indexOf(';', i);
+    if (end < 0) {
+      const rest = body.slice(i).trim();
+      if (!rest) break;
+      throw cssError('Every CSS declaration must end with a semicolon, for example color: #ffffff;.');
+    }
+    const declaration = body.slice(i, end).trim();
+    i = end + 1;
+    if (!declaration) continue;
+    const match = /^([A-Za-z-]+)\s*:\s*([\s\S]+)$/.exec(declaration);
+    if (!match) {
+      throw cssError('Write each line as property: value; for example color: #ffffff;.');
+    }
+    const property = match[1].toLowerCase();
+    if (!ELEMENT_PROPERTY_SET.has(property)) {
+      throw cssError(
+        `Property "${match[1]}" is not allowed in element CSS. Safe properties are: ${THEME_ELEMENT_PROPERTIES.join(', ')}.`,
+      );
+    }
+    validateElementValue(match[2], property);
+  }
+}
+
+function parseSnippetRules(css: unknown): ParsedSnippetRule[] {
+  if (typeof css !== 'string') throw cssError('Custom CSS must be text.');
+  if (css.includes('\u0000')) throw cssError('Custom CSS cannot contain null characters.');
+  const bytes = new TextEncoder().encode(css).byteLength;
+  if (bytes > MAX_THEME_CSS_SNIPPET_BYTES) {
+    throw new ThemeCssError(
+      'CSS_TOO_LARGE',
+      `Custom CSS is too large (${bytes} bytes). The maximum is ${MAX_THEME_CSS_LABEL} per snippet.`,
+    );
+  }
+  const clean = stripCssComments(css);
+  const rules: ParsedSnippetRule[] = [];
+  let i = 0;
+  while (i < clean.length) {
+    while (i < clean.length && /\s/.test(clean[i])) i += 1;
+    if (i >= clean.length) break;
+    if (clean[i] === '@') {
+      throw cssError('At-rules such as @import are not allowed in custom CSS. Only :root and element rules are allowed.');
+    }
+    if (clean[i] === '}') {
+      throw cssError('Custom CSS has an unmatched closing brace. Remove the extra } or check the rule before it.');
+    }
+    const selectorStart = i;
+    while (i < clean.length && clean[i] !== '{' && clean[i] !== '}' && clean[i] !== ';') i += 1;
+    if (i >= clean.length) {
+      throw cssError('Every CSS rule needs an opening { and closing }. For example .buttons { background-color: #151a20; }.');
+    }
+    if (clean[i] !== '{') {
+      throw unknownSelectorError(clean.slice(selectorStart, i));
+    }
+    const selectorEnd = i;
+    const selector = clean.slice(selectorStart, selectorEnd).trim();
+    let kind: 'color' | 'element';
+    let element: ThemeElementId | undefined;
+    if (/^:root$/i.test(selector)) {
+      kind = 'color';
+    } else {
+      const match = /^\.([a-z][a-z0-9-]*)$/.exec(selector);
+      if (!match || !THEME_ELEMENT_IDS.has(match[1])) throw unknownSelectorError(selector);
+      kind = 'element';
+      element = match[1] as ThemeElementId;
+    }
+    const bodyStart = i + 1;
+    let j = bodyStart;
+    let bodyEnd = -1;
+    while (j < clean.length) {
+      if (clean[j] === '{') {
+        throw cssError('Only declarations are allowed inside a CSS rule. Nested rules and extra braces are not allowed.');
+      }
+      if (clean[j] === '}') {
+        bodyEnd = j;
+        break;
+      }
+      j += 1;
+    }
+    if (bodyEnd < 0) {
+      throw cssError(`The ${selector} rule is not closed. Add } after the last declaration.`);
+    }
+    const cleanBody = clean.slice(bodyStart, bodyEnd);
+    if (/[<>]/.test(cleanBody)) {
+      throw cssError('Only CSS declarations and /* comments */ are allowed inside a rule.');
+    }
+    if (kind === 'color') validateRootBody(cleanBody);
+    else validateElementDeclarationBody(cleanBody);
+    rules.push({
+      kind,
+      element,
+      selector,
+      selectorStart,
+      selectorEnd,
+      bodyStart,
+      bodyEnd,
+    });
+    i = bodyEnd + 1;
+  }
+  return rules;
 }
 
 function validateElementVarArguments(inner: string, property: string): void {
@@ -857,56 +1069,4 @@ function validateElementValue(raw: string, property: string): void {
   validateElementTokens(value, property);
 }
 
-/** Validate safe declarations for one fixed UI element and return the CSS unchanged. */
-export function validateElementCss(css: unknown): string {
-  if (typeof css !== 'string') throw cssError('Custom CSS must be text.');
-  if (css.includes('\u0000')) throw cssError('Custom CSS cannot contain null characters.');
-  const bytes = new TextEncoder().encode(css).byteLength;
-  if (bytes > MAX_THEME_CSS_BYTES) {
-    throw new ThemeCssError(
-      'CSS_TOO_LARGE',
-      `Custom CSS is too large (${bytes} bytes). The maximum is ${MAX_THEME_CSS_LABEL} per snippet.`,
-    );
-  }
-  const clean = stripCssComments(css);
-  if (/[{}]/.test(clean)) {
-    throw cssError('Write declarations only, without a selector or braces. For example: background-color: #222222;');
-  }
-  if (/[<>]/.test(clean)) {
-    throw cssError('Only CSS declarations and /* comments */ are allowed in element CSS.');
-  }
-  let i = 0;
-  const length = clean.length;
-  while (i < length) {
-    while (i < length && /\s/.test(clean[i])) i += 1;
-    if (i >= length) break;
-    if (clean[i] === ';') {
-      i += 1;
-      continue;
-    }
-    if (clean[i] === '@') {
-      throw cssError('At-rules such as @import are not allowed in custom CSS. Only safe declarations are allowed.');
-    }
-    const end = clean.indexOf(';', i);
-    if (end < 0) {
-      const rest = clean.slice(i).trim();
-      if (!rest) break;
-      throw cssError('Every CSS declaration must end with a semicolon, for example color: #ffffff;.');
-    }
-    const declaration = clean.slice(i, end).trim();
-    i = end + 1;
-    if (!declaration) continue;
-    const match = /^([A-Za-z-]+)\s*:\s*([\s\S]+)$/.exec(declaration);
-    if (!match) {
-      throw cssError('Write each line as property: value; for example color: #ffffff;.');
-    }
-    const property = match[1].toLowerCase();
-    if (!ELEMENT_PROPERTY_SET.has(property)) {
-      throw cssError(
-        `Property "${match[1]}" is not allowed in element CSS. Safe properties are: ${THEME_ELEMENT_PROPERTIES.join(', ')}.`,
-      );
-    }
-    validateElementValue(match[2], property);
-  }
-  return css;
-}
+

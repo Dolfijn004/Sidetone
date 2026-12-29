@@ -1709,10 +1709,14 @@ test('Use my CSS, Undo changes, Insert example and Save snippet work with the st
   assert.match(area.value, /:root \{[\s\S]*--accent: #e0a84f;/);
   assert.equal(dom.get('themeCssDirty').hidden, false);
   await waitFor(
-    () => appliedCss() === area.value && area.value.includes('--accent: #e0a84f'),
-    'example previews',
+    () =>
+      appliedCss().includes('--accent: #e0a84f') &&
+      appliedCss().includes('.btn {') &&
+      !appliedCss().includes('.buttons {'),
+    'example previews mapped selectors',
   );
   assert.match(dom.get('themeCssText').value, /--accent: #e0a84f/, 'example text stays before saving');
+  assert.match(dom.get('themeCssText').value, /\.buttons \{/, 'example text shows the allowed .buttons selector');
   dom.get('themeCssSnippetName').value = 'Warm';
   dom.get('btnThemeCssSaveAs').click();
   await waitFor(
@@ -1942,88 +1946,109 @@ test('Colour tokens (71) opens a dialog with every allowed colour token', async 
   assert.equal(dom.get('themeTokensDialog').open, false);
 });
 
-test('element snippets preview in their selector, reject unsafe CSS and save their target', async () => {
+test('one CSS box mixes :root and element rules, previews, rejects bad selectors and saves without a target dropdown', async () => {
   await reset({
     seed: async (s) => {
       await s.save({ themeId: 'dark', name: 'Neon', css: CSS_A });
     },
   });
-  const elementSelect = dom.get('themeCssElement');
-  assert.ok(elementSelect, 'themeCssElement exists');
-  assert.equal(elementSelect.value, '', 'colour snippet starts on colour tokens');
-  assert.ok(
-    [...elementSelect.children].some((option) => option.value === 'buttons'),
-    'the fixed element list is available in Applies to',
-  );
+  const html = await fsp.readFile(new URL('../src/index.html', import.meta.url), 'utf8');
+  assert.doesNotMatch(html, /id="themeCssElement"/, 'there is no Applies to dropdown any more');
+  assert.doesNotMatch(html, /Applies to/);
+  assert.match(html, /Allowed selectors: \.sidebar, \.nav-buttons, \.buttons/);
+  assert.match(dom.get('themeCssHint').textContent, /:root/);
+  assert.match(dom.get('themeCssHint').textContent, /\.buttons/);
+  assert.match(dom.get('themeCssHint').textContent, /\.dialogs/);
+  assert.match(dom.get('themeCssHint').textContent, /64 KB/);
 
   dom.get('btnThemeCssElements').click();
   assert.equal(dom.get('themeElementsDialog').open, true);
-  assert.ok(dom.get('themeElementsList').children.length > 0);
+  const selectors = [...dom.get('themeElementsList').querySelectorAll('.themeElementSelector')].map(
+    (item) => item.textContent,
+  );
+  assert.equal(selectors.length, 12);
+  assert.ok(selectors.includes('.buttons'));
+  assert.ok(selectors.includes('.nav-buttons'));
+  const labels = [...dom.get('themeElementsList').querySelectorAll('.themeElementLabel')].map(
+    (item) => item.textContent,
+  );
+  assert.ok(labels.some((label) => label.includes('.btn')));
   assert.match(dom.get('themeElementsProperties').textContent, /background-color/);
   assert.match(dom.get('themeElementsProperties').textContent, /border-radius/);
+  assert.match(dom.get('themeElementsColorProperties').textContent, /background-color/);
+  assert.match(dom.get('themeElementsColorProperties').textContent, /Other safe properties need normal values/);
   dom.get('btnThemeElementsClose').click();
   assert.equal(dom.get('themeElementsDialog').open, false);
 
-  const ELEMENT_CSS = 'background-color: #151a20;\ncolor: #ffffff;\nborder-radius: 12px;';
+  const MIXED_CSS = `:root {\n  --accent: #ff0055;\n}\n\n.buttons {\n  background-color: #151a20;\n  color: #ffffff;\n  border-radius: 12px;\n}`;
+  const MAPPED_CSS = `:root {\n  --accent: #ff0055;\n}\n\n.btn {\n  background-color: #151a20;\n  color: #ffffff;\n  border-radius: 12px;\n}`;
   dom.get('btnThemeCssNew').click();
   await waitFor(() => dom.get('themeCssText').value === '', 'New snippet starts empty');
-  elementSelect.value = 'buttons';
-  elementSelect.dispatch('change');
-  assert.match(dom.get('themeCssHint').textContent, /Buttons/);
-  assert.match(dom.get('themeCssHint').textContent, /border-radius/);
   dom.get('themeCssSnippetName').value = 'Button glow';
-  setTextarea(ELEMENT_CSS);
+  setTextarea(MIXED_CSS);
   const enable = dom.get('themeCssEnabled');
   enable.checked = true;
   enable.dispatch('change');
-  await waitFor(() => appliedCss() === `.btn {\n${ELEMENT_CSS}\n}\n`, 'element draft previews in the button selector');
+  await waitFor(() => appliedCss() === MAPPED_CSS, 'mixed draft previews :root and the mapped button selector');
 
-  setTextarea('display: none;');
+  setTextarea('.buttons { display: none; }');
   await waitFor(
     () => dom.get('themeCssStatus').classList.contains('bad') && /not allowed/i.test(dom.get('themeCssStatus').textContent),
-    'unsafe property is rejected in live preview',
+    'unsafe property inside an element rule is rejected in live preview',
   );
-  assert.equal(appliedCss(), `.btn {\n${ELEMENT_CSS}\n}\n`, 'last working element CSS stays on screen');
+  assert.equal(appliedCss(), MAPPED_CSS, 'last working CSS stays on screen');
 
-  setTextarea(ELEMENT_CSS);
-  await waitFor(() => dom.get('themeCssStatus').classList.contains('bad') === false, 'valid element CSS previews again');
+  setTextarea('.made-up { color: #ffffff; }');
+  await waitFor(
+    () =>
+      dom.get('themeCssStatus').classList.contains('bad') &&
+      /Unknown selector/i.test(dom.get('themeCssStatus').textContent) &&
+      /\.buttons/.test(dom.get('themeCssStatus').textContent),
+    'unknown selector is rejected and lists allowed selectors',
+  );
+  assert.equal(appliedCss(), MAPPED_CSS, 'last working CSS stays on screen after a selector error');
+
+  setTextarea(MIXED_CSS);
+  await waitFor(() => dom.get('themeCssStatus').classList.contains('bad') === false, 'valid mixed CSS previews again');
   dom.get('btnThemeCssSave').click();
   await waitFor(
     () => dom.get('themeCssSnippet').value === 'button-glow.css' && dom.get('themeCssDirty').hidden,
-    'Save and apply creates the element snippet',
+    'Save and apply creates the mixed snippet',
   );
   const listed = await store.list('dark');
   const saved = listed.snippets.find((snippet) => snippet.name === 'Button glow');
-  assert.equal(saved.element, 'buttons');
+  assert.equal('element' in saved, false);
   assert.equal(saved.enabled, true);
   assert.equal(listed.snippets.find((snippet) => snippet.name === 'Neon').enabled, false, 'only one snippet stays on');
-  assert.equal(appliedCss(), `.btn {\n${ELEMENT_CSS}\n}\n`);
-  assert.equal(elementSelect.value, 'buttons', 'the saved target stays selected');
-  const targets = [...dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetTarget')].map(
-    (item) => item.textContent,
+  const stored = await store.load('dark', 'button-glow.css');
+  assert.equal(stored.css, MIXED_CSS);
+  assert.equal(appliedCss(), MAPPED_CSS);
+  assert.equal(
+    dom.get('themeCssSnippetList').querySelectorAll('.themeCssSnippetTarget').length,
+    0,
+    'the snippet list has no single target label',
   );
-  assert.ok(targets.includes('Buttons'), 'snippet list shows the element target');
-  assert.ok(targets.includes('Colours'), 'snippet list shows colour snippets as Colours');
 
-  // Changing Applies to marks the snippet dirty and previews the new selector.
-  elementSelect.value = 'cards';
-  elementSelect.dispatch('change');
-  await waitFor(() => appliedCss() === `.card {\n${ELEMENT_CSS}\n}\n`, 'changing the target previews the card selector');
-  assert.equal(dom.get('themeCssDirty').hidden, false, 'target change is an unsaved change');
+  // A second element rule in the same box previews its mapped selector and marks the draft dirty.
+  const EXTENDED_CSS = `${MIXED_CSS}\n\n.cards {\n  border-radius: 16px;\n}`;
+  const EXTENDED_MAPPED = `${MAPPED_CSS}\n\n.card {\n  border-radius: 16px;\n}`;
+  setTextarea(EXTENDED_CSS);
+  await waitFor(() => appliedCss() === EXTENDED_MAPPED, 'adding a .cards rule previews in the card selector');
+  assert.equal(dom.get('themeCssDirty').hidden, false, 'the extra rule is an unsaved change');
   dom.get('btnThemeCssUndo').click();
   await waitFor(
-    () => dom.get('themeCssDirty').hidden && appliedCss() === `.btn {\n${ELEMENT_CSS}\n}\n`,
-    'Undo restores the saved target and layer',
+    () => dom.get('themeCssDirty').hidden && appliedCss() === MAPPED_CSS && dom.get('themeCssText').value === MIXED_CSS,
+    'Undo restores the saved mixed box and layer',
   );
-  assert.equal(elementSelect.value, 'buttons');
 
-  // The token reference follows the element target: var() names and colour properties only.
+  // The token reference explains both :root rules and var() in element colour properties.
   dom.get('btnThemeCssTokens').click();
   assert.equal(dom.get('themeTokensDialog').open, true);
-  const elementTokens = [...dom.get('themeTokensList').querySelectorAll('.themeTokenItem')];
-  assert.equal(elementTokens.length, 71);
-  assert.equal(elementTokens[0].textContent, 'var(--bg)');
-  assert.match(dom.get('themeTokensHint').textContent, /Buttons/);
+  const tokens = [...dom.get('themeTokensList').querySelectorAll('.themeTokenItem')];
+  assert.equal(tokens.length, 71);
+  assert.equal(tokens[0].textContent, '--bg');
+  assert.match(dom.get('themeTokensHint').textContent, /:root/);
+  assert.match(dom.get('themeTokensHint').textContent, /var\(--text\)/);
   assert.match(dom.get('themeTokensHint').textContent, /background-color/);
   assert.match(dom.get('themeTokensHint').textContent, /Font tokens and new tokens are not allowed/);
   dom.get('btnThemeTokensClose').click();

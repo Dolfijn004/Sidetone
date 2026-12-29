@@ -25,17 +25,17 @@ import {
 import { isUserThemeId } from '../src/shared/theme-id.js';
 import {
   MAX_THEME_CSS_BYTES,
+  MAX_THEME_CSS_SNIPPET_BYTES,
   MAX_THEME_CSS_SNIPPETS,
   isSnippetFileName,
   isThemeElementId,
   keepOneEnabledPerTheme,
+  normalizeSnippetCssInput,
   normalizeThemeCssText,
   serializeThemeCssFile,
-  validateSnippetCss,
   validateSnippetName,
   validateThemeCss,
   type ThemeCssSnippetRecord,
-  type ThemeElementId,
 } from '../src/shared/theme-css.js';
 import {
   COLOR_TOKENS,
@@ -201,23 +201,18 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
       skipped.push({ id: file, name, reason: 'snippet CSS is not text' });
       continue;
     }
-    let element: ThemeElementId | undefined;
-    if (record.element !== undefined) {
-      if (!isThemeElementId(record.element)) {
-        skipped.push({ id: file, name, reason: 'snippet targets an unknown UI element' });
-        continue;
-      }
-      element = record.element;
+    if (record.element !== undefined && !isThemeElementId(record.element)) {
+      skipped.push({ id: file, name, reason: 'snippet targets an unknown UI element' });
+      continue;
     }
     let css: string;
     try {
-      validateSnippetCss(record.css, element);
-      css = normalizeThemeCssText(record.css);
+      css = normalizeSnippetCssInput(record.css, record.element);
     } catch (err) {
       skipped.push({ id: file, name, reason: err instanceof Error ? err.message : String(err) });
       continue;
     }
-    if (Buffer.byteLength(css, 'utf8') > MAX_THEME_CSS_BYTES) {
+    if (Buffer.byteLength(css, 'utf8') > MAX_THEME_CSS_SNIPPET_BYTES) {
       skipped.push({ id: file, name, reason: 'snippet CSS is too large' });
       continue;
     }
@@ -235,7 +230,6 @@ export function parseProfileSnippets(raw: unknown): ParsedProfileSnippets {
       themeId,
       enabled: record.enabled !== false,
       css,
-      ...(element !== undefined ? { element } : {}),
     });
   }
   // Older profiles or edits can mark several snippets of one theme as on.
@@ -336,10 +330,10 @@ export function profileThemeLimitWarning(
   }
   for (const snippet of snippets) {
     const snippetBytes = Buffer.byteLength(
-      serializeThemeCssFile(snippet.name, snippet.themeId, snippet.css, snippet.enabled, snippet.element),
+      serializeThemeCssFile(snippet.name, snippet.themeId, snippet.css, snippet.enabled),
       'utf8',
     );
-    if (Buffer.byteLength(snippet.css, 'utf8') > MAX_THEME_CSS_BYTES) {
+    if (Buffer.byteLength(snippet.css, 'utf8') > MAX_THEME_CSS_SNIPPET_BYTES) {
       return `The custom CSS snippet "${snippet.name}" in this profile is too large: at most ${limitBytesLabel(
         MAX_THEME_CSS_BYTES,
       )} per snippet. ${refused}`;

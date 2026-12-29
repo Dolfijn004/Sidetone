@@ -13,11 +13,10 @@ import {
   URL_LIKE_TEXT_RE,
   THEME_ELEMENTS,
   isThemeElementId,
+  normalizeSnippetCssInput,
   normalizeThemeCssText,
-  validateSnippetCss,
   validateSnippetName,
   validateThemeCss,
-  type ThemeElementId,
 } from './theme-css.js';
 import { MAX_THEME_ID_LENGTH, USER_THEME_ID_RE } from './theme-id.js';
 
@@ -104,12 +103,10 @@ export type ThemeDocument = ThemeDocumentV1 | ThemeDocumentV2;
 /** One loose CSS snippet as carried inside a complete `.sbtheme` file. */
 export type ThemePortableSnippet = {
   name: string;
-  /** Validated CSS for colour tokens or one UI element, with LF line endings. */
+  /** Validated CSS box with :root and/or allowed element rules, with LF line endings. */
   css: string;
   /** The `Use my CSS` on/off state of this snippet. */
   enabled: boolean;
-  /** Target UI element; absent for a colour-token snippet. */
-  element?: ThemeElementId;
 };
 
 /** Optional complete-file fields, only valid in portable version 2 files. */
@@ -307,7 +304,7 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
       );
     }
     seen.add(key);
-    let element: ThemeElementId | undefined;
+    let legacyElement: string | undefined;
     if (entry.element !== undefined) {
       if (!isThemeElementId(entry.element)) {
         throw new ThemeFormatError(
@@ -315,13 +312,14 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
           `CSS snippet "${name}" targets an unknown element. Allowed elements are: ${THEME_ELEMENTS.map((item) => item.id).join(', ')}.`,
         );
       }
-      element = entry.element;
+      legacyElement = entry.element;
     }
     if (typeof entry.css !== 'string') {
       throw new ThemeFormatError('INVALID_SNIPPET', `CSS snippet "${name}" must have CSS text.`);
     }
+    let css: string;
     try {
-      validateSnippetCss(entry.css, element);
+      css = normalizeSnippetCssInput(entry.css, legacyElement);
     } catch (err) {
       throw new ThemeFormatError(
         'INVALID_SNIPPET',
@@ -336,8 +334,7 @@ function validatePortableSnippets(raw: unknown): ThemePortableSnippet[] {
     }
     snippets.push({
       name,
-      ...(element !== undefined ? { element } : {}),
-      css: normalizeThemeCssText(entry.css),
+      css,
       enabled: entry.enabled !== false,
     });
   }
