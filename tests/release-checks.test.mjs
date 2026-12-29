@@ -132,3 +132,33 @@ test('release:check skips the tag checks while the tag does not exist yet', () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('release:check fails when the tag sits on an older commit', () => {
+  const dir = makeRepo();
+  try {
+    execFileSync('git', ['tag', `v${VERSION}`], { cwd: dir });
+    edit(dir, 'src/index.html', (text) => `${text}<span class="appVersion">v${VERSION}</span>\n`);
+    execFileSync('git', ['add', '.'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.email=t@example.com', '-c', 'user.name=t', 'commit', '-q', '-m', 'next'], { cwd: dir });
+    const result = run(dir, ['--strict'], { RELEASE_CHECK_DRY_RUN: '' });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FAIL {2}v1\.4\.0 is on HEAD/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('release:check fails when the tag is only on origin', () => {
+  const dir = makeRepo();
+  try {
+    execFileSync('git', ['tag', `v${VERSION}`], { cwd: dir });
+    execFileSync('git', ['push', '-q', 'origin', `refs/tags/v${VERSION}`], { cwd: dir });
+    execFileSync('git', ['tag', '-d', `v${VERSION}`], { cwd: dir });
+    const result = run(dir, ['--strict']);
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /FAIL {2}v1\.4\.0 is on HEAD/);
+    assert.match(result.stdout, /ok {4}v1\.4\.0 is on origin/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -80,7 +80,7 @@ check(
 );
 
 const html = existsSync(join(root, 'src/index.html')) ? read('src/index.html') : '';
-const labels = [...html.matchAll(/class="appVersion"[^>]*>([^<]*)</g)].map((match) => match[1].trim());
+const labels = [...html.matchAll(/class="[^"]*\bappVersion\b[^"]*"[^>]*>([^<]*)</g)].map((match) => match[1].trim());
 check(
   labels.length > 0 && labels.every((label) => label === tag),
   `every appVersion label in src/index.html shows ${tag} (${labels.length} found)`,

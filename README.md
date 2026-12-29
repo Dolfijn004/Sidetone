@@ -422,7 +422,7 @@ You need Node.js 20 or newer and Git.
 3. `npm test` — build and run the unit tests.
 4. `npm run dist` — write `Sidetone-Setup-<version>-local.exe` to `release/`. This step is Windows-only; `docs/linux.md` shows the Linux packages and the AppImage.
 
-`npm run dist` makes a local installer. It needs no tag and no clean tree. It runs `npm run license:check` first, so the license and notice text must be in place. The file name ends in `-local`, so it cannot be mistaken for a release.
+`npm run dist` makes a local installer. It needs no tag and no clean tree. It runs `npm run license:check` first, so the license, notice and version text must be in place. The file name ends in `-local`, so it cannot be mistaken for a release.
 
 To make a build for other people, run `npm run dist:release`. That command needs a clean tree, a `v<version>` tag on the commit, and release notes with the source link. It writes `Sidetone-Setup-<version>.exe`, the name the updater expects. See `RELEASING.md` for the full steps. For colours, fonts and design tokens, see `THEMING.md`.
 
