@@ -3,6 +3,7 @@ import {
   BrowserWindow,
   desktopCapturer,
   globalShortcut,
+  ipcMain,
   Menu,
   nativeImage,
   protocol,
@@ -69,6 +70,7 @@ import { createThemeCssStore, type ThemeCssStore } from './theme-css.js';
 import { activeThemeBackground } from './theme-selection.js';
 import { registerThemeIpc } from './ipc-themes.js';
 import { registerSafeModeIpc } from './ipc-safe-mode.js';
+import { windowChromeFor } from './window-bar.js';
 import {
   createStartupEscapeWatcher,
   loadStartupWindow,
@@ -681,6 +683,7 @@ function createWindow(options: { deferShow?: boolean } = {}): BrowserWindow {
     show: false,
     backgroundColor: themeBackgroundFor(getLibrary().settings.themeId),
     autoHideMenuBar: true,
+    ...windowChromeFor(process.platform),
     title: 'Sidetone',
     // Without this, Windows shows the Electron logo in Alt-Tab and on the taskbar.
     // Windows takes the .ico so it can pick the 32 px drawing; other systems take the PNG.
@@ -729,6 +732,14 @@ function createWindow(options: { deferShow?: boolean } = {}): BrowserWindow {
   created.on('closed', () => {
     setWin(null);
   });
+  const sendMaximized = (): void => {
+    if (created.isDestroyed()) return;
+    created.webContents.send('window:maximized', created.isMaximized());
+  };
+  created.on('maximize', sendMaximized);
+  created.on('unmaximize', sendMaximized);
+  created.on('enter-full-screen', sendMaximized);
+  created.on('leave-full-screen', sendMaximized);
   created.on('close', (event) => {
     if (quitting || !tray || !getLibrary().settings.closeToTray) return;
     event.preventDefault();
@@ -903,6 +914,25 @@ function registerIpc(): void {
   registerSafeModeIpc({
     getSessionMode: currentSessionMode,
     restartNormally: () => restartApp(false),
+  });
+  ipcMain.handle('window:minimize', () => {
+    const win = getWin();
+    if (win && !win.isDestroyed()) win.minimize();
+  });
+  ipcMain.handle('window:toggleMaximize', () => {
+    const win = getWin();
+    if (!win || win.isDestroyed()) return false;
+    if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+    return win.isMaximized();
+  });
+  ipcMain.handle('window:close', () => {
+    const win = getWin();
+    if (win && !win.isDestroyed()) win.close();
+  });
+  ipcMain.handle('window:isMaximized', () => {
+    const win = getWin();
+    return Boolean(win && !win.isDestroyed() && win.isMaximized());
   });
   registerLibraryIpc({
     persist,

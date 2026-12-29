@@ -79,7 +79,7 @@ function themeDoc(version = 2) {
   };
 }
 
-test('Insert example is a valid full sample with :root tokens, all 12 selectors and every property kind', () => {
+test('Insert example is a valid full sample with :root tokens, all 13 selectors and every property kind', () => {
   assert.equal(validateSnippetCss(THEME_CSS_EXAMPLE), THEME_CSS_EXAMPLE);
   const bytes = new TextEncoder().encode(THEME_CSS_EXAMPLE).byteLength;
   assert.ok(bytes < 8 * 1024, `example is ${bytes} bytes, well under 64 KB`);
@@ -145,12 +145,13 @@ test('Insert example is a valid full sample with :root tokens, all 12 selectors 
   const layer = snippetCssForLayer(THEME_CSS_EXAMPLE);
   assert.match(layer, /\.sidebar \{/, 'the sidebar selector is already a real app selector');
   for (const element of THEME_ELEMENTS) {
-    if (element.id === 'sidebar') continue;
+    if (element.selector === `.${element.id}`) continue;
     assert.equal(layer.includes(`.${element.id} {`), false, `${element.id} is mapped to its real selector`);
   }
   assert.match(layer, /\.sideNav \.navItem \{/);
   assert.match(layer, /\.btn \{/);
   assert.match(layer, /\.edInput, \.edSelect \{/);
+  assert.ok(layer.includes('.top-bar {'), 'top bar maps to the real window bar wrapper');
   assert.ok(layer.includes('.searchWrap {'), 'search bars map to the visible search wrapper');
   assert.ok(
     layer.includes('dialog, .drawer, .addWindow, .themeDeleteDialog, .whatsNewDialog {'),
@@ -216,6 +217,8 @@ test('element CSS maps to selectors that exist in the real app markup and styles
     )
   ).join('\n');
   const byId = Object.fromEntries(THEME_ELEMENTS.map((element) => [element.id, element.selector]));
+  assert.equal(byId['top-bar'], '.top-bar', 'top bar styles the real window bar wrapper');
+  assert.match(html, /class="top-bar" id="windowBar"/, 'the top bar wrapper exists in index.html');
   assert.equal(byId['search-bars'], '.searchWrap', 'search bars style the visible pill wrapper');
   assert.equal(
     byId['dialogs'],
@@ -248,7 +251,7 @@ test('element CSS maps to selectors that exist in the real app markup and styles
 
 test('allowed element selectors and safe properties are fixed and map to real selectors', () => {
   const ids = THEME_ELEMENTS.map((element) => element.id);
-  assert.equal(ids.length, 12);
+  assert.equal(ids.length, 13);
   assert.equal(new Set(ids).size, ids.length, 'element ids are unique');
   assert.deepEqual(
     ids,
@@ -258,6 +261,7 @@ test('allowed element selectors and safe properties are fixed and map to real se
       'buttons',
       'cards',
       'page-headers',
+      'top-bar',
       'pads',
       'pad-names',
       'pad-details',
@@ -410,7 +414,7 @@ test('snippet CSS accepts mixed :root and allowed element rules and rejects ever
   assert.throws(() => legacyElementCssToRules('color: red;', 'not-an-element'), /Unknown/i);
 });
 
-test('64 KB per snippet holds all 12 selectors in one box and rejects over-limit CSS', async () => {
+test('64 KB per snippet holds all 13 selectors in one box and rejects over-limit CSS', async () => {
   const typicalValue = '0 '.repeat(16);
   const typicalCss = THEME_ELEMENTS.map(
     (element) =>
@@ -418,10 +422,10 @@ test('64 KB per snippet holds all 12 selectors in one box and rejects over-limit
   ).join('\n\n');
   const typicalBytes = new TextEncoder().encode(typicalCss).byteLength;
   assert.equal(validateSnippetCss(typicalCss), typicalCss);
-  assert.equal(typicalBytes, 15103, 'typical all-12 box is 15,103 bytes');
-  assert.ok(typicalBytes < 20 * 1024, `typical all-12 box is ${typicalBytes} bytes`);
+  assert.equal(typicalBytes, 16360, 'typical all-13 box is 16,360 bytes');
+  assert.ok(typicalBytes < 20 * 1024, `typical all-13 box is ${typicalBytes} bytes`);
 
-  // The validator caps one value at 160 characters; all 12 selectors with all
+  // The validator caps one value at 160 characters; all 13 selectors with all
   // 26 properties at that cap still fits under 64 KB.
   const maxValue = `${'0 '.repeat(79)}00`;
   assert.equal(maxValue.length, 160);
@@ -431,9 +435,9 @@ test('64 KB per snippet holds all 12 selectors in one box and rejects over-limit
   ).join('\n\n');
   const maxBytes = new TextEncoder().encode(maxCss).byteLength;
   assert.equal(validateSnippetCss(maxCss), maxCss);
-  assert.equal(maxBytes, 55351, 'maximum all-12 box is 55,351 bytes');
-  assert.ok(maxBytes < MAX_THEME_CSS_BYTES, `maximum all-12 box is ${maxBytes} bytes`);
-  assert.ok(maxBytes < 60 * 1024, `maximum all-12 box has headroom (${maxBytes} bytes)`);
+  assert.equal(maxBytes, 59962, 'maximum all-13 box is 59,962 bytes');
+  assert.ok(maxBytes < MAX_THEME_CSS_BYTES, `maximum all-13 box is ${maxBytes} bytes`);
+  assert.ok(maxBytes < 60 * 1024, `maximum all-13 box has headroom (${maxBytes} bytes)`);
 
   const tooLarge = `.buttons {\n  color: ${'#fff '.repeat(14000)};\n}`;
   assert.ok(new TextEncoder().encode(tooLarge).byteLength > MAX_THEME_CSS_BYTES);

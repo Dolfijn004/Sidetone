@@ -130,11 +130,159 @@ button {
 .appShell {
   display: grid;
   grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
   height: 100vh;
   min-height: 0;
 }
 
+.top-bar {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  -webkit-app-region: drag;
+  user-select: none;
+}
+
+.topBarPage {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.top-bar .pageHead {
+  flex: 1 1 auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 12px 16px;
+}
+
+.top-bar .pageHeadCopy {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+
+.top-bar .pageHeadCopy h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.top-bar .pageActions {
+  gap: 6px;
+}
+
+.top-bar .pageActions .btn {
+  padding: 8px 10px;
+}
+
+.top-bar .searchWrap {
+  width: 200px;
+}
+
+.top-bar .sortSelect {
+  max-width: 112px;
+}
+
+.top-bar button,
+.top-bar input,
+.top-bar select,
+.top-bar textarea,
+.top-bar a,
+.top-bar .pageActions,
+.top-bar .themeHeadActions,
+.top-bar .windowControls {
+  -webkit-app-region: no-drag;
+}
+
+.sideBrand {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+  width: 232px;
+  min-width: 0;
+  padding: 18px 16px;
+  border-right: 1px solid var(--line);
+}
+
+.windowControls {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+  -webkit-app-region: no-drag;
+}
+
+.windowBtn {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  min-width: 42px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-soft);
+  cursor: default;
+  -webkit-app-region: no-drag;
+}
+
+.windowBtn:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.windowBtn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.windowBtn.close:hover {
+  background: var(--danger);
+  color: var(--on-accent);
+}
+
+.windowBtn svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.1;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.windowBtn .iconRestore {
+  display: none;
+}
+
+.windowBtn.maximized .iconMax {
+  display: none;
+}
+
+.windowBtn.maximized .iconRestore {
+  display: block;
+}
+
+html.platform-darwin .windowControls {
+  display: none;
+}
+
+html.platform-darwin .sideBrand {
+  gap: 8px;
+  padding-right: 10px;
+  padding-left: 72px;
+}
+
 .sidebar {
+  grid-column: 1;
+  grid-row: 2;
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -143,14 +291,6 @@ button {
   overflow: hidden;
   background: var(--sidebar);
   border-right: 1px solid var(--line);
-}
-
-.sideBrand {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
 }
 
 .sideBrand .logo {
@@ -177,12 +317,6 @@ button {
   color: var(--muted);
   font-size: 10.5px;
   white-space: nowrap;
-}
-
-.sideDivider {
-  flex: none;
-  height: 1px;
-  background: var(--line);
 }
 
 .sideNav {
@@ -414,6 +548,8 @@ button {
 /* --------------------------------------------------------------- main page */
 
 .appMain {
+  grid-column: 2;
+  grid-row: 2;
   display: grid;
   grid-template-rows: minmax(0, 1fr) auto;
   min-width: 0;
@@ -1365,7 +1501,7 @@ button {
   padding: 18px 32px 10px;
 }
 
-.themePageView .pageHeadCopy {
+.themePageHead .pageHeadCopy {
   flex: 1 1 auto;
   min-width: 0;
 }
@@ -2401,7 +2537,7 @@ button {
     padding: 14px 22px 10px;
   }
 
-  .themePageView .pageHeadCopy {
+  .themePageHead .pageHeadCopy {
     flex: 1 1 auto;
   }
 
@@ -5541,6 +5677,10 @@ input[type="range"]::-webkit-slider-thumb {
     grid-template-columns: 206px minmax(0, 1fr);
   }
 
+  .sideBrand {
+    width: 206px;
+  }
+
   .pageHead,
   .soundToolbar,
   .pageScroll {
@@ -5556,6 +5696,15 @@ input[type="range"]::-webkit-slider-thumb {
 
   .searchWrap {
     width: 250px;
+  }
+
+  .top-bar .pageHead {
+    padding-right: 18px;
+    padding-left: 18px;
+  }
+
+  .top-bar .searchWrap {
+    width: 180px;
   }
 
   .transport {
@@ -5597,6 +5746,22 @@ input[type="range"]::-webkit-slider-thumb {
     padding: 18px 12px;
   }
 
+  .sideBrand {
+    width: 188px;
+    padding: 18px 12px;
+  }
+
+  html.platform-darwin .sideBrand {
+    gap: 6px;
+    padding-right: 8px;
+    padding-left: 56px;
+  }
+
+  html.platform-darwin .sideBrand .logo {
+    width: 32px;
+    height: 32px;
+  }
+
   .navItem {
     padding: 9px 10px;
     font-size: 11.5px;
@@ -5617,6 +5782,18 @@ input[type="range"]::-webkit-slider-thumb {
     flex: 1;
     width: auto;
     min-width: 170px;
+  }
+
+  .top-bar .pageHead {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 18px;
+  }
+
+  .top-bar .searchWrap {
+    flex: 1 1 170px;
+    width: auto;
   }
 
   .routeGrid,

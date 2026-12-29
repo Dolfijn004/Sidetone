@@ -324,6 +324,7 @@ export const diagnosticsBtn = $<HTMLButtonElement>('btnDiagnostics');
 export const openLogBtn = $<HTMLButtonElement>('btnOpenLog');
 export const sourceBtn = $<HTMLButtonElement>('btnSource');
 export const diagStatusEl = $<HTMLElement>('diagStatus');
+export const topBarPageEl = $<HTMLElement>('topBarPage');
 export const soundsViewEl = $<HTMLElement>('soundsView');
 export const deckViewEl = $<HTMLElement>('deckView');
 export const routingViewEl = $<HTMLElement>('routingView');
@@ -475,6 +476,54 @@ export function extensionPanelId(view: string): string | null {
   return view.startsWith(EXTENSION_PANEL_VIEW_PREFIX) ? view.slice(EXTENSION_PANEL_VIEW_PREFIX.length) : null;
 }
 
+const pageHeadByView = new WeakMap<HTMLElement, HTMLElement>();
+
+function activeViewElement(view: ViewName): HTMLElement | null {
+  if (view === 'sounds') return soundsViewEl;
+  if (view === 'deck') return deckViewEl;
+  if (view === 'routing') return routingViewEl;
+  if (view === 'extensions') return extensionsViewEl;
+  if (view === 'settings') return settingsViewEl;
+  if (view === 'themes') return themesViewEl;
+  const panelId = extensionPanelId(view);
+  if (!panelId) return null;
+  try {
+    return document.querySelector<HTMLElement>(`[data-extension-panel-view="${panelId}"]`);
+  } catch {
+    return null;
+  }
+}
+
+/** Clear or fill the window bar page slot for the active view. */
+function syncTopBarPage(view: ViewName): void {
+  if (!topBarPageEl) return;
+  const themesMain = $<HTMLElement>('themePageMain');
+  if (view === 'themes' && themesMain?.hidden) {
+    topBarPageEl.replaceChildren();
+    return;
+  }
+  const viewEl = activeViewElement(view);
+  if (!viewEl) {
+    topBarPageEl.replaceChildren();
+    return;
+  }
+  let head = pageHeadByView.get(viewEl) ?? null;
+  if (!head) {
+    head = viewEl.querySelector<HTMLElement>('.pageHead');
+    if (!head) {
+      topBarPageEl.replaceChildren();
+      return;
+    }
+    pageHeadByView.set(viewEl, head);
+  }
+  topBarPageEl.replaceChildren(head);
+}
+
+/** Refresh the window bar page header after a view or theme editor visibility change. */
+export function refreshWindowBarHeader(): void {
+  syncTopBarPage(state.view);
+}
+
 export function setView(view: ViewName): void {
   state.view = view;
   const panelId = extensionPanelId(view);
@@ -498,6 +547,7 @@ export function setView(view: ViewName): void {
     else button.removeAttribute('aria-current');
   }
   viewHooks.extensionPanel?.(panelId);
+  syncTopBarPage(view);
   if (view === 'themes') viewHooks.themes?.();
   if (view === 'routing') updateRouteSummary();
   if (view === 'extensions') viewHooks.extensions?.();

@@ -374,6 +374,11 @@ export function installAppDom({ api = {} } = {}) {
     onFolderImport() {},
     onSoundsImported() {},
     onSettingsChanged() {},
+    windowMinimize: async () => {},
+    windowToggleMaximize: async () => false,
+    windowClose: async () => {},
+    isWindowMaximized: async () => false,
+    onWindowMaximized() {},
     emitExtensionSignal: async () => ({ ok: true, delivered: 0 }),
     saveExtensionChoice: async () => ({
       ok: false,

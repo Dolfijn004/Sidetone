@@ -60,7 +60,54 @@ function showDropZone(): void {
   dropZoneEl.hidden = false;
 }
 
+function bindWindowBar(): void {
+  const minBtn = $<HTMLButtonElement>('btnWinMin');
+  const maxBtn = $<HTMLButtonElement>('btnWinMax');
+  const closeBtn = $<HTMLButtonElement>('btnWinClose');
+  const bar = $<HTMLElement>('windowBar');
+  const setMaxState = (maximized: boolean): void => {
+    if (!maxBtn) return;
+    maxBtn.classList.toggle('maximized', maximized);
+    maxBtn.setAttribute('aria-label', maximized ? 'Restore' : 'Maximize');
+    maxBtn.title = maximized ? 'Restore' : 'Maximize';
+  };
+  minBtn?.addEventListener('click', () => {
+    if (typeof window.api.windowMinimize === 'function') void window.api.windowMinimize();
+  });
+  maxBtn?.addEventListener('click', () => {
+    if (typeof window.api.windowToggleMaximize !== 'function') return;
+    void window.api
+      .windowToggleMaximize()
+      .then((maximized) => setMaxState(maximized === true))
+      .catch(() => undefined);
+  });
+  closeBtn?.addEventListener('click', () => {
+    if (typeof window.api.windowClose === 'function') void window.api.windowClose();
+  });
+  bar?.addEventListener('dblclick', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (target && typeof target.closest === 'function') {
+      if (target.closest('button, input, select, textarea, a, .pageActions, .windowControls')) return;
+    }
+    if (typeof window.api.windowToggleMaximize !== 'function') return;
+    void window.api
+      .windowToggleMaximize()
+      .then((maximized) => setMaxState(maximized === true))
+      .catch(() => undefined);
+  });
+  if (typeof window.api.onWindowMaximized === 'function') {
+    window.api.onWindowMaximized((maximized) => setMaxState(maximized === true));
+  }
+  if (typeof window.api.isWindowMaximized === 'function') {
+    void window.api
+      .isWindowMaximized()
+      .then((maximized) => setMaxState(maximized === true))
+      .catch(() => undefined);
+  }
+}
+
 export function bindEvents(): void {
+  bindWindowBar();
   viewHooks.padColors = refreshPadColors;
   navSoundsEl.addEventListener('click', () => setView('sounds'));
   navDeckEl.addEventListener('click', () => setView('deck'));

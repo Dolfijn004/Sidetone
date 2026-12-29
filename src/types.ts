@@ -532,6 +532,11 @@ export interface Api {
   restoreProfile(path: string): Promise<ProfileRestoreResult>;
   saveRecording(request: RecordingSaveRequest): Promise<Sound>;
   showWindow(): Promise<void>;
+  windowMinimize(): Promise<void>;
+  windowToggleMaximize(): Promise<boolean>;
+  windowClose(): Promise<void>;
+  isWindowMaximized(): Promise<boolean>;
+  onWindowMaximized(cb: (maximized: boolean) => void): void;
   /** Writes a support report (version, update state, devices, log tail) to the clipboard. */
   copyDiagnostics(devices: DiagnosticsDevice[]): Promise<void>;
   openLogFolder(): Promise<void>;

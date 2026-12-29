@@ -6,7 +6,7 @@
  * Save writes through the theme service in main. Cancel, Back and Escape
  * restore the previously active theme.
  */
-import { $, h, setView, toast, type ViewName } from './renderer-core.js';
+import { $, h, refreshWindowBarHeader, setView, toast, type ViewName } from './renderer-core.js';
 import {
   COLOR_TOKENS,
   CORE_COLOR_TOKENS,
@@ -683,6 +683,7 @@ function openEditorPage(): void {
   const page = $<HTMLElement>('themeEditorPage');
   if (main) main.hidden = true;
   if (page) page.hidden = false;
+  refreshWindowBarHeader();
 }
 
 function closeEditorPage(): void {
@@ -690,6 +691,7 @@ function closeEditorPage(): void {
   const main = $<HTMLElement>('themePageMain');
   if (page) page.hidden = true;
   if (main) main.hidden = false;
+  refreshWindowBarHeader();
 }
 
 function closeResetDialog(): void {
