@@ -5969,6 +5969,7 @@ input[type="range"]::-webkit-slider-thumb {
   gap: 8px;
   width: 100%;
   max-width: 1080px;
+  padding-top: 4px;
 }
 
 .deckPage.deckUndoOpen {
