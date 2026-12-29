@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Release guard for the GNU GPL, version 3.
 //
-// License checks always run. --strict also requires a clean tree, the version
-// tag on HEAD, that tag on origin, and release notes with the source link.
+// License and version checks always run. --strict also requires a clean tree
+// and release notes with the exact source line. When the version tag already
+// exists, --strict also requires it on HEAD and on origin. A push to main runs
+// --strict before prepare makes the tag, so a missing tag is not a failure.
 // RELEASE_CHECK_DRY_RUN=1 drops the two tag checks, for a build that is tested
 // but not published. The clean tree and the notes checks still apply.
 // Run with: npm run license:check   (license only)
@@ -51,13 +53,40 @@ try {
   process.exit(1);
 }
 
-const tag = `v${pkg.version}`;
+const version = typeof pkg.version === 'string' ? pkg.version : '';
+const tag = `v${version}`;
 const notesPath = `release-notes/${tag}.md`;
 
 const mode = strict ? (dryRun ? ' (strict, dry run: the tag is not checked)' : ' (strict)') : ' (license only)';
 console.log(`GPLv3 release check for ${tag}${mode}`);
 
-// 1. The license terms.
+// 1. The license terms, and one version everywhere.
+check(
+  /^\d+\.\d+\.\d+$/.test(version),
+  `package.json version is X.Y.Z with no v prefix (${version || 'missing'})`,
+  'Set "version" in package.json to X.Y.Z, for example 1.4.0.',
+);
+
+let lock = null;
+try {
+  lock = JSON.parse(read('package-lock.json'));
+} catch {
+  lock = null;
+}
+check(
+  lock !== null && lock.version === version && lock.packages?.['']?.version === version,
+  `package-lock.json holds version ${version} in both fields`,
+  'Set the top-level version and packages[""].version in package-lock.json to the package.json version.',
+);
+
+const html = existsSync(join(root, 'src/index.html')) ? read('src/index.html') : '';
+const labels = [...html.matchAll(/class="[^"]*\bappVersion\b[^"]*"[^>]*>([^<]*)</g)].map((match) => match[1].trim());
+check(
+  labels.length > 0 && labels.every((label) => label === tag),
+  `every appVersion label in src/index.html shows ${tag} (${labels.length} found)`,
+  `Set every appVersion label in src/index.html to ${tag}.`,
+);
+
 check(
   pkg.license === LICENSE_ID,
   `package.json license is ${LICENSE_ID}`,
@@ -104,10 +133,12 @@ check(
 // 2. The published source, only when a real build is about to run.
 if (strict) {
   const notes = existsSync(join(root, notesPath)) ? read(notesPath) : '';
+  const sourceLine = `Source: ${SOURCE_URL}/tree/${tag}`;
+  const notesLines = notes.split(/\r?\n/).map((line) => line.trimEnd());
   check(
-    notes.includes(SOURCE_URL),
-    `${notesPath} links the source`,
-    `Add "Source: ${SOURCE_URL}/tree/${tag}" to ${notesPath}.`,
+    notesLines.includes(sourceLine),
+    `${notesPath} has the line "${sourceLine}"`,
+    `Add this exact line to ${notesPath}: ${sourceLine}`,
   );
 
   check(
@@ -121,17 +152,24 @@ if (strict) {
   } else {
     const head = tryGit('rev-parse', 'HEAD');
     const tagCommit = tryGit('rev-list', '-n', '1', tag);
-    check(
-      tagCommit !== '' && tagCommit === head,
-      `${tag} is on HEAD`,
-      `Run: git tag ${tag}   (then push it)`,
-    );
+    const remoteTag = tryGit('ls-remote', '--tags', 'origin', `refs/tags/${tag}`);
+    if (tagCommit === '' && remoteTag === '') {
+      // A push to main runs before prepare makes the tag. There is nothing to
+      // compare yet, and a tag made later must still point at this commit.
+      rows.push({ ok: true, label: `${tag} does not exist yet; the tag checks are skipped` });
+    } else {
+      check(
+        tagCommit !== '' && tagCommit === head,
+        `${tag} is on HEAD`,
+        `Run: git tag ${tag}   (then push it)`,
+      );
 
-    check(
-      tryGit('ls-remote', '--tags', 'origin', `refs/tags/${tag}`) !== '',
-      `${tag} is on origin`,
-      `Run: git push origin ${tag}`,
-    );
+      check(
+        remoteTag !== '',
+        `${tag} is on origin`,
+        `Run: git push origin ${tag}`,
+      );
+    }
   }
 
   check(

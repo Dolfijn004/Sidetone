@@ -7,8 +7,8 @@ matching source. Run these steps in order.
 
 | Command | What it does |
 | --- | --- |
-| `npm run license:check` | Checks the license and notice text only. |
-| `npm run release:check` | Adds the clean tree, tag, origin and release note checks. |
+| `npm run license:check` | Checks the license and notice text, and that one valid version is in `package.json`, `package-lock.json` and `src/index.html`. |
+| `npm run release:check` | Adds the clean tree and release note checks, and the tag and origin checks when the tag exists. |
 | `npm run dist` | Local installer, `Sidetone-Setup-<version>-local.exe`. Runs `license:check`. No tag is needed. |
 | `npm run dist:release` | Release installer. Runs `release:check`. |
 | `npm run dist:linux` | The AppImage, the `.deb` and the `.rpm` in `release/`. |
@@ -24,8 +24,9 @@ container, and fpm stops without it. The Arch package builds in a container when
 ## Before the tag
 
 1. Finish the code. `npm run typecheck` and `npm test` must pass.
-2. Raise `version` in `package.json` and in the two `version` fields of `package-lock.json`.
-3. Write `release-notes/v<version>.md`. It must include this line, with the real tag:
+2. Raise `version` in `package.json`, in the two `version` fields of `package-lock.json`,
+   and in every `appVersion` label in `src/index.html`. The version is `X.Y.Z` with no `v`.
+3. Write `release-notes/v<version>.md`. It must include this exact line, with the real tag:
 
    ```
    Source: https://github.com/Dolfijn004/Sidetone/tree/v<version>
@@ -41,10 +42,14 @@ container, and fpm stops without it. The Arch package builds in a container when
 
 6. Merge the pull request. A push to `main` runs the **prepare** job. It reads the version
    in `package.json`. When that version has no release yet, it makes the tag `v<version>`
-   on the merged commit and creates the release with the notes. Then the three **Build**
-   jobs (`Windows`, `Linux`, `Arch`) build the files and run their install tests, and each
-   one uploads its files to the release. When the version is already out, `prepare` stops
-   and says so. Bump the version in every pull request that changes the app.
+   on the merged commit and creates the release with the notes. If the tag already exists,
+   `prepare` checks that it points at the same commit and stops with a clear error when it
+   does not. Then the three **Build** jobs (`Windows`, `Linux`, `Arch`) build the files and
+   run their install tests. Each job checks that its own files exist and that its update
+   feed (`latest.yml` or `latest-linux.yml`) names this version before it uploads. A final
+   **Check the release files** job then checks that all seven files are on the release with
+   this version, so a partial release turns red. When the version is already out, `prepare`
+   stops and says so. Bump the version in every pull request that changes the app.
 7. You can still tag by hand:
 
    ```
@@ -62,7 +67,9 @@ container, and fpm stops without it. The Arch package builds in a container when
 9. Wait for the **Build** jobs to finish. They upload `Sidetone-Setup-<version>.exe`,
    `latest.yml`, `Sidetone-<version>.deb`, `Sidetone-<version>.rpm`,
    `Sidetone-<version>.AppImage`, `latest-linux.yml` and
-   `sidetone-<version>-1-x86_64.pkg.tar.zst` to the release.
+   `sidetone-<version>-1-x86_64.pkg.tar.zst` to the release. The final **Check the release
+   files** job then checks all seven files. If any file is missing, that job turns red and
+   names the file.
 10. Open the public release page. Check that all seven files are there, that the notes show
     the source link, and that the tag page
     `https://github.com/Dolfijn004/Sidetone/tree/v<version>` gives the code that made
@@ -71,7 +78,9 @@ container, and fpm stops without it. The Arch package builds in a container when
 ## GitHub checks
 
 `.github/workflows/release-checks.yml` runs on every pull request and on every push to
-`main`. It installs, type checks, builds, tests, and runs `npm run license:check`.
+`main`. It installs, type checks, builds, tests, and runs `npm run license:check`. A push to
+`main` also runs `npm run release:check` before **prepare** makes the tag or the release. The
+tag checks wait, because the tag does not exist yet.
 
 Before a file goes to a release, the Linux build installs and starts the `.deb` in an
 Ubuntu container and the `.rpm` in a Fedora container. The Arch build does the same with

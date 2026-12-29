@@ -73,8 +73,9 @@ jobs:
           path: tests-out/
           if-no-files-found: ignore
 
+      # On a push to main this runs before prepare makes the tag, so the tag checks wait.
       - name: Release checks
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || github.ref == 'refs/heads/main')
         run: npm run release:check
 
   # Runs next to the Windows check on every pull request. The AppImage build is
@@ -150,13 +151,9 @@ jobs:
           fi
           tag="${{ steps.release.outputs.tag }}"
           assets="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || true)"
-          if printf '%s\n' "$assets" | grep -qx 'latest.yml' \
-            && printf '%s\n' "$assets" | grep -qx 'latest-linux.yml' \
-            && printf '%s\n' "$assets" | grep -q '\.exe$' \
-            && printf '%s\n' "$assets" | grep -q '\.AppImage$' \
-            && printf '%s\n' "$assets" | grep -q '\.deb$' \
-            && printf '%s\n' "$assets" | grep -q '\.rpm$' \
-            && printf '%s\n' "$assets" | grep -q '\.pkg\.tar\.zst$'; then
+          printf '%s\n' "$assets" > "$RUNNER_TEMP/assets.txt"
+          # The release counts as out only when it holds all seven files of this version.
+          if node scripts/check-release-files.mjs assets "$RUNNER_TEMP/assets.txt" >/dev/null 2>&1; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "$tag is already released with all seven files. Nothing to do."
           else
@@ -175,12 +172,14 @@ jobs:
         if: steps.state.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
         run: |
           tag="${{ steps.release.outputs.tag }}"
+          head="$(git rev-parse HEAD)"
+          node scripts/check-release-tag.mjs "$tag"
           if git ls-remote --tags origin "refs/tags/$tag" | grep -q .; then
-            echo "$tag already exists."
+            echo "$tag already exists and points at this commit."
           else
-            git tag "$tag"
+            git tag -f "$tag" "$head"
             git push origin "refs/tags/$tag"
-            echo "Created $tag on ${GITHUB_SHA}."
+            echo "Created $tag on $head."
           fi
 
       - name: Create the release with its notes
@@ -414,9 +413,33 @@ jobs:
             tests-out/*.jsonl
           if-no-files-found: ignore
 
+      # The upload runs only when every file of this job is here with this version.
+      - name: Check the ${{ matrix.name }} files
+        shell: bash
+        run: node scripts/check-release-files.mjs ${{ matrix.name }}
+
       - name: Upload the ${{ matrix.name }} installer
         if: github.event_name != 'workflow_dispatch'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release upload "${{ needs.prepare.outputs.tag }}" ${{ matrix.files }} --clobber
+
+  # Runs after the three builds and fails when a release is missing a file.
+  verify-release:
+    name: Check the release files
+    needs: [prepare, build]
+    if: always() && needs.prepare.result == 'success' && needs.prepare.outputs.skip != 'true' && github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Get the code
+        uses: actions/checkout@v4
+
+      - name: Check all seven files on the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json assets --jq '.assets[].name' > "$RUNNER_TEMP/assets.txt"
+          node scripts/check-release-files.mjs assets "$RUNNER_TEMP/assets.txt"
