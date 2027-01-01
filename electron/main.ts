@@ -15,6 +15,7 @@ import { execFile, spawn, type ChildProcess } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
+import { Readable } from 'node:stream';
 import * as path from 'node:path';
 import { isWindows, setLinuxAutostart } from './linux.js';
 import { createUpdater, type UpdateState } from './updater.js';
@@ -127,6 +128,68 @@ const MIME: Record<string, string> = {
   '.png': 'image/png',
   '.woff2': 'font/woff2',
 };
+
+const AUDIO_MIME: Record<string, string> = {
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.oga': 'audio/ogg',
+  '.opus': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.m4a': 'audio/mp4',
+  '.aac': 'audio/aac',
+  '.webm': 'audio/webm',
+};
+
+/** Serve one library sound to a streaming audio element, with Range support for seeking. */
+async function audioStreamResponse(file: string, request: Request): Promise<Response> {
+  const name = path.basename(file);
+  const ext = path.extname(name).toLowerCase();
+  if (!name || name !== file || !AUDIO_EXT.has(ext) || !AUDIO_MIME[ext]) {
+    return new Response('Not found', { status: 404 });
+  }
+  const target = path.join(soundsDir(), name);
+  let stat: fs.Stats;
+  try {
+    stat = await fsp.stat(target);
+  } catch {
+    return new Response('Not found', { status: 404 });
+  }
+  if (!stat.isFile()) return new Response('Not found', { status: 404 });
+  const size = stat.size;
+  const headers: Record<string, string> = {
+    'content-type': AUDIO_MIME[ext],
+    'accept-ranges': 'bytes',
+    'cache-control': 'no-store',
+  };
+  let start = 0;
+  let end = size - 1;
+  let status = 200;
+  const range = (request.headers.get('range') ?? '').trim();
+  const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+  if (match && (match[1] !== '' || match[2] !== '')) {
+    if (match[1] === '') {
+      const suffix = Math.min(size, Math.max(0, Number(match[2])));
+      start = Math.max(0, size - suffix);
+      end = size - 1;
+    } else {
+      start = Number(match[1]);
+      end = match[2] === '' ? size - 1 : Math.min(size - 1, Number(match[2]));
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start >= size) {
+      return new Response('Range not satisfiable', {
+        status: 416,
+        headers: { ...headers, 'content-range': `bytes */${size}` },
+      });
+    }
+    status = 206;
+    headers['content-range'] = `bytes ${start}-${end}/${size}`;
+  }
+  headers['content-length'] = String(end - start + 1);
+  if (request.method === 'HEAD' || size === 0) return new Response(null, { status, headers });
+  const body = Readable.toWeb(fs.createReadStream(target, { start, end })) as unknown as BodyInit;
+  return new Response(body, { status, headers });
+}
 
 const rendererRoot = () => path.join(app.getAppPath(), 'dist', 'renderer');
 
@@ -1016,6 +1079,7 @@ if (!app.requestSingleInstanceLock()) {
     protocol.handle('app', async (request) => {
       const url = new URL(request.url);
       const relative = decodeURIComponent(url.pathname).replace(/^\/+/, '') || 'index.html';
+      if (relative.startsWith('audio/')) return audioStreamResponse(relative.slice('audio/'.length), request);
       const root = path.resolve(rendererRoot());
       const target = path.resolve(path.join(root, relative));
       const rootPrefix = root.endsWith(path.sep) ? root : `${root}${path.sep}`;

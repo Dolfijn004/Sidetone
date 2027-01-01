@@ -99,6 +99,8 @@ export function stopCapture(): void {
 }
 
 export const peaks = new Map<string, Float32Array>();
+/** Detailed envelopes for long sounds, kept instead of their decoded buffer. */
+export const finePeaks = new Map<string, Float32Array>();
 export const coverCache = new Map<string, string>();
 /** Changes whenever the library caches are cleared, so late async work can be dropped. */
 export const libraryCacheState = { generation: 0 };
@@ -109,6 +111,7 @@ export const undoState = { generation: 0 };
 export function clearLibraryCaches(): void {
   libraryCacheState.generation += 1;
   peaks.clear();
+  finePeaks.clear();
   coverCache.clear();
   deckState.panel?.invalidateCovers();
 }
