@@ -283,12 +283,48 @@ test('a trimmed long stream starts and stops inside the trim range', async () =>
   assert.equal(h.audios[0].paused, true, 'reaching the trim end releases the stream');
 });
 
-test('a looping long stream jumps back to the trim start', async () => {
+test('a looping long stream jumps back to the trim start and keeps playing', async () => {
   const h = streamHarness();
+  const endTimers = () => [...h.timers.timeouts.values()].filter((timer) => timer.ms > 1000);
   await settle(h.engine.play(longSound({ trimStart: 0.5, trimEnd: 0.6, loop: true }), 'board'), h.timers);
+  assert.equal(endTimers().length, 0, 'a loop has no end timer');
   h.audios[0].currentTime = 72.5;
   h.timers.tickIntervals();
   assert.equal(h.audios[0].currentTime, 60, 'the loop wraps inside the trim range');
+  h.timers.runDue(Number.POSITIVE_INFINITY);
+  assert.equal(h.engine.isPlaying('long'), true, 'the voice is still alive after the loop wraps');
+  assert.equal(h.audios[0].paused, false);
+  assert.equal(endTimers().length, 0, 'no end timer is pending');
+});
+
+test('a looping long preview without maxSeconds keeps playing after the loop wraps', async () => {
+  const h = streamHarness();
+  const endTimers = () => [...h.timers.timeouts.values()].filter((timer) => timer.ms > 1000);
+  const ok = await settle(h.engine.preview(longSound({ trimStart: 0.5, trimEnd: 0.6 }), { loop: true }), h.timers);
+  assert.equal(ok, true);
+  assert.equal(endTimers().length, 0, 'a looping preview has no end timer');
+  h.audios[0].currentTime = 72.5;
+  h.timers.tickIntervals();
+  assert.equal(h.audios[0].currentTime, 60, 'the loop wraps inside the trim range');
+  h.timers.runDue(Number.POSITIVE_INFINITY);
+  assert.equal(h.engine.isPreviewing(), true, 'the preview is still alive after the loop wraps');
+  assert.equal(h.audios[0].paused, false);
+  assert.equal(endTimers().length, 0, 'no end timer is pending');
+  h.engine.stopPreview();
+  h.timers.runDue(300);
+  assert.equal(h.engine.isPreviewing(), false);
+});
+
+test('a looping long preview with maxSeconds still ends on time', async () => {
+  const h = streamHarness();
+  const ok = await settle(h.engine.preview(longSound({ trimStart: 0.5, trimEnd: 0.6 }), { loop: true, maxSeconds: 0.5 }), h.timers);
+  assert.equal(ok, true);
+  const endTimer = [...h.timers.timeouts.values()].find((timer) => timer.ms > 100);
+  assert.ok(endTimer, 'maxSeconds still ends a looping preview');
+  assert.ok(Math.abs(endTimer.ms - (500 + 90)) < 60);
+  h.timers.runDue(600);
+  assert.equal(h.engine.isPreviewing(), false);
+  assert.equal(h.audios[0].paused, true);
 });
 
 test('normalizing without a loudness measurement keeps the decoded path', () => {

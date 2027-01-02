@@ -664,9 +664,12 @@ export class AudioEngine {
         if (audio.ended || audio.currentTime >= stream.loopEnd - 0.004) this.disposeStream(stream);
       }, 25);
     }
-    let endWall = geo.remainingWall;
-    if (maxSeconds && maxSeconds > 0) endWall = options.loop ? maxSeconds : Math.min(maxSeconds, endWall);
-    stream.endTimer = window.setTimeout(() => this.disposeStream(stream), Math.max(0.02, endWall) * 1000 + 90);
+    // A loop has a finite envelope end for its fade-out, but it must not end the voice.
+    if (!options.loop || (maxSeconds && maxSeconds > 0)) {
+      let endWall = geo.remainingWall;
+      if (maxSeconds && maxSeconds > 0) endWall = options.loop ? maxSeconds : Math.min(maxSeconds, endWall);
+      stream.endTimer = window.setTimeout(() => this.disposeStream(stream), Math.max(0.02, endWall) * 1000 + 90);
+    }
     return {
       stream,
       info: {
