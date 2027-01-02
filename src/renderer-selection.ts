@@ -1,4 +1,4 @@
-import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, stopCapture, tagSelectedBtn, toast, undoState } from './renderer-core.js';
+import { bulkCollectionEl, deleteSelectedBtn, engine, exportSelectedBtn, favoriteSelectedBtn, finePeaks, gridEl, h, lastSent, peaks, save, selectBtn, selectionBarEl, selectionCountEl, selectionState, state, stopCapture, tagSelectedBtn, toast, undoState } from './renderer-core.js';
 import { endEditorSession, renderEditor, undoDelete } from './renderer-editor.js';
 import { renderAll, renderGrid, visibleSounds } from './renderer-library.js';
 
@@ -110,6 +110,7 @@ export async function deleteSelected(): Promise<void> {
     state.missing.delete(id);
     engine.forget(id);
     peaks.delete(id);
+    finePeaks.delete(id);
   }
   if (state.editing && ids.includes(state.editing)) {
     endEditorSession();

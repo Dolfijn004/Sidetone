@@ -53,7 +53,8 @@ import {
   type WaveHit,
   type WaveView,
 } from './editor-wave.js';
-import { appShellEl, closeAddDialog, editorEl, engine, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, uiThemeAccent, uiThemeColors, undoState, updatePadDuration } from './renderer-core.js';
+import { LONG_SOUND_SECONDS } from './audio.js';
+import { appShellEl, closeAddDialog, editorEl, engine, finePeaks, firstGrapheme, formatClock, gridEl, h, lastSent, libraryCacheState, peaks, playLength, save, state, stopCapture, toast, uiThemeAccent, uiThemeColors, undoState, updatePadDuration } from './renderer-core.js';
 import { normalizePadColor } from './shared/pad-color.js';
 import { parseColor } from './shared/theme-color.js';
 import { editorPickerHex } from './shared/theme-editor.js';
@@ -507,6 +508,11 @@ function viewPeaksFor(sound: Sound, view: WaveView): Float32Array | undefined {
     };
     return wave.viewPeaks.data;
   }
+  const fine = finePeaks.get(sound.id);
+  if (fine) {
+    wave.viewPeaks = { key, data: peaksForRange(fine, view.start, view.end, 900) };
+    return wave.viewPeaks.data;
+  }
   return undefined;
 }
 
@@ -518,7 +524,15 @@ async function ensureViewPeaks(sound: Sound): Promise<void> {
   const request = wave.viewRequest;
   const buffer = await engine.getBuffer(sound, 'board');
   if (!buffer || request !== wave.viewRequest || state.editing !== sound.id) return;
-  wave.waveBuffer = { id: sound.id, buffer };
+  if (buffer.duration > LONG_SOUND_SECONDS) {
+    // Zoom on a long sound from a compact envelope, not from a pinned decoded buffer.
+    const fine = peaksForRange(buffer.getChannelData(0), 0, 1, 900 * 32);
+    finePeaks.set(sound.id, fine);
+    if (!peaks.has(sound.id)) peaks.set(sound.id, peaksForRange(fine, 0, 1, 900));
+    wave.waveBuffer = null;
+  } else {
+    wave.waveBuffer = { id: sound.id, buffer };
+  }
   redrawEditorWave();
 }
 
@@ -1647,6 +1661,7 @@ export async function relinkSound(sound: Sound): Promise<void> {
     state.missing.delete(sound.id);
     engine.forget(sound.id);
     peaks.delete(sound.id);
+    finePeaks.delete(sound.id);
     sound.lufs = undefined;
     sound.peak = undefined;
     await fillDuration(sound);
@@ -1662,8 +1677,18 @@ export async function computePeaks(sound: Sound): Promise<void> {
   const generation = libraryCacheState.generation;
   const buffer = await engine.getBuffer(sound, 'board');
   if (!buffer || generation !== libraryCacheState.generation) return;
-  if (state.editing === sound.id) wave.waveBuffer = { id: sound.id, buffer };
-  peaks.set(sound.id, peaksForRange(buffer.getChannelData(0), 0, 1, 900));
+  const channel = buffer.getChannelData(0);
+  if (buffer.duration > LONG_SOUND_SECONDS) {
+    // Keep only a high-resolution envelope, so a long file does not stay in memory
+    // as decoded PCM while its editor is open.
+    const fine = peaksForRange(channel, 0, 1, 900 * 32);
+    finePeaks.set(sound.id, fine);
+    peaks.set(sound.id, peaksForRange(fine, 0, 1, 900));
+    if (state.editing === sound.id) wave.waveBuffer = null;
+  } else {
+    if (state.editing === sound.id) wave.waveBuffer = { id: sound.id, buffer };
+    peaks.set(sound.id, peaksForRange(channel, 0, 1, 900));
+  }
   if (!sound.duration) sound.duration = buffer.duration;
 }
 
@@ -1925,6 +1950,7 @@ export async function deleteSound(sound: Sound): Promise<void> {
   state.missing.delete(sound.id);
   engine.forget(sound.id);
   peaks.delete(sound.id);
+  finePeaks.delete(sound.id);
   if (state.editing === sound.id) {
     endEditorSession();
     state.editing = null;

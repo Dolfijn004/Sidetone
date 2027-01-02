@@ -15,9 +15,29 @@ const STOP_TIME_CONSTANT = 0.02;
 // Longer files are decoded for one play and released when it ends, so a long import
 // cannot pin hundreds of megabytes of PCM in memory forever.
 const CACHE_MAX_SECONDS = 180;
-const CACHE_MAX_SOUND_SECONDS = 45;
+/** Files longer than this are streamed from disk instead of decoded whole. */
+export const LONG_SOUND_SECONDS = 45;
+const CACHE_MAX_SOUND_SECONDS = LONG_SOUND_SECONDS;
 
 type Voice = { gain: GainNode; ctx: DeviceContext; soundId?: string };
+
+type StreamHandle = {
+  isStream: true;
+  audio: HTMLAudioElement;
+  node: MediaElementAudioSourceNode;
+  gain: GainNode;
+  ctx: DeviceContext;
+  loopStart: number;
+  loopEnd: number;
+  timer: number | null;
+  endTimer: number | null;
+  done: boolean;
+  onEnd: (stream: StreamHandle) => void;
+};
+
+type VoiceKey = AudioBufferSourceNode | StreamHandle;
+
+const isStreamKey = (key: VoiceKey): key is StreamHandle => (key as StreamHandle).isStream === true;
 
 type PlayOptions = {
   volume: number;
@@ -55,10 +75,11 @@ export type PreviewOptions = {
 };
 
 type PreviewState = {
-  source: AudioBufferSourceNode;
+  source: AudioBufferSourceNode | null;
+  stream: StreamHandle | null;
   gain: GainNode;
   ctx: DeviceContext;
-  buffer: AudioBuffer;
+  buffer: AudioBuffer | null;
   startedAt: number;
   begin: number;
   loopStart: number;
@@ -83,6 +104,18 @@ type PlaybackVoice = {
   level: number;
   fadeIn: number;
   fadeOut: number;
+};
+
+type StreamInfo = {
+  begin: number;
+  endAt: number;
+  trimBegin: number;
+  speed: number;
+  level: number;
+  fadeIn: number;
+  fadeOut: number;
+  duration: number;
+  startedAt: number;
 };
 
 function playOptions(sound: Sound): PlayOptions {
@@ -161,7 +194,7 @@ export class AudioEngine {
   private cachedSeconds = { board: 0, monitor: 0 };
   private peaks = new WeakMap<AudioBuffer, number>();
   private cacheGeneration = 0;
-  private voices = new Map<AudioBufferSourceNode, Voice>();
+  private voices = new Map<VoiceKey, Voice>();
   private settings: Settings | null = null;
   private ducked = false;
   private previewState: PreviewState | null = null;
@@ -309,18 +342,27 @@ export class AudioEngine {
     await this.resume();
     const options = playOptions(sound);
     let played = false;
+    const streamed = this.shouldStream(sound, options);
     if (target !== 'monitor') {
-      const buffer = await this.buffer(sound, 'board');
-      if (buffer && this.board && this.soundBus) {
-        this.start(this.board, this.soundBus, buffer, options, sound.id);
-        played = true;
+      if (streamed) {
+        if (await this.playStream(sound, 'board', options)) played = true;
+      } else {
+        const buffer = await this.buffer(sound, 'board');
+        if (buffer && this.board && this.soundBus) {
+          this.start(this.board, this.soundBus, buffer, options, sound.id);
+          played = true;
+        }
       }
     }
     if (target !== 'board') {
-      const buffer = await this.buffer(sound, 'monitor');
-      if (buffer && this.monitor && this.previewBus) {
-        this.start(this.monitor, this.previewBus, buffer, options, sound.id);
-        played = true;
+      if (streamed) {
+        if (await this.playStream(sound, 'monitor', options)) played = true;
+      } else {
+        const buffer = await this.buffer(sound, 'monitor');
+        if (buffer && this.monitor && this.previewBus) {
+          this.start(this.monitor, this.previewBus, buffer, options, sound.id);
+          played = true;
+        }
       }
     }
     return played;
@@ -441,10 +483,207 @@ export class AudioEngine {
     }
   }
 
-  private playLevel(options: PlayOptions, buffer: AudioBuffer): number {
+  private playLevel(options: PlayOptions, buffer: AudioBuffer | null): number {
     const level = Math.max(0, Math.min(2, options.volume));
-    const boost = options.normalize ? (options.loudnessGain ?? this.normalizationGain(buffer)) : 1;
+    const boost = options.normalize ? (options.loudnessGain ?? (buffer ? this.normalizationGain(buffer) : 1)) : 1;
     return Math.max(0.0001, Math.min(4, level * boost));
+  }
+
+  /** Long files are streamed from disk instead of decoded into one huge buffer. */
+  private shouldStream(sound: Sound, options: PlayOptions): boolean {
+    if (!(sound.duration > CACHE_MAX_SOUND_SECONDS)) return false;
+    // Normalizing without a stored loudness measurement needs the whole decoded peak.
+    if (options.normalize && options.loudnessGain === undefined) return false;
+    return true;
+  }
+
+  private streamUrl(file: string): string {
+    const base = typeof location !== 'undefined' && location.href ? location.href : 'app://soundboard/index.html';
+    return `${base.slice(0, base.lastIndexOf('/') + 1)}audio/${encodeURIComponent(file)}`;
+  }
+
+  private async playStream(sound: Sound, kind: 'board' | 'monitor', options: PlayOptions): Promise<boolean> {
+    const ctx = kind === 'board' ? this.board : this.monitor;
+    const bus = kind === 'board' ? this.soundBus : this.previewBus;
+    if (!ctx || !bus) return false;
+    const result = await this.createStream(ctx, bus, sound, options, undefined, undefined, (stream) => {
+      this.voices.delete(stream);
+      this.emitVoices();
+    });
+    if (!result) return false;
+    if (result.stream.done) return false;
+    this.voices.set(result.stream, { gain: result.stream.gain, ctx, soundId: sound.id });
+    this.emitVoices();
+    return true;
+  }
+
+  private disposeStream(stream: StreamHandle): void {
+    if (stream.done) return;
+    stream.done = true;
+    if (stream.timer !== null) window.clearInterval(stream.timer);
+    if (stream.endTimer !== null) window.clearTimeout(stream.endTimer);
+    stream.timer = null;
+    stream.endTimer = null;
+    try {
+      stream.audio.pause();
+      stream.audio.removeAttribute('src');
+      stream.audio.load();
+    } catch {
+      /* ignore */
+    }
+    try {
+      stream.node.disconnect();
+      stream.gain.disconnect();
+    } catch {
+      /* ignore */
+    }
+    try {
+      stream.onEnd(stream);
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** Start one streaming voice; its element stays out of the decoded buffer cache. */
+  private async createStream(
+    ctx: DeviceContext,
+    bus: GainNode,
+    sound: Sound,
+    options: PlayOptions,
+    fromFraction: number | undefined,
+    maxSeconds: number | undefined,
+    onEnd: (stream: StreamHandle) => void,
+  ): Promise<{ stream: StreamHandle; info: StreamInfo } | null> {
+    const audio = new Audio();
+    audio.preload = 'auto';
+    const pitch = audio as HTMLAudioElement & { webkitPreservesPitch?: boolean; mozPreservesPitch?: boolean };
+    // BufferSource shifts pitch with speed; a media element keeps pitch unless told otherwise.
+    audio.preservesPitch = false;
+    pitch.webkitPreservesPitch = false;
+    pitch.mozPreservesPitch = false;
+    audio.src = this.streamUrl(sound.file);
+    const ready = await new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (ok: boolean): void => {
+        if (settled) return;
+        settled = true;
+        audio.removeEventListener('loadedmetadata', onMeta);
+        audio.removeEventListener('error', onError);
+        window.clearTimeout(timer);
+        resolve(ok);
+      };
+      const onMeta = (): void => finish(true);
+      const onError = (): void => finish(false);
+      const timer = window.setTimeout(() => finish(false), 6000);
+      audio.addEventListener('loadedmetadata', onMeta);
+      audio.addEventListener('error', onError);
+    });
+    if (!ready) {
+      try {
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        /* ignore */
+      }
+      this.onNotice?.(`Could not decode "${sound.name}"`);
+      return null;
+    }
+
+    const speed = clampSpeed(options.speed);
+    audio.playbackRate = speed;
+    const actual = Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration : sound.duration;
+    const duration = Math.max(0.02, actual > 0 ? actual : 0.02);
+    const trimStart = Math.max(0, Math.min(1, Number.isFinite(options.trimStart) ? options.trimStart : 0));
+    const trimEnd = Math.max(trimStart, Math.min(1, Number.isFinite(options.trimEnd) ? options.trimEnd : 1));
+    const trimBegin = Math.max(0, Math.min(duration * trimStart, Math.max(0, duration - 0.02)));
+    const endAt = Math.min(duration, Math.max(trimBegin + 0.02, duration * trimEnd));
+    const begin =
+      fromFraction === undefined
+        ? trimBegin
+        : Math.max(trimBegin, Math.min(endAt - 0.02, duration * Math.max(0, Math.min(1, fromFraction))));
+    const volume = this.playLevel(options, null);
+    const fadeIn = clampFade(options.fadeIn);
+    const fadeOut = clampFade(options.fadeOut);
+
+    const node = ctx.createMediaElementSource(audio);
+    const gain = ctx.createGain();
+    gain.gain.value = 0.0001;
+    node.connect(gain).connect(bus);
+    audio.currentTime = begin;
+    try {
+      await audio.play();
+    } catch (err) {
+      try {
+        node.disconnect();
+        gain.disconnect();
+        audio.removeAttribute('src');
+        audio.load();
+      } catch {
+        /* ignore */
+      }
+      this.onNotice?.(`Could not play "${sound.name}": ${(err as Error).message}`);
+      return null;
+    }
+
+    const pos = Math.max(trimBegin, Math.min(endAt, Number.isFinite(audio.currentTime) ? audio.currentTime : begin));
+    const geo = envelopeGeometry(trimBegin, endAt, speed, fadeIn, fadeOut, options.loop, pos);
+    const now = ctx.currentTime;
+    const stream: StreamHandle = {
+      isStream: true,
+      audio,
+      node,
+      gain,
+      ctx,
+      loopStart: trimBegin,
+      loopEnd: endAt,
+      timer: null,
+      endTimer: null,
+      done: false,
+      onEnd,
+    };
+    try {
+      gain.gain.cancelScheduledValues(now);
+      this.scheduleEnvelope(gain, geo, volume, now);
+    } catch {
+      /* ignore */
+    }
+    if (options.loop) {
+      stream.timer = window.setInterval(() => {
+        if (stream.done) return;
+        if (audio.currentTime >= stream.loopEnd - 0.01) {
+          try {
+            audio.currentTime = stream.loopStart;
+          } catch {
+            /* ignore */
+          }
+        }
+      }, 25);
+    } else {
+      stream.timer = window.setInterval(() => {
+        if (stream.done) return;
+        if (audio.ended || audio.currentTime >= stream.loopEnd - 0.004) this.disposeStream(stream);
+      }, 25);
+    }
+    // A loop has a finite envelope end for its fade-out, but it must not end the voice.
+    if (!options.loop || (maxSeconds && maxSeconds > 0)) {
+      let endWall = geo.remainingWall;
+      if (maxSeconds && maxSeconds > 0) endWall = options.loop ? maxSeconds : Math.min(maxSeconds, endWall);
+      stream.endTimer = window.setTimeout(() => this.disposeStream(stream), Math.max(0.02, endWall) * 1000 + 90);
+    }
+    return {
+      stream,
+      info: {
+        begin: pos,
+        endAt,
+        trimBegin,
+        speed,
+        level: volume,
+        fadeIn,
+        fadeOut,
+        duration,
+        startedAt: now - Math.max(0, (pos - begin) / speed),
+      },
+    };
   }
 
   /**
@@ -467,7 +706,10 @@ export class AudioEngine {
       return true;
     }
     const currentGain = this.previewGainAt(state, pos);
-    if (speed !== state.speed) state.source.playbackRate.value = speed;
+    if (speed !== state.speed) {
+      if (state.stream) state.stream.audio.playbackRate = speed;
+      else if (state.source) state.source.playbackRate.value = speed;
+    }
     state.startedAt = now;
     state.begin = pos;
     state.speed = speed;
@@ -491,13 +733,52 @@ export class AudioEngine {
     const ctx = this.monitor;
     const bus = this.previewBus;
     if (!ctx || !bus) return false;
+    const base = playOptions(sound);
+    const loop = options.loop === undefined ? base.loop : options.loop;
+    const token = (this.previewSeq += 1);
+    if (this.shouldStream(sound, { ...base, loop })) {
+      const result = await this.createStream(
+        ctx,
+        bus,
+        sound,
+        { ...base, loop },
+        options.from,
+        options.maxSeconds,
+        (stream) => {
+          if (this.previewState?.token === token && this.previewState.stream === stream) this.previewState = null;
+        },
+      );
+      if (request !== this.previewRequest) {
+        if (result) this.disposeStream(result.stream);
+        return false;
+      }
+      if (!result) return false;
+      const { stream, info } = result;
+      this.previewState = {
+        source: null,
+        stream,
+        gain: stream.gain,
+        ctx,
+        buffer: null,
+        startedAt: info.startedAt,
+        begin: info.begin,
+        loopStart: info.trimBegin,
+        loopEnd: info.endAt,
+        loop,
+        speed: info.speed,
+        level: info.level,
+        fadeIn: info.fadeIn,
+        fadeOut: info.fadeOut,
+        duration: info.duration,
+        soundId: sound.id,
+        token,
+      };
+      return true;
+    }
     const buffer = await this.buffer(sound, 'monitor');
     if (!buffer || request !== this.previewRequest) return false;
 
-    const base = playOptions(sound);
-    const loop = options.loop === undefined ? base.loop : options.loop;
     const voice = this.beginPlayback(ctx, bus, buffer, { ...base, loop }, options.from);
-    const token = (this.previewSeq += 1);
     const { source, gain, begin, endAt, trimBegin, speed, level, fadeIn, fadeOut } = voice;
     if (options.maxSeconds && options.maxSeconds > 0) {
       const wall = loop ? options.maxSeconds : Math.min(options.maxSeconds, Math.max(0, (endAt - begin) / speed));
@@ -514,6 +795,7 @@ export class AudioEngine {
     };
     this.previewState = {
       source,
+      stream: null,
       gain,
       ctx,
       buffer,
@@ -545,8 +827,13 @@ export class AudioEngine {
     } catch {
       /* ignore */
     }
+    if (state.stream) {
+      const stream = state.stream;
+      window.setTimeout(() => this.disposeStream(stream), STOP_CLEANUP_MS);
+      return;
+    }
     try {
-      state.source.stop(now + STOP_FADE_SECONDS);
+      state.source?.stop(now + STOP_FADE_SECONDS);
     } catch {
       /* ignore */
     }
@@ -604,16 +891,20 @@ export class AudioEngine {
     this.peaks = new WeakMap();
   }
 
-  private fadeOutVoices(targets: [AudioBufferSourceNode, Voice][]): void {
-    for (const [source, voice] of targets) {
+  private fadeOutVoices(targets: [VoiceKey, Voice][]): void {
+    for (const [key, voice] of targets) {
       try {
         voice.gain.gain.cancelScheduledValues(voice.ctx.currentTime);
         voice.gain.gain.setTargetAtTime(STOP_SILENCE, voice.ctx.currentTime, STOP_TIME_CONSTANT);
       } catch {
         /* ignore */
       }
+      if (isStreamKey(key)) {
+        window.setTimeout(() => this.disposeStream(key), STOP_CLEANUP_MS);
+        continue;
+      }
       try {
-        source.stop(voice.ctx.currentTime + STOP_FADE_SECONDS);
+        key.stop(voice.ctx.currentTime + STOP_FADE_SECONDS);
       } catch {
         /* ignore */
       }
@@ -621,14 +912,15 @@ export class AudioEngine {
     window.setTimeout(() => {
       // Only remove the voices that were playing when this call started; a new
       // exclusive pad may begin during the fade-out window.
-      for (const [source, voice] of targets) {
+      for (const [key, voice] of targets) {
+        if (isStreamKey(key)) continue;
         try {
-          source.disconnect();
+          key.disconnect();
           voice.gain.disconnect();
         } catch {
           /* ignore */
         }
-        this.voices.delete(source);
+        this.voices.delete(key);
       }
       this.emitVoices();
     }, STOP_CLEANUP_MS);
@@ -661,6 +953,29 @@ export class AudioEngine {
    * Create one source and gain, schedule the fades and start it. `fromFraction` lets a
    * preview start in the middle of the trimmed region; pad playback leaves it unset.
    */
+  /** Schedule the volume and fade envelope of one voice on the audio clock. */
+  private scheduleEnvelope(gain: GainNode, geo: EnvelopeGeometry, volume: number, now: number): void {
+    let startLevel = volume;
+    let fadeInLeft = 0;
+    if (geo.fadeInSeconds > 0 && geo.offsetWall < geo.fadeInSeconds) {
+      fadeInLeft = geo.fadeInSeconds - geo.offsetWall;
+      startLevel = Math.max(0.0001, Math.min(volume, volume * (geo.offsetWall / geo.fadeInSeconds)));
+    }
+    if (geo.fadeOutAt <= 0) {
+      const left = Math.max(0, geo.totalWall - geo.offsetWall);
+      const span = Math.max(0.001, geo.totalWall - geo.fadeOutStart);
+      startLevel = Math.min(startLevel, Math.max(0.0001, volume * Math.min(1, left / span)));
+    }
+    gain.gain.setValueAtTime(startLevel, now);
+    if (fadeInLeft > 0) gain.gain.linearRampToValueAtTime(volume, now + fadeInLeft);
+    if (geo.fadeOutAt <= 0) {
+      gain.gain.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
+    } else if (geo.fadeOutAt < geo.remainingWall) {
+      gain.gain.setValueAtTime(volume, now + geo.fadeOutAt);
+      gain.gain.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
+    }
+  }
+
   private beginPlayback(
     ctx: DeviceContext,
     bus: GainNode,
@@ -689,26 +1004,7 @@ export class AudioEngine {
     const geo = envelopeGeometry(trimBegin, endAt, speed, fadeIn, fadeOut, options.loop, begin);
 
     const gain = ctx.createGain();
-    const now = ctx.currentTime;
-    let startLevel = volume;
-    let fadeInLeft = 0;
-    if (geo.fadeInSeconds > 0 && geo.offsetWall < geo.fadeInSeconds) {
-      fadeInLeft = geo.fadeInSeconds - geo.offsetWall;
-      startLevel = Math.max(0.0001, Math.min(volume, volume * (geo.offsetWall / geo.fadeInSeconds)));
-    }
-    if (geo.fadeOutAt <= 0) {
-      const left = Math.max(0, geo.totalWall - geo.offsetWall);
-      const span = Math.max(0.001, geo.totalWall - geo.fadeOutStart);
-      startLevel = Math.min(startLevel, Math.max(0.0001, volume * Math.min(1, left / span)));
-    }
-    gain.gain.setValueAtTime(startLevel, now);
-    if (fadeInLeft > 0) gain.gain.linearRampToValueAtTime(volume, now + fadeInLeft);
-    if (geo.fadeOutAt <= 0) {
-      gain.gain.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
-    } else if (geo.fadeOutAt < geo.remainingWall) {
-      gain.gain.setValueAtTime(volume, now + geo.fadeOutAt);
-      gain.gain.linearRampToValueAtTime(0.0001, now + geo.remainingWall);
-    }
+    this.scheduleEnvelope(gain, geo, volume, ctx.currentTime);
 
     source.connect(gain).connect(bus);
 

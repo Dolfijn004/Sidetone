@@ -1,3 +1,4 @@
+import { LONG_SOUND_SECONDS } from './audio.js';
 import { hasActiveFilters, matchesFilters, pruneTagFilters } from './filter.js';
 import { normalizeTags, sortedLibraryTags } from './shared/tags.js';
 import { analyzeChannels } from './loudness.js';
@@ -154,6 +155,8 @@ export async function preloadVisible(generation = libraryState.preloadGeneration
       if (generation !== libraryState.preloadGeneration) return;
       warmed += await engine.preload([sound]);
       if (generation !== libraryState.preloadGeneration) return;
+      // Long pads stream from disk; decoding them here would spike memory on every render.
+      if (sound.duration > LONG_SOUND_SECONDS) continue;
       await measureLoudness(sound);
     }
   } catch {
